@@ -35,7 +35,7 @@ export type Outgoing = {
   chatId: Id<"conversations"> | null;
   createId?: string;
   text: string;
-  /** What it takes along for a new chat: its model, thinking, access and computer (picks.ts). Once the chat is made they are the chat's (`unsent`). */
+  /** What it takes along for a new chat: its project, model, thinking, access and computer (picks.ts). Once the chat is made they are the chat's (`unsent`). */
   picks?: Picks;
   files: LocalFile[];
   /** Per file: its upload address (kept for a retry), then its attachment once attached. */
@@ -145,13 +145,15 @@ export class Outbox {
     if (this.client.connectionSnapshot() === "connected") this.retryTransient();
   }
 
-  /** Asks Perry whether it has a message, until it answers, or the message is removed or sent again meanwhile. */
+  /** Asks Perry whether it has a message, until it answers, or the message is sent again meanwhile. One removed meanwhile may have taken its chat's picks along already. */
   private async confirm(requestId: string, chatId: Id<"conversations">) {
     for (;;) {
       await this.connected(this.life.signal);
-      if (this.closed || this.get(requestId)?.stage !== "failed") return;
+      const item = this.get(requestId);
+      if (this.closed || (item && item.stage !== "failed")) return;
       try {
         const sent = await this.client.query(api.dashboard.sendReceipt, { key: this.key, id: chatId, requestId });
+        if (sent && !this.closed && !this.get(requestId) && this.unsent.delete(chatId)) this.changed();
         if (sent && this.get(requestId)?.stage === "failed" && !this.running.has(requestId)) this.reached(requestId, chatId);
         return;
       } catch (error) {
@@ -376,7 +378,13 @@ export class Outbox {
       // A new chat first: createChat with the same createId returns the chat it made before.
       if (!item.chatId) {
         this.set(requestId, { stage: "creating" });
-        const chatId = await client.mutation(api.dashboard.createChat, { key, requestId: item.createId });
+        const { projectId } = item.picks ?? {};
+        const make = (inIt: Pick<Picks, "projectId">) => client.mutation(api.dashboard.createChat, { key, requestId: item.createId, ...inIt });
+        // Its project deleted meanwhile, the chat is in none, as the project's other chats are.
+        const chatId = await make(projectId ? { projectId } : {}).catch((error: unknown) => {
+          if (!projectId || transport(error) || !/project was deleted|should be an id in/i.test(message(error))) throw error;
+          return make({});
+        });
         signal.throwIfAborted();
         if (item.picks) {
           this.unsent.set(chatId, item.picks);
@@ -411,11 +419,12 @@ export class Outbox {
       signal.throwIfAborted();
       this.set(requestId, { stage: "sending", upload: undefined });
       const attachmentIds = item.uploads.map((upload) => upload.attachmentId!).filter(Boolean);
-      // The picks are read for each try: the chat's settings can be changed meanwhile (insteadOfPicks).
+      // The picks are read for each try: the chat's settings can be changed meanwhile (insteadOfPicks). It was made in its project.
       const sendOver = async (over: BackendClient) => {
         for (let change; (change = this.settling.get(chatId));) await change;
         signal.throwIfAborted();
-        await over.mutation(api.dashboard.sendChat, { key, id: chatId, text: item.text, requestId, messageKey: requestId, mode: "auto", ...this.unsent.get(chatId), attachmentIds });
+        const { projectId: _made, ...picks } = this.unsent.get(chatId) ?? {};
+        await over.mutation(api.dashboard.sendChat, { key, id: chatId, text: item.text, requestId, messageKey: requestId, mode: "auto", ...picks, attachmentIds });
       };
       try {
         await sendOver(client);

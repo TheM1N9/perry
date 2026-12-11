@@ -1,17 +1,18 @@
 /**
  * The chat list as last seen, kept on the phone, so a cold start paints it at
  * once and one with no connection still shows it, read only (E49). Titles,
- * times, kinds and New reply, for the server it came from: never a message's
+ * times, kinds, projects, engines and New reply, for the server it came from: never a message's
  * words, which Perry's vault can redact after the phone kept them.
  */
+import type { EngineKind } from "@/convex/lib/engines";
 import { clearKept, readKept, readKeptNow, writeKept } from "./kept";
 
 /** A chat as the offline list keeps it. */
-export type CachedChat = { id: string; title: string; lastMessageAt: number; label?: string; unseen?: boolean };
+export type CachedChat = { id: string; title: string; lastMessageAt: number; label?: string; unseen?: boolean; projectId?: string; engine?: EngineKind };
 
 /** Only the fields above: an earlier build kept each chat's last message too. */
-const rowOf = ({ id, title, lastMessageAt, label, unseen }: CachedChat): CachedChat =>
-  ({ id, title, lastMessageAt, ...(label ? { label } : {}), ...(unseen ? { unseen: true } : {}) });
+const rowOf = ({ id, title, lastMessageAt, label, unseen, projectId, engine }: CachedChat): CachedChat =>
+  ({ id, title, lastMessageAt, ...(label ? { label } : {}), ...(unseen ? { unseen: true } : {}), ...(projectId ? { projectId } : {}), ...(engine ? { engine } : {}) });
 
 /** Writes so far, so a read's rewrite never lands over a list written while it read. */
 let writes = 0;

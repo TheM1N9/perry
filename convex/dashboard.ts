@@ -239,12 +239,17 @@ async function riffChats(ctx: QueryCtx): Promise<Set<Id<"conversations">>> {
  * reading about as many rows as it gives: the pinned few, then a merge of each channel's newest-first index that
  * stops once the page is full. listChats' order, without collecting every chat. `wanted` narrows it (settled or not).
  */
-async function listedPage(ctx: QueryCtx, after: ChatPlace | undefined, limit: number, wanted: (chat: Doc<"conversations">) => boolean = () => true, newest = false): Promise<Doc<"conversations">[]> {
+async function listedPage(ctx: QueryCtx, after: ChatPlace | undefined, limit: number, wanted: (chat: Doc<"conversations">) => boolean = () => true, newest = false, projectId?: Id<"projects">): Promise<Doc<"conversations">[]> {
   const riff = await riffChats(ctx);
   const listed = (chat: Doc<"conversations">) => (LISTED as readonly string[]).includes(chat.channel) && !riff.has(chat._id) && wanted(chat);
   // `newest`: by last activity alone, pinned chats among the rest (the first page only).
   const place = newest ? (chat: Doc<"conversations">): ChatPlace => [0, chat.lastMessageAt, chat._id] : placeOf;
   const later = (chat: Doc<"conversations">) => !after || byPlace(place(chat), after) > 0;
+  // One project's are few: all of them, rather than every chat there is.
+  if (projectId) {
+    return (await ctx.db.query("conversations").withIndex("by_project", (q) => q.eq("projectId", projectId)).collect())
+      .filter((chat) => listed(chat) && later(chat)).sort((a, b) => byPlace(place(a), place(b))).slice(0, limit);
+  }
   const page: Doc<"conversations">[] = [];
   if (!newest && (!after || after[0] > 0)) {
     const pinned = (await ctx.db.query("conversations").withIndex("by_pinned", (q) => q.gt("pinnedAt", 0)).order("desc").collect())
@@ -370,12 +375,16 @@ export const listChatsPage = query({
    * `newest`: the most recently active, pinned or not, rather than pinned first: what to look in for new replies
    * (the pet, the desktop tray). The first page only.
    * `preview`: each chat's last message, trimmed (previewOf), for a list that shows it under the title (the phone).
+   * `projectId`: only that project's chats. Null is every chat, as unset: the phone sends it to learn whether this
+   * Perry can narrow the list before it offers to. One deleted meanwhile has none.
    */
-  args: { key: vKey, cursor: v.union(v.string(), v.null()), numItems: v.number(), search: v.optional(v.string()), settled: v.optional(v.boolean()), personal: v.optional(v.boolean()), newest: v.optional(v.boolean()), preview: v.optional(v.boolean()) },
+  args: { key: vKey, cursor: v.union(v.string(), v.null()), numItems: v.number(), search: v.optional(v.string()), settled: v.optional(v.boolean()), personal: v.optional(v.boolean()), newest: v.optional(v.boolean()), preview: v.optional(v.boolean()), projectId: v.optional(v.union(v.string(), v.null())) },
   handler: async (ctx, args): Promise<{ page: Array<ChatSummary & { snippet?: string; preview?: string }>; isDone: boolean; continueCursor: string }> => {
     assertDashboardKey(args.key);
     if (!Number.isInteger(args.numItems) || args.numItems < 1 || args.numItems > 100) throw new ArgumentError("Ask for 1 to 100 chats at a time.");
     if (args.newest && (args.cursor || args.search)) throw new ArgumentError("The newest chats come as one page, without search.");
+    const projectId = args.projectId ? ctx.db.normalizeId("projects", args.projectId) : undefined;
+    if (projectId === null) return { page: [], isDone: true, continueCursor: "" };
     let after: ChatPlace | undefined;
     if (args.cursor) {
       const [pinnedAt, lastMessageAt, id] = args.cursor.split(":");
@@ -384,11 +393,11 @@ export const listChatsPage = query({
     }
     const withPreviews = async <T extends ChatSummary>(page: T[], shown: Doc<"conversations">[]) => !args.preview ? page
       : await Promise.all(page.map(async (chat, index) => { const preview = await previewOf(ctx, shown[index]!, chat.status === "running"); return preview ? { ...chat, preview } : chat; }));
-    const wanted = (chat: Doc<"conversations">) => (args.settled === undefined || isSettled(chat) === args.settled) && (!args.personal || !chat.jobId);
+    const wanted = (chat: Doc<"conversations">) => (args.settled === undefined || isSettled(chat) === args.settled) && (!args.personal || !chat.jobId) && (!projectId || chat.projectId === projectId);
     const search = args.search?.trim().slice(0, 200) ?? "";
     if (!search) {
       // One more than asked says whether another page follows.
-      const found = await listedPage(ctx, after, args.numItems + 1, wanted, args.newest === true);
+      const found = await listedPage(ctx, after, args.numItems + 1, wanted, args.newest === true, projectId);
       const shown = found.slice(0, args.numItems);
       return { page: await withPreviews(await chatSummaries(ctx, shown), shown), isDone: found.length <= args.numItems, continueCursor: shown.length ? placeOf(shown[shown.length - 1]).join(":") : args.cursor ?? "" };
     }

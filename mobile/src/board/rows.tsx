@@ -117,7 +117,8 @@ export function holderWords(holder: Work["holder"]): string | undefined {
 }
 
 const workHref = (id: string) => ({ pathname: "/work/[id]" as const, params: { id } });
-const chatHref = (id: string, focus: { approval: string } | { question: string }) => ({ pathname: "/chat/[id]" as const, params: { id, ...focus } });
+/** A chat opened from the Board goes back to it, and settles in place. */
+const chatHref = (id: string, focus: { approval: string } | { question: string }) => ({ pathname: "/chat/[id]" as const, params: { id, from: "board", ...focus } });
 
 // --- Needs you ----------------------------------------------------------------------------------------------------
 
