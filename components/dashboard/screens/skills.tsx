@@ -10,6 +10,7 @@ import { errorText } from "@/lib/format";
 import { useSession } from "@/lib/session";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton, CodeBlockHeader, CodeBlockLine, CodeBlockTitle } from "@/components/ui/code-block";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Kbd } from "@/components/ui/kbd";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -54,7 +55,10 @@ function origin(skill: SkillView): string {
   return `Imported from ${skill.source}`;
 }
 /** A SKILL.md to read: its frontmatter as the YAML it is, then the rest as Markdown. */
-const readable = (skill: string) => skill.replace(/^﻿?---\r?\n([\s\S]*?)\r?\n---[^\S\r\n]*(\r?\n|$)/, (_, yaml: string) => `\`\`\`yaml\n${yaml}\n\`\`\`\n\n`);
+function readable(skill: string): { yaml?: string; body: string } {
+  const found = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---[^\S\r\n]*(\r?\n|$)/.exec(skill);
+  return found ? { yaml: found[1], body: skill.slice(found[0].length) } : { body: skill };
+}
 const size = (bytes: number) => bytes < 1024 ? `${bytes} B` : `${Math.round(bytes / 1024)} KB`;
 
 /**
@@ -127,6 +131,27 @@ function RemoveButton({ skill, onRemove }: { skill: SkillView; onRemove: () => P
   );
 }
 
+/** SKILL.md: the frontmatter in a block that wraps its long lines (a description is one), then the Markdown. */
+function SkillText({ text }: { text: string }) {
+  const { yaml, body } = readable(text);
+  return (
+    <div className="min-w-0 space-y-4">
+      {yaml !== undefined && (
+        <CodeBlock className="bg-muted/50" data-skill-frontmatter>
+          <CodeBlockHeader>
+            <CodeBlockTitle className="font-mono text-xs font-normal text-muted-foreground">yaml</CodeBlockTitle>
+            <CodeBlockActions><CodeBlockCopyButton value={yaml} aria-label="Copy the frontmatter" /></CodeBlockActions>
+          </CodeBlockHeader>
+          <CodeBlockContent wrap>
+            {yaml.split("\n").map((line, index) => <CodeBlockLine key={index}>{line}</CodeBlockLine>)}
+          </CodeBlockContent>
+        </CodeBlock>
+      )}
+      {body.trim() && <Markdown text={body} />}
+    </div>
+  );
+}
+
 /** One skill: where it came from, its SKILL.md, and what else is in its folder. */
 function SkillDialog({ skill, onClose, onRemove }: { skill: SkillView | null; onClose: () => void; onRemove: (skill: SkillView) => Promise<unknown> }) {
   const { dashboardKey } = useSession();
@@ -147,14 +172,14 @@ function SkillDialog({ skill, onClose, onRemove }: { skill: SkillView | null; on
 
   return (
     <Dialog open={skill !== null} onOpenChange={(next) => { if (!next) onClose(); }}>
-      <DialogContent className="max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)_auto] sm:max-w-2xl" aria-label={skill ? `The ${skill.name} skill` : undefined}>
+      <DialogContent className="max-h-[calc(100dvh-2rem)] grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto] sm:max-w-2xl" aria-label={skill ? `The ${skill.name} skill` : undefined}>
         {skill && (<>
-          <DialogHeader className="pr-8">
+          <DialogHeader className="min-w-0 pr-8">
             <DialogTitle className="font-mono">{skill.name}</DialogTitle>
-            <DialogDescription className="text-pretty">{skill.description}</DialogDescription>
+            <DialogDescription className="text-pretty [overflow-wrap:anywhere]">{skill.description}</DialogDescription>
           </DialogHeader>
           <ScrollArea className="-mx-4 min-h-0" viewportClassName="px-4" data-skill-read={skill.name}>
-          <div className="space-y-4">
+          <div className="min-w-0 space-y-4">
             {skill.problem && <Alert variant="quiet"><TriangleAlertIcon /><AlertTitle>Not loaded</AlertTitle><AlertDescription>{skill.problem}</AlertDescription></Alert>}
             <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
               <dt className="text-muted-foreground">From</dt>
@@ -175,7 +200,7 @@ function SkillDialog({ skill, onClose, onRemove }: { skill: SkillView | null; on
               : (
                 <div className="border-t pt-4" data-skill-md>
                   <p className="mb-2 font-mono text-xs text-muted-foreground">SKILL.md</p>
-                  <Markdown text={readable(shown.skill.skill)} />
+                  <SkillText text={shown.skill.skill} />
                 </div>
               )}
             {others.length > 0 && (
