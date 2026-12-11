@@ -40,7 +40,7 @@ const WAIT_MOST_MS = 24 * 3_600_000;
 /**
  * What a notice was about is over (the engine is signed in again): any of that topic still waiting, for a phone to
  * be told or for quiet hours or a call to end, is let go, so the owner is not told of a problem that has passed.
- * Answers how many were let go: none means what was said has already gone out.
+ * Answers how many records were let go.
  */
 export async function withdrawNotices(ctx: MutationCtx, topics: Set<string>): Promise<number> {
   let withdrawn = 0;
