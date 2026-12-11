@@ -1,9 +1,11 @@
-import { Stack, useRouter } from "expo-router";
+import { Stack, useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
 import { View } from "react-native";
+import type { Id } from "@/convex/_generated/dataModel";
 import { deletesIn } from "@/lib/settled";
 import type { ChatListItem } from "~/chats/contract";
-import { chatLabel, chatLabelIcon, when } from "~/chats/labels";
+import { chatLabel, chatLine, when } from "~/chats/labels";
 import { useChatPages } from "~/chats/pages";
+import { useProjects } from "~/chats/projects";
 import { useSettleChat } from "~/chats/settle";
 import { usePerry } from "~/perry/provider";
 import { AppActivityIndicator } from "~/t3/components/ui/AppActivityIndicator";
@@ -24,14 +26,17 @@ export { ScreenError as ErrorBoundary } from "~/ui";
 /**
  * Settled chats, newest settled first as Perry pages them, each a swipe from coming back (convex/settle.ts), in the
  * Chats tab's rows (T3 Code's, src/t3), under the tab's glass header. A settled chat Perry deletes after the owner's
- * days says when. Only the owner's own chats, as on Chats: a schedule's are on the Board.
+ * days says when. Only the owner's own chats, as on Chats: a schedule's are on the Board. `project`: only that one's, from its chats.
  */
 export default function Settled() {
+  const focused = useIsFocused();
+  const { project } = useLocalSearchParams<{ project?: Id<"projects"> }>();
   const { session, connection } = usePerry();
   const { key } = session!.server;
   const router = useRouter();
   const theme = useUniwindTheme();
-  const { chats, loadingFirst, loadingMore, error, loadMore } = useChatPages(key, "", true, true);
+  const { chats, loadingFirst, loadingMore, error, loadMore } = useChatPages(key, "", true, true, project);
+  const projects = useProjects(session!.server);
   const { unsettle, undo, dismiss } = useSettleChat(key);
   const offline = connection.status !== "online" && connection.status !== "connecting";
   // Spinners wait a moment and then stay a moment, so a quick answer never flashes one.
@@ -41,6 +46,7 @@ export default function Settled() {
   const unsettleRow = (chat: ChatListItem) => void withThreadDismissal(chat.id, () => unsettle(chat), (ok) => ok);
   const rows = sorted.map((chat): HomeListRow => {
     const gone = chat.deletesAt !== undefined ? deletesIn(chat.deletesAt) : undefined;
+    const kind = gone ? { label: gone, labelIcon: "trash" as const } : chatLine(chatLabel(chat), chat.projectId, projects);
     const time = when(chat.lastMessageAt);
     const swipeAction = offline ? null : { label: "Unsettle", icon: "arrow.uturn.backward" as const, accessibilityLabel: `Unsettle ${chat.title}`, swipeHint: "Opens the chat. Swipe left to unsettle.", onPress: () => unsettleRow(chat) };
     return {
@@ -53,10 +59,10 @@ export default function Settled() {
       status: null,
       timeLabel: time,
       // When Perry deletes it takes the line under the title; what kind of chat it is otherwise.
-      label: gone ?? chatLabel(chat),
-      labelIcon: gone ? "trash" : chatLabelIcon(chatLabel(chat)),
+      ...kind,
+      engine: chat.engine,
       preview: chat.preview,
-      accessibilityLabel: [chat.title, "settled", gone ?? chatLabel(chat), chat.preview, time].filter(Boolean).join(", "),
+      accessibilityLabel: [chat.title, "settled", kind.label, chat.preview, time].filter(Boolean).join(", "),
       accessibilityHint: swipeAction ? swipeAction.swipeHint : "Opens the chat. It can be unsettled when Perry is back.",
       onPress: () => router.push(`/chat/${chat.id}`),
       resetKey: String(chat.settledAt ?? ""),
@@ -66,7 +72,7 @@ export default function Settled() {
   const header = (
     <View className="gap-3 px-4 pb-2 pt-2">
       <ConnectionBanner />
-      {error ? <T3Notice tone="danger" message={error.message} /> : null}
+      {error ? <T3Notice tone="danger" announce={focused} message={error.message} /> : null}
       {sorted.length ? <AppText textRole="footnote" className="px-1 text-foreground-muted">A new message, or a swipe left, brings a chat back.</AppText> : null}
     </View>
   );

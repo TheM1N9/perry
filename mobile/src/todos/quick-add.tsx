@@ -15,6 +15,7 @@ import { SymbolView } from "~/t3/components/ui/AppSymbol";
 import { AppText as Text, AppTextInput } from "~/t3/components/ui/AppText";
 import { cn } from "~/t3/lib/cn";
 import { Button } from "~/t3/components/ui/Button";
+import { haptic } from "~/ui/haptic";
 import { useTodoActions } from "./actions";
 import { endOfDay } from "./list";
 
@@ -50,6 +51,7 @@ export function QuickAdd({ disabled, zone }: { disabled: boolean; zone: string |
   const submit = async () => {
     if (!read || flight.current || disabled) return;
     flight.current = true;
+    haptic.light();
     const submitted = draft;
     setError("");
     setDraft({ text: "", literal: false });
@@ -58,6 +60,7 @@ export function QuickAdd({ disabled, zone }: { disabled: boolean; zone: string |
     } catch (cause) {
       // What was typed comes back to try again, unless something new has been typed since.
       setDraft((current) => current.text.trim() ? current : submitted);
+      haptic.error();
       setError(`Couldn't add “${submitted.text.trim()}”: ${errorText(cause)}`);
     } finally {
       flight.current = false;

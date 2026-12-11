@@ -337,7 +337,7 @@ function useOpened(focus: Focus, key: string, focused: boolean) {
     } else if (focus.question && focus.chat) {
       // An older link to a chat's question: the chat docks it.
       router.setParams({ question: undefined, chat: undefined });
-      router.push({ pathname: "/chat/[id]", params: { id: focus.chat, question: focus.question } });
+      router.push({ pathname: "/chat/[id]", params: { id: focus.chat, from: "board", question: focus.question } });
     } else if (approval && (approval.proposal || !approval.chat) && !focus.answering && done.current !== `approval:${approval.id}`) {
       done.current = `approval:${approval.id}`;
       router.setParams({ approval: undefined });

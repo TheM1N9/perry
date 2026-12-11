@@ -11,6 +11,7 @@ import { AppText as Text } from "~/t3/components/ui/AppText";
 import { Button } from "~/t3/components/ui/Button";
 import { PairingInputRow, PairingScanCard } from "~/t3/features/connection/PairingScanCard";
 import { Loading, Notice, Button as SmallButton } from "~/ui";
+import { haptic } from "~/ui/haptic";
 
 const HEADINGS = { offline: "Can't connect", restarting: "Perry is restarting", unauthorized: "Wrong Perry", outdated: "Update needed", code: "That code didn't work" };
 const CODE_LENGTH = 8;
@@ -70,9 +71,11 @@ export default function Pair() {
         setProblem(null);
         try {
           await pair(payload);
+          haptic.success();
           waiting.current = null;
           return;
         } catch (error) {
+          haptic.error();
           setProblem(error instanceof PairError ? error : new PairError(error instanceof Error ? error.message : String(error), "offline"));
           setBusy(false);
           setSwitching(false);
@@ -189,6 +192,7 @@ function Scanner({ scanning, busyLabel, disabled, onScan, onScanned, onCancel }:
     // The camera reports the same code many times a second.
     if (done.current) return;
     done.current = true;
+    haptic.select();
     onScanned(data);
   }, [onScanned]);
 

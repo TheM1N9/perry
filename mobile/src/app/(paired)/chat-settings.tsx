@@ -1,11 +1,11 @@
 /**
  * A chat's settings, from the logo in its composer: the model that answers, how long it thinks, what it may do and,
- * with a choice of computers, where it runs. Each choice counts at once and the sheet stays until it is closed.
+ * with a choice of computers, where it runs. Each choice counts at once (and goes back, with a buzz and the
+ * reason, if Perry doesn't take it) and the sheet stays until it is closed.
  */
-import { router, useLocalSearchParams } from "expo-router";
+import { useLocalSearchParams } from "expo-router";
 import { useState } from "react";
-import { Platform, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Platform, useWindowDimensions, View } from "react-native";
 import { useConvex, useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -15,6 +15,7 @@ import { errorText } from "@/lib/format";
 import { EngineIcon } from "~/chats/engine-icon";
 import { outboxFor, useOutbox } from "~/chats/outbox";
 import { levelName, modelName, useChatPicks } from "~/chats/picks";
+import { useNewChatProject, useProjects } from "~/chats/projects";
 import { usePerry } from "~/perry/provider";
 import { SymbolView } from "~/t3/components/ui/AppSymbol";
 import { AppText as Text } from "~/t3/components/ui/AppText";
@@ -22,6 +23,8 @@ import { ListSection } from "~/t3/components/ui/ListSection";
 import { RadioIndicator } from "~/t3/components/ui/RadioIndicator";
 import { RowPressable } from "~/t3/components/ui/RowPressable";
 import { SegmentedControl } from "~/t3/components/ui/SegmentedControl";
+import { haptic } from "~/ui/haptic";
+import { Sheet } from "~/ui/sheet";
 
 export { ScreenError as ErrorBoundary } from "~/ui";
 
@@ -41,52 +44,42 @@ export default function ChatSettings() {
   const chat = useOptionalQuery(api.dashboard.getChat, id ? { key, id } : "skip").value;
   const outbox = outboxFor(session!.server, useConvex());
   useOutbox(outbox);
-  const settings = useChatPicks(session!.server, id, chat, id && outbox.picksOf(id));
+  const project = useNewChatProject(session!.server.serverId, useProjects(session!.server));
+  const settings = useChatPicks(session!.server, id, chat, id && outbox.picksOf(id), id ? undefined : project?.id);
   const [problem, setProblem] = useState("");
-  const { height } = useWindowDimensions();
-  const insets = useSafeAreaInsets();
   const { models, engine, model, levels, level, access, computers, computer } = settings;
   // An open chat's settings are Perry's to change; a new chat's are the phone's until it is sent.
   const locked = Boolean(id) && (connection.status !== "online" || !chat);
-  const apply = (change: Promise<void>) => { setProblem(""); change.catch((cause: unknown) => setProblem(errorText(cause))); };
+  const apply = (change: Promise<void>) => { setProblem(""); change.catch((cause: unknown) => { haptic.error(); setProblem(errorText(cause)); }); };
   const places = [...(id ? [] : [{ value: ANY, label: "Any" }]), ...computers.map((item) => ({ value: item.id as string, label: item.name }))];
   const pickPlace = (value: string) => apply(settings.pickComputer(computers.find((item) => item.id === value)?.id));
   const place = computer?.id ?? ANY;
 
   return (
-    <View testID="chat-settings" collapsable={false} className={Platform.OS === "android" ? "flex-1 bg-sheet-solid" : "bg-sheet-solid"}>
-      {/* Over the list, so Close stays in reach however long it is. */}
-      <View className="flex-row items-center justify-between px-4 pb-[14px] pl-5" style={{ paddingTop: 14 + (Platform.OS === "android" ? insets.top : 0) }}>
-        <Text accessibilityRole="header" className="font-t3-bold text-lg text-foreground">Chat settings</Text>
-        <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={() => router.back()} hitSlop={6} className="size-[36px] items-center justify-center rounded-full bg-subtle-strong active:opacity-60">
-          <SymbolView name="xmark" size={15} weight="semibold" tintColorClassName="accent-icon" type="monochrome" />
-        </Pressable>
-      </View>
-      <ScrollView style={Platform.OS === "android" ? { flex: 1 } : { flexGrow: 0, maxHeight: height * 0.86 - 64 }} contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 8 }} contentContainerClassName="gap-[14px] px-4">
-        {locked && connection.status !== "online" ? <Text className="px-1 text-sm text-foreground-muted">You can change these once Perry is connected.</Text> : null}
-        {problem ? <Text accessibilityRole="alert" className="px-1 text-sm text-danger-foreground">{problem}</Text> : null}
+    <Sheet title="Chat settings" testID="chat-settings">
+      {locked && connection.status !== "online" ? <Text className="px-1 text-sm text-foreground-muted">You can change these once Perry is connected.</Text> : null}
+      {problem ? <Text accessibilityRole="alert" className="px-1 text-sm text-danger-foreground">{problem}</Text> : null}
 
-        {enginesOf(models).map((kind) => (
-          <EngineModels key={kind} engine={kind} models={modelsOf(models, kind)} picked={kind === engine ? model : undefined} disabled={locked} onPick={(next) => apply(settings.pickModel(next))} />
-        ))}
+      {enginesOf(models).map((kind) => (
+        <EngineModels key={kind} engine={kind} models={modelsOf(models, kind)} picked={kind === engine ? model : undefined} disabled={locked} onPick={(next) => apply(settings.pickModel(next))} />
+      ))}
 
-        {levels.length ? (
-          <Choices title="Thinking" options={levels.map((value) => ({ value, label: levelName(value) }))} selected={level} disabled={locked} onSelect={(value) => apply(settings.pickLevel(value))} />
-        ) : null}
+      {levels.length ? (
+        <Choices title="Thinking" options={levels.map((value) => ({ value, label: levelName(value) }))} selected={level} disabled={locked} onSelect={(value) => apply(settings.pickLevel(value))} />
+      ) : null}
 
-        {access ? (
-          <View className="gap-2">
-            <Choices title="Access" options={ACCESSES.map((value) => ({ value, label: ACCESS_LABELS[value] }))} selected={access} disabled={locked} onSelect={(value) => apply(settings.pickAccess(value))} />
-            <Text className={access === "full" ? "px-1 text-sm text-warning-foreground" : "px-1 text-sm text-foreground-muted"}>{ACCESS_HINTS[access]}</Text>
-          </View>
-        ) : null}
+      {access ? (
+        <View className="gap-2">
+          <Choices title="Access" options={ACCESSES.map((value) => ({ value, label: ACCESS_LABELS[value] }))} selected={access} disabled={locked} onSelect={(value) => apply(settings.pickAccess(value))} />
+          <Text className={access === "full" ? "px-1 text-sm text-warning-foreground" : "px-1 text-sm text-foreground-muted"}>{ACCESS_HINTS[access]}</Text>
+        </View>
+      ) : null}
 
-        {computers.length ? (
-          // A chat moves between replies, not during one.
-          <Choices title="Runs on" options={places} selected={place} disabled={locked || Boolean(chat?.isRunning)} onSelect={pickPlace} />
-        ) : null}
-      </ScrollView>
-    </View>
+      {computers.length ? (
+        // A chat moves between replies, not during one.
+        <Choices title="Runs on" options={places} selected={place} disabled={locked || Boolean(chat?.isRunning)} onSelect={pickPlace} />
+      ) : null}
+    </Sheet>
   );
 }
 
@@ -101,7 +94,7 @@ function Tick({ on }: { on: boolean }) {
 
 function Row({ label, engine, selected, disabled, last, onPress }: { label: string; engine?: EngineKind; selected: boolean; disabled: boolean; last: boolean; onPress: () => void }) {
   return (
-    <RowPressable accessibilityRole="radio" accessibilityLabel={engine ? `${ENGINE_LABELS[engine]} ${label}` : label} accessibilityState={{ checked: selected, disabled }} disabled={disabled} onPress={onPress} className="bg-grouped-card">
+    <RowPressable accessibilityRole="radio" accessibilityLabel={engine ? `${ENGINE_LABELS[engine]} ${label}` : label} accessibilityState={{ checked: selected, disabled }} disabled={disabled} onPress={() => { if (!selected) haptic.select(); onPress(); }} className="bg-grouped-card">
       <View className="min-h-[44px] flex-row items-center gap-3 px-[14px] py-[7px]" style={{ opacity: disabled && !selected ? 0.5 : 1 }}>
         {engine ? <EngineIcon engine={engine} size={18} /> : null}
         <Text className="min-w-0 flex-1 text-base text-foreground">{label}</Text>

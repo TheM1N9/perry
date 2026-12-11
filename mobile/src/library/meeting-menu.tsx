@@ -1,6 +1,6 @@
 /**
  * A meeting's header menu, as the desktop's Meeting options (components/dashboard/screens/meetings.tsx): Rename and
- * Delete, in the system's own menu (T3's Menu, UIMenu on an iPhone). `meeting-menu.web.tsx` is the browser's.
+ * Delete, in iPhone's own menu (T3's Menu). `meeting-menu.android.tsx` is Android's, `meeting-menu.web.tsx` the browser's.
  */
 import { Pressable } from "react-native";
 import { SymbolView } from "~/t3/components/ui/AppSymbol";

@@ -6,8 +6,10 @@
 import { router, Stack } from "expo-router";
 import { useEffect, useState } from "react";
 import { Alert, BackHandler, Linking, ScrollView, View } from "react-native";
+import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 import { useMeetingRecording } from "~/library/record";
 import { AppText as Text, AppTextInput } from "~/t3/components/ui/AppText";
+import { SymbolView } from "~/t3/components/ui/AppSymbol";
 import { Button } from "~/t3/components/ui/Button";
 
 export { ScreenError as ErrorBoundary } from "~/ui";
@@ -18,6 +20,13 @@ const clockOf = (ms: number) => {
   const rest = `${String(Math.floor((seconds % 3600) / 60)).padStart(hours ? 2 : 1, "0")}:${String(seconds % 60).padStart(2, "0")}`;
   return hours ? `${hours}:${rest}` : rest;
 };
+
+/** How long "Sent" shows before the notes open. */
+const DONE_MS = 900;
+
+// What comes in fades in and what goes fades out (Reduce Motion, which reanimated reads from the system, skips both).
+const IN = FadeIn.duration(200);
+const OUT = FadeOut.duration(120);
 
 export default function RecordMeeting() {
   const recording = useMeetingRecording();
@@ -41,9 +50,11 @@ export default function RecordMeeting() {
     return () => press.remove();
   }, [live, phase, stop]);
 
-  // Stopped: its notes, which Perry is writing.
+  // Stopped: its notes, which Perry is writing, after a moment of saying so.
   useEffect(() => {
-    if (phase === "done" && doneId) router.replace({ pathname: "/meeting/[id]", params: { id: doneId } });
+    if (phase !== "done" || !doneId) return;
+    const timer = setTimeout(() => router.replace({ pathname: "/meeting/[id]", params: { id: doneId } }), DONE_MS);
+    return () => clearTimeout(timer);
   }, [phase, doneId]);
 
   return (
@@ -52,7 +63,7 @@ export default function RecordMeeting() {
       <Stack.Screen options={{ title: "Record a meeting", headerBackVisible: !live, gestureEnabled: !live }} />
       <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ padding: 16, paddingBottom: 48, gap: 16, maxWidth: 640, width: "100%", alignSelf: "center" }} keyboardShouldPersistTaps="handled">
         {!live && phase !== "done" ? (
-          <View className="gap-4">
+          <Animated.View entering={IN} exiting={OUT} className="gap-4">
             <Text className="text-base text-foreground">Perry writes the meeting up when you stop, like the ones the desktop pet records.</Text>
             <AppTextInput
               testID="record-title" accessibilityLabel="Meeting title" placeholder="Title (optional)" value={title} onChangeText={setTitle}
@@ -63,25 +74,32 @@ export default function RecordMeeting() {
             <Text className="text-sm text-foreground-muted">
               This records the phone's microphone only. iPhone and Android don't let an app hear another app's sound, so a call is heard only if it's on speaker, or you're in the room. Recording continues with the screen off.
             </Text>
-          </View>
+          </Animated.View>
+        ) : null}
+
+        {phase === "done" ? (
+          <Animated.View entering={IN} accessibilityLiveRegion="polite" className="items-center gap-3 pt-10">
+            <SymbolView name="checkmark.circle.fill" size={48} tintColorClassName="accent-primary-text" type="monochrome" />
+            <Text className="text-base text-foreground">Sent to Perry. It's writing the meeting up.</Text>
+          </Animated.View>
         ) : null}
 
         {live ? (
-          <View className="items-center gap-6 pt-6">
+          <Animated.View entering={IN} exiting={OUT} className="items-center gap-6 pt-6">
             <Text accessibilityLiveRegion="none" accessibilityLabel={`Recording time ${clockOf(recording.elapsedMs)}`} className="font-mono text-6xl tabular-nums text-foreground">{clockOf(recording.elapsedMs)}</Text>
             <Text className="text-base text-foreground-muted">{phase === "recording" ? "Recording" : phase === "paused" ? "Paused" : "Sending the last of it to Perry…"}</Text>
             {phase !== "finishing" ? (
               <View className="w-full gap-3">
-                <Button label="Stop and write up" tone="danger" fullWidth onPress={() => void recording.stop()} />
                 {phase === "recording"
                   ? <Button label="Pause" tone="outline" fullWidth onPress={() => void recording.pause()} />
                   : <Button label="Continue" tone="primary" fullWidth onPress={() => void recording.resume()} />}
+                <Button label="Stop and write up" tone="danger" fullWidth onPress={() => void recording.stop()} />
               </View>
             ) : <Button label="Finishing" loading tone="outline" fullWidth onPress={() => {}} />}
             <Text className="text-sm text-foreground-muted">
               {recording.waiting ? `Sending part ${recording.sent + 1}…` : recording.sent ? `${recording.sent} ${recording.sent === 1 ? "part" : "parts"} sent to Perry.` : "Sent to Perry in parts as you go."}
             </Text>
-          </View>
+          </Animated.View>
         ) : null}
 
         {recording.notice ? <Text accessibilityRole="alert" className="text-sm text-warning-foreground">{recording.notice}</Text> : null}

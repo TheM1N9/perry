@@ -1,7 +1,9 @@
 name: Meeting capture
 
 on:
+  # Releases (a pull request into main) and each push to qa and main; not every pull request into qa.
   pull_request:
+    branches: [main]
     paths:
       - 'pet/**'
       - 'components/pet/meetings.tsx'
@@ -20,7 +22,7 @@ on:
       - '.github/workflows/meetings.yml'
       - 'pnpm-lock.yaml'
   push:
-    branches: [main]
+    branches: [main, qa]
     paths:
       - 'pet/**'
       - 'components/pet/meetings.tsx'
@@ -54,7 +56,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -80,7 +82,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -138,7 +140,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
           node-version: 22

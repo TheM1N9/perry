@@ -164,7 +164,8 @@ stays, read only, and says it can't reach Perry; with nothing kept, the tab says
 
 The app opens on New chat (`src/perry/place.tsx`): back within 15 minutes it is where
 it was, also after the phone closed it; after that it is New chat, with what was typed
-still there. A notification or a link goes to what it is about instead. The tabs are
+still there, unless an answer, a note or a title is half typed: that screen stays
+(`src/perry/unsent.ts`). A notification or a link goes to what it is about instead. The tabs are
 under it: Back shows Chats, and the button at the right, "2 waiting", the Board.
 
 A chat has one composer (`src/chats/composer.tsx`), the same with the keyboard open or
@@ -179,6 +180,10 @@ Full access is for that chat only. A Perry too old to say leaves the logo out.
 
 Without a connection a message still sends: it says "Waiting for a connection", and goes
 when Perry is back, in order, also after the app was closed (`src/chats/outbox.ts`).
+
+Projects (`src/chats/projects.ts`) show where the paired Perry has them: a pill over the list
+shows one project's chats, with its instructions beside it; New chat started there is in it,
+and says so; a chat's ••• menu moves it, with Undo, renames it or settles it.
 
 A chat has no mic. Recording (`src/chats/voice.ts`, `voice-note.tsx`) is kept for Riff.
 
