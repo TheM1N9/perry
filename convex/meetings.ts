@@ -1218,7 +1218,7 @@ export const replaceUpcoming = internalMutation({
       const row = byEvent.get(event.eventId);
       if (!row) await ctx.db.insert("upcomingMeetings", event);
       // Moved to another time, it is a new heads-up.
-      else await ctx.db.patch(row._id, { ...event, ...(row.startsAt !== event.startsAt ? { dismissedAt: undefined } : {}) });
+      else await ctx.db.patch(row._id, { description: undefined, ...event, ...(row.startsAt !== event.startsAt ? { dismissedAt: undefined } : {}) });
     }
     if (install && args.calendar) await ctx.db.patch(install._id, { meetingCalendar: args.calendar });
     return null;
@@ -1256,7 +1256,7 @@ export const brief = query({
     assertDashboardKey(args.key);
     const event = await ctx.db.query("upcomingMeetings").withIndex("by_event", (q) => q.eq("eventId", args.eventId)).first();
     if (!event) return null;
-    const past = (await ctx.db.query("meetings").withIndex("by_started").order("desc").take(300)).filter((meeting) => meeting.status === "done" && meeting.startedAt < event.startsAt);
+    const past = (await ctx.db.query("meetings").withIndex("by_started").order("desc").take(300)).filter((meeting) => meeting.status === "done" && meeting.startedAt < event.startsAt && meeting.eventId !== event.eventId);
     const same = sameMeetings(event, past);
     const before: Brief["before"] = [];
     const open: Brief["open"] = [];

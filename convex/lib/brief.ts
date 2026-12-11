@@ -7,10 +7,15 @@ const norm = (text: string) => text.toLocaleLowerCase().replace(/\s+/g, " ").tri
 
 /** The earlier meetings that are this one again: the same title, or someone else in common. Newest first, at most `keep`. */
 export function sameMeetings<T extends { title: string; attendees?: string[]; startedAt: number }>(event: { title: string; attendees?: string[] }, past: readonly T[], keep = 3): T[] {
-  const people = new Set((event.attendees ?? []).map(norm).filter(Boolean));
+  // Someone on most of the meetings is the owner (Outlook doesn't always say so): that is not "the same people".
+  const seen = new Map<string, number>();
+  for (const meeting of past) for (const person of new Set((meeting.attendees ?? []).map(norm))) seen.set(person, (seen.get(person) ?? 0) + 1);
+  const owner = (person: string) => (seen.get(person) ?? 0) >= 5 && (seen.get(person) ?? 0) > past.length / 2;
+  const people = new Set((event.attendees ?? []).map(norm).filter((person) => person && !owner(person)));
   const title = norm(event.title);
   return past
-    .filter((meeting) => norm(meeting.title) === title || (meeting.attendees ?? []).some((person) => people.has(norm(person))))
+    // "Meeting" is the name an event with none is given: it names nothing.
+    .filter((meeting) => (title !== "meeting" && norm(meeting.title) === title) || (meeting.attendees ?? []).some((person) => people.has(norm(person))))
     .sort((a, b) => b.startedAt - a.startedAt)
     .slice(0, keep);
 }

@@ -375,7 +375,7 @@ export function meetingsIn(data: unknown): Upcoming[] {
       startsAt, endsAt,
       ...(joinUrl ? { joinUrl } : {}),
       // Markup and the join instructions every invitation carries are cut: what is left is what someone wrote.
-      ...(about ? { description: about.replace(/<[^>]+>/g, " ").replace(LINK, " ").replace(/\s+/g, " ").trim().slice(0, 500) } : {}),
+      ...(about ? { description: about.replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&#39;/g, "'").replace(/&amp;/g, "&").replace(LINK, " ").replace(/\s+/g, " ").trim().slice(0, 500) } : {}),
       ...(others.length ? { attendees: others.map((person) => String(person.displayName ?? person.email ?? person.emailAddress?.name ?? person.emailAddress?.address ?? "")).filter(Boolean).slice(0, 30) } : {}),
     });
   }
