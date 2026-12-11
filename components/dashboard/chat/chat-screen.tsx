@@ -101,6 +101,9 @@ type QueueEdit = { id: Id<"codexTurns">; conversationId: ChatId; stash: string }
 /** No files yet, the same list each time so the replies do not draw again for nothing. */
 const NO_FILES: ReadonlyArray<{ path: string; url: string }> = [];
 
+/** Message rows mounted while the reader is at the end; "Load earlier messages" adds MOUNT_STEP, and the end takes them away again. */
+const MOUNTED_ROWS = 150;
+const MOUNT_STEP = 50;
 const STARTERS = [
   "Plan my day tomorrow",
   "Remind me to call Mum on Sunday",
@@ -182,7 +185,7 @@ export function ChatScreen() {
   const agentQuery = useOptionalQuery(api.dashboard.getChatAgents, chatArgs);
   const agents = useStableRecords(agentQuery.value ?? NO_AGENTS, agentKey);
   const ownerChatReady = Boolean(known && !known.contact);
-  const { results: newest, status: messageStatus, loadMore } = usePaginatedQuery(
+  const { results: newest, status: messageStatus, loadMore, trimTo } = usePaginatedQuery(
     api.dashboard.getChatMessages,
     selectedId ? { key: dashboardKey, id: selectedId } : "skip",
     { initialNumItems: 50 },
@@ -405,6 +408,15 @@ export function ChatScreen() {
     ...shownPending.flatMap((item) => item.queued && !item.failed ? [{ key: `sending-${item.requestId}`, text: item.text, attachments: item.attachments, delivery: item.delivery }] : []),
   ], [messages, shownPending]);
   const conversation = useMemo(() => messages.filter((message) => !message.queued || message.queued.now), [messages]);
+  // Only the newest rows are mounted. Earlier ones that are loaded wait out of the page (no DOM, no render) until the
+  // reader asks for them; reading the end again lets them go. Keyed on the chat, so another chat
+  // starts at the default and nothing is kept per revision.
+  const [rowWindow, setRowWindow] = useState({ chat: selectedId, rows: MOUNTED_ROWS });
+  const mountedRows = rowWindow.chat === selectedId ? rowWindow.rows : MOUNTED_ROWS;
+  // Messages still on their way (the newest page carries them beside its own) do not push a saved row out of the window.
+  const hiddenRows = Math.max(0, conversation.length - conversation.reduce((count, message) => count + (message.pending ? 1 : 0), 0) - mountedRows);
+  const mounted = useMemo(() => hiddenRows ? conversation.slice(hiddenRows) : conversation, [conversation, hiddenRows]);
+  const showRows = useCallback((rows: number) => setRowWindow((now) => ({ chat: selectedId, rows: Math.max(rows, now.chat === selectedId ? now.rows : MOUNTED_ROWS) })), [selectedId]);
   // A queued message edited in the composer that started meanwhile: the words stay in the composer, unsaved.
   useEffect(() => {
     if (!queueEdit || queueEdit.conversationId !== selectedId || messageStatus === "LoadingFirstPage" || upNext.some((item) => item.queued?.id === queueEdit.id)) return;
@@ -511,6 +523,12 @@ export function ChatScreen() {
     for (const artifact of current) entries.push({ key: `interactive:${artifact.id}`, artifact });
     return entries;
   }, [conversation, rowWork, artifacts, shownPending, liveWork, failedWork, replying, selectedId]);
+  // What is mounted: from the first mounted message on (what sits with an earlier message goes with it).
+  const shownTimeline = useMemo(() => {
+    if (!hiddenRows) return timeline;
+    const first = timeline.findIndex((entry) => entry.key === mounted[0]?.id);
+    return first > 0 ? timeline.slice(first) : timeline;
+  }, [timeline, mounted, hiddenRows]);
 
   const { scroller, atBottom, onScroll, followLiveReply, jumpToLatest, release: releaseScroll, readerRevision, beginPagination, restorePagination } = useChatScroll(selectedId, Boolean(selectedId) && chat !== undefined && messageStatus !== "LoadingFirstPage");
   // Text commits stay in the live leaf; structural changes only follow while
@@ -518,7 +536,19 @@ export function ChatScreen() {
   useLayoutEffect(() => {
     if (messageStatus !== "LoadingMore") restorePagination();
     followLiveReply();
-  }, [selectedId, messages.length, artifacts?.length, shownPending.length, waiting, liveWork?.stepCount, here.length, upNext.length, messageStatus, restorePagination, followLiveReply]);
+  }, [selectedId, messages.length, hiddenRows, artifacts?.length, shownPending.length, waiting, liveWork?.stepCount, here.length, upNext.length, messageStatus, restorePagination, followLiveReply]);
+  // Back at the end, the older rows go: unmounted here, and the query drops its older pages.
+  useEffect(() => {
+    if (!atBottom || !selectedId) return;
+    setRowWindow((now) => now.chat === selectedId && now.rows > MOUNTED_ROWS ? { chat: selectedId, rows: MOUNTED_ROWS } : now);
+    trimTo(MOUNTED_ROWS);
+  }, [atBottom, selectedId, trimTo]);
+  /** "Load earlier messages": the rows already loaded first, then the next page from the server. */
+  const loadEarlier = () => {
+    beginPagination();
+    showRows(mountedRows + MOUNT_STEP);
+    if (hiddenRows < MOUNT_STEP && messageStatus === "CanLoadMore") loadMore(MOUNT_STEP);
+  };
   const locatedMessage = useRef("");
   const sourceScrollIntent = useRef<{ source: string; revision: number } | null>(null);
   const sourceMessage = search.get("message");
@@ -533,8 +563,13 @@ export function ChatScreen() {
       releaseScroll();
       target.scrollIntoView({ block: "center", behavior: "auto" });
       locatedMessage.current = source;
-    } else if (messageStatus === "CanLoadMore") loadMore(50);
-  }, [selectedId, sourceMessage, sourceRun, messages.length, messageStatus, loadMore, releaseScroll, readerRevision]);
+      return;
+    }
+    // Loaded but not mounted: mount rows back to it. Not loaded yet: ask for the next page.
+    const at = hiddenRows ? conversation.findIndex((message) => sourceMessage ? message.attachmentKey === sourceMessage : message.runId === sourceRun || rowWork.get(message.id)?.runIds.some((runId) => runId === sourceRun)) : -1;
+    if (at >= 0 && at < hiddenRows) showRows(conversation.length - at + MOUNT_STEP);
+    else if (messageStatus === "CanLoadMore") loadMore(50);
+  }, [selectedId, sourceMessage, sourceRun, messages.length, hiddenRows, conversation, rowWork, showRows, messageStatus, loadMore, releaseScroll, readerRevision]);
 
   const models = modelQuery.value?.models;
   // The chat's engine; a chat not sent yet is on the owner's default, unless a model was picked for it. None while there is neither.
@@ -1056,6 +1091,8 @@ export function ChatScreen() {
   if (rowMotion.current.scope !== selectedId) rowMotion.current = { scope: selectedId, ready: false, live: false, known: new Map() };
   const hadLive = rowMotion.current.live;
   rowMotion.current.live = timeline.some((entry) => "live" in entry);
+  // Rows loaded but not mounted yet are not new when they are mounted: they come in without easing.
+  for (let index = 0; index < hiddenRows; index++) if (!rowMotion.current.known.has(conversation[index]!.id)) rowMotion.current.known.set(conversation[index]!.id, false);
   const enters = (key: string, quiet = false) => {
     const motion = rowMotion.current;
     let value = motion.known.get(key);
@@ -1169,15 +1206,15 @@ export function ChatScreen() {
             <div className="flex flex-col gap-4 pt-6 pb-10" aria-busy={loading || undefined}>
               {parent && summary?.isAgent && <div className="flex items-center gap-3 text-xs text-muted-foreground"><span className="h-px flex-1 bg-border/50" /><Link className="flex min-h-11 min-w-0 touch-manipulation items-center gap-2 rounded-full border border-border/50 px-3 py-1.5 hover:text-foreground" href={`/chat/${parent.id}`}><BotIcon className="size-3.5 shrink-0" /><span className="truncate">Subagent of {"\u00b7"} {parent.title}</span></Link><span className="h-px flex-1 bg-border/50" /></div>}
               {loading && <ConversationSkeleton />}
-              {messageStatus === "CanLoadMore" && (
+              {(messageStatus === "CanLoadMore" || hiddenRows > 0) && messageStatus !== "LoadingMore" && (
                 <div className="flex justify-center">
-                  <Button variant="outline" size="sm" onClick={() => { beginPagination(); loadMore(50); }}>
+                  <Button variant="outline" size="sm" onClick={loadEarlier}>
                     Load earlier messages
                   </Button>
                 </div>
               )}
               {messageStatus === "LoadingMore" && <p className="text-center text-sm text-muted-foreground" role="status">Loading earlier messages…</p>}
-              {timeline.map((entry) => {
+              {shownTimeline.map((entry) => {
                 if ("live" in entry) return <Enter key={entry.key} on={enters(entry.key)}>
                   {chat?.taskPlan && chat.taskPlan.plan.length > 0 && <PlanChecklist steps={chat.taskPlan.plan} active={["queued", "running", "blocked"].includes(chat.taskPlan.status)} running={chat.isRunning && chat.taskPlan.status === "running"} />}
                   <LiveReply conversationId={selectedId} onContentChange={followLiveReply} workFrom={entry.from}
@@ -1241,7 +1278,7 @@ export function ChatScreen() {
           )}
         </div>
       </div>
-      {selectedId && <TimelineMinimap key={selectedId} scroller={scroller} messages={conversation} onNavigate={releaseScroll} />}
+      {selectedId && <TimelineMinimap key={selectedId} scroller={scroller} messages={mounted} onNavigate={releaseScroll} />}
       </div>
 
       <div className="relative shrink-0 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-6">
