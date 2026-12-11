@@ -6,9 +6,9 @@ import posthog from "posthog-js";
  * groups by these names and properties, so renaming one starts a new series.
  */
 type Events = {
-  /** A button that takes the reader to the installer, or to the day with Perry. */
-  "CTA click": { cta: "get_perry" | "see_day"; from: "nav" | "hero" | "close" };
-  /** A link out to the repo on GitHub. */
+  /** A desktop installer downloaded; `os` is the file's system. */
+  "Download": { os: "mac" | "windows" | "linux" | "deb"; from: "nav" | "hero" | "close" };
+  /** A link out to GitHub: the repo or the install guide. */
   "GitHub click": { link: "repo" | "install_guide" };
   /** A Copy button in Setup; `copied` is false when the browser refused the clipboard. */
   "Copy command": { command: "install" | "run"; os: "unix" | "windows"; copied: boolean };

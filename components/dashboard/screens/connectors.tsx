@@ -4,9 +4,11 @@ import Link from "next/link";
 import { KeyIcon, PlusIcon, RefreshCwIcon, SearchIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { toast } from "sonner";
+import { useSearchParams } from "next/navigation";
 import { useAction } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { CatalogApp, ConnectedAccount, TokenAuthOption } from "@/convex/composio";
+import { connectCallback } from "@/lib/connect-return";
 import { errorText } from "@/lib/format";
 import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
@@ -219,18 +221,29 @@ function AccountRow({ app, account, busy, onConnect, onRemove }: {
   );
 }
 
+/** For the actions here that only read Composio: their writes (an account's name and health) come by the change stream. */
+const READS = { refresh: false } as const;
+type ConnectorsState = { configured: boolean; accounts: ConnectedAccount[]; error?: string };
+/** The accounts and catalog this tab last read, for the keys they were read with. One, replaced by each read. */
+let kept: { key: string; state: ConnectorsState | null; catalog: CatalogApp[] | null } | null = null;
+
 /**
  * Accounts Perry can use for you. It looks up what is connected at the moment
  * it needs to act, so this page alone decides what it can reach.
  */
-export function Connectors() {
+export function Connectors({ composioKey = "" }: { composioKey?: string } = {}) {
   const { dashboardKey } = useSession();
-  const getAccounts = useAction(api.dashboard.getConnectedAccounts);
-  const getCatalog = useAction(api.dashboard.getCatalog);
+  // What is kept is for this dashboard key and this Composio key: a new Composio key starts empty.
+  const keptFor = `${dashboardKey}\n${composioKey}`;
+  const getAccounts = useAction(api.dashboard.getConnectedAccounts, READS);
+  const getCatalog = useAction(api.dashboard.getCatalog, READS);
   const connectToolkit = useAction(api.dashboard.connectToolkit);
   const disconnectAccount = useAction(api.dashboard.disconnectAccount);
-  const [state, setState] = useState<{ configured: boolean; accounts: ConnectedAccount[]; error?: string } | null>(null);
-  const [catalog, setCatalog] = useState<CatalogApp[] | null>(null);
+  // What this tab last read, shown at once while it is read again. Not the accounts when Composio has just sent you back
+  // from a sign-in: that one is judged on a fresh list.
+  const returnedFromSignIn = useSearchParams()?.has("connected") ?? false;
+  const [state, setState] = useState<ConnectorsState | null>(() => kept?.key === keptFor && !returnedFromSignIn ? kept.state : null);
+  const [catalog, setCatalog] = useState<CatalogApp[] | null>(() => kept?.key === keptFor ? kept.catalog : null);
   const [refreshing, setRefreshing] = useState(false);
   /** The control that started a sign-in ("app:gmail", "add:gmail", "account:<id>"), so only it spins. */
   const [busy, setBusy] = useState<string | null>(null);
@@ -243,18 +256,28 @@ export function Connectors() {
   const refresh = useCallback(async () => {
     setRefreshing(true);
     try {
-      setState(await getAccounts({ key: dashboardKey }));
+      const read = await getAccounts({ key: dashboardKey });
+      kept = { key: keptFor, state: read, catalog: kept?.key === keptFor ? kept.catalog : null };
+      setState(read);
     } catch (cause) {
       setState((current) => ({ configured: current?.configured ?? false, accounts: current?.accounts ?? [], error: errorText(cause) }));
     } finally {
       setRefreshing(false);
     }
-  }, [dashboardKey, getAccounts]);
+  }, [dashboardKey, keptFor, getAccounts]);
   useEffect(() => { void refresh(); }, [refresh]);
+  // Asked once a visit, alongside the accounts rather than after them (Perry keeps it for hours, so it is quick), while
+  // the one kept is shown. Without a Composio key Perry answers at once with none.
+  const catalogAsked = useRef(false);
   useEffect(() => {
-    if (!state?.configured || catalog) return;
-    void getCatalog({ key: dashboardKey }).then((result) => setCatalog(result.apps), () => setCatalog([]));
-  }, [state?.configured, catalog, dashboardKey, getCatalog]);
+    if (catalogAsked.current) return;
+    catalogAsked.current = true;
+    void getCatalog({ key: dashboardKey }).then((result) => {
+      if (result.error) return setCatalog((shown) => shown ?? result.apps);
+      kept = { key: keptFor, state: kept?.key === keptFor ? kept.state : null, catalog: result.apps };
+      setCatalog(result.apps);
+    }, () => setCatalog((shown) => shown ?? []));
+  }, [dashboardKey, keptFor, getCatalog]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -289,9 +312,19 @@ export function Connectors() {
     setBusy(from);
     try {
       const accountId = from.startsWith("account:") ? from.slice("account:".length) : undefined;
-      const callbackUrl = `${window.location.origin}${window.location.pathname}?connected=${encodeURIComponent(slug)}${accountId ? `&account=${encodeURIComponent(accountId)}` : ""}`;
+      // The desktop app marks its pages (pet/desktop/preload.cjs) when it opens perry:// links.
+      const inApp = document.documentElement.hasAttribute("data-desktop-links");
+      const callbackUrl = connectCallback(window.location.origin, window.location.pathname, slug, accountId, inApp);
       const result = await connectToolkit({ key: dashboardKey, toolkit: slug, callbackUrl, accountId });
-      // Same tab, so Composio can send you back here when sign-in ends.
+      if (result.redirectUrl && inApp) {
+        // The app sends a sign-in to the system browser (Google and others refuse an app's own window), which ends
+        // on /connected and opens the app on this screen again.
+        window.open(result.redirectUrl, "_blank", "noopener,noreferrer");
+        toast.info(`Finish signing in to ${slug} in your browser. Perry opens again when it's done.`);
+        setBusy(null);
+        return;
+      }
+      // In a browser, the same tab, so Composio can send you back here when sign-in ends.
       if (result.redirectUrl) return window.location.assign(result.redirectUrl);
       if (result.status === "ACTIVE" && !result.error) {
         toast.success(`${slug} is reconnected.`);
@@ -431,7 +464,7 @@ function TokenConnectDialog({ app, onClose, onConnected }: {
   onConnected: () => void;
 }) {
   const { dashboardKey } = useSession();
-  const getOptions = useAction(api.dashboard.getTokenAuthOptions);
+  const getOptions = useAction(api.dashboard.getTokenAuthOptions, READS);
   const connectWithToken = useAction(api.dashboard.connectToolkitWithToken);
   const [options, setOptions] = useState<TokenAuthOption[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -515,7 +548,7 @@ function TokenConnectDialog({ app, onClose, onConnected }: {
 /** The lookup Perry runs before acting, to check a connection really works. */
 function ActionLookup() {
   const { dashboardKey } = useSession();
-  const searchActions = useAction(api.dashboard.searchActions);
+  const searchActions = useAction(api.dashboard.searchActions, READS);
   const [query, setQuery] = useState("");
   const [looking, setLooking] = useState(false);
   const [actions, setActions] = useState<FoundAction[] | null>(null);

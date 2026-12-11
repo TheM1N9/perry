@@ -102,11 +102,12 @@ export function useMutation<M extends Mutation>(mutation: M) {
   const name = functionName(mutation);
   return useMemo(() => {
     const make = (optimistic?: (store: OptimisticStore, args: FunctionArgs<M>) => void) => {
-      const run = async (args: FunctionArgs<M>): Promise<FunctionReturnType<M>> => {
+      /** Settles once the queries it changed show the change; `onWritten` is called as soon as the server has it. */
+      const run = async (args: FunctionArgs<M>, options?: { onWritten?: () => void }): Promise<FunctionReturnType<M>> => {
         const settle = optimistic ? client.beginOptimisticUpdate(store => optimistic(store, args)) : undefined;
         let succeeded = false;
         try {
-          const result = await client.mutation(name as unknown as M, args);
+          const result = await client.mutation(name as unknown as M, args, { onWritten: options?.onWritten });
           succeeded = true;
           return result;
         } finally {
@@ -123,10 +124,12 @@ export function useMutation<M extends Mutation>(mutation: M) {
 
 type Action = FunctionReference<"action", "public">;
 
-export function useAction<A extends Action>(action: A) {
+/** `refresh: false`: an action that only reads, or whose writes the change stream announces (client.action). */
+export function useAction<A extends Action>(action: A, options: { refresh?: boolean } = {}) {
   const client = useClient();
   const name = functionName(action);
-  return useCallback((args: FunctionArgs<A>): Promise<FunctionReturnType<A>> => client.action(name as unknown as A, args), [client, name]);
+  const refresh = options.refresh;
+  return useCallback((args: FunctionArgs<A>): Promise<FunctionReturnType<A>> => client.action(name as unknown as A, args, { refresh }), [client, name, refresh]);
 }
 
 type Paginated = FunctionReference<"query", "public", { paginationOpts: { numItems: number; cursor: string | null } }, { page: unknown[]; isDone: boolean; continueCursor: string }>;

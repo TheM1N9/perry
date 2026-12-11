@@ -19,7 +19,7 @@ const DESKTOP_AREAS: ReadonlyArray<{ title?: string; areas: readonly Area[] }> =
   { areas: [
     { label: "Riff", line: "Dictate and edit documents", icon: "mic" },
     { label: "Brain", line: "What Perry knows, as pages you can read and write", icon: "brain" },
-    { label: "Projects", line: "Instructions and project memory", icon: "folder" },
+    { label: "Projects", line: "What Perry remembers for each", icon: "folder" },
     { label: "Apps & skills", line: "Connectors and skills", icon: "square.grid.2x2" },
     { label: "Tasks and schedules", line: "Making and changing them", icon: "calendar.badge.clock" },
     { label: "Meeting recording", line: "Taking notes of a call, and note templates", icon: "headphones" },
@@ -28,7 +28,7 @@ const DESKTOP_AREAS: ReadonlyArray<{ title?: string; areas: readonly Area[] }> =
     { label: "General", line: "Perry's name and personality, and the theme", icon: "gearshape" },
     { label: "Engines", line: "Signing in to the AI that does the work, and how much of each plan is left", icon: "cube" },
     { label: "Devices", line: "Your computers and sync, and pairing a phone or computer", icon: "desktopcomputer" },
-    { label: "Updates", line: "Installing a new Perry", icon: "arrow.down.circle" },
+    { label: "Updates", line: "Installing a new Perry overnight", icon: "arrow.down.circle" },
   ] },
   { title: "Preferences", areas: [
     { label: "Notifications", line: "Quiet hours, a daily limit, and where messages go", icon: "bell.badge" },

@@ -1,0 +1,291 @@
+{
+  "ranAt": "2026-12-09T20:06:57.493Z",
+  "label": "after",
+  "connecting": {
+    "stages": [
+      "preparing",
+      "starting",
+      "streaming",
+      "-"
+    ],
+    "firstHeaderAfterMs": 202,
+    "headers": [
+      "Working for <1s",
+      "Working for 1s",
+      "Working for 2s",
+      "Working for 3s",
+      "Working for 4s",
+      "Working for 5s",
+      "Working for 6s",
+      "Working for 7s",
+      "Working for 8s",
+      "Working for 9s",
+      "Working for 10s",
+      "Working for 11s"
+    ],
+    "markers": [
+      ""
+    ]
+  },
+  "followUp": {
+    "followMarker": "waiting",
+    "followText": "Queued for Grok Build",
+    "inUpNext": false,
+    "sentTo": 0
+  },
+  "held": {
+    "markers": [],
+    "texts": [],
+    "row": "Waiting for Grok Build's usage to reset",
+    "note": "Grok Build's usage resets at 10 Dec, 1:36 AM IST. This work resumes automatically after that reset.\n·\nStop this reply",
+    "header": "Waiting for 4s"
+  },
+  "failedSend": {
+    "text": "Not sent yet. It sends when Perry is reachable.\nRetry\nEdit\nDiscard",
+    "buttons": [
+      "Retry",
+      "Edit",
+      "Discard"
+    ],
+    "row": false,
+    "header": false
+  },
+  "endings": {
+    "stopped": {
+      "row": true,
+      "markers": []
+    },
+    "failed": {
+      "row": true,
+      "markers": []
+    }
+  },
+  "overflow": {
+    "1-sending-phone-light": 0,
+    "1-sending-phone-dark": 0,
+    "2-connecting-phone-light": 0,
+    "2-connecting-phone-dark": 0,
+    "5-free-slot-phone-light": 0,
+    "5-free-slot-phone-dark": 0,
+    "6-follow-up-phone-light": 0,
+    "6-follow-up-phone-dark": 0,
+    "7-held-phone-light": 0,
+    "7-held-phone-dark": 0,
+    "8-failed-send-phone-light": 0,
+    "8-failed-send-phone-dark": 0
+  },
+  "checks": {
+    "sendingInTheRow": true,
+    "connectingInTheRow": true,
+    "shimmerRespectsReducedMotion": true,
+    "rowFromTheMomentOfSending": true,
+    "headerNeverJumps": true,
+    "headerCarriesIntoTheSteps": true,
+    "nothingUnderTheBubbleMeanwhile": true,
+    "queuedInTheRow": true,
+    "slotWaitInTheRow": true,
+    "slotWaitNotCountedAfter": true,
+    "followUpKeepsItsMarker": true,
+    "heldInTheRow": true,
+    "failedSendKeepsRetryAndEdit": true,
+    "endingsKeepTheirRows": true,
+    "nothingScrollsSidewaysAt390": true,
+    "noPageErrors": true
+  },
+  "notes": {
+    "sendingInTheRow": {
+      "header": "Working for 1s",
+      "stage": "sending",
+      "stageText": "Sending…",
+      "liveStatuses": 1,
+      "sentMarkers": 0,
+      "icon": "grok",
+      "reply": true
+    },
+    "connectingInTheRow": {
+      "header": "Working for 1s",
+      "stage": "starting",
+      "stageText": "Connecting to Grok Build",
+      "liveStatuses": 1,
+      "sentMarkers": 0,
+      "icon": "grok",
+      "reply": true
+    },
+    "shimmerRespectsReducedMotion": {
+      "moving": "tw-shimmer",
+      "still": "none"
+    },
+    "rowFromTheMomentOfSending": {
+      "stages": [
+        "preparing",
+        "starting",
+        "streaming",
+        "-"
+      ],
+      "firstHeaderAfterMs": 202,
+      "headers": [
+        "Working for <1s",
+        "Working for 1s",
+        "Working for 2s",
+        "Working for 3s",
+        "Working for 4s",
+        "Working for 5s",
+        "Working for 6s",
+        "Working for 7s",
+        "Working for 8s",
+        "Working for 9s",
+        "Working for 10s",
+        "Working for 11s"
+      ],
+      "markers": [
+        ""
+      ]
+    },
+    "headerNeverJumps": {
+      "values": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ]
+    },
+    "headerCarriesIntoTheSteps": [
+      "preparing",
+      "starting",
+      "streaming",
+      "-"
+    ],
+    "nothingUnderTheBubbleMeanwhile": {
+      "stages": [
+        "preparing",
+        "starting",
+        "streaming",
+        "-"
+      ],
+      "firstHeaderAfterMs": 202,
+      "headers": [
+        "Working for <1s",
+        "Working for 1s",
+        "Working for 2s",
+        "Working for 3s",
+        "Working for 4s",
+        "Working for 5s",
+        "Working for 6s",
+        "Working for 7s",
+        "Working for 8s",
+        "Working for 9s",
+        "Working for 10s",
+        "Working for 11s"
+      ],
+      "markers": [
+        ""
+      ]
+    },
+    "queuedInTheRow": {
+      "header": "Working for 1s",
+      "stage": "queued",
+      "stageText": "Queued for Grok Build",
+      "liveStatuses": 1,
+      "sentMarkers": 0,
+      "icon": "grok",
+      "reply": true
+    },
+    "slotWaitInTheRow": {
+      "header": "Waiting for 3s",
+      "stage": "waiting-for-slot",
+      "stageText": "Waiting for a free slot",
+      "liveStatuses": 1,
+      "sentMarkers": 0,
+      "icon": "grok",
+      "reply": true
+    },
+    "slotWaitNotCountedAfter": "Working for <1s",
+    "followUpKeepsItsMarker": {
+      "followMarker": "waiting",
+      "followText": "Queued for Grok Build",
+      "inUpNext": false,
+      "sentTo": 0
+    },
+    "heldInTheRow": {
+      "markers": [],
+      "texts": [],
+      "row": "Waiting for Grok Build's usage to reset",
+      "note": "Grok Build's usage resets at 10 Dec, 1:36 AM IST. This work resumes automatically after that reset.\n·\nStop this reply",
+      "header": "Waiting for 4s"
+    },
+    "failedSendKeepsRetryAndEdit": {
+      "text": "Not sent yet. It sends when Perry is reachable.\nRetry\nEdit\nDiscard",
+      "buttons": [
+        "Retry",
+        "Edit",
+        "Discard"
+      ],
+      "row": false,
+      "header": false
+    },
+    "endingsKeepTheirRows": {
+      "stopped": {
+        "row": true,
+        "markers": []
+      },
+      "failed": {
+        "row": true,
+        "markers": []
+      }
+    },
+    "nothingScrollsSidewaysAt390": {
+      "1-sending-phone-light": 0,
+      "1-sending-phone-dark": 0,
+      "2-connecting-phone-light": 0,
+      "2-connecting-phone-dark": 0,
+      "5-free-slot-phone-light": 0,
+      "5-free-slot-phone-dark": 0,
+      "6-follow-up-phone-light": 0,
+      "6-follow-up-phone-dark": 0,
+      "7-held-phone-light": 0,
+      "7-held-phone-dark": 0,
+      "8-failed-send-phone-light": 0,
+      "8-failed-send-phone-dark": 0
+    },
+    "noPageErrors": [],
+    "runnerLog": [
+      "\u001b[2mSkills updated: scroll, workers\u001b[0m",
+      "\u001b[1mAssistant runner\u001b[0m",
+      "\u001b[2m  machine    THIS-PC (darwin)\u001b[0m",
+      "\u001b[2m  directory  /var/folders/71/g5rld1650y7dsh41r_m9rc680000gn/T/perry-chat-working-row-uC40jG/workspace\u001b[0m",
+      "\u001b[2m  access     set per chat: Ask, Auto or Full access, from the chat or Settings\u001b[0m",
+      "\u001b[2m  connection outbound only, nothing is listening here\u001b[0m",
+      "\u001b[2m",
+      "  `pnpm run service stop` takes Assistant's hands away.",
+      "\u001b[0m",
+      "\u001b[32m  connected.",
+      "\u001b[0m",
+      "\u001b[2m  saved turn ejg58sf37x48whmgcy29c6n6tf\u001b[0m",
+      "\u001b[2m  saved turn 5e7mcq6d59h6r8mvwexh4s1hrv\u001b[0m",
+      "\u001b[33m  stopping the Grok Build turn, as asked\u001b[0m",
+      "\u001b[2m  saved turn cttf8apwq89h15hzr9c0j83r0t\u001b[0m",
+      "\u001b[2m  saved turn p3bxe2qx0865zb6xz51p7t0mh7\u001b[0m",
+      "\u001b[2m  steered the Grok Build turn with a new message\u001b[0m",
+      "\u001b[33m  stopping the Grok Build turn, as asked\u001b[0m",
+      "\u001b[2m  saved turn m9zkn4hfgabnd2mm9brp6bw7gm\u001b[0m",
+      "\u001b[2m  saved turn ewqcadm78q2aeevwm6jrwrrxmq\u001b[0m",
+      "\u001b[33m  Grok Build refused the turn for your plan's limit\u001b[0m",
+      "\u001b[2m  saved turn sygj1q1a8y4sxswe41vw3wymzz\u001b[0m",
+      "\u001b[2m  saved turn ctjgegmmk7vzbf7heqs57cefp9\u001b[0m",
+      "\u001b[2m  saved turn y1a5s6fyr99de11wmt9qskaack\u001b[0m",
+      "\u001b[2m",
+      "  runner stopped. Assistant has no hands here now.",
+      "\u001b[0m"
+    ],
+    "tempHomeRemoved": true
+  },
+  "passed": true
+}

@@ -127,5 +127,7 @@ if (/^https?:$/.test(location.protocol)) {
   ipcRenderer.on("desktop:history", (_event, direction) => {
     if (direction === "back" || direction === "forward") fromMouse("window", direction);
   });
-  whenRoot(() => { root().dataset.desktopApp = ""; });
+  // `data-desktop-links`: this app opens perry:// links (links.js), so a sign-in in the browser can come back to it
+  // (components/dashboard/screens/connectors.tsx). An older app has the first mark and not this one.
+  whenRoot(() => { root().dataset.desktopApp = ""; root().dataset.desktopLinks = ""; });
 }

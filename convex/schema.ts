@@ -287,15 +287,22 @@ export default defineSchema({
      */
     defaultEngine: v.optional(vEngine),
     /**
-     * Made since Perry asks for the default engine, and not chosen yet. An
-     * install with neither this nor defaultEngine is from before, when Codex
-     * was the default without asking: starting the server writes that down as
-     * its choice (installation.ensure), so nothing changes for it.
+     * The engine for chats with other people and the work that reads without
+     * shell or files (the heartbeat, preparation), chosen among the engines
+     * that can be locked down (Settings → Engines). Unset, the default engine
+     * serves when it can be locked down; otherwise Perry asks, and picks none.
+     */
+    guestEngine: v.optional(vEngine),
+    /**
+     * Not chosen yet: Perry asks for the default engine before any turn. An
+     * install from before it asked (neither this nor defaultEngine) is set to
+     * this when the server starts (installation.ensure): nothing is picked
+     * for it, and what it already ran is kept on the engine it ran on.
      */
     askEngine: v.optional(v.boolean()),
     /**
      * Why chats with other people get no reply: no engine that can be locked
-     * down for them is signed in, or has room (brain.ts, guest turns). Said to
+     * down for them is chosen, signed in, or has room (brain.ts, guest turns). Said to
      * the owner once, when it starts; cleared once one can run again.
      */
     guestsStuck: v.optional(v.object({ why: v.string(), at: v.number() })),
@@ -310,6 +317,8 @@ export default defineSchema({
     /** False once the owner turned off the pet asking when an app starts using the microphone (pet/listen.js). */
     meetingNotice: v.optional(v.boolean()),
     meetingSpeech: v.optional(v.object({ provider: v.union(v.literal("local"), v.literal("groq")), model: v.union(v.literal("small"), v.literal("large-v3-turbo")), language: v.string(), vocabulary: v.string() })),
+    /** The engine that writes calls up (Settings → Meetings); unset follows defaultEngine. Busy or out, the next one able does (runner). */
+    meetingEngine: v.optional(vEngine),
     meetingCalendar: v.optional(v.object({ at: v.number(), sources: v.array(v.string()), error: v.optional(v.string()) })),
     /** When the owner last wrote to Perry anywhere, so what goes unanswered can be told apart. */
     ownerWroteAt: v.optional(v.number()),
@@ -1122,8 +1131,18 @@ export default defineSchema({
     aliveAt: v.number(),
     /** The owner pressed Stop in the dashboard; the pet closes up when it sees this. */
     stopAsked: v.optional(v.boolean()),
-    /** Which sides it could hear. */
-    heard: v.optional(v.object({ mic: v.boolean(), system: v.boolean() })),
+    /**
+     * Which sides it could hear. When the computer's sound was not heard, `systemWhy` says why in a word the screens
+     * turn into advice (convex/lib/meetings.ts heardLines): permission, old-os, missing-tool, unsupported, ended,
+     * failed, or phone (recorded on a phone, which only has its microphone). Rows without it are older.
+     */
+    heard: v.optional(v.object({ mic: v.boolean(), system: v.boolean(), systemWhy: v.optional(v.string()) })),
+    /**
+     * Recorded on the owner's phone (convex/meetings.ts startPhone): no pet hears it, so none may touch it. The phone
+     * sends its recording in pieces, each written down here (convex/speech.ts phonePiece): `pending` pieces are still
+     * being written, and once the phone has stopped (`finishing`) the meeting closes when they are.
+     */
+    phone: v.optional(v.object({ pending: v.number(), finishing: v.optional(v.boolean()) })),
     segments: v.number(),
     /** Sound that went unwritten because the computer could not keep up. */
     droppedMs: v.optional(v.number()),
@@ -1283,7 +1302,9 @@ export default defineSchema({
     // The pinned few, at the top of the chat list, without reading every chat (dashboard.ts, listedPage).
     .index("by_pinned", ["pinnedAt"])
     // Settled chats oldest first, for deleting those settled longer than the owner keeps them (settle.ts).
-    .index("by_settled", ["settledAt"]),
+    .index("by_settled", ["settledAt"])
+    // Chats still counting replies, for recovery's 30-second sweep, without reading every chat (recovery.ts).
+    .index("by_pending_turns", ["pendingTurns"]),
 
   /**
    * Files attached to a chat turn. The bytes live either in the server's file
@@ -1983,6 +2004,12 @@ export default defineSchema({
      * on it retains outside provenance and standing-instruction protection (mcp.ts).
      */
     outsideAt: v.optional(v.number()),
+    /**
+     * Background tasks the owner's own message in this turn answered (blocked or failed in this chat when the turn
+     * started) or started (queued before any outside read). Bound by the server, never by a tool argument: after an
+     * outside read, only these may still be steered or resumed (issue #351). Unset for a turn that is not the owner's message.
+     */
+    ownerTasks: v.optional(v.array(v.id("tasks"))),
     /** The memories the reply said it relied on (its last line, taken off; memories.MEMORY_LINE). */
     memoryIds: v.optional(v.array(v.id("memories"))),
     /** Attachment key for media the turn produced, such as generated images. */
@@ -2041,13 +2068,25 @@ export default defineSchema({
     startedAt: v.optional(v.number()),
     finishedAt: v.optional(v.number()),
     finalizedAt: v.optional(v.number()),
+    /**
+     * When its inputs (instructions, history, recalled) were let go: once a turn is finalized nothing reads them, and
+     * they were most of every turn's ~120 kB, read back by every sweep and list of turns (codex.ts, clearedInputs).
+     */
+    inputsClearedAt: v.optional(v.number()),
   })
     .index("by_delivery_error", ["deliveryError"])
     .index("by_runner_status", ["runnerId", "status"])
     .index("by_status", ["status"])
     .index("by_run", ["runId"])
     .index("by_conversation_status", ["conversationId", "status"])
-    .index("by_reset_wait", ["waiting.until"]),
+    // A chat's finished turns not saved yet (getChatMessages): found in the index, without reading each turn's instructions.
+    .index("by_conversation_status_saved", ["conversationId", "status", "savedAt"])
+    .index("by_reset_wait", ["waiting.until"])
+    // Unfinalized turns (both unset) are all recovery ever acts on; finalized ones still holding inputs are cleared
+    // in batches (recovery.ts).
+    .index("by_inputs_cleared_finalized", ["inputsClearedAt", "finalizedAt"])
+    // A chat's turns not yet finalized, without reading its finished ones (tasks.ts, turnAhead).
+    .index("by_conversation_finalized", ["conversationId", "finalizedAt"]),
 
   /** Bounded stream bookkeeping; reply text is stored as append-only deltas. */
   turnStreams: defineTable({

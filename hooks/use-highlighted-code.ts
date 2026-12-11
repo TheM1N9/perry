@@ -1,17 +1,24 @@
 import * as React from "react"
 
-import { loadHighlighter } from "@/lib/highlighter"
+import { loadHighlighter, readyHighlighter, type Highlighter } from "@/lib/highlighter"
 
 export function useHighlightedCode(value: string, language: string) {
   // A trailing newline would render as an extra empty line.
   const code = value.endsWith("\n") ? value.slice(0, -1) : value
+  // A language that has loaded already is highlighted in the first render; only
+  // the first block of a language waits for it to load.
+  const ready = readyHighlighter(language)
   const [loaded, setLoaded] = React.useState<{
     language: string
-    highlighter: Awaited<ReturnType<typeof loadHighlighter>>
+    highlighter: Highlighter | null
   } | null>(null)
-  const highlighter = loaded?.language === language ? loaded.highlighter : null
+  const highlighter = ready !== undefined ? ready : loaded?.language === language ? loaded.highlighter : null
 
   React.useEffect(() => {
+    if (ready !== undefined) {
+      return
+    }
+
     let cancelled = false
 
     loadHighlighter(language)
@@ -25,7 +32,7 @@ export function useHighlightedCode(value: string, language: string) {
     return () => {
       cancelled = true
     }
-  }, [language])
+  }, [language, ready])
 
   // The complete lines, highlighted. While the code streams, only the new
   // lines are tokenized, starting from the grammar state of the last one.
@@ -33,7 +40,7 @@ export function useHighlightedCode(value: string, language: string) {
     highlighter: typeof highlighter
     text: string
     lines: React.ReactNode[]
-    state?: Parameters<NonNullable<typeof highlighter>["highlight"]>[1]
+    state?: ReturnType<Highlighter["highlight"]>["state"]
   }>({ highlighter: null, text: "", lines: [] })
 
   let next = done
@@ -45,10 +52,11 @@ export function useHighlightedCode(value: string, language: string) {
   const end = code.lastIndexOf("\n") + 1
 
   if (highlighter && end > next.text.length) {
-    const result = highlighter.highlight(
-      code.slice(next.text.length, end - 1),
-      next.state
-    )
+    const result = next.text
+      ? highlighter.highlight(code.slice(next.text.length, end - 1), next.state)
+      // From the start (a block mounted again, or opened after its language
+      // loaded): what was highlighted for the same code before is reused.
+      : highlighter.highlightFromStart(code.slice(0, end - 1))
 
     next = {
       highlighter,

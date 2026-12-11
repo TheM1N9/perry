@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import {
-  BlocksIcon, BrainIcon, CheckCircle2Icon, GaugeIcon, LayoutDashboardIcon, LibraryIcon, LockIcon, HeadphonesIcon, FilePenLineIcon,
+  BlocksIcon, BrainIcon, CheckCircle2Icon, GaugeIcon, LayoutDashboardIcon, LibraryIcon, LockIcon, HeadphonesIcon,
   LifeBuoyIcon, MoreHorizontalIcon, PencilIcon, PinIcon, PinOffIcon, PowerIcon, PowerOffIcon, SearchIcon, SettingsIcon, SquarePenIcon, SunMoonIcon, Trash2Icon,
   RotateCcwIcon, TimerOffIcon, TimerIcon,
 } from "lucide-react";
@@ -120,12 +120,14 @@ export function AppSidebar() {
                   <span>To-dos</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
+              {/* Riff is retired (issue #557): hidden from the sidebar, its pages and code kept.
               <SidebarMenuItem>
                 <SidebarMenuButton render={<WarmLink href="/live" />} isActive={pathname.startsWith("/live")} tooltip="Riff">
                   <FilePenLineIcon />
                   <span>Riff</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
+              */}
               <SidebarMenuItem>
                 <SidebarMenuButton render={<WarmLink href="/meetings" />} isActive={pathname.startsWith("/meetings")} tooltip="Meetings">
                   <HeadphonesIcon />

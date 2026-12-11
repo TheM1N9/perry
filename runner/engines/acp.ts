@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { readFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { Writable, type Readable } from "node:stream";
@@ -12,7 +13,7 @@ import {
 } from "@agentclientprotocol/sdk";
 import {
   type Access, type Engine, type EngineAttachment, type EngineCapabilities, type EngineItem, type EngineKind, type EngineModel,
-  type EngineRequest, type EngineStatus, type ItemStatus, type ItemType, type LoginFlow, type PerryTools, type RequestOption,
+  type EngineRequest, type EngineStatus, type ItemStatus, type ItemType, type LoginFlow, type PerryTools, type QuickTurn, type RequestOption,
   type TokenUsage, type TurnHandle, type TurnInput, type TurnResult, type TurnSink, type TurnState, FULL_ACCESS_INSTRUCTIONS, toolsOfChat,
 } from "../engine";
 import { HOME, PATHS } from "../home";
@@ -199,6 +200,8 @@ type Session = {
   config: SessionConfigOption[];
   /** A mode was written to it (forceFirstModeWrite). */
   modeWritten?: boolean;
+  /** A model was written to it: an agent that offers thinking levels only after one (Kiro) has been shown them. */
+  modelWritten?: boolean;
   /** The instructions a prompt the session took last gave it, in this process; unset, it has had none. */
   given?: string;
   /** A session/load is replaying it: its updates are dropped. The time of the last one. */
@@ -304,6 +307,19 @@ function contentText(call: ToolCall): string | undefined {
   return parts.length ? parts.join("\n") : undefined;
 }
 
+/** The steps of a turn that act or read (anything but its thinking, plan or errors): a quick turn takes none. */
+const TOOL_ITEMS = new Set(["command_execution", "file_change", "mcp_tool_call", "dynamic_tool_call", "web_search", "image_generation", "unknown"]);
+
+/** The one JSON object in an answer asked for as JSON: a code fence or a line around it is dropped. Throws when there is none. */
+export function jsonIn(text: string): string {
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  if (start < 0 || end < start) throw new Error("The answer was not JSON.");
+  const json = text.slice(start, end + 1);
+  JSON.parse(json);
+  return json;
+}
+
 export abstract class AcpEngine implements Engine {
   readonly kind: EngineKind;
   readonly label: string;
@@ -331,7 +347,7 @@ export abstract class AcpEngine implements Engine {
      * deems safe, such as reading a file, without asking. So nothing here can
      * make sure it does not, and the runner refuses such a chat on it.
      */
-    this.capabilities = { ...options.capabilities, guestLockdown: false };
+    this.capabilities = { ...options.capabilities, guestLockdown: false, quickTurns: true };
     this.options = {
       startupMs: 60_000,
       cancelGraceMs: 15_000,
@@ -662,7 +678,12 @@ ${line}`.slice(-4000); this.onText(line); });
     if (wanted && wanted !== DEFAULT_MODEL) {
       if (model?.type !== "select") {
         if (!input.modelFallback) throw new Error(`${this.label} did not offer model selection for this session. Choose another engine or update it in Settings → Engines, then try again.`);
-      } else if (this.options.allowUnlistedModel || this.values(model).some((item) => item.value === wanted)) await this.setOption(conn, session, model, wanted);
+      } else if (this.options.allowUnlistedModel || this.values(model).some((item) => item.value === wanted)) {
+        // A thinking level the session does not offer yet may come with the model: it is written once even when unchanged.
+        const force = Boolean(input.effort) && !session.modelWritten && !this.option(session.config, "thought_level");
+        await this.setOption(conn, session, model, wanted, force);
+        session.modelWritten = true;
+      }
       else if (input.modelFallback) this.warn(`${this.label} no longer offers the model ${wanted}; this turn runs on ${String(model.currentValue)}, its own.`);
       else throw new Error(`${this.label} no longer offers the model ${wanted}. Choose another model for this chat, then try again.`);
     }
@@ -807,6 +828,11 @@ ${line}`.slice(-4000); this.onText(line); });
     };
     session.turn = turn;
     const blocks = await this.blocks(conn, session, input, input.prompt, input.attachments);
+    // A quick turn whose setup took longer than its time: no prompt goes out, so no model work starts after it.
+    if (input.deadline !== undefined && Date.now() >= input.deadline) {
+      delete session.turn;
+      return { state: "cancelled", cursor: session.id, text: "", images: [], error: `${this.label} was not ready in time.` };
+    }
     const watchdog = setInterval(() => this.checkIdle(conn, session, turn), 5_000);
     let failure: string | undefined;
     let last: PromptResponse | undefined;
@@ -921,6 +947,86 @@ ${line}`.slice(-4000); this.onText(line); });
     if (!conn || !session || !turn || turn.id !== handle.turnId || turn.access === access) return;
     turn.access = access;
     await this.setMode(conn, session, access);
+  }
+
+  /**
+   * A quick side turn (a call's write-up, a chat's title, an action's review) on any ACP agent. ACP can't take an
+   * agent's own tools away (see the constructor), so it runs with none of Perry's, in an empty folder of its own, at
+   * the strictest access, with every request declined; and a turn that uses any tool at all is stopped and its
+   * answer thrown away, so nothing it read reaches the answer. ACP takes no schema: the answer's shape is asked for
+   * in words and checked here.
+   */
+  /** Quick turns under way here, counted until each turn itself ends (quickBusy). */
+  private quickTurns = 0;
+  /** Who waits for the last quick turn here to end: let go, and the list emptied, as it does. */
+  private quickIdle: Array<() => void> = [];
+  quickBusy(): boolean { return this.quickTurns > 0; }
+  whenQuickIdle(): Promise<void> {
+    return this.quickTurns ? new Promise((done) => { this.quickIdle.push(done); }) : Promise.resolve();
+  }
+
+  async quickTurn(turn: QuickTurn): Promise<{ text: string; model?: string }> {
+    const cwd = mkdtempSync(join(tmpdir(), "perry-quick-"));
+    const deadline = Date.now() + turn.timeoutMs;
+    this.quickTurns += 1;
+    let handle: TurnHandle | undefined;
+    let cursor: string | undefined;
+    let tool: string | undefined;
+    let late = false;
+    const stop = () => { if (handle) void this.interrupt(handle).catch(() => { /* already over */ }); };
+    const shape = turn.outputSchema
+      ? `\n\nAnswer with a single JSON object and nothing else (no code fence, no words around it), matching this JSON Schema:\n${JSON.stringify(turn.outputSchema)}`
+      : "";
+    const running = this.runTurn({
+      instructions: `${turn.instructions}\n\nUse no tools: answer from what is written here alone.${shape}`,
+      prompt: turn.text,
+      attachments: [],
+      cwd,
+      access: "supervised",
+      deadline,
+      ...(turn.model ? { model: turn.model, modelFallback: true } : {}),
+      ...(turn.effort ? { effort: turn.effort } : {}),
+    }, {
+      onSession: async (id) => { cursor = id; },
+      // Past its time already (a slow start): stopped as soon as it can be.
+      onStarted: (started) => { handle = started; if (tool || late) stop(); },
+      onEvent: (event) => {
+        if (event.type !== "item" || tool || !TOOL_ITEMS.has(event.item.type)) return;
+        tool = event.item.title || event.item.type;
+        stop();
+      },
+      onRequest: async (request) => {
+        tool ??= request.detail.command || request.detail.server || request.type;
+        stop();
+        return request.options.find((option) => option.kind === "decline")?.id ?? request.options[0]?.id ?? "";
+      },
+    }).finally(() => {
+      // When the turn itself is over, even one that outlived its time: its session and folder go with it.
+      this.quickTurns -= 1;
+      if (!this.quickTurns) for (const done of this.quickIdle.splice(0)) done();
+      if (cursor) this.conn?.sessions.delete(cursor);
+      rmSync(cwd, { recursive: true, force: true });
+    });
+    running.catch(() => { /* one past its time is no longer waited for */ });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // The time covers starting the agent and its session too, not only the answer: a fallback is not kept waiting.
+    const expired = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        late = true;
+        stop();
+        reject(new Error(`${this.label} took longer than ${turn.timeoutMs < 1000 ? `${turn.timeoutMs}ms` : `${Math.round(turn.timeoutMs / 1000)}s`}.`));
+      }, turn.timeoutMs);
+    });
+    try {
+      const result = await Promise.race([running, expired]);
+      if (tool) throw new Error(`${this.label} reached for a tool (${tool}) in a quick turn, so its answer was not used.`);
+      if (result.state !== "completed") throw new Error(result.error || `${this.label}'s quick turn was ${result.state}.`);
+      return { text: turn.outputSchema ? jsonIn(result.text) : result.text.trim(), ...(turn.model ? { model: turn.model } : {}) };
+    } catch (error) {
+      throw Object.assign(error instanceof Error ? error : new Error(message(error)), turn.model ? { model: turn.model } : {});
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async interrupt(handle: TurnHandle): Promise<void> {
@@ -1073,7 +1179,7 @@ ${line}`.slice(-4000); this.onText(line); });
     if (!session || !turn || turn.stop.signal.aborted) return turn ? cancelled : decline();
     turn.lastActivity = Date.now();
     const known = turn.tools.get(request.toolCall.toolCallId);
-    const call = { ...known, ...Object.fromEntries(Object.entries(request.toolCall).filter(([, value]) => value !== undefined && value !== null)) } as ToolCall;
+    const call = this.callOf({ ...known, ...Object.fromEntries(Object.entries(request.toolCall).filter(([, value]) => value !== undefined && value !== null)) } as ToolCall);
     const allowOnce = pick("accept");
     // The backend checks chat, turn and target. A routine reaction needs only the agent's one-call permission.
     if (turn.reactionTool && (call.name ?? call.title) === turn.reactionTool && (!call.kind || call.kind === "other")) {
@@ -1104,6 +1210,9 @@ ${line}`.slice(-4000); this.onText(line); });
       turn.lastActivity = Date.now();
     }
   }
+
+  /** A permission request's tool call as this agent means it (Pi's confirms for file changes). */
+  protected callOf(call: ToolCall): ToolCall { return call; }
 
   private toRequest(turn: Turn, call: ToolCall, options: PermissionOption[]): EngineRequest {
     const choices: RequestOption[] = options.map((option) => ({ id: option.optionId, kind: OPTION_KINDS[option.kind], label: option.name }));

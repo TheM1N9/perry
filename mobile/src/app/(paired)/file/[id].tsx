@@ -160,7 +160,7 @@ function FileView({ item, live, server, offline, here }: { item: Shown; live: bo
           <>
           <View className="ml-4 h-px bg-border-subtle" />
           <Pressable testID="library-file-source" accessibilityRole="link" accessibilityLabel={`Chat: ${item.source.label}`} accessibilityHint="Opens the chat"
-            onPress={() => router.push({ pathname: "/chat/[id]", params: { id: chat } })}
+            onPress={() => router.push({ pathname: "/chat/[id]", params: { id: chat, from: "library" } })}
             className="min-h-[52px] flex-row items-center gap-3 px-4 py-3.5 active:bg-row-hover">
             <Text className="w-[76px] text-base text-foreground-muted">Chat</Text>
             <Text numberOfLines={2} className="min-w-0 flex-1 text-base text-foreground">{item.source.label}</Text>

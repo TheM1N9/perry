@@ -27,6 +27,7 @@ import { Elapsed, took } from "~/board/tick";
 import { newRequestId } from "~/chats/outbox";
 import { RunSteps } from "~/chats/work";
 import { usePerry } from "~/perry/provider";
+import { computerName } from "~/perry/server";
 import { useUnsent } from "~/perry/unsent";
 import { SymbolView } from "~/t3/components/ui/AppSymbol";
 import { AppText as Text } from "~/t3/components/ui/AppText";
@@ -121,7 +122,7 @@ function Item({ view, thread, serverKey }: { view: ThreadView; thread: BoardThre
         <ListSection>
           {engine ? <Fact label="Engine" value={engine} /> : null}
           {engine && thread.holder?.machine ? <View className="ml-4 h-px bg-border-subtle" /> : null}
-          {thread.holder?.machine ? <Fact label="Computer" value={thread.holder.machine} /> : null}
+          {thread.holder?.machine ? <Fact label="Computer" value={computerName(thread.holder.machine)} /> : null}
         </ListSection>
       ) : null}
       {view.plan?.length ? (
@@ -209,7 +210,7 @@ function Actions({ view, thread, raw, serverKey }: { view: ThreadView; thread: B
     acts.push({ label: "Answer", tone: "primary", run: () => router.push({ pathname: "/ask/[id]", params: { id: `question:${raw}` } }) });
   } else if (thread.status === "waiting" && thread.chatId) {
     const param = asking?.id.startsWith("approval:") ? { approval: asking.id.slice("approval:".length) } : asking?.id.startsWith("native-question:") ? { question: asking.id.slice("native-question:".length) } : {};
-    acts.push({ label: "Answer", tone: "primary", run: () => router.push({ pathname: "/chat/[id]", params: { id: thread.chatId!, ...param } }) });
+    acts.push({ label: "Answer", tone: "primary", run: () => router.push({ pathname: "/chat/[id]", params: { id: thread.chatId!, from: "work", ...param } }) });
   }
   if (thread.status === "review" && thread.reviewVersion) {
     const version = thread.reviewVersion;
@@ -266,7 +267,7 @@ function Actions({ view, thread, raw, serverKey }: { view: ThreadView; thread: B
 function OpenChat({ id }: { id: string }) {
   return (
     <ListSection>
-      <RowPressable accessibilityRole="link" accessibilityLabel="Open the chat" onPress={() => router.push({ pathname: "/chat/[id]", params: { id } })} className="bg-grouped-card">
+      <RowPressable accessibilityRole="link" accessibilityLabel="Open the chat" onPress={() => router.push({ pathname: "/chat/[id]", params: { id, from: "work" } })} className="bg-grouped-card">
         <ListRowLayout icon="bubble.left" label="Open the chat"
           accessory={<SymbolView name="chevron.right" size={14} tintColorClassName="accent-icon-subtle" type="monochrome" weight="semibold" />} />
       </RowPressable>

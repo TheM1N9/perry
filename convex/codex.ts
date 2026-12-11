@@ -35,6 +35,7 @@ import { FORGET_SESSION, engineLockable, engineReady, engineUsable, isOnline, re
 import { vAccess, vCodexModel, vEngine, vGuestMessage, vRoute, vSpanKind, vSpanStatus, vTurnAttachment, vUsage, vTurnErrorCode, vFileDelivery } from "./schema";
 import type { Doc, Id } from "./_generated/dataModel";
 import { isInteractiveInput } from "../lib/interactive";
+import { HANDOFF_WORDS_HELD, HELD_FOR_OWNER } from "./lib/provenance";
 import { citedMemories } from "../lib/reply-text";
 import { keptDigest } from "./lib/told";
 
@@ -744,7 +745,8 @@ export const claimTurn = mutation({
     // The chat's session, when it is on this turn's engine; a chat moved to another engine since starts one.
     const resumeCursor = resumeOf(conversation, engine)?.cursor;
     const mcpGrant = args.grant && CHAT_GRANT.test(args.grant) ? args.grant : randomBytes(32).toString("hex");
-    await ctx.db.patch(job._id, { status: "running", startedAt: now, lastHeartbeatAt: now, unresponsiveAt: undefined, sessionCursor: resumeCursor, mcpGrantHash: createHash("sha256").update(mcpGrant).digest("hex") });
+    const ownerTasks = ownersMessage(job, conversation) ? await answerable(ctx, conversation._id) : undefined;
+    await ctx.db.patch(job._id, { status: "running", startedAt: now, lastHeartbeatAt: now, unresponsiveAt: undefined, sessionCursor: resumeCursor, mcpGrantHash: createHash("sha256").update(mcpGrant).digest("hex"), ownerTasks });
     // Perry acknowledges the owner's message itself, so the engine spends no step on it; settled as the turn ends (finalizeTurn).
     if (!job.hidden && !job.reactionEvent && !job.checkpoint && !job.flush && !job.guest && !job.preparation && !job.webReaction
       && !await ctx.runMutation(internal.reactions.reactWeb, { turnId: job._id, emoji: ACK })
@@ -1368,7 +1370,8 @@ export const retryOn = internalMutation({
       ...(afterReset ? { lastHeartbeatAt: Date.now() } : {}),
     });
     // Done with, and not finalized: the retry's own finalize saves the chat's messages and ends the run.
-    await ctx.db.patch(turn._id, { retrying: undefined, waiting: undefined, finalizedAt: Date.now() });
+    // Its inputs were copied to the retry just above.
+    await ctx.db.patch(turn._id, { retrying: undefined, waiting: undefined, finalizedAt: Date.now(), ...clearedInputs(Date.now()) });
     const tried = attempts.sort((a, b) => a.createdAt - b.createdAt).flatMap(attempt => attempt.engine ? [ENGINE_LABELS[attempt.engine]] : []);
     const route = { ...args.route, why: `${args.route.why.slice(0, 650)}${afterReset ? " Resumed on the selected engine after its usage reset." : ""}${handoff.progressed ? " Continued with recorded progress." : ""} Attempted engines: ${[...tried, ENGINE_LABELS[engine]].join(" → ")}.`, retried: true };
     await ctx.db.patch(turn.runId, { route });
@@ -1544,7 +1547,7 @@ export const markFinalized = internalMutation({
     const job = await ctx.db.get(args.id);
     if (!job || job.finalizedAt !== undefined || job.retrying || (job.status !== "done" && job.status !== "error")) return null;
     const finishedAt = job.finishedAt ?? Date.now();
-    await ctx.db.patch(job._id, { finalizedAt: Date.now() });
+    await ctx.db.patch(job._id, { finalizedAt: Date.now(), ...clearedInputs(Date.now()) });
     // Terminal response and delivery steps are durable now; drop the temporary
     // body and Telegram bookkeeping rather than retain a second reply copy.
     await deleteStream(ctx, job._id);
@@ -1617,6 +1620,14 @@ export const beginFinalize = internalMutation({
 
 /** Long enough for a finalize with slow uploads to finish; a crashed one is retried after it. */
 export const FINALIZE_LEASE_MS = 10 * 60_000;
+
+/**
+ * What a turn lets go of once it is finalized: what it told its engine (instructions, history, recalled memory). Only
+ * an unfinalized turn is ever read for them: the runner as it claims one, a retry (retryOn) or a steer (queue.ts,
+ * tasks.ts) as it copies a queued or running one. They were ~95% of a turn's bytes, which every read of a chat's turns
+ * parsed again (pingdotgg/t3code#29806, #8988). The prompt stays: it is the owner's own message.
+ */
+export const clearedInputs = (now: number) => ({ instructions: "", history: undefined, recalled: undefined, inputsClearedAt: now });
 
 export const markStep = internalMutation({
   args: { id: v.id("codexTurns"), step: v.union(v.literal("reportedAt"), v.literal("savedAt"), v.literal("deliveredAt")) },
@@ -1816,6 +1827,79 @@ async function readOutside(ctx: Pick<QueryCtx, "db">, conversationId: Id<"conver
   const turns = await ctx.db.query("codexTurns").withIndex("by_conversation_status", (q) => q.eq("conversationId", conversationId)).collect();
   return turns.some((turn) => turn.outsideAt !== undefined);
 }
+
+/**
+ * Whether a turn is the owner's own message in one of their chats, read nothing from outside before it began. Not a
+ * hidden hand-off, a reaction, a memory checkpoint, a job's, a task's or a guest's turn, nor one that came with files.
+ */
+function ownersMessage(turn: Doc<"codexTurns">, chat: Doc<"conversations">): boolean {
+  return turn.outsideAt === undefined && !turn.hidden && !turn.guest && !turn.preparation && !turn.reactionEvent && !turn.webReaction
+    && !turn.checkpoint && !turn.flush && turn.kind !== "compact" && !chat.contactId && !chat.jobId && !chat.taskId;
+}
+
+/** Background tasks of this chat waiting on the owner (a question, a result, a failure): what their message may answer (issue #351). */
+async function answerable(ctx: Pick<QueryCtx, "db">, conversationId: Id<"conversations">): Promise<Id<"tasks">[]> {
+  const blocked = await ctx.db.query("tasks").withIndex("by_status", (q) => q.eq("status", "blocked")).order("desc").take(200);
+  const failed = await ctx.db.query("tasks").withIndex("by_status", (q) => q.eq("status", "failed")).order("desc").take(50);
+  return [...blocked, ...failed].filter((task) => task.origin === conversationId).map((task) => task._id).slice(0, 50);
+}
+
+/** A task the owner's message started: queued in this turn before it read anything from outside (issue #351). */
+export const bindOwnerTask = internalMutation({
+  args: { turnId: v.id("codexTurns"), taskId: v.id("tasks") },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const turn = await ctx.db.get(args.turnId);
+    if (!turn?.ownerTasks || turn.outsideAt !== undefined || turn.status !== "running" || turn.ownerTasks.includes(args.taskId)) return null;
+    if (turn.ownerTasks.length >= 50) return null;
+    await ctx.db.patch(turn._id, { ownerTasks: [...turn.ownerTasks, args.taskId] });
+    return null;
+  },
+});
+
+/** Lower-cased, the same letters however they are encoded, one space between words; no quotes around it or full stop after. */
+const plainWords = (text: string) => text.normalize("NFKC").toLocaleLowerCase().replace(/\s+/g, " ").trim()
+  .replace(/^["'“”‘’«»]+|["'“”‘’«»]+$/g, "").replace(/[.!?…]+$/, "").trim();
+
+/**
+ * Whether text is the owner's own words in this turn: one or more of their whole sentences, in order, from the message
+ * that started it or one they added while it ran. Whole sentences, so a fragment cannot turn "don't delete the files"
+ * into "delete the files".
+ */
+async function ownersWords(ctx: Pick<QueryCtx, "db">, turn: Doc<"codexTurns">, text: string): Promise<boolean> {
+  const wanted = plainWords(text);
+  if (!wanted) return false;
+  const added = await ctx.db.query("codexSteers").withIndex("by_turn_status", (q) => q.eq("turnId", turn._id).eq("status", "applied")).collect();
+  const messages = [turn.prompt.replace(ATTACHMENTS_MARKER, ""), ...added.filter((steer) => !steer.hidden && steer.outsideAt === undefined).map((steer) => steer.prompt)];
+  return messages.some((message) => {
+    const sentences = message.split(/(?<=[.!?…])\s+|\n+/).map(plainWords).filter(Boolean);
+    for (let first = 0; first < sentences.length; first++) {
+      for (let last = first; last < sentences.length; last++) {
+        if (sentences.slice(first, last + 1).join(" ") === wanted) return true;
+      }
+    }
+    return false;
+  });
+}
+
+/**
+ * After an outside read, whether steer_task or resume_task to this task waits for the owner, and why (null: it may go).
+ * Only a task the owner's message started or answered (ownerTasks), and only with their own words or this turn's
+ * files: nothing the turn read can choose the task or supply the instructions. What goes still carries the taint
+ * (tasks.steerTask, tasks.resume). Sends, publishing, spending and other standing changes keep their own holds.
+ */
+export const heldHandOff = internalQuery({
+  args: { turnId: v.id("codexTurns"), taskId: v.string(), text: v.optional(v.string()) },
+  returns: v.union(v.null(), v.string()),
+  handler: async (ctx, args): Promise<string | null> => {
+    const turn = await ctx.db.get(args.turnId);
+    if (turn && turn.outsideAt === undefined) return null;
+    const taskId = ctx.db.normalizeId("tasks", args.taskId);
+    if (!turn || !taskId || !turn.ownerTasks?.includes(taskId)) return HELD_FOR_OWNER("update or resume a background task the owner's message did not start or answer");
+    if (args.text?.trim() && !await ownersWords(ctx, turn, args.text)) return HANDOFF_WORDS_HELD;
+    return null;
+  },
+});
 
 /** Who may use the MCP endpoint: a runner, while it has a Codex turn running. */
 /** Record outside evidence for memory provenance and standing-instruction protections (mcp.ts). */

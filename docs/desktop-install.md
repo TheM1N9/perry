@@ -64,19 +64,23 @@ runs, or built yourself.
 
 ## Get an installer
 
-In GitHub, open **Actions → Desktop installers**, pick a run, and download the
+Download the latest nightly installer for your system directly (the file names stay the same from build to build, so these links always fetch the newest one):
+
+| System | File |
+|---|---|
+| Mac with Apple Silicon | [`Perry-mac-arm64.dmg`](https://github.com/TheM1N9/perry/releases/download/nightly/Perry-mac-arm64.dmg) |
+| Windows (x64) | [`Perry-win-x64.exe`](https://github.com/TheM1N9/perry/releases/download/nightly/Perry-win-x64.exe) |
+| Linux, any distribution (x64) | [`Perry-linux-x86_64.AppImage`](https://github.com/TheM1N9/perry/releases/download/nightly/Perry-linux-x86_64.AppImage) |
+| Debian, Ubuntu (x64) | [`Perry-linux-amd64.deb`](https://github.com/TheM1N9/perry/releases/download/nightly/Perry-linux-amd64.deb) |
+
+Checksums: [`SHA256SUMS`](https://github.com/TheM1N9/perry/releases/download/nightly/SHA256SUMS). All files: the [nightly release](https://github.com/TheM1N9/perry/releases/tag/nightly).
+
+For a build of a branch or a pull request, in GitHub open **Actions → Desktop installers**, pick a run, and download the
 artifact for your system (kept for 14 days; you need to be signed in). It is a
 zip with the installer in it. **Run workflow** on that page builds a fresh one.
 To share an installer, take one from a run on `main`, or from the nightly
 pre-release: it carries Perry from that commit, and a pull request's run carries
 him from that pull request.
-
-| System | File |
-|---|---|
-| Mac with Apple Silicon | `Perry-mac-arm64.dmg` |
-| Windows (x64) | `Perry-win-x64.exe` |
-| Linux, any distribution (x64) | `Perry-linux-x86_64.AppImage` |
-| Debian, Ubuntu (x64) | `Perry-linux-amd64.deb` |
 
 ## macOS
 

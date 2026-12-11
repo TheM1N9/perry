@@ -9,6 +9,7 @@ import { api } from "@/convex/_generated/api";
 import type { UpdateView } from "@/convex/updates";
 import { ago, errorText, useNow } from "@/lib/format";
 import { DEVICE_REFUSAL, useDashboardKey, useSession } from "@/lib/session";
+import { updateProblem } from "@/lib/update-text";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -82,7 +83,7 @@ export function useUpdates() {
   return { view, update, download, install, reloadRequired };
 }
 
-/** A compact update control beside the account and notification buttons; none in a paired device's dashboard view, which may not update Perry. */
+/** A compact update control beside the account and notification buttons; none in a paired device's dashboard view, which doesn't update Perry. */
 export function UpdateControl({ className }: { className?: string }) {
   return useSession().device ? null : <OwnerUpdateControl className={className} />;
 }
@@ -125,7 +126,7 @@ function OwnerUpdateControl({ className }: { className?: string }) {
 
 export function Updates() {
   const { device } = useSession();
-  // Perry updates only from its own computer (server/devices.ts): a paired device is told so, not offered buttons that fail.
+  // A paired device's dashboard view is told it can't, not offered buttons that fail (server/devices.ts). The phone app updates Perry from its own Settings.
   if (device) return <Section title="Updates"><p className="text-sm text-pretty text-muted-foreground" data-device-refused>{DEVICE_REFUSAL}</p></Section>;
   return <OwnerUpdates />;
 }
@@ -170,11 +171,7 @@ function detail(view: UpdateView, now: number, reloadRequired: boolean): string 
   if (view.state === "waiting") return "Installs when current work finishes.";
   if (view.state === "downloading") return "You can keep working.";
   if (reloadRequired) return "Reload to use the new version.";
-  if (view.problem) {
-    if (/changes.*committed|commit or stash/i.test(view.problem)) return "Save your local changes before updating Perry.";
-    if (/commits of its own|following a branch|git checkout|git isn't working/i.test(view.problem)) return "This copy of Perry needs a manual update.";
-    return "Perry couldn’t reach the update service. Try again.";
-  }
+  if (view.problem) return updateProblem(view.problem);
   if (!view.supervised) return "To update, choose Update Perry in the Perry app's menu.";
   if (view.state === "ready") return "Downloaded. Reload to install.";
   if (view.behind > 0) return "Download, then reload to install.";

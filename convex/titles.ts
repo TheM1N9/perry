@@ -44,8 +44,9 @@ export async function beingNamed(ctx: QueryCtx): Promise<Set<Id<"conversations">
 /**
  * Chats waiting for a name, for any runner to take, with the engine each chat
  * is on (its own, or the default it follows), which names it when it can.
- * Unset for a chat with no engine yet: the runner then uses the default, or
- * any engine of its own that can (runner/index.ts, quickEngine).
+ * Unset for a chat with no engine yet: the runner then uses the default or the
+ * engine for chats with other people, whichever the owner chose and it has; with none, the chat
+ * keeps its first message as its title (runner/index.ts, quickEngine).
  */
 export const pending = query({
   args: { token: v.string() },

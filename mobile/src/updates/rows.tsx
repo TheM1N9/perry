@@ -19,7 +19,7 @@ function words(update: AppUpdate): { label: string; detail?: string; busy?: bool
     case "restarting": return { label: "Update", busy: true };
     case "build": return { label: "Check for updates", detail: "Needs a new install" };
     case "back": return { label: "Check for updates", detail: "Went back", footer: "The last update didn't work, so the app went back to the one before." };
-    case "failed": return { label: "Check for updates", detail: "Not installed", footer: update.why };
+    case "failed": return { label: "Check for updates", detail: "Didn't work", footer: update.why };
   }
 }
 
@@ -36,7 +36,7 @@ function Section() {
   const ready = update.kind === "available" || update.kind === "ready";
   return (
     <ListSection title="Perry app" footer={footer}>
-      <ListActionRow testID="settings-app-update" icon="arrow.down.circle" label={label} detail={detail} loading={busy}
+      <ListActionRow testID="settings-app-update" icon="arrow.down.circle" label={label} detail={detail} detailCalls={ready} loading={busy}
         accessibilityLabel={detail ? `${label}, ${detail}` : label} disabled={!updatesReached(connection) && update.kind !== "ready"}
         onPress={() => { if (ready) void install(); else check(true); }} />
       <ListToggleRow icon="arrow.clockwise" label="Update automatically" value={auto} onValueChange={setAutoUpdate} />

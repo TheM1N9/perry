@@ -1,5 +1,5 @@
 # From T3 Code's apps/mobile/modules/t3-native-controls/ios/T3NativeControls.podspec, Copyright (c) 2026 T3 Tools Inc., MIT (see licenses/t3code-LICENSE).
-# Perry's edits: Perry's summary, iOS 15.1 as the app's floor, and no icon bundle (Perry's tabs are SF Symbols).
+# Perry's edits: Perry's summary, iOS 15.1 as its own floor (the app's is in app.json), and no icon bundle (Perry's tabs are SF Symbols).
 Pod::Spec.new do |s|
   s.name           = 'T3NativeControls'
   s.version        = '1.0.0'

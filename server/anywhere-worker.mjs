@@ -98,6 +98,11 @@ function duplexOf({ send, recv }) {
   // What Node's HTTP server calls after a last answer, as a net.Socket has it. Without it only the sending half ends, and
   // the rest of an upload refused early would hold the stream open, neither read nor stopped.
   stream.destroySoon = () => stream.end(() => stream.destroy());
+  // Also as a net.Socket has it: Node sets it between two requests, for as long as it keeps a connection that waits for the
+  // next one. Without it the phone's unused http connections would hold its iroh connection, and a relay, for minutes.
+  let timer;
+  stream.setTimeout = (ms) => { clearTimeout(timer); if (ms && !stream.destroyed) timer = setTimeout(stream.destroySoon, ms); return stream; };
+  stream.once("close", () => clearTimeout(timer));
   return stream;
 }
 

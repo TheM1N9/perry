@@ -23,9 +23,9 @@ export { ScreenError as ErrorBoundary } from "~/ui";
 export default function ApprovalLink() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { session, connection } = usePerry();
-  // Still connecting (a cold start from a notification) or Perry restarting: wait for the answer. Offline, the Board
-  // says why and shows the approval once Perry answers; a spinner here would wait without a word.
-  const unreachable = connection.status === "offline" || connection.status === "unauthorized" || connection.status === "outdated";
+  // Still connecting (a cold start from a notification): wait for the answer. Offline or restarting, which an update
+  // makes minutes long, the Board says why and shows the approval once Perry answers; a blank here would wait without a word.
+  const unreachable = connection.status === "offline" || connection.status === "restarting" || connection.status === "unauthorized" || connection.status === "outdated";
   const client = useConvex();
   const key = session!.server.key;
   const active = useQuery(api.approvals.active, unreachable ? "skip" : { key, id });

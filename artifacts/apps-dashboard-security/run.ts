@@ -60,10 +60,10 @@ async function events(headers: Record<string, string>) {
   controller.abort();
   return response.status;
 }
-/** The names server/devices.ts refuses a phone or desktop app, read from its source. */
-function deviceDenied(): string[] {
+/** The names in one of server/devices.ts's sets, read from its source: what a phone or desktop app is refused, or what a phone may do all the same. */
+function namesIn(set: "DEVICE_DENIED" | "PHONE_MAY"): string[] {
   const source = readFileSync(join(REPO, "server", "devices.ts"), "utf8");
-  const block = source.slice(source.indexOf("const DEVICE_DENIED"), source.indexOf("]);", source.indexOf("const DEVICE_DENIED")));
+  const block = source.slice(source.indexOf(`const ${set}`), source.indexOf("]);", source.indexOf(`const ${set}`)));
   return [...block.matchAll(/"([a-zA-Z]+:[a-zA-Z]+)"/g)].map((m) => m[1]);
 }
 /** Every public function (query, mutation, action) in convex/, as "module:name". */
@@ -114,7 +114,7 @@ try {
 
   await step("deniedListIsCurrent", async () => {
     // A renamed function would leave its old name here and its new one open to every phone: each must still exist.
-    const denied = deviceDenied();
+    const denied = namesIn("DEVICE_DENIED");
     const all = publicFunctions();
     assert.ok(denied.length >= 30, `read only ${denied.length} names from DEVICE_DENIED`);
     const gone = denied.filter((name) => !all.has(name));
@@ -169,8 +169,15 @@ try {
     const cookie = await deviceSession(phoneDevice.key);
     const desktopCookie = await deviceSession(desktopDevice.key);
     const refusedCalls: string[] = [];
-    for (const name of deviceDenied()) {
+    const phoneMay = namesIn("PHONE_MAY");
+    assert.deepEqual(phoneMay, ["updates:check", "updates:update"], "what a phone may do beyond other devices");
+    // Let through, and then told that this Perry, which nothing keeps running, can't update himself.
+    const asked = await asClient("updates:update", { key: phoneDevice.key });
+    assert.equal(asked.status, 400, JSON.stringify(asked.body));
+    assert.doesNotMatch(String(asked.body?.error), REFUSAL);
+    for (const name of namesIn("DEVICE_DENIED")) {
       for (const [who, headers, key] of [["phone key", {}, phoneDevice.key], ["desktop session", { cookie: desktopCookie, origin: BASE }, "session"]] as const) {
+        if (who === "phone key" && phoneMay.includes(name)) continue;
         const { status, body } = await asClient(name, { key }, headers);
         assert.equal(status, 403, `${who} ${name}: ${status} ${JSON.stringify(body)}`);
         assert.match(String(body?.error), REFUSAL, `${who} ${name}`);

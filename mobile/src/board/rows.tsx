@@ -18,6 +18,7 @@ import { errorText } from "@/lib/format";
 import { decide, type Outcome } from "~/needs-you/decide";
 import { APPROVAL_ASKS } from "~/needs-you/approvals";
 import { usePerry } from "~/perry/provider";
+import { computerName } from "~/perry/server";
 import { AppActivityIndicator } from "~/t3/components/ui/AppActivityIndicator";
 import { SymbolView, type AppSymbolName } from "~/t3/components/ui/AppSymbol";
 import { AppText as Text } from "~/t3/components/ui/AppText";
@@ -111,11 +112,13 @@ const Line = ({ children, lines = 1 }: { children: ReactNode; lines?: number }) 
 export function holderWords(holder: Work["holder"]): string | undefined {
   if (!holder?.engine && !holder?.machine) return undefined;
   const engine = holder.engine ? ENGINE_LABELS[holder.engine] ?? holder.engine : undefined;
-  return engine ? `${engine}${holder.machine ? ` on ${holder.machine}` : ""}` : holder.machine;
+  const machine = holder.machine && computerName(holder.machine);
+  return engine ? `${engine}${machine ? ` on ${machine}` : ""}` : machine;
 }
 
 const workHref = (id: string) => ({ pathname: "/work/[id]" as const, params: { id } });
-const chatHref = (id: string, focus: { approval: string } | { question: string }) => ({ pathname: "/chat/[id]" as const, params: { id, ...focus } });
+/** A chat opened from the Board goes back to it, and settles in place. */
+const chatHref = (id: string, focus: { approval: string } | { question: string }) => ({ pathname: "/chat/[id]" as const, params: { id, from: "board", ...focus } });
 
 // --- Needs you ----------------------------------------------------------------------------------------------------
 

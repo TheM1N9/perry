@@ -23,7 +23,7 @@ import { BackendError, WriteOutcomeUnknownError, type BackendClient } from "@/cl
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { attachStorage } from "./contract";
-import { moved, uploadFile, type LocalFile } from "./files";
+import { dropOwnCopy, moved, uploadFile, type LocalFile } from "./files";
 import { clearKept, readKept, writeKept } from "./kept";
 import type { Picks } from "./picks";
 
@@ -35,7 +35,7 @@ export type Outgoing = {
   chatId: Id<"conversations"> | null;
   createId?: string;
   text: string;
-  /** What it takes along for a new chat: its model, thinking, access and computer (picks.ts). Once the chat is made they are the chat's (`unsent`). */
+  /** What it takes along for a new chat: its project, model, thinking, access and computer (picks.ts). Once the chat is made they are the chat's (`unsent`). */
   picks?: Picks;
   files: LocalFile[];
   /** Per file: its upload address (kept for a retry), then its attachment once attached. */
@@ -119,20 +119,21 @@ export class Outbox {
     void this.restore();
   }
 
-  /** What the last launch left unsent comes back: waiting, if it waited for a connection, else as not sent; each one that reached Perry after all is marked sent. */
+  /** What the last launch left unsent comes back: waiting, if it waited for a connection (or for Perry's word on it, its answer lost), else as not sent; each one that reached Perry after all is marked sent. */
   private async restore() {
     const kept = await readKept<Kept>(KEPT);
     if (this.closed || kept?.serverId !== this.serverId || !Array.isArray(kept.items)) return;
     this.unsent = new Map([...(Array.isArray(kept.unsent) ? kept.unsent : []), ...this.unsent]);
     const known = new Set(this.items.map((item) => item.requestId));
     const back = kept.items.filter((item) => !known.has(item.requestId) && item.stage !== "sent")
-      .map((item): Outgoing => ({ ...item, files: item.files.map(moved), stage: "failed", error: item.stage === "failed" && item.error ? item.error : INTERRUPTED, transient: isWaiting(item), upload: undefined }));
+      .map((item): Outgoing => ({ ...item, files: item.files.map(moved), stage: "failed", error: item.stage === "failed" && item.error ? item.error : INTERRUPTED, transient: isWaiting(item) || item.stage === "checking", upload: undefined }));
     const all = [...back, ...this.items];
     // Too many: the oldest given up make room, never one that still goes.
     let over = all.length - MAX_ENTRIES;
     this.items = all.filter((item) => isPending(item) || over-- <= 0);
     this.changed();
-    const interrupted = back.filter((item) => item.chatId && !item.transient);
+    const asking = new Set(kept.items.filter((item) => item.stage === "checking").map((item) => item.requestId));
+    const interrupted = back.filter((item) => item.chatId && (!item.transient || asking.has(item.requestId)));
     for (const chatId of new Set(interrupted.map((item) => item.chatId!))) {
       this.unsure.add(chatId);
       void Promise.all(interrupted.filter((item) => item.chatId === chatId).map((item) => this.confirm(item.requestId, chatId))).then(() => {
@@ -144,13 +145,15 @@ export class Outbox {
     if (this.client.connectionSnapshot() === "connected") this.retryTransient();
   }
 
-  /** Asks Perry whether it has a message, until it answers, or the message is removed or sent again meanwhile. */
+  /** Asks Perry whether it has a message, until it answers, or the message is sent again meanwhile. One removed meanwhile may have taken its chat's picks along already. */
   private async confirm(requestId: string, chatId: Id<"conversations">) {
     for (;;) {
       await this.connected(this.life.signal);
-      if (this.closed || this.get(requestId)?.stage !== "failed") return;
+      const item = this.get(requestId);
+      if (this.closed || (item && item.stage !== "failed")) return;
       try {
         const sent = await this.client.query(api.dashboard.sendReceipt, { key: this.key, id: chatId, requestId });
+        if (sent && !this.closed && !this.get(requestId) && this.unsent.delete(chatId)) this.changed();
         if (sent && this.get(requestId)?.stage === "failed" && !this.running.has(requestId)) this.reached(requestId, chatId);
         return;
       } catch (error) {
@@ -175,6 +178,8 @@ export class Outbox {
       signal.addEventListener("abort", done);
     });
   }
+
+  connectedNow = () => this.client.connectionSnapshot() === "connected";
 
   /** Tell the screens, and keep what is not yet sent for the next launch. */
   private changed() {
@@ -336,13 +341,18 @@ export class Outbox {
     this.discard(requestId);
   }
 
-  /** Remove a message. What its chat was picked with stays for the next one, and those that waited behind it go. */
+  /**
+   * Remove a message. What its chat was picked with stays for the next one, and those that waited behind it go. So do
+   * the copies of its files the app made for itself (a picked photo, a voice note): Perry has them, or the owner took
+   * the message back.
+   */
   discard(requestId: string) {
     const item = this.get(requestId);
     this.running.get(requestId)?.abort();
     this.running.delete(requestId);
     this.items = this.items.filter((other) => other !== item);
     this.changed();
+    for (const file of item?.files ?? []) dropOwnCopy(file.uri);
     if (item && !this.closed && this.client.connectionSnapshot() === "connected") this.retryTransient(chatOf(item));
   }
 
@@ -368,7 +378,13 @@ export class Outbox {
       // A new chat first: createChat with the same createId returns the chat it made before.
       if (!item.chatId) {
         this.set(requestId, { stage: "creating" });
-        const chatId = await client.mutation(api.dashboard.createChat, { key, requestId: item.createId });
+        const { projectId } = item.picks ?? {};
+        const make = (inIt: Pick<Picks, "projectId">) => client.mutation(api.dashboard.createChat, { key, requestId: item.createId, ...inIt });
+        // Its project deleted meanwhile, the chat is in none, as the project's other chats are.
+        const chatId = await make(projectId ? { projectId } : {}).catch((error: unknown) => {
+          if (!projectId || transport(error) || !/project was deleted|should be an id in/i.test(message(error))) throw error;
+          return make({});
+        });
         signal.throwIfAborted();
         if (item.picks) {
           this.unsent.set(chatId, item.picks);
@@ -403,11 +419,12 @@ export class Outbox {
       signal.throwIfAborted();
       this.set(requestId, { stage: "sending", upload: undefined });
       const attachmentIds = item.uploads.map((upload) => upload.attachmentId!).filter(Boolean);
-      // The picks are read for each try: the chat's settings can be changed meanwhile (insteadOfPicks).
+      // The picks are read for each try: the chat's settings can be changed meanwhile (insteadOfPicks). It was made in its project.
       const sendOver = async (over: BackendClient) => {
         for (let change; (change = this.settling.get(chatId));) await change;
         signal.throwIfAborted();
-        await over.mutation(api.dashboard.sendChat, { key, id: chatId, text: item.text, requestId, messageKey: requestId, mode: "auto", ...this.unsent.get(chatId), attachmentIds });
+        const { projectId: _made, ...picks } = this.unsent.get(chatId) ?? {};
+        await over.mutation(api.dashboard.sendChat, { key, id: chatId, text: item.text, requestId, messageKey: requestId, mode: "auto", ...picks, attachmentIds });
       };
       try {
         await sendOver(client);
@@ -490,8 +507,12 @@ export function outboxFor(server: { serverId: string; key: string }, client: Bac
   return current;
 }
 
-/** A message on its way to Perry: the app doesn't restart into an update over it (src/updates). */
-export const sendingNow = () => Boolean(current && !current.closed && current.snapshot().some((item) => item.stage !== "sent" && item.stage !== "failed"));
+/**
+ * A message on its way to Perry: the app doesn't restart into an update over it (src/updates). One whose answer was lost
+ * doesn't count while there is no connection to ask over: it is kept, and goes on after the restart.
+ */
+export const sendingNow = () => Boolean(current && !current.closed && current.snapshot().some((item) =>
+  item.stage !== "sent" && item.stage !== "failed" && (item.stage !== "checking" || current!.connectedNow())));
 
 export function useOutbox(outbox: Outbox): Outgoing[] {
   return useSyncExternalStore(outbox.subscribe, outbox.snapshot, outbox.snapshot);

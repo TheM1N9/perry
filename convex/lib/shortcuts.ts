@@ -12,13 +12,13 @@ export const SHORTCUTS = {
   listen: {
     label: "Start or stop Notetaker",
     description: "Start or stop meeting notes from the Perry desktop app, with or without the pet.",
-    default: "CommandOrControl+Shift+L",
+    default: "Alt+N",
     global: true,
   },
   talk: {
     label: "Talk to Perry",
     description: "Anywhere, with the desktop pet on: hold, speak, let go.",
-    default: "CommandOrControl+Shift+Space",
+    default: "Alt+Space",
     global: true,
   },
   desktopTalk: {

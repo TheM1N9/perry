@@ -1,0 +1,54 @@
+{
+  "label": "branch",
+  "checks": {
+    "a sign-in return reads the accounts afresh": true,
+    "a removed skill doesn't come back on the next visit": true,
+    "the skills page lists the others": true,
+    "no uncaught errors": true
+  },
+  "rounds": {
+    "latency0": {
+      "skillsFirst": {
+        "ms": 38,
+        "skeleton": false
+      },
+      "skillsAgain": {
+        "ms": 17,
+        "skeleton": false
+      },
+      "connectorsFirst": {
+        "ms": 224,
+        "skeleton": true
+      },
+      "catalogCallsFirstVisit": 1,
+      "connectorsAgain": {
+        "ms": 16,
+        "skeleton": false
+      }
+    },
+    "latency150": {
+      "skillsFirst": {
+        "ms": 333,
+        "skeleton": false
+      },
+      "skillsAgain": {
+        "ms": 323,
+        "skeleton": false
+      },
+      "connectorsFirst": {
+        "ms": 306,
+        "skeleton": false
+      },
+      "catalogCallsFirstVisit": 1,
+      "connectorsAgain": {
+        "ms": 322,
+        "skeleton": false
+      }
+    }
+  },
+  "signInReturn": {
+    "ms": 75,
+    "skeleton": true
+  },
+  "errors": []
+}

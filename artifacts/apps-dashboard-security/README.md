@@ -31,7 +31,9 @@ from `../mobile-chats/phone.ts`.
    guesses meets the admission limit (429 with `X-Perry-Admission`).
 4. `deviceNeverReachesOwnerOnlyPlaces` (E70): every `DEVICE_DENIED` function,
    called with a phone's key and with a desktop app's dashboard session, answers
-   403 "Not available on this device". The other owner-only places refuse the
+   403 "Not available on this device". The one exception is `PHONE_MAY`: a
+   phone's key may check for Perry's update and ask for it, and a desktop app's
+   session may not. The other owner-only places refuse the
    device too: `/api/backend/admin` for the key, session and bearer,
    `/api/session/rotate` for the session (403 "Not available…") and the bearer
    (401), and the owner's browser controls (`/api/browser`, 403). The owner key

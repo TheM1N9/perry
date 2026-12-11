@@ -8,7 +8,7 @@ import type { ReactNode } from "react";
 import { toast } from "sonner";
 import { useAction, useConvex, useMutation, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
-import { MEETING_TEMPLATES, clockOf, transcriptText } from "@/convex/lib/meetings";
+import { MEETING_TEMPLATES, clockOf, heardLines, transcriptText } from "@/convex/lib/meetings";
 import type { MeetingTemplate } from "@/convex/lib/meetings";
 import type { MeetingSummary, MeetingView } from "@/convex/meetings";
 import type { NoteView } from "@/convex/notes";
@@ -327,8 +327,7 @@ function Warnings({ meeting }: { meeting: MeetingView }) {
   const lines = [
     meeting.error,
     meeting.droppedMs ? `Transcription fell behind. About ${clockOf(meeting.droppedMs)} of audio is missing.` : undefined,
-    meeting.heard && !meeting.heard.system ? "Microphone only: the computer’s sound could not be captured." : undefined,
-    meeting.heard && !meeting.heard.mic ? "Computer sound only: the microphone could not be captured." : undefined,
+    ...heardLines(meeting.heard),
   ].filter((line): line is string => Boolean(line));
   if (!lines.length) return null;
   return <div role="status" className="mb-6 space-y-1">{lines.map((line) => <p key={line} className="flex items-start gap-2 text-sm">

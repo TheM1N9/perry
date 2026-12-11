@@ -5,7 +5,7 @@
  * rights: the build the registry lists for this computer is downloaded,
  * checked against its SHA-256 where the registry gives one, unpacked into
  * dist/, and its command put in bin/ (which the runner puts on PATH, home.ts
- * engineBins). A download or unpack that fails leaves the CLI that was there.
+ * engineBins). A download, unpack or install that fails leaves the CLI that was there.
  *
  *   bun runner/engine-download.ts <engine> <registry id>
  *
@@ -58,6 +58,8 @@ try {
   console.log(`Downloading ${id} ${agent!.version ?? ""}…`.replace(" …", "…"));
   const got = await fetch(archive, { headers: { "accept-encoding": "identity" }, signal: AbortSignal.timeout(20 * 60_000) });
   if (!got.ok || !got.body) fail(`The download failed (${got.status}).`);
+  // fetch follows redirects, and one may leave HTTPS.
+  if (!got.url.startsWith("https://") && !process.env.PERRY_ACP_REGISTRY) fail(`${id}'s download was redirected off HTTPS, so it was not taken.`);
   const hash = createHash("sha256");
   const out = createWriteStream(file);
   // A write that fails (a full disk) ends the download through the catch below.
@@ -86,9 +88,11 @@ try {
     const ran = spawnSync(TAR, ["-xf", file, "-C", partial], { stdio: "pipe", windowsHide: true });
     if (ran.status !== 0) fail(`Could not unpack ${id}: ${String(ran.stderr ?? ran.error ?? "").trim().slice(0, 300)}`);
   } else if (path.endsWith(".zip")) {
+    // GNU tar reads no zips; the registry's Linux builds Perry takes are all tarballs today.
     const ran = process.platform === "linux"
       ? spawnSync("unzip", ["-q", "-o", file, "-d", partial], { stdio: "pipe", windowsHide: true })
       : spawnSync(TAR, ["-xf", file, "-C", partial], { stdio: "pipe", windowsHide: true });
+    if ((ran.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT" && process.platform === "linux") fail(`${id} comes as a zip, which needs the unzip command: install unzip, then try again.`);
     if (ran.status !== 0) fail(`Could not unpack ${id}: ${String(ran.stderr ?? ran.error ?? "").trim().slice(0, 300)}`);
   } else {
     // The program itself (Muse Code's builds).
@@ -98,28 +102,41 @@ try {
   if (!existsSync(program)) fail(`${id}'s download has no ${cmd}.`);
   if (process.platform !== "win32") chmodSync(program, 0o755);
 
-  // Into place: the old build goes only once the new one is whole.
+  // Into place: the old build goes only once the new one, its command and install.json are all written.
   sweep(`${dist}.old`);
   if (existsSync(dist)) renameSync(dist, `${dist}.old`);
+  /** Written whole or not at all, so a failure leaves the file that was there. */
+  const put = (file: string, text: string, mode?: number) => {
+    const temp = `${file}.partial`;
+    try {
+      writeFileSync(temp, text, mode === undefined ? undefined : { mode });
+      if (mode !== undefined) chmodSync(temp, mode);
+      renameSync(temp, file);
+    } catch (error) {
+      rmSync(temp, { force: true });
+      throw error;
+    }
+  };
   try {
     renameSync(partial, dist);
+    // Its command in bin/, by its own name, running the build in dist/.
+    const bin = engineOwnBin(kind);
+    mkdirSync(bin, { recursive: true });
+    const name = basename(command).replace(/\.(exe|cmd|bat)$/i, "");
+    const installed = join(dist, ...command.split("/"));
+    if (process.platform === "win32") put(join(bin, `${name}.cmd`), `@echo off\r\n"${installed}" %*\r\n`);
+    else put(join(bin, name), `#!/bin/sh\nexec '${installed.replace(/'/g, `'\\''`)}' "$@"\n`, 0o755);
+    put(join(root, "install.json"), JSON.stringify({ id, version: agent!.version, target, archive, sha256: digest, at: new Date().toISOString() }, null, 2));
   } catch (error) {
-    if (existsSync(`${dist}.old`) && !existsSync(dist)) renameSync(`${dist}.old`, dist);
+    if (existsSync(`${dist}.old`)) {
+      try {
+        rmSync(dist, { recursive: true, force: true, maxRetries: 2 });
+        renameSync(`${dist}.old`, dist);
+      } catch { /* the error below says what failed */ }
+    }
     throw error;
   }
   sweep(`${dist}.old`);
-
-  // Its command in bin/, by its own name, running the build in dist/.
-  const bin = engineOwnBin(kind);
-  mkdirSync(bin, { recursive: true });
-  const name = basename(command).replace(/\.(exe|cmd|bat)$/i, "");
-  const installed = join(dist, ...command.split("/"));
-  if (process.platform === "win32") writeFileSync(join(bin, `${name}.cmd`), `@echo off\r\n"${installed}" %*\r\n`);
-  else {
-    writeFileSync(join(bin, name), `#!/bin/sh\nexec '${installed.replace(/'/g, `'\\''`)}' "$@"\n`);
-    chmodSync(join(bin, name), 0o755);
-  }
-  writeFileSync(join(root, "install.json"), JSON.stringify({ id, version: agent!.version, target, archive, sha256: digest, at: new Date().toISOString() }, null, 2));
   console.log(`Installed ${id} ${agent!.version ?? ""}`.trim());
 } catch (error) {
   console.error(error instanceof Error ? error.message : String(error));
