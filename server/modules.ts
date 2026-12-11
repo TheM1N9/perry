@@ -23,6 +23,7 @@ import * as conversations from "../convex/conversations";
 import * as crons from "../convex/crons";
 import * as dashboard from "../convex/dashboard";
 import * as devices from "../convex/devices";
+import * as engineHealth from "../convex/engineHealth";
 import * as engineUpdates from "../convex/engineUpdates";
 import * as engines from "../convex/engines";
 import * as health from "../convex/health";
@@ -173,6 +174,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "crons": crons,
   "dashboard": dashboard,
   "devices": devices,
+  "engineHealth": engineHealth,
   "engineUpdates": engineUpdates,
   "engines": engines,
   "health": health,

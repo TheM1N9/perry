@@ -1094,6 +1094,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     meetings = listener({ here: HERE, models: MODELS, voices: join(HOME, "voices"), call: callMeeting, onError: reportPetError, tell: (state) => {
       sendToPet("pet:meeting", state);
       meetingPrompt?.listening(state);
+      duties?.calling();
       refreshMenu();
     },
     // The microphone chosen in his menu or on the card, by name: device ids differ between his page and the listening one.
