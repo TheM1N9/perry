@@ -65,9 +65,18 @@ export const engineUsable = (runner: Doc<"runners">, engine: EngineKind) => engi
 export const engineLockable = (runner: Doc<"runners">, engine: EngineKind) =>
   statusesOf(runner).some((status) => status.kind === engine && (status.guestLockdown ?? status.kind === LOCKED_DOWN_BEFORE));
 
+/** The same JSON whatever the order of its keys; undefined fields count as absent, as they are once stored. */
+const canonical = (value: unknown): string => JSON.stringify(value, (_key, item: unknown) =>
+  item && typeof item === "object" && !Array.isArray(item) ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b))) : item);
+
 /**
  * Keep what the runner found. A model list that came back empty while signed
  * in (a listing that failed for a moment) keeps the one from before.
+ *
+ * The runner reports every half minute, and nearly always nothing has changed:
+ * then nothing is written, so no change goes out to every open dashboard and
+ * phone and none of them asks its queries again (pingdotgg/t3code#16775). An
+ * engine's updatedAt moves only when its status does.
  */
 export async function recordEngines(ctx: MutationCtx, runner: Doc<"runners">, reported: EngineStatus[]) {
   const before = statusesOf(runner);
@@ -81,6 +90,9 @@ export async function recordEngines(ctx: MutationCtx, runner: Doc<"runners">, re
     models: status.models.length ? status.models : before.find((item) => item.kind === status.kind)?.models ?? [],
     updatedAt: now,
   }));
+  const withoutTimes = (list: Reported[]) => canonical(list.map(({ updatedAt: _updatedAt, ...status }) => status));
+  // Only stored statuses compare: a runner from before engines (codex* fields alone) is written over once.
+  if (runner.engines && withoutTimes(runner.engines) === withoutTimes(engines)) return;
   const codex = engines.find((status) => status.kind === "codex");
   await ctx.db.patch(runner._id, {
     engines,
@@ -256,7 +268,6 @@ export type EngineView = {
   error?: string;
   /** Its CLI should be updated: it is older than Perry works with, or a newer release is out. */
   update?: EngineUpdate;
-  updatedAt: number;
   request?: { kind: "login" | "logout"; status: "queued" | "running" | "done" | "error"; interaction?: LoginInteraction; error?: string };
   /** Its last update from Settings (engineUpdates.ts): how it is going, or how it went. */
   updating?: EngineUpdating;
@@ -306,7 +317,6 @@ export const list = query({
             auth: status.auth,
             message: status.message,
             error: status.error,
-            updatedAt: status.updatedAt,
             ...(status.methods?.length ? { methods: status.methods } : {}),
             ...(canInstall(status.kind, runner.platform as NodeJS.Platform | undefined) ? { installable: true } : {}),
             ...(request ? { request: { kind: request.kind, status: request.status, interaction: request.interaction, error: request.error } } : {}),

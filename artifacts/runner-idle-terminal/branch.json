@@ -1,0 +1,146 @@
+{
+  "repo": "t3/runner-idle-writes-terminal",
+  "at": "2026-12-11T16:33:39.885Z",
+  "checks": {
+    "real runner connects and reports its engines": {
+      "pass": true,
+      "detail": {
+        "engines": [
+          "codex:installed:in",
+          "grok:absent:out",
+          "claude:installed:out",
+          "antigravity:installed:out",
+          "opencode:absent:out",
+          "cursor:absent:out",
+          "fx:absent:out",
+          "kiro:absent:out",
+          "muse:absent:out",
+          "pi:absent:out",
+          "copilot:absent:out",
+          "droid:absent:out",
+          "kimi:absent:out",
+          "devin:absent:out",
+          "gemini:absent:out"
+        ]
+      }
+    },
+    "the runner stays online through idle check-ins": {
+      "pass": true,
+      "detail": {
+        "samples": 179,
+        "maxLastSeenAgeS": 30
+      }
+    },
+    "one dropped check-in never shows the runner offline": {
+      "pass": true,
+      "detail": {
+        "samples": 52,
+        "maxLastSeenAgeS": 59,
+        "offlineSamples": 0
+      }
+    },
+    "a real engine change still reaches the server within one check-in": true,
+    "a real terminal opens through the runner": true,
+    "the dashboard shows the steady output in order, without gaps or repeats, after losing its stream": {
+      "pass": true,
+      "detail": {
+        "first": 1,
+        "last": 3000,
+        "count": 3000
+      }
+    },
+    "lost and ambiguous runner batches neither drop nor repeat output on the dashboard": {
+      "pass": true,
+      "detail": {
+        "first": 100001,
+        "last": 101500,
+        "count": 1500,
+        "reports": 31,
+        "ambiguous": 4
+      }
+    },
+    "after a flood the dashboard ends on the latest output, contiguous": {
+      "pass": true,
+      "detail": {
+        "first": 223363,
+        "last": 225000,
+        "count": 1638,
+        "resets": 2
+      }
+    },
+    "a newly opened dashboard gets a bounded, contiguous tail": {
+      "pass": true,
+      "detail": {
+        "storedChars": 131060,
+        "firstLine": 223363,
+        "startsOnLine": true
+      }
+    },
+    "closing the terminal records its exit": true
+  },
+  "idle": {
+    "seconds": 180,
+    "changeEventsPerMinute": 3,
+    "changeEventsByTablePerMinute": {
+      "runners": 2.33,
+      "jobs": 0.33,
+      "updates": 0.33
+    },
+    "runnerWritesPerMinute": 2.33,
+    "callsPerMinute": 35,
+    "callsByPathPerMinute": {
+      "meetings:pendingNotes": 3,
+      "runner:checkIn": 2,
+      "codex:runningTurns": 2,
+      "engines:report": 2,
+      "machines:queued": 2,
+      "usage:refreshAt": 2,
+      "routing:rooms": 2,
+      "engines:preferred": 2,
+      "routing:used": 2,
+      "engines:queuedAuth": 2,
+      "codex:queuedTurns": 2,
+      "codex:turnPatience": 2,
+      "codex:stopRequests": 2,
+      "codex:turnAccess": 2,
+      "codex:pendingSteers": 2,
+      "engineUpdates:queued": 2,
+      "titles:pending": 2
+    },
+    "runnerResponseBytesPerMinute": 3563.94,
+    "dashboardRefetchesPerMinute": 2,
+    "dashboardBytesPerMinute": 257
+  },
+  "droppedCheckIn": {
+    "samples": 52,
+    "maxLastSeenAgeS": 59,
+    "offlineSamples": 0
+  },
+  "terminalSteady": {
+    "seconds": 18.7,
+    "runnerToServer": {
+      "calls": 114,
+      "bytes": 282786,
+      "bytesPerSecond": 15161
+    },
+    "sqliteRowBytesRewritten": {
+      "writes": 114,
+      "bytes": 9046415,
+      "bytesPerSecond": 485010
+    },
+    "serverToDashboard": {
+      "calls": 52,
+      "bytes": 391674,
+      "bytesPerSecond": 20999,
+      "gzipBytesPerSecond": 2509
+    },
+    "panel": {
+      "updates": 52,
+      "resets": 1,
+      "firstLine": 1,
+      "lastLine": 3000,
+      "linesShown": 3000
+    }
+  },
+  "received": 67
+}

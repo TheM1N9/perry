@@ -15,7 +15,19 @@ export function projectDirectory(projectId: string) { return join(HOME, "workspa
 const command = (binary: string, args: string[], cwd: string, limit = 1024 * 1024) => new Promise<string>((done, fail) => {
   execFile(binary, binary === "git" ? ["--literal-pathspecs", ...args] : args, { cwd, encoding: "utf8", windowsHide: true, timeout: 120000, maxBuffer: limit, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0" } }, (error, stdout, stderr) => error ? fail(new Error(stderr?.trim() || error.message)) : done(stdout));
 });
-type Terminal = { pty: Awaited<ReturnType<typeof openTerminalProcess>>; chat: Id<"conversations">; cwd: string; output: string; offset: number; status: "running" | "exited"; dirty: boolean; data: { dispose(): void }; exit: { dispose(): void } };
+/**
+ * A terminal's output: the server keeps its last TERMINAL_TAIL characters (convex/machines.ts), and each report
+ * sends only what came after the offset it last acknowledged (`sent`). `output` grows by appending and is cut back
+ * to TERMINAL_TAIL only once it passes twice that, so a chunk does not copy the whole tail (pingdotgg/t3code#26934).
+ */
+type Terminal = { pty: Awaited<ReturnType<typeof openTerminalProcess>>; chat: Id<"conversations">; cwd: string; output: string; offset: number; sent: number; status: "running" | "exited"; dirty: boolean; data: { dispose(): void }; exit: { dispose(): void } };
+const TERMINAL_TAIL = 131072;
+function appendOutput(terminal: Terminal, text: string) {
+  terminal.output += text;
+  terminal.offset += text.length;
+  if (terminal.output.length > 2 * TERMINAL_TAIL) terminal.output = terminal.output.slice(-TERMINAL_TAIL);
+  terminal.dirty = true;
+}
 type Device = { client: AgentDeviceClient; chat: string; viewedAt: number };
 
 export class MachineHost {
@@ -114,9 +126,9 @@ export class MachineHost {
         const pty = await openTerminalProcess(process.platform === "win32" ? "powershell.exe" : process.env.SHELL || "/bin/sh", process.platform === "win32" ? ["-NoLogo"] : [], { cwd, env, name: "xterm-256color", cols: input.cols, rows: input.rows });
         if (this.stopped) { pty.kill(); throw new Error("The runner stopped while opening the terminal. Open it again after reconnecting."); }
         const id = randomUUID();
-        const terminal: Terminal = { pty, chat, cwd, output: "", offset: 0, status: "running", dirty: true, data: { dispose() {} }, exit: { dispose() {} } };
-        terminal.data = pty.onData(data => { terminal.output += data; terminal.offset += data.length; terminal.output = terminal.output.slice(-131072); terminal.dirty = true; });
-        terminal.exit = pty.onExit(({ exitCode }) => { terminal.output = `${terminal.output}\r\n[Process exited ${exitCode}]\r\n`.slice(-131072); terminal.offset += `\r\n[Process exited ${exitCode}]\r\n`.length; terminal.status = "exited"; terminal.dirty = true; });
+        const terminal: Terminal = { pty, chat, cwd, output: "", offset: 0, sent: 0, status: "running", dirty: false, data: { dispose() {} }, exit: { dispose() {} } };
+        terminal.data = pty.onData(data => appendOutput(terminal, data));
+        terminal.exit = pty.onExit(({ exitCode }) => { terminal.status = "exited"; appendOutput(terminal, `\r\n[Process exited ${exitCode}]\r\n`); });
         this.terminals.set(id, terminal);
         try { await this.client.mutation(api.machines.terminal, { token: this.token, conversationId: chat, sessionId: id, cwd, output: "", offset: 0, status: "running" }); }
         catch (error) { this.closeTerminal(id, chat); throw error; }
@@ -223,8 +235,14 @@ export class MachineHost {
       for (const [sessionId, terminal] of this.terminals) {
         if (!terminal.dirty) continue;
         terminal.dirty = false;
+        // What came since the last acknowledged report, ending at `offset`; past the tail the server keeps, only the
+        // tail (the server then starts over from it). A report lost, or committed but not acknowledged, is sent again
+        // from the same place, and the server appends only what it does not have yet.
+        const offset = terminal.offset, fresh = offset - terminal.sent;
+        const output = fresh > 0 ? terminal.output.slice(-Math.min(fresh, TERMINAL_TAIL)) : "";
         try {
-          const keep = await this.client.mutation(api.machines.terminal, { token: this.token, conversationId: terminal.chat, sessionId, cwd: terminal.cwd, output: terminal.output, offset: terminal.offset, status: terminal.status });
+          const keep = await this.client.mutation(api.machines.terminal, { token: this.token, conversationId: terminal.chat, sessionId, cwd: terminal.cwd, output, offset, status: terminal.status });
+          terminal.sent = offset;
           if (!keep) this.closeTerminal(sessionId, terminal.chat);
         }
         catch { terminal.dirty = true; }
