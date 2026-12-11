@@ -9,6 +9,7 @@ import type * as approvals from "../approvals.js";
 import type * as archive from "../archive.js";
 import type * as assistant from "../assistant.js";
 import type * as avatars from "../avatars.js";
+import type * as away from "../away.js";
 import type * as board from "../board.js";
 import type * as brain from "../brain.js";
 import type * as brainMap from "../brainMap.js";
@@ -157,6 +158,7 @@ declare const fullApi: ApiFromModules<{
   archive: typeof archive;
   assistant: typeof assistant;
   avatars: typeof avatars;
+  away: typeof away;
   board: typeof board;
   brain: typeof brain;
   brainMap: typeof brainMap;

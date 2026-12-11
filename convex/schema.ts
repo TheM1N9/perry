@@ -687,6 +687,9 @@ export default defineSchema({
   /** The first time the owner talked to the desktop pet, which the welcome page waits for. */
   petFirstWords: defineTable({ at: v.number() }),
 
+  /** When the owner last saw "While you were away" on any screen: one row, so a summary read on one device isn't repeated on another (away.ts). */
+  awaySeen: defineTable({ at: v.number() }),
+
   petSetup: defineTable({
     action: v.union(v.literal("on"), v.literal("off")),
     state: v.union(v.literal("working"), v.literal("failed"), v.literal("done")),
