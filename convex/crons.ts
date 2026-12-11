@@ -17,6 +17,9 @@ crons.interval(
   {},
 );
 
+// Tell the owner when an engine they rely on is signed out or near its plan's limit (engineHealth.ts).
+crons.interval("check the engines", { minutes: 5 }, internal.engineHealth.sweep, {});
+
 // Proactivity: scheduled jobs and the heartbeat. Each job decides if it is due.
 crons.interval("run due jobs", { minutes: 1 }, internal.jobs.tick, {});
 

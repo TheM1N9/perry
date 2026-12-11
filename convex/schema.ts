@@ -311,6 +311,8 @@ export default defineSchema({
     quietHours: v.optional(v.object({ start: v.string(), end: v.string() })),
     /** How many of Perry's own messages may reach the phone in a day; the rest wait for tomorrow. Unset: no limit. */
     dailyLimit: v.optional(v.number()),
+    /** Engines the owner relies on that are signed out on every computer that has them, and since when (engineHealth.ts); cleared once one is signed in. */
+    engineOutSince: v.optional(v.record(v.string(), v.number())),
     /** Which of Perry's own notices may speak (lib/notices.ts); a class left out is on. */
     notices: v.optional(vNotices),
     /** True lets an urgent notice (and an approval or question) through quiet hours: "important only". Unset: quiet hours hold everything. */

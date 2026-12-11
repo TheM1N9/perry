@@ -142,6 +142,11 @@ const NOTICE = "notice:";
 /** The phone push that carries each class of notice, where it has one. */
 const NOTICE_PUSH: Partial<Record<NoticeClass, PushKind>> = { health: "health" };
 
+/** Whether a notice for this key was already raised, so a sweep need not ask again. */
+export async function noticeSaid(ctx: QueryCtx, key: string): Promise<boolean> {
+  return Boolean(await ctx.db.query("sent").withIndex("by_from", (q) => q.eq("fromId", `${NOTICE}${key}`)).first());
+}
+
 /**
  * The one way Perry raises something on his own that is not a heartbeat finding, a job's result or a reminder
  * (issue #595). `key` names the state it is about ("engine:codex:signed-out"), so what is said once for a state

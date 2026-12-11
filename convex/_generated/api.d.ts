@@ -24,6 +24,7 @@ import type * as conversations from "../conversations.js";
 import type * as crons from "../crons.js";
 import type * as dashboard from "../dashboard.js";
 import type * as devices from "../devices.js";
+import type * as engineHealth from "../engineHealth.js";
 import type * as engineUpdates from "../engineUpdates.js";
 import type * as engines from "../engines.js";
 import type * as history from "../history.js";
@@ -172,6 +173,7 @@ declare const fullApi: ApiFromModules<{
   crons: typeof crons;
   dashboard: typeof dashboard;
   devices: typeof devices;
+  engineHealth: typeof engineHealth;
   engineUpdates: typeof engineUpdates;
   engines: typeof engines;
   history: typeof history;
