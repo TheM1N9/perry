@@ -37,6 +37,7 @@ import { SegmentedControl } from "~/t3/components/ui/SegmentedControl";
 import { MOBILE_SHAPE } from "~/t3/lib/designTokens";
 import { useKeepTop } from "~/ui/keep-top";
 import { ConnectionBanner } from "~/ui";
+import { VersionSkewNotice } from "~/updates/skew-notice";
 import { BehindBar, tabTitle, UnderBar, useAwayTitle } from "~/ui/header";
 import { ProgressLine } from "~/ui/progress-line";
 import { useSteady } from "~/ui/steady";
@@ -96,6 +97,7 @@ export default function Library() {
         const top = (
           <View className="w-full gap-3 self-center pt-2" style={{ maxWidth: MAX_WIDTH }}>
             <ConnectionBanner />
+            <VersionSkewNotice />
             <SegmentedControl options={PANES} selected={view} onSelect={(next) => { setView(next); router.setParams({ view: next }); }} role="tab" />
             {view === "meetings" && !offline
               ? connection.version.phoneRecording
