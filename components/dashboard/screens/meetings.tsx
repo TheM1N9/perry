@@ -518,7 +518,7 @@ function Speakers({ meeting, onRewrite }: { meeting: MeetingView; onRewrite: () 
             {others(speaker).map((each) => <DropdownMenuItem key={each} onClick={() => rename(speaker, each)}>{each}</DropdownMenuItem>)}
             {speaker.source !== "you" && <DropdownMenuItem onClick={() => void attempt(() => mine({ key, id: meeting.id, speaker: speaker.id }))}>That’s me</DropdownMenuItem>}
             <DropdownMenuItem onClick={() => { setTyped(speaker.named ? speaker.label : ""); setTyping(speaker); }}><PencilIcon />Type a name…</DropdownMenuItem>
-            {speaker.named && speaker.source !== "you" && <DropdownMenuItem onClick={() => rename(speaker, "")}>Clear name</DropdownMenuItem>}
+            {speaker.named && !speaker.calendar && speaker.source !== "you" && <DropdownMenuItem onClick={() => rename(speaker, "")}>Clear name</DropdownMenuItem>}
           </DropdownMenuContent>
         </DropdownMenu>
       </li>)}

@@ -15,10 +15,15 @@ const DIR = process.env.PERRY_VOICES_DIR ?? store.voicesDir(HOME);
 
 /** A speaker was named (or claimed as the owner's own): their voice in that meeting is kept under the name. */
 export const remember = internalAction({
-  args: { id: v.id("meetings"), speaker: v.string(), name: v.optional(v.string()) },
+  args: { id: v.id("meetings"), speaker: v.string(), name: v.optional(v.string()), previous: v.optional(v.string()) },
   handler: async (_ctx, args): Promise<null> => {
     const print = store.readMeeting(DIR, args.id)?.speakers?.[args.speaker];
     if (!print) return null;
+    // A name fixed (a typo) must not leave the same voice under both: the old one goes if this meeting is all it was learned from.
+    if (args.previous && args.previous.toLowerCase() !== args.name?.toLowerCase()) {
+      const old = Object.entries(store.readVoices(DIR).people).find(([name]) => name.toLowerCase() === args.previous!.toLowerCase());
+      if (old && old[1].seconds <= print.seconds * 1.05 + 1) store.forget(DIR, args.previous);
+    }
     if (args.name) store.remember(DIR, args.name, print);
     else store.rememberOwner(DIR, print);
     return null;

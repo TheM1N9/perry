@@ -274,11 +274,12 @@ export function listener({ here, models, voices = join(models, "..", "voices"), 
       return;
     }
     // The cloud's chunk only asked where the voices change: its words come from the cloud, one call a turn.
-    const asked = session.speech?.provider === "groq" ? session.splits.get(message.seq) : null;
-    if (asked) {
+    if (session.speech?.provider === "groq") {
+      // Everything this worker answers is a split. One that came after its wait ended has nobody waiting: not a chunk's words.
+      const asked = session.splits.get(message.seq);
       session.splits.delete(message.seq);
       if (message.type === "done" && message.state) learn(session, message);
-      asked(message.type === "done" ? message : null);
+      asked?.(message.type === "done" ? message : null);
       return;
     }
     const chunk = session.writing;
@@ -447,7 +448,8 @@ export function listener({ here, models, voices = join(models, "..", "voices"), 
 
   /** Voiceprints kept for naming speakers later, and the owner's own voice, when the owner allows it. */
   function keepVoices(session) {
-    if (!session.memory || !session.id) return;
+    // A meeting the owner deleted takes its voiceprints with it.
+    if (!session.memory || !session.id || session.gone) return;
     try {
       if (session.speakerPrints && session.printsChanged) saveMeeting(voices, session.id, { speakers: session.speakerPrints });
       const owner = session.owner?.take();

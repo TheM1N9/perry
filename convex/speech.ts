@@ -172,7 +172,7 @@ export const phonePiece = internalAction({
     } finally {
       await ctx.storage.delete(args.storageId).catch(() => {});
     }
-    await ctx.runMutation(internal.meetings.phonePieceDone, { id: args.id, piece: args.piece, segments, ...(speakers && Object.keys(speakers).length ? { speakers } : {}), ...(failed ? { droppedMs: args.durationMs } : {}) });
+    await ctx.runMutation(internal.meetings.phonePieceDone, { id: args.id, piece: args.piece, segments, ...(speakers ? { speakers: Object.fromEntries(Object.entries(speakers).filter(([id]) => segments.some((line) => line.speaker === id))) } : {}), ...(failed ? { droppedMs: args.durationMs } : {}) });
     return null;
   },
 });

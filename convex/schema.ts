@@ -112,6 +112,8 @@ export const vSpeaker = v.object({
   recognised: v.optional(v.boolean()),
   /** The owner said "Not them" to a recognised name: it is not given again. */
   rejected: v.optional(v.boolean()),
+  /** A suggested name the owner turned down: a later write-up does not offer it again. */
+  dismissed: v.optional(v.string()),
 });
 /** The engine a chat, turn or job runs on (lib/engines.ts). */
 export const vEngine = v.union(

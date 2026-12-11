@@ -262,7 +262,8 @@ export function clusterer({ state, people = [], owner = null, allowOwner = false
     for (const local of locals) {
       const print = prints[local];
       const speaker = speakers.find((each) => each.id === placed[local]);
-      if (!print || print.seconds < ADDS_S) continue;
+      // A voice's first print starts its centroid, however short; later ones need enough sound to move it.
+      if (!print || (speaker.sum && print.seconds < ADDS_S)) continue;
       speaker.sum ??= new Float32Array(print.vector.length);
       for (let i = 0; i < speaker.sum.length; i++) speaker.sum[i] += print.vector[i] * print.seconds;
       speaker.seconds += print.seconds;

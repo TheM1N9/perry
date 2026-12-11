@@ -73,7 +73,7 @@ function RememberedVoices() {
       </li>)}
     </ul>
     <div className="flex justify-end pt-2">
-      <ActionButton size="sm" variant="outline" action={async () => { await forgetAll({ key }); await refresh(); toast.success("All remembered voices deleted."); }}>Delete all</ActionButton>
+      <ActionButton size="sm" variant="outline" confirm={{ title: "Delete all remembered voices?", body: "Perry forgets every voice, including those kept from past meetings. This can’t be undone.", label: "Delete all" }} action={async () => { await forgetAll({ key }); await refresh(); toast.success("All remembered voices deleted."); }}>Delete all</ActionButton>
     </div>
   </div>;
 }

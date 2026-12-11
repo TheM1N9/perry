@@ -69,7 +69,8 @@ export function diarizePiece(meetingId: string, audio: Buffer, signal: AbortSign
       people: Object.entries(known.people).map(([name, print]) => ({ name, vector: print.vector })),
       owner: known.owner?.vector ?? null,
     });
-    saveMeeting(DIR, meetingId, { cluster: answer.state, speakers: answer.prints });
+    // What the meeting's speakers sound like is only kept, to name them from later, when the owner lets Perry remember voices.
+    saveMeeting(DIR, meetingId, { cluster: answer.state, ...(options.memory ? { speakers: answer.prints } : {}) });
     const speakers: PieceSpeakers = {};
     for (const part of answer.parts) if (part.speaker) speakers[part.speaker] ??= {};
     for (const found of answer.found) speakers[found.id] = found.name ? { name: found.name, recognised: true } : { you: true, recognised: true };

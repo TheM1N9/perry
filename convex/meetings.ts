@@ -68,7 +68,9 @@ export type MeetingSegment = { seq: number; source: "you" | "them"; startMs: num
 /** One voice for the transcript's rename menu. */
 export type SpeakerView = {
   id: string; label: string; named: boolean; source: "you" | "them"; recognised: boolean; suggested?: string;
-  /** What to rename them to, from the calendar invite. */
+  /** The name is the calendar's (the one other invitee), not one that was given: there is nothing to clear. */
+  calendar: boolean;
+  /** How many lines this voice said, and the first of them. */
   lines: number; sample: string;
 };
 export type SpeakersView = { speakers: SpeakerView[]; attendees: string[]; written: boolean };
@@ -525,7 +527,7 @@ export const speakers = query({
       speakers: [...seen.entries()].sort((a, b) => Number(a[0].slice(1)) - Number(b[0].slice(1))).map(([speaker, found]) => {
         const info = meeting.speakers![speaker];
         const who = speakerName(speaker, meeting.speakers, attendees);
-        return { id: speaker, label: who.label, named: who.named, source: info.source, recognised: info.recognised === true && Boolean(info.name), ...(info.suggested && !info.name ? { suggested: info.suggested } : {}), ...found };
+        return { id: speaker, label: who.label, named: who.named, calendar: who.named && !info.name && info.source !== "you", source: info.source, recognised: info.recognised === true && Boolean(info.name), ...(info.suggested && !info.name ? { suggested: info.suggested } : {}), ...found };
       }),
     };
   },
@@ -551,10 +553,10 @@ export const nameSpeaker = mutation({
     assertDashboardKey(args.key);
     const { speakers } = await speakersOf(ctx, args.id, args.speaker);
     const name = args.name.trim().slice(0, 60);
-    const { name: _old, recognised: _recognised, suggested: _suggested, rejected: _rejected, ...rest } = speakers[args.speaker];
+    const { name: previous, recognised: _recognised, suggested: _suggested, rejected: _rejected, ...rest } = speakers[args.speaker];
     speakers[args.speaker] = { ...rest, ...(name ? { name } : {}), source: name ? "them" : rest.source };
     await ctx.db.patch(args.id, { speakers });
-    if (name && await voiceMemoryOn(ctx)) await ctx.scheduler.runAfter(0, internal.speakers.remember, { id: args.id, speaker: args.speaker, name });
+    if (name && await voiceMemoryOn(ctx)) await ctx.scheduler.runAfter(0, internal.speakers.remember, { id: args.id, speaker: args.speaker, name, ...(previous ? { previous } : {}) });
     return null;
   },
 });
@@ -594,8 +596,8 @@ export const dismissSuggestion = mutation({
   handler: async (ctx, args) => {
     assertDashboardKey(args.key);
     const { speakers } = await speakersOf(ctx, args.id, args.speaker);
-    const { suggested: _suggested, ...rest } = speakers[args.speaker];
-    speakers[args.speaker] = rest;
+    const { suggested, ...rest } = speakers[args.speaker];
+    speakers[args.speaker] = { ...rest, ...(suggested ? { dismissed: suggested } : {}) };
     await ctx.db.patch(args.id, { speakers });
     return null;
   },
@@ -837,7 +839,7 @@ export const finishNotes = mutation({
     for (const { speaker, name } of (args.suggestions ?? []).slice(0, 12)) {
       const clean = name.trim().replace(/\s+/g, " ").slice(0, 60);
       const info = speakers[speaker];
-      if (info && !info.name && info.source !== "you" && clean && !/^(you|them|others?|speaker \d+)$/i.test(clean) && !onlyAttendee(speakers, meeting.attendees)) speakers[speaker] = { ...info, suggested: clean };
+      if (info && !info.name && info.source !== "you" && clean && info.dismissed?.toLowerCase() !== clean.toLowerCase() && !/^(you|them|others?|speaker \d+)$/i.test(clean) && !onlyAttendee(speakers, meeting.attendees)) speakers[speaker] = { ...info, suggested: clean };
     }
     await ctx.db.patch(args.id, {
       ...(meeting.speakers ? { speakers } : {}),
