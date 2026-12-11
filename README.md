@@ -119,7 +119,6 @@ Supported engine names are `codex`, `claude`, `grok`, `cursor`, `fx`, `kiro`, `m
 ## Voice and the desktop pet
 
 - **Talk instead of typing.** Use voice input in the dashboard or hold the desktop pet's hotkey. The pet's voice input is transcribed on your machine.
-- **Write with Riff.** Open Riff from the sidebar, create a document, then dictate and ask for edits, images or links. It uses your browser's speech service, which may process audio online. Typed instructions work too.
 - **Take meeting notes.** The optional pet can detect microphone activity and suggest recording. You choose when recording starts. Calendar connections help it suggest upcoming meetings. Transcription is local by default; optional Groq transcription sends audio to Groq.
 - **Ask about your screen.** Show the pet your current window or let Perry look when your question needs it. The chat shows the captured picture. Screen access can be turned off in Settings.
 
