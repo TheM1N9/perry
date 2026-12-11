@@ -3,9 +3,10 @@ import { internal } from "./_generated/api";
 import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { assertDashboardKey } from "./lib/auth";
-import { canInstall, ENGINE_LABELS, LOCKED_DOWN_BEFORE, refusal, updateOf, type EngineKind, type EngineUpdate, type LoginInteraction } from "./lib/engines";
+import { canInstall, ENGINE_LABELS, FREE_ENGINE, LOCKED_DOWN_BEFORE, refusal, updateOf, type EngineKind, type EngineUpdate, type LoginInteraction } from "./lib/engines";
 import { defaultEngine, guestEngine } from "./installation";
 import { authenticate } from "./runner";
+import { queueInstall } from "./engineUpdates";
 import { vEngine, vEngineStatus, vLoginInteraction } from "./schema";
 
 /**
@@ -254,6 +255,7 @@ export const updateAuth = mutation({
           id: request.id,
           kind: request.kind,
           ...(request.method ? { method: request.method } : {}),
+          ...(request.code && args.status === "running" ? { code: request.code } : {}),
           status: args.status,
           ...(args.status === "running" && args.interaction ? { interaction: args.interaction } : {}),
           ...(args.error ? { error: args.error.slice(0, 500) } : {}),
@@ -286,6 +288,10 @@ export type EngineView = {
   installable?: boolean;
   /** It can be locked down for a chat with someone else: no shell, files or computer (engineLockable). */
   lockable?: true;
+  /** Its desktop app is on that computer (runner/apps.ts), such as "ChatGPT" for Codex: the same account signs in. */
+  app?: { name: string };
+  /** It is ready with no account, as OpenCode's free models are (lib/engines.ts, FREE_ENGINE). */
+  free?: true;
 };
 
 export type EngineUpdating = Pick<Doc<"engineUpdates">, "status" | "command" | "waitingFor" | "from" | "to" | "output" | "error" | "requestedAt" | "finishedAt" | "install">;
@@ -329,6 +335,8 @@ export const list = query({
             message: status.message,
             error: status.error,
             ...(status.methods?.length ? { methods: status.methods } : {}),
+            ...(status.app ? { app: status.app } : {}),
+            ...(status.kind === FREE_ENGINE ? { free: true as const } : {}),
             ...(engineLockable(runner, status.kind) ? { lockable: true as const } : {}),
             ...(canInstall(status.kind, runner.platform as NodeJS.Platform | undefined) ? { installable: true } : {}),
             ...(request ? { request: { kind: request.kind, status: request.status, interaction: request.interaction, error: request.error } } : {}),
@@ -359,5 +367,89 @@ export const requestAuth = mutation({
       engineAuth: { ...runner.engineAuth, [args.engine]: { id: (current?.id ?? 0) + 1, kind: args.kind, ...(args.method ? { method: args.method.slice(0, 40) } : {}), status: "queued" } },
     });
     return null;
+  },
+});
+
+/**
+ * Start an engine's sign-in on a computer if it needs one: installed, not signed in, not too old, none already
+ * under way. True when one is now queued or running. The sign-in itself is the same request Settings makes
+ * (requestAuth), which the runner answers with what the owner must do.
+ */
+export async function startSignIn(ctx: MutationCtx, runner: Doc<"runners">, engine: EngineKind): Promise<boolean> {
+  const status = statusesOf(runner).find((item) => item.kind === engine);
+  if (!status?.installed || status.signedIn || tooOld(runner, engine)) return false;
+  const current = runner.engineAuth?.[engine];
+  if (current?.status === "queued" || current?.status === "running") return true;
+  await ctx.db.patch(runner._id, { engineAuth: { ...runner.engineAuth, [engine]: { id: (current?.id ?? 0) + 1, kind: "login" as const, status: "queued" as const } } });
+  return true;
+}
+
+/**
+ * One tap to get an engine working on a computer: install its CLI if it isn't there (into Perry's own folder,
+ * no terminal and no admin rights), then sign it in, with what the owner must do shown through `list`
+ * (`request.interaction`, and `updating` while it installs). Safe to call again: it does whatever is next, and
+ * says which step it is on. "ready" is installed and signed in (OpenCode's free models need no account).
+ */
+export const setUp = mutation({
+  args: { key: v.string(), runnerId: v.id("runners"), engine: vEngine },
+  returns: v.union(v.literal("ready"), v.literal("installing"), v.literal("signing-in")),
+  handler: async (ctx, args): Promise<"ready" | "installing" | "signing-in"> => {
+    assertDashboardKey(args.key);
+    const runner = await ctx.db.get(args.runnerId);
+    const label = ENGINE_LABELS[args.engine];
+    if (!runner || runner.revoked) throw new Error("That computer isn't connected to Perry.");
+    if (!isOnline(runner)) throw new Error(`Open Perry on ${runner.name} to set up ${label}.`);
+    const status = statusesOf(runner).find((item) => item.kind === args.engine);
+    if (!status?.installed) return await queueInstall(ctx, runner, args.engine);
+    if (status.signedIn) return "ready";
+    const old = tooOld(runner, args.engine);
+    if (old) throw new Error(refusal(label, old, runner.name));
+    await startSignIn(ctx, runner, args.engine);
+    return "signing-in";
+  },
+});
+
+/**
+ * Give a sign-in that waits for a code (interaction `{ type: "browser", needsCode: true }`) the code the
+ * page ended on. It is kept only until the runner takes it (takeAuthCode), which passes it to the engine's
+ * own CLI on that computer; Perry reads nothing of the account and keeps no token.
+ */
+export const submitAuthCode = mutation({
+  args: { key: v.string(), runnerId: v.id("runners"), engine: vEngine, code: v.string() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    assertDashboardKey(args.key);
+    const runner = await ctx.db.get(args.runnerId);
+    const request = runner?.engineAuth?.[args.engine];
+    const code = args.code.trim();
+    if (!runner || request?.status !== "running" || request.interaction?.type !== "browser" || !request.interaction.needsCode) throw new Error("That sign-in isn't waiting for a code.");
+    if (!code || code.length > 500 || /\s/.test(code)) throw new Error("That doesn't look like the code from the page. Copy it again.");
+    await ctx.db.patch(runner._id, { engineAuth: { ...runner.engineAuth, [args.engine]: { ...request, code } } });
+    return null;
+  },
+});
+
+/** Sign-ins that have a code waiting for the runner (never the code: takeAuthCode hands that over once). */
+export const authCodes = query({
+  args: { token: v.string() },
+  handler: async (ctx, args): Promise<Array<{ engine: EngineKind; id: number }>> => {
+    const runner = await authenticate(ctx, args.token);
+    return Object.entries(runner.engineAuth ?? {})
+      .filter(([, request]) => request.status === "running" && request.code)
+      .map(([engine, request]) => ({ engine: engine as EngineKind, id: request.id }));
+  },
+});
+
+/** The runner takes the code for a sign-in: it is returned once and cleared. */
+export const takeAuthCode = mutation({
+  args: { token: v.string(), engine: vEngine, id: v.number() },
+  returns: v.union(v.string(), v.null()),
+  handler: async (ctx, args) => {
+    const runner = await authenticate(ctx, args.token);
+    const request = runner.engineAuth?.[args.engine];
+    if (!request?.code || request.id !== args.id || request.status !== "running") return null;
+    const { code, ...rest } = request;
+    await ctx.db.patch(runner._id, { engineAuth: { ...runner.engineAuth, [args.engine]: rest } });
+    return code;
   },
 });

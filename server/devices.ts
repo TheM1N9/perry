@@ -25,7 +25,7 @@ import { ANYWHERE_HEADER, DEVICE_SESSION_PREFIX, deviceOfSession, sameSecret } f
  */
 const PET_CALLS: Record<string, "which pet" | true> = {
   "todos:board": true, "todos:add": true, "todos:restore": true, "todos:setDone": true, "todos:pushBack": true, "todos:remove": true, "todos:setRepeat": true, "todos:endDay": true,
-  "todos:presence": "which pet", "todos:calling": "which pet",
+  "todos:presence": "which pet", "todos:calling": "which pet", "pet:permissions": "which pet",
   "approvals:pending": true, "approvals:pendingCount": true, "approvals:decide": true,
   "questions:pendingCount": true, "questions:pendingForOwner": true,
   "dashboard:getInbox": true, "dashboard:dismissInbox": true, "dashboard:getShortcuts": true, "dashboard:getActivity": true,

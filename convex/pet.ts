@@ -68,6 +68,8 @@ export type PetView = {
   host: string;
   /** Whether the owner has ever talked to him. */
   heardVoice: boolean;
+  /** What the desktop app on Perry's computer is allowed by the system (microphone, accessibility, screen, notifications, login, wake), once it has said. */
+  permissions?: Record<string, boolean>;
   setup: { action: "on" | "off"; state: "working" | "failed" | "done"; step?: string; error?: string; at: number } | null;
 };
 
@@ -83,6 +85,7 @@ export const status = query({
       theme: themeOf(readConfig()),
       host: hostname(),
       heardVoice: Boolean(await ctx.db.query("petFirstWords").first()),
+      ...(presence?.permissions ? { permissions: presence.permissions } : {}),
       setup: setup ? {
         action: setup.action,
         state: stale ? "failed" : setup.state,
@@ -91,6 +94,25 @@ export const status = query({
         at: setup.finishedAt ?? setup.startedAt,
       } : null,
     };
+  },
+});
+
+/**
+ * The desktop app on a computer says what the system lets it do (its onboarding's Permissions, pet/desktop/permissions.js),
+ * apart from the pet's check-in, which would clear it. `device` is set by the server for a paired computer (server/devices.ts).
+ * A computer with no check-in yet gets a row that counts as not running (seenAt 0) until its first one.
+ */
+export const permissions = mutation({
+  args: { key: v.string(), device: v.optional(v.id("petDevices")), permissions: v.record(v.string(), v.boolean()) },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    assertDashboardKey(args.key);
+    // Small and named: the app's rows, never free text.
+    const kept = Object.fromEntries(Object.entries(args.permissions).filter(([name]) => /^[a-z]{2,16}$/.test(name)).slice(0, 12));
+    const existing = (await ctx.db.query("petPresence").collect()).find((row) => row.device === args.device);
+    if (existing) await ctx.db.patch(existing._id, { permissions: kept });
+    else await ctx.db.insert("petPresence", { device: args.device, seenAt: 0, activeAt: 0, permissions: kept });
+    return null;
   },
 });
 
