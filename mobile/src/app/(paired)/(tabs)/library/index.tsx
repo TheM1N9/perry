@@ -2,7 +2,8 @@
  * The Library tab: Perry's Library and Meetings (components/dashboard/screens/library.tsx, meetings.tsx), switched by
  * a segmented control. Files: a grid of every file the owner gave Perry and every file Perry made, filtered by who
  * made it, found by name and grouped by how recent it is; a tap opens its page (file/[id].tsx). Meetings: the calls
- * the desktop pet took notes of, by day, newest first, found by title; a tap opens its notes (meeting/[id]/index.tsx). Recording,
+ * the desktop pet took notes of, by day, newest first, found by title, and, once typing pauses and Perry is reachable, by
+ * what its notes and transcript say (library/search.tsx), a moment said opening the transcript there; a tap opens its notes (meeting/[id]/index.tsx). Recording,
  * templates and meeting settings stay with the desktop pet.
  *
  * Each view paints at once from the copy kept on the phone, with a thin line while it updates, and offline shows that
@@ -17,12 +18,13 @@ import { functionName } from "@/client/backend";
 import { useAction, useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { LibraryItem } from "@/convex/library";
-import type { MeetingSummary } from "@/convex/meetings";
+import type { MeetingHit, MeetingSummary } from "@/convex/meetings";
 import { readKeptFiles, readKeptMeetings, writeKeptFiles, writeKeptMeetings } from "~/library/cache";
 import type { Server } from "~/library/files";
 import { byRecency, filesShown, meetingDays, WHO, type Who } from "~/library/list";
 import { LibraryNotice } from "~/library/notice";
 import { FileTile, GroupHeader, MeetingRow } from "~/library/rows";
+import { HitRow, SEARCH_DELAY_MS, SEARCH_MIN, useMeetingSearch } from "~/library/search";
 import { useKept } from "~/library/use-kept";
 import { serverNow } from "~/perry/clock";
 import { usePrefetch } from "~/perry/prefetch";
@@ -106,7 +108,7 @@ export default function Library() {
         );
         return view === "files"
           ? <Files key="files" top={top} items={shownFiles} total={files.value?.total} server={server} now={now} checking={checking} unavailable={unavailable && !shownFiles} />
-          : <Meetings key="meetings" top={top} meetings={shownMeetings} now={now} checking={checking} unavailable={unavailable && !shownMeetings} />;
+          : <Meetings key="meetings" top={top} meetings={shownMeetings} serverKey={key} online={!offline} now={now} checking={checking} unavailable={unavailable && !shownMeetings} />;
       })()}
       <BehindBar />
       {lining ? <UnderBar><ProgressLine label={view === "files" ? "Updating your files" : "Updating your meetings"} /></UnderBar> : null}
@@ -181,16 +183,31 @@ function Files({ top, items, total, server, now, checking, unavailable }: {
   );
 }
 
-function Meetings({ top, meetings, now, checking, unavailable }: { top: ReactNode; meetings: MeetingSummary[] | null; now: number; checking: boolean; unavailable: boolean }) {
+/** What a day of the list, or the page of search results, holds as one row of the section list. */
+type MeetingsRow = { meetings: MeetingSummary[] } | { hits: MeetingHit[] };
+
+function Meetings({ top, meetings, serverKey, online, now, checking, unavailable }: { top: ReactNode; meetings: MeetingSummary[] | null; serverKey: string; online: boolean; now: number; checking: boolean; unavailable: boolean }) {
   const [typed, setTyped] = useState("");
   const search = useDeferredValue(typed.trim().toLowerCase());
+  // Perry is asked what the notes and transcript say once typing has paused; its answers are held only while the box has words.
+  const [settled, setSettled] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(typed.trim()), SEARCH_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [typed]);
+  const found = useMeetingSearch(serverKey, settled, online);
+  const { hits } = found;
+  const asking = typed.trim().length >= SEARCH_MIN;
   const input = useRef<TextInputInstance>(null);
   const days = useMemo(() => {
     if (!meetings) return [];
     const found = search ? meetings.filter((meeting) => meeting.title.toLowerCase().includes(search)) : meetings;
-    return meetingDays(found, now).map((group) => ({ title: group.day, count: group.meetings.length, data: [group.meetings] }));
+    return meetingDays(found, now).map((group) => ({ title: group.day, count: group.meetings.length, data: [{ meetings: group.meetings }] as MeetingsRow[] }));
   }, [meetings, now, search]);
+  const sections = !hits ? days : hits.length ? [{ title: hits.length === 1 ? "1 meeting" : `${hits.length}${found.more ? "+" : ""} meetings`, count: hits.length, data: [{ hits }] as MeetingsRow[] }] : [];
   const open = useCallback((meeting: MeetingSummary) => router.push({ pathname: "/meeting/[id]", params: { id: meeting.id } }), []);
+  const openHit = useCallback((id: string) => router.push({ pathname: "/meeting/[id]", params: { id } }), []);
+  const openAt = useCallback((id: string, startMs: number) => router.push({ pathname: "/meeting/[id]/transcript", params: { id, at: String(startMs) } }), []);
   const scrollTo = useRef<(y: number) => void>(undefined);
   const { props: keepTop } = useKeepTop((y) => scrollTo.current?.(y));
   return (
@@ -198,8 +215,8 @@ function Meetings({ top, meetings, now, checking, unavailable }: { top: ReactNod
     <SectionList
       testID="library-meetings" ref={(view) => { scrollTo.current = (y) => view?.getScrollResponder()?.scrollTo({ y, animated: false }); }} {...keepTop}
       contentInsetAdjustmentBehavior="automatic"
-      sections={days}
-      keyExtractor={(group) => group[0]!.id}
+      sections={sections}
+      keyExtractor={(row) => "hits" in row ? "hits" : row.meetings[0]!.id}
       stickySectionHeadersEnabled={false}
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
@@ -209,18 +226,22 @@ function Meetings({ top, meetings, now, checking, unavailable }: { top: ReactNod
           {top}
           {meetings?.length ? (
             <View className="flex-row">
-              <SearchField inputRef={input} autoFocus={false} accessibilityLabel="Search your meetings" clearAccessibilityLabel="Clear search" placeholder="Search by title" value={typed} onChangeText={setTyped} />
+              <SearchField inputRef={input} autoFocus={false} accessibilityLabel="Search your meetings" clearAccessibilityLabel="Clear search" placeholder={online ? "Search titles, notes and what was said" : "Search by title"} value={typed} onChangeText={setTyped} />
             </View>
           ) : null}
+          {asking && (found.failed || found.unsupported || !online) ? <Text accessibilityLiveRegion="polite" className="px-2 text-sm text-foreground-muted">{found.unsupported ? "Update Perry on your computer to search notes and transcripts. Titles only for now." : !online ? "Perry is out of reach, so this searches titles only." : "Couldn't search Perry just now. Showing title matches."}</Text> : null}
         </View>
       }
       renderSectionHeader={({ section }) => <GroupHeader title={section.title} count={section.count} />}
-      renderItem={({ item: group }) => (
+      renderItem={({ item: row }) => (
         <View className="overflow-hidden border-continuous bg-grouped-card" style={{ borderRadius: MOBILE_SHAPE.group.ios }}>
-          {group.map((meeting, index) => <MeetingRow key={meeting.id} meeting={meeting} first={index === 0} onOpen={open} />)}
+          {"hits" in row
+            ? row.hits.map((hit, index) => <HitRow key={hit.id} hit={hit} q={settled} first={index === 0} onOpen={openHit} onOpenAt={openAt} />)
+            : row.meetings.map((meeting, index) => <MeetingRow key={meeting.id} meeting={meeting} first={index === 0} onOpen={open} />)}
         </View>
       )}
-      ListEmptyComponent={
+      ListFooterComponent={hits && found.more ? <View className="pt-3"><Button label="Show more" tone="outline" disabled={found.loading} onPress={found.showMore} /></View> : undefined}
+      ListEmptyComponent={hits && !hits.length ? <EmptyState variant="plain" title="Nothing found" detail={`No meeting has “${settled}” in its title, notes or transcript.`} action={<Button label="Clear" tone="outline" onPress={() => setTyped("")} />} /> :
         unavailable ? <EmptyState variant="plain" title="Can't show your meetings" detail="Perry can't show your meetings right now. Try again in a moment." />
           : meetings === null ? checking ? <Text accessibilityLiveRegion="polite" className="px-2 pt-5 text-sm text-foreground-muted">Loading your meetings…</Text> : undefined
             : meetings.length && search ? <EmptyState variant="plain" title="Nothing matches" detail={`No meeting's title has “${typed.trim()}”.`} action={<Button label="Clear" tone="outline" onPress={() => setTyped("")} />} />
