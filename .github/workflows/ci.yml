@@ -26,6 +26,11 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Two tiers. A pull request into qa gets the fast one: one Linux check (lint, typechecks, build, unit tests, smoke),
+  # plus the site's and the phone app's typechecks when they change; about 3 minutes. Everything slow (the end-to-end
+  # replays, real service, desktop history, Windows and macOS, the phone app's export) runs on each push to qa, one run
+  # at a time, and on a release (a pull request into main), which must pass before anything ships.
+  #
   # What this run needs, from the files it changes (as T3 Code's CI does). A pull request into qa that touches nothing
   # platform-specific runs on Linux only, so it never waits for the owner's Mac; one that touches only docs, the site,
   # the phone app or film skips the app's checks. A push (qa or main), a pull request into main (a release) and a
@@ -42,6 +47,7 @@ jobs:
       desktop: ${{ steps.detect.outputs.desktop }}
       site: ${{ steps.detect.outputs.site }}
       mobile: ${{ steps.detect.outputs.mobile }}
+      e2e: ${{ steps.detect.outputs.e2e }}
       files: ${{ steps.detect.outputs.files }}
     steps:
       - id: detect
@@ -54,7 +60,7 @@ jobs:
         run: |
           set -u
           out() { echo "$1=$2" >> "$GITHUB_OUTPUT"; echo "$1=$2"; }
-          everything() { for gate in app full desktop site mobile; do out "$gate" true; done; exit 0; }
+          everything() { for gate in app full desktop site mobile e2e; do out "$gate" true; done; exit 0; }
           [ "$EVENT" = pull_request ] && [ "$BASE" = qa ] || everything
           files=$(gh api "repos/$REPO/pulls/$PR/files" --paginate -q '.[].filename') || everything
           # GitHub lists at most 3,000 files for a pull request; past that the list may be partial.
@@ -64,9 +70,10 @@ jobs:
           out app "$(printf '%s\n' "$files" | grep -qvE '^(docs|site|mobile|film)/|\.md$' && echo true || echo false)"
           # Code that behaves differently on each system: the runner, the scripts that install and start Perry, the
           # desktop app and pet, installers, patches, dependencies and the workflows themselves.
-          full=$(any '^(runner|scripts|pet|patches|\.github)/|^install\.(sh|ps1)$|^(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml)$')
-          out full "$full"
-          out desktop "$([ "$full" = true ] && echo true || any '^(pet|artifacts/desktop-history)/')"
+          # The fast tier: Linux only, no end-to-end runs; those come with the push to qa.
+          out full false
+          out desktop false
+          out e2e false
           out site "$(any '^site/')"
           out mobile "$(any '^(mobile|client|convex)/|^(package\.json|pnpm-lock\.yaml)$')"
           # For scripts/ci-replays.ts, which skips the replays a change can't affect.
@@ -121,6 +128,7 @@ jobs:
       # On Windows the runner is disposable, so the smoke test also has Task Scheduler read the task it would install.
       - run: bun scripts/smoke.ts ${{ runner.os == 'Windows' && '--register' || '' }}
       - name: Replays (the first half)
+        if: needs.changes.outputs.e2e == 'true'
         # bash on every system: Windows' default shell is PowerShell.
         shell: bash
         env:
@@ -190,7 +198,7 @@ jobs:
   real-service:
     name: real service (${{ matrix.os }})
     needs: changes
-    if: needs.changes.outputs.app == 'true'
+    if: needs.changes.outputs.app == 'true' && needs.changes.outputs.e2e == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -234,7 +242,7 @@ jobs:
   replays:
     name: replays (${{ matrix.os }}, 2/2)
     needs: changes
-    if: needs.changes.outputs.app == 'true'
+    if: needs.changes.outputs.app == 'true' && needs.changes.outputs.e2e == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -333,10 +341,12 @@ jobs:
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: pnpm --dir mobile install --frozen-lockfile
       - run: pnpm --dir mobile typecheck
-      - run: pnpm --dir mobile export
+      - if: needs.changes.outputs.e2e == 'true'
+        run: pnpm --dir mobile export
       # The update a nightly carries for the phone app (desktop.yml), signed with a key made here and thrown away, then
       # checked with another program than the one that signed it. A key that isn't the certificate's is refused.
       - name: The phone app's update, built and signed
+        if: needs.changes.outputs.e2e == 'true'
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
