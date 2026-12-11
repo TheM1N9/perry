@@ -152,12 +152,17 @@ try {
   type Setup = { steps: Array<{ id: string; label: string; state: string; detail: string }>; running: boolean; done: boolean; error: { message: string; details?: string } | null; blocked: unknown };
   const setup = () => app!.main<Setup | null>("return d.setup();");
 
-  // 1. The first screen offers to set Perry up here, beside pairing with one elsewhere.
-  await until(async () => (await text()).includes("Pair with your Perry"), "the first screen", 60);
+  // 1. The first screen is the welcome; one press on, "How are you starting?" offers to set Perry up here, beside joining one elsewhere.
+  await until(async () => (await text()).includes("Let’s set you up"), "the welcome", 60);
+  const welcome = await text();
+  texts.push(welcome);
+  await shot("01-welcome.png");
+  await app.page<boolean>(`document.getElementById("welcome-go").click(), true`);
+  await until(async () => (await text()).includes("This is my first Perry"), "how you start", 30);
   const first = await text();
   texts.push(first);
   await shot("01-first-screen.png");
-  check("firstScreenOffersSetup", first.includes("Set up Perry on this computer") && first.includes("Pair with your Perry"), redact(first).slice(0, 600));
+  check("firstScreenOffersSetup", first.includes("This is my first Perry") && first.includes("Add this computer to my Perry") && first.includes("Moving to a new computer?"), redact(first).slice(0, 600));
   if (!checks.firstScreenOffersSetup) throw new Error("no setup on the first screen");
 
   // 2. Set up: the checklist runs; Perry's download doesn't match its checksum, which stops it with words and Try again.
@@ -184,7 +189,7 @@ try {
     }, what, seconds);
     return last!;
   };
-  await app.page<boolean>(`document.getElementById("set-up").click(), true`);
+  await app.page<boolean>(`document.getElementById("start-go").click(), true`);
   const refused = await watch((state) => !state.running && Boolean(state.error), "the bad checksum to stop setup", 120);
   await shot("03-checksum-refused.png");
   const refusedText = await text();

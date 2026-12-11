@@ -18,6 +18,7 @@ import { FULL_ACCESS_INSTRUCTIONS, isConfirmationRequest, toolsOfChat } from "..
 import { HOME, PATHS } from "../home";
 import { describeMachine } from "../shell";
 import { updateCommand } from "../versions";
+import { cliSignIn } from "./cli-acp";
 import { killTree } from "./process";
 
 /**
@@ -595,19 +596,34 @@ export class ClaudeEngine implements Engine {
   }
 
   /**
-   * Claude Code signs in only in its own terminal flow: the owner runs `claude
-   * auth login` on the computer. Perry shows the command and waits for
-   * `claude auth status` to say it worked.
+   * `claude auth login` runs in the runner's own hidden terminal (cliSignIn): the page it prints, and opens
+   * here too, becomes a browser interaction, with `needsCode` while the CLI waits for a pasted code. The CLI
+   * keeps the credentials; Perry reads `claude auth status` for whether it worked. If the CLI prints no page,
+   * the owner is shown the command instead, as before.
    */
   async login(): Promise<LoginFlow> {
     const binary = findClaude();
     if (!binary) throw new Error("Claude Code isn't installed on this computer. Install it, then run “claude auth login” there");
     if ((await account(binary)).loggedIn) return { interaction: null, done: Promise.resolve(), cancel: () => {} };
+    const loggedIn = async () => (await account(binary).catch(() => null))?.loggedIn === true;
+    try {
+      // As found on PATH, not the file it links to: Claude Code's launcher is the name it was started by.
+      const cli = { command: binary.file, args: [] as string[] };
+      const flow = await cliSignIn(cli, ["auth", "login"], {
+        what: "Signing in to Claude Code", terminal: "claude auth login", signedIn: loggedIn,
+        paste: /paste code here/i,
+      });
+      // The CLI ending is not enough: it must say it is signed in now.
+      return { ...flow, done: flow.done.then(async () => { if (flow.interaction && !(await loggedIn())) throw new Error("Claude Code did not sign in."); }) };
+    } catch (error) {
+      // No terminal helper here (node-pty missing, say): the owner runs the command, and Perry waits for it.
+      console.warn(`Claude Code's sign-in could not run in the background: ${message(error)}`);
+    }
     let cancelled = false;
     const done = (async () => {
       for (const until = Date.now() + LOGIN_WAIT_MS; !cancelled && Date.now() < until;) {
         await sleep(3_000);
-        if ((await account(binary).catch(() => null))?.loggedIn) return;
+        if (await loggedIn()) return;
       }
       throw new Error(cancelled ? "Signing in was cancelled" : "Claude Code was not signed in within ten minutes");
     })();

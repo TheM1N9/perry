@@ -629,7 +629,7 @@ try {
 
     await step("desktopCodeErrorsInWords", async () => {
       // E1, E2 on the desktop: Perry's own words for a wrong or used code.
-      await until(async () => (await text()).includes("Pair with your Perry"), "the desktop's pairing screen", 60);
+      await until(() => one.page<boolean>(`(() => { for (const id of ["welcome-go", "pick-add", "start-go"]) document.getElementById(id)?.click(); return Boolean(document.getElementById("pairing")); })()`), "the desktop's pairing screen", 60);
       await submit(phoneApp.url, "WRNG-WRNG");
       await until(async () => (await text()).includes("That pairing code is wrong"), "the wrong code said", 30);
       const used = await newCode();

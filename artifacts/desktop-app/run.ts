@@ -809,7 +809,7 @@ try {
     desktop = await installed();
     let one = desktop;
     // Perry not set up here yet: nothing names a checkout, so it offers pairing.
-    await app.until(async () => (await one.page<string>(`document.body.innerText`)).includes("Pair with your Perry"), "the pairing screen", 60);
+    await app.until(async () => (await one.page<string>(`document.body.innerText`)).includes("Let’s set you up"), "the welcome", 60);
     // The real `perry link`, which `perry setup` runs; the open app takes it from there.
     const linked = spawnSync(process.execPath, [join(REPO, "scripts", "perry.ts"), "link"], { cwd: REPO, env: { ...process.env, PERRY_HOME: home, PERRY_NO_PATH: "1" }, encoding: "utf8" });
     assert.equal(linked.status, 0, linked.stderr);
@@ -921,11 +921,15 @@ try {
     const one = desktop;
     const text = () => one.page<string>(`document.body.innerText`);
     const submit = (code: string) => one.page(`document.getElementById("address").value = ${JSON.stringify(remote)}; document.getElementById("code").value = ${JSON.stringify(code)}; document.getElementById("pairing").requestSubmit(), true`);
+    // The first screen is the welcome: the pairing form is two presses on (welcome, then adding this computer to a Perry).
+    const toPairing = () => one.page(`(async () => { for (const id of ["welcome-go", "pick-add", "start-go"]) { for (let i = 0; i < 50 && !document.getElementById(id); i++) await new Promise((r) => setTimeout(r, 100)); document.getElementById(id)?.click(); } return true; })()`);
     const file = join(laptop, "desktop.json");
     const saved = () => JSON.parse(readFileSync(file, "utf8")) as Record<string, string | undefined>;
     const session = () => one.page<{ unlocked: boolean; device?: { id: string; name: string; kind: string } }>(`fetch("/api/session", { cache: "no-store" }).then((r) => r.json())`);
 
-    await app.until(async () => (await text()).includes("Pair with your Perry"), "the pairing screen", 60);
+    await app.until(async () => (await text()).includes("Let’s set you up"), "the welcome", 60);
+    await toPairing();
+    await app.until(() => one.page<boolean>(`Boolean(document.getElementById("pairing"))`), "the pairing screen", 60);
     const code = await newCode();
     // Closed and opened again while a pairing is being asked for: still busy, and a second one is not sent.
     const held: Array<() => void> = [];
@@ -1026,7 +1030,7 @@ try {
 
     // "Pair again" on its own Perry: the same install replaces its old row.
     await one.page(`document.getElementById("pair-again").click(), true`);
-    await app.until(async () => (await text()).includes("Pair with your Perry"), "the pairing screen again", 30);
+    await app.until(() => one.page<boolean>(`Boolean(document.getElementById("pairing"))`), "the pairing screen again", 30);
     upstream = Number(PORT);
     await submit(await newCode());
     await app.until(async () => one.signedIn(remote), "paired again", 90);

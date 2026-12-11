@@ -24,6 +24,7 @@ import { forgetKeptRetention } from "~/settings/chats";
 import { clearCachedTodos } from "~/todos/cache";
 import { TodoNotices } from "~/todos/undo";
 import { PushProvider } from "~/push/push";
+import { NotifyPrimer } from "~/push/primer";
 import { useUniwindTheme } from "~/t3/lib/useUniwindTheme";
 import { font, useColors } from "~/theme";
 import { useGlassHeader } from "~/ui/header";
@@ -43,6 +44,7 @@ export default function PairedLayout() {
     <BackendProvider client={session.client}>
       <PushProvider>
         <Switched />
+        <NotifyPrimer />
         <Outbox />
         <AppUpdates />
         <PairLinkWhilePaired />
@@ -149,6 +151,8 @@ function Screens() {
       <Stack.Screen name="settings/connection" options={{ ...glass, title: "Connection" }} />
       <Stack.Screen name="settings/computer" options={{ ...glass, title: "On your computer" }} />
       <Stack.Screen name="settings/about" options={{ ...glass, title: "About" }} />
+      {/* Offered once, after a pairing, before the phone is asked for notifications (~/push/primer.tsx). */}
+      <Stack.Screen name="notify" options={{ headerShown: false, contentStyle: { backgroundColor: "#f6f3ec" } }} />
       <Stack.Screen name="approval/[id]" options={{ headerShown: false, animation: "none" }} />
       <Stack.Screen name="needs-you" options={{ headerShown: false, animation: "none" }} />
     </Stack>

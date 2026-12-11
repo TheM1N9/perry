@@ -101,9 +101,10 @@ type QueueEdit = { id: Id<"codexTurns">; conversationId: ChatId; stash: string }
 const NO_FILES: ReadonlyArray<{ path: string; url: string }> = [];
 
 const STARTERS = [
-  "Remind me to take a break in an hour",
-  "Help me plan my day",
-  "Help me think through an idea",
+  "Plan my day tomorrow",
+  "Remind me to call Mum on Sunday",
+  "Take notes in my next meeting",
+  "Every Monday, summarise my week",
 ];
 
 const COMMANDS = [
@@ -139,6 +140,9 @@ export function ChatScreen() {
   const params = useParams<{ id?: string }>()!;
   const paramId = (params.id ?? null) as ChatId | null;
   const search = useSearchParams()!;
+  // The welcome page ends here with ?first=1: the first dashboard, whose starters arrive in a wave. The address is left clean.
+  const [first] = useState(() => search.get("first") === "1");
+  useEffect(() => { if (first) window.history.replaceState(window.history.state, "", window.location.pathname); }, [first]);
   const draftScope = paramId ?? `new:${search.get("project") ?? ""}`;
   // Which chat's composer is showing, for a send that settles after the owner moved on.
   const draftScopeNow = useRef(draftScope);
@@ -1156,7 +1160,7 @@ export function ChatScreen() {
           ) : (
             <div className="flex flex-col items-center gap-2 py-6 text-center">
               <p className="text-sm text-muted-foreground">{greeting(status?.displayName)}</p>
-              <h2 className="text-2xl font-semibold tracking-tight text-balance">{project ? `What should we work on in ${project.name}?` : "What would you like to get done?"}</h2>
+              <h2 className="text-2xl font-semibold tracking-tight text-balance">{project ? `What should we work on in ${project.name}?` : first ? "What’s first?" : "What would you like to get done?"}</h2>
             </div>
           ) : (
             <ChatFiles.Provider value={chatFiles ?? NO_FILES}>
@@ -1387,8 +1391,9 @@ export function ChatScreen() {
           </p>
           {!selectedId && (
             <div className={cn("mt-4 flex flex-wrap justify-center gap-2", (Boolean(draft) || files.length > 0) && "invisible")} aria-hidden={Boolean(draft) || files.length > 0}>
-              {STARTERS.map((text) => (
-                <Button key={text} variant="outline" className="h-9 rounded-full px-4 font-normal text-muted-foreground hover:text-foreground" onClick={() => { setDraft(text); composer.current?.focus(); }}>
+              {STARTERS.map((text, index) => (
+                // Straight after the welcome page the chips arrive in an uneven wave, once; each delay is its own.
+                <Button key={text} variant="outline" className={cn("h-9 rounded-full px-4 font-normal text-muted-foreground hover:text-foreground", first && "onb-wave")} style={first ? { "--d": `${180 + index * 45 - index * index * 5}ms` } as React.CSSProperties : undefined} onClick={() => { setDraft(text); composer.current?.focus(); }}>
                   {text}
                 </Button>
               ))}
