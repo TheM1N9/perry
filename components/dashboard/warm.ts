@@ -3,8 +3,8 @@
 import type { BackendClient } from "@/client/backend";
 
 /*
- * Prefetch on intent for the sidebar's screens: a pointer resting on Board, To-dos, Riff, Meetings, Library or
- * Brain, or focus or a press on it, starts that screen's main queries, so a click finds them loaded. They are held
+ * Prefetch on intent for the sidebar's screens: a pointer resting on Board, To-dos, Riff, Meetings, Library, Brain
+ * or Apps & skills, or focus or a press on it, starts that screen's main queries, so a click finds them loaded. They are held
  * a little while (HOLD_MS), then let go like any query nobody shows; a pointer only passing over (under
  * INTENT_MS) starts nothing.
  */
@@ -19,11 +19,15 @@ const SCREENS: Record<string, (key: string) => Array<[string, Record<string, unk
   "/live": (key) => [["notes:listLive", { key }]],
   "/meetings": (key) => [["meetings:list", { key }]],
   "/library": (key) => [["library:list", { key }]],
-  "/brain": (key) => [["notes:list", { key }]],
+  // Brain asks these together, then its memories: all of them, so a click finds none still to come.
+  "/brain": (key) => [["notes:list", { key }], ["memories:embedProgress", { key }], ["compaction:list", { key }], ["pages:memoryPages", { key }],
+    ["pages:pinnedUsage", { key }], ["dashboard:listMemories", { key, query: "" }]],
+  // Apps & skills waits for the keys before it asks Composio (screens/apps.tsx).
+  "/apps/connectors": (key) => [["dashboard:getKeys", { key }]],
 };
 
 type Held = { stops: Array<() => void>; timer: ReturnType<typeof setTimeout> };
-/** What is held now, by screen; an entry leaves when its hold ends, so this never holds more than six. */
+/** What is held now, by screen; an entry leaves when its hold ends, so this never holds more than seven. */
 const held = new Map<string, Held>();
 
 /** Start loading `href`'s screen if it is one of these; returns what cancels a start that has not happened yet. */

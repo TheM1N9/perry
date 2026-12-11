@@ -47,7 +47,7 @@ export function AppsConnectors() {
   if (!composio) return <ListSkeleton />;
   return (
     <>
-      <Connectors key={`${composio.source}${composio.preview ?? ""}`} />
+      <Connectors key={`${composio.source}${composio.preview ?? ""}`} composioKey={`${composio.source}${composio.preview ?? ""}`} />
       <Section title="Composio">
         <KeyRow name="COMPOSIO_API_KEY" className="pt-0" />
       </Section>

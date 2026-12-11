@@ -20,6 +20,9 @@ import { ActionButton, CopyButton, EmptyState, List, ListSkeleton, Page, StatusB
 
 type SkillRead = SkillView & { path: string; skill: string; files: Array<{ path: string; bytes: number }> };
 
+/** The last skills read in this tab, for the key they were read with. One, replaced by each read. */
+let keptSkills: { key: string; skills: SkillView[] } | null = null;
+
 /**
  * The skills in Perry's skills folder. They are files on this computer, not
  * rows the dashboard is told about when they change, so they are read when
@@ -27,12 +30,15 @@ type SkillRead = SkillView & { path: string; skill: string; files: Array<{ path:
  */
 export function useSkills() {
   const { dashboardKey } = useSession();
-  const listSkills = useAction(api.skills.list);
-  const [skills, setSkills] = useState<SkillView[] | null>(null);
+  const listSkills = useAction(api.skills.list, { refresh: false });
+  // The last list this tab read, shown at once while it is read again: the page and the composer's $ don't start empty.
+  const [skills, setSkills] = useState<SkillView[] | null>(() => keptSkills?.key === dashboardKey ? keptSkills.skills : null);
   const [error, setError] = useState("");
   const refresh = useCallback(async () => {
     try {
-      setSkills(await listSkills({ key: dashboardKey }));
+      const listed = await listSkills({ key: dashboardKey });
+      keptSkills = { key: dashboardKey, skills: listed };
+      setSkills(listed);
       setError("");
     } catch (cause) {
       setError(errorText(cause));
@@ -130,7 +136,7 @@ function RemoveButton({ skill, onRemove }: { skill: SkillView; onRemove: () => P
 /** One skill: where it came from, its SKILL.md, and what else is in its folder. */
 function SkillDialog({ skill, onClose, onRemove }: { skill: SkillView | null; onClose: () => void; onRemove: (skill: SkillView) => Promise<unknown> }) {
   const { dashboardKey } = useSession();
-  const readSkill = useAction(api.skills.read);
+  const readSkill = useAction(api.skills.read, { refresh: false });
   const [read, setRead] = useState<{ folder: string; skill?: SkillRead; error?: string } | null>(null);
   const folder = skill?.folder;
   useEffect(() => {
