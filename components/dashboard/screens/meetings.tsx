@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowUpIcon, ChevronDownIcon, CopyIcon, FileTextIcon, MailIcon, MessageSquareIcon, MicIcon, MoreHorizontalIcon, PencilIcon, PlusIcon, RefreshCwIcon, SearchIcon, SquareIcon, TextQuoteIcon, Trash2Icon, TriangleAlertIcon, VideoIcon, XIcon } from "lucide-react";
+import { ArrowUpIcon, CheckIcon, ChevronDownIcon, CopyIcon, FileTextIcon, MailIcon, MessageSquareIcon, MicIcon, MoreHorizontalIcon, PencilIcon, PlusIcon, RefreshCwIcon, SearchIcon, SquareIcon, TextQuoteIcon, Trash2Icon, TriangleAlertIcon, VideoIcon, XIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, MouseEvent } from "react";
 import type { ReactNode } from "react";
@@ -10,7 +10,7 @@ import { toast } from "sonner";
 import { useAction, useConvex, useMutation, usePaginatedQuery, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import { chatRequestId, clockOf, emailsOf, heardLines, linkTimes, mailtoHref, templateChoices, transcriptText, withMeetingBrief, withoutMeetingBrief } from "@/convex/lib/meetings";
-import type { MeetingSummary, MeetingView } from "@/convex/meetings";
+import type { MeetingSummary, MeetingView, SpeakerView } from "@/convex/meetings";
 import type { NoteView } from "@/convex/notes";
 import { noteHref } from "@/convex/lib/notes";
 import { useSession } from "@/lib/session";
@@ -415,7 +415,7 @@ function MeetingDetail({ meeting }: { meeting: MeetingView }) {
         </div>
         {!live && <MeetingChat meeting={meeting} onMoment={showAt} />}
       </main>
-      {transcript && <TranscriptPanel meeting={meeting} jump={jump} onClose={() => { setTranscript(false); setJump(undefined); }} />}
+      {transcript && <TranscriptPanel meeting={meeting} jump={jump} onClose={() => { setTranscript(false); setJump(undefined); }} onRewrite={() => setRewriting(true)} />}
     </div>
     <RewriteDialog meeting={meeting} open={rewriting} onOpenChange={setRewriting} />
     <FollowUpDialog meeting={meeting} open={following} failed={askFailed} onDraft={requestDraft} onOpenChange={setFollowing} />
@@ -632,7 +632,7 @@ function FollowUpForm({ subject: first, body: text, to }: { subject: string; bod
 }
 
 /** The transcript beside the notes: on a wide screen a column, on a narrow one over the page. */
-function TranscriptPanel({ meeting, jump, onClose }: { meeting: MeetingView; jump?: { at: number; n: number }; onClose: () => void }) {
+function TranscriptPanel({ meeting, jump, onClose, onRewrite }: { meeting: MeetingView; jump?: { at: number; n: number }; onClose: () => void; onRewrite: () => void }) {
   const { dashboardKey: key } = useSession();
   const segments = useQuery(api.meetings.transcript, { key, id: meeting.id });
   const [visibleSegments, setVisibleSegments] = useState(200);
@@ -714,17 +714,83 @@ function TranscriptPanel({ meeting, jump, onClose }: { meeting: MeetingView; jum
       <SearchIcon aria-hidden className="pointer-events-none absolute left-7 top-2.5 size-4 text-muted-foreground" />
       <Input aria-label="Search transcript" placeholder="Search" value={search} onChange={(event) => setSearch(event.target.value)} className="pl-9 text-base sm:text-sm" />
     </div>
+    <Speakers meeting={meeting} onRewrite={onRewrite} />
     <div ref={box} tabIndex={0} aria-label="Meeting transcript" className="min-h-0 flex-1 space-y-5 overflow-y-auto border-t px-4 pt-4 pb-8 outline-none"
       onScroll={(event) => { const el = event.currentTarget; following.current = el.scrollHeight - el.clientHeight - el.scrollTop < 40; }}>
       {shown.length > visibleSegments && <Button variant="ghost" size="sm" onClick={() => { following.current = false; setVisibleSegments((count) => count + 200); }}>Show earlier speech</Button>}
       {segments === undefined ? <ListSkeleton rows={3} /> : !segments.length ? <EmptyState title={live ? "Listening for the conversation" : "No speech transcribed"}>{meeting.status === "asked" ? "Keep the Perry desktop app open on your computer." : live ? "The first words appear after a phrase is transcribed. The local model downloads once on first use." : "Check your microphone and system audio before the next recording."}</EmptyState>
         : shown.slice(-visibleSegments).map((segment) => <div key={segment.seq} data-seq={segment.seq} className={cn(segment.seq === marked && "-mx-2 -my-1 rounded-md bg-warning/15 px-2 py-1")}>
-          <p className="mb-1 flex items-baseline gap-2 text-xs"><span className="font-medium">{segment.source === "you" ? "You" : "Others"}</span><span className="tabular-nums text-muted-foreground">{clockOf(segment.startMs)}</span></p>
+          <p className="mb-1 flex items-baseline gap-2 text-xs"><span className="font-medium">{segment.name ?? (segment.source === "you" ? "You" : "Others")}</span><span className="tabular-nums text-muted-foreground">{clockOf(segment.startMs)}</span></p>
           <p className="whitespace-pre-wrap text-sm leading-6"><Highlighted text={segment.text} search={search} /></p>
         </div>)}
       {search && segments?.length && !shown.length ? <p className="text-sm text-muted-foreground">No matching speech.</p> : null}
     </div>
   </aside>;
+}
+
+/**
+ * Who spoke, above the transcript: a chip for each voice, to name them once and have every line say it. A name Perry
+ * heard from a voice it remembers says so and can be taken back ("Not them"); one the call itself used ("Thanks, Priya")
+ * is only offered, for one tap. Nothing rewrites the notes until asked.
+ */
+function Speakers({ meeting, onRewrite }: { meeting: MeetingView; onRewrite: () => void }) {
+  const { dashboardKey: key } = useSession();
+  const view = useQuery(api.meetings.speakers, { key, id: meeting.id });
+  const name = useMutation(api.meetings.nameSpeaker);
+  const mine = useMutation(api.meetings.claimSpeaker);
+  const notThem = useMutation(api.meetings.notThem);
+  const dismiss = useMutation(api.meetings.dismissSuggestion);
+  const [typing, setTyping] = useState<SpeakerView | null>(null);
+  const [typed, setTyped] = useState("");
+  const [renamed, setRenamed] = useState(false);
+  if (!view?.speakers.length) return null;
+  const rename = (speaker: SpeakerView, to: string) => {
+    void attempt(() => name({ key, id: meeting.id, speaker: speaker.id, name: to })).then((ok) => { if (ok) setRenamed(true); });
+  };
+  const others = (speaker: SpeakerView) => [...new Set(view.attendees.map((each) => each.trim()).filter((each) => each && each !== speaker.label))];
+  return <section aria-label="Speakers" className="border-t px-4 py-3">
+    <h3 className="mb-2 text-xs font-medium text-muted-foreground">Who spoke</h3>
+    <ul className="flex flex-wrap gap-1.5">
+      {view.speakers.map((speaker) => <li key={speaker.id}>
+        <DropdownMenu>
+          <DropdownMenuTrigger render={<Button variant="outline" size="sm" className={cn("h-7 max-w-full gap-1.5 px-2 text-xs", !speaker.named && "border-dashed")} aria-label={`${speaker.label}, ${speaker.lines} ${speaker.lines === 1 ? "line" : "lines"}. Rename`} />}>
+            <span className="truncate">{speaker.label}</span>
+            {speaker.recognised && <span className="text-muted-foreground">recognised</span>}
+            {speaker.suggested && <span aria-hidden className="size-1.5 rounded-full bg-primary" />}
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="w-64">
+            <p className="line-clamp-2 px-2 py-1.5 text-xs text-muted-foreground">“{speaker.sample}”</p>
+            {speaker.suggested && <>
+              <DropdownMenuItem onClick={() => rename(speaker, speaker.suggested!)}><CheckIcon />It’s {speaker.suggested}</DropdownMenuItem>
+              <DropdownMenuItem onClick={() => void attempt(() => dismiss({ key, id: meeting.id, speaker: speaker.id }))}><XIcon />Not {speaker.suggested}</DropdownMenuItem>
+              <DropdownMenuSeparator />
+            </>}
+            {speaker.recognised && <><DropdownMenuItem onClick={() => { setRenamed(true); void attempt(() => notThem({ key, id: meeting.id, speaker: speaker.id })); }}><XIcon />Not them</DropdownMenuItem><DropdownMenuSeparator /></>}
+            {others(speaker).map((each) => <DropdownMenuItem key={each} onClick={() => rename(speaker, each)}>{each}</DropdownMenuItem>)}
+            {speaker.source !== "you" && <DropdownMenuItem onClick={() => void attempt(() => mine({ key, id: meeting.id, speaker: speaker.id }))}>That’s me</DropdownMenuItem>}
+            <DropdownMenuItem onClick={() => { setTyped(speaker.named ? speaker.label : ""); setTyping(speaker); }}><PencilIcon />Type a name…</DropdownMenuItem>
+            {speaker.named && !speaker.calendar && speaker.source !== "you" && <DropdownMenuItem onClick={() => rename(speaker, "")}>Clear name</DropdownMenuItem>}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </li>)}
+    </ul>
+    {renamed && view.written && <Button variant="link" size="sm" className="mt-1 h-auto px-0 text-xs" onClick={onRewrite}>Rewrite notes with names</Button>}
+    <Dialog open={typing !== null} onOpenChange={(open) => { if (!open) setTyping(null); }}>
+      <DialogContent className="sm:max-w-sm">
+        <DialogHeader>
+          <DialogTitle>Who is {typing?.label}?</DialogTitle>
+          <DialogDescription>Every line of theirs shows this name. Perry remembers their voice on this computer only, if “Remember voices” is on in Settings.</DialogDescription>
+        </DialogHeader>
+        <form id="speaker-name" onSubmit={(event) => { event.preventDefault(); if (typing && typed.trim()) { rename(typing, typed); setTyping(null); } }}>
+          <Input autoFocus aria-label="Name" value={typed} maxLength={60} onChange={(event) => setTyped(event.target.value)} className="text-base sm:text-sm" />
+        </form>
+        <DialogFooter>
+          <Button variant="ghost" onClick={() => setTyping(null)}>Cancel</Button>
+          <Button type="submit" form="speaker-name" disabled={!typed.trim()}>Save</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  </section>;
 }
 
 /** The transcript line with what was searched for marked, matched as the filter matches it. */

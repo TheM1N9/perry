@@ -101,6 +101,20 @@ export const vCodexModel = v.object({
   efforts: v.optional(v.array(v.string())),
   defaultEffort: v.optional(v.string()),
 });
+/** One voice on a call (convex/lib/meetings.ts SpeakerInfo). */
+export const vSpeaker = v.object({
+  name: v.optional(v.string()),
+  /** "you" is the owner: their microphone, or a voice on a phone recording that matched theirs. */
+  source: v.union(v.literal("you"), v.literal("them")),
+  /** A name the write-up heard said to them ("Thanks, Priya"), for the owner to confirm; never used until they do. */
+  suggested: v.optional(v.string()),
+  /** The name came from a voice Perry remembers rather than from the owner this time. */
+  recognised: v.optional(v.boolean()),
+  /** The owner said "Not them" to a recognised name: it is not given again. */
+  rejected: v.optional(v.boolean()),
+  /** A suggested name the owner turned down: a later write-up does not offer it again. */
+  dismissed: v.optional(v.string()),
+});
 /** The engine a chat, turn or job runs on (lib/engines.ts). */
 export const vEngine = v.union(
   v.literal("codex"), v.literal("claude"), v.literal("grok"), v.literal("cursor"), v.literal("antigravity"), v.literal("opencode"),
@@ -319,6 +333,8 @@ export default defineSchema({
     meetingSpeech: v.optional(v.object({ provider: v.union(v.literal("local"), v.literal("groq")), model: v.union(v.literal("small"), v.literal("large-v3-turbo")), language: v.string(), vocabulary: v.string() })),
     /** The engine that writes calls up (Settings → Meetings); unset follows defaultEngine. Busy or out, the next one able does (runner). */
     meetingEngine: v.optional(vEngine),
+    /** False once the owner turned off remembering voices (Settings → Meetings); unset: on. The voices themselves stay in ~/.perry/voices on this computer (pet/voices.js), never here. */
+    meetingVoiceMemory: v.optional(v.boolean()),
     /** Note templates the owner wrote, beside the built-in ones (convex/lib/meetings.ts). */
     meetingTemplates: v.optional(v.array(v.object({ id: v.string(), label: v.string(), guidance: v.string() }))),
     meetingCalendar: v.optional(v.object({ at: v.number(), sources: v.array(v.string()), error: v.optional(v.string()) })),
@@ -1151,6 +1167,8 @@ export default defineSchema({
     eventId: v.optional(v.string()),
     joinUrl: v.optional(v.string()),
     attendees: v.optional(v.array(v.string())),
+    /** Who spoke, by the ids on its segments ("s1"), and what each is called; see convex/lib/meetings.ts SpeakerInfo. Rows without it are older, or had one voice. */
+    speakers: v.optional(v.record(v.string(), vSpeaker)),
     template: v.optional(v.string()),
     /** Whether the owner or a calendar gave the title; otherwise the write-up may suggest one. */
     named: v.optional(v.boolean()),
@@ -1191,6 +1209,8 @@ export default defineSchema({
     meetingId: v.id("meetings"),
     seq: v.number(),
     source: v.union(v.literal("you"), v.literal("them")),
+    /** Which of the meeting's speakers (its `speakers` map) said it, when voices were told apart. */
+    speaker: v.optional(v.string()),
     startMs: v.number(),
     endMs: v.number(),
     text: v.string(),

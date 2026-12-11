@@ -1584,7 +1584,7 @@ ${text}` } : asked;
             }
           }
           const result = written
-            ? { title: written.title, markdown: written.markdown, expansions: written.expansions, actions: written.actions }
+            ? { title: written.title, markdown: written.markdown, expansions: written.expansions, actions: written.actions, ...(written.suggestions.length ? { suggestions: written.suggestions } : {}) }
             : { error: failures.join(" · ") || "No engine was free to write this up. The transcript is safe; try again." };
           for (let attempt = 1; ; attempt++) {
             try {
