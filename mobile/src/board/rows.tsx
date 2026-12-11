@@ -180,6 +180,7 @@ export const ApprovalRow = memo(function ApprovalRow({ approval, offline, discon
       onSettled(approval, outcome);
     } else {
       onFailed(approval);
+      haptic.warning();
       setWarning(outcome.text);
       setAnswering(null);
     }

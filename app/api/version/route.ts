@@ -19,11 +19,16 @@ const API_VERSION = 1;
  * older Perry says nothing, and keeps the app's title bar.
  */
 const DESKTOP_FRAME = 1;
+/**
+ * This Perry has the functions the phone app records a meeting with (convex/meetings.ts startPhone and the rest). A
+ * Perry older than the app says nothing, and the app then offers no recording instead of failing on its first call.
+ */
+const PHONE_RECORDING = 1;
 
 export async function GET() {
   backend(); // Opens the database, whose computer id the server id comes from.
   return Response.json(
-    { apiVersion: API_VERSION, desktopFrame: DESKTOP_FRAME, perryVersion: packageJson.version, commit: await runningCommit(), serverId: serverId(), name: hostname(), now: Date.now() },
+    { apiVersion: API_VERSION, desktopFrame: DESKTOP_FRAME, phoneRecording: PHONE_RECORDING, perryVersion: packageJson.version, commit: await runningCommit(), serverId: serverId(), name: hostname(), now: Date.now() },
     { headers: { "cache-control": "no-store" } },
   );
 }

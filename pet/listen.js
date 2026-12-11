@@ -33,7 +33,13 @@ import { BrowserWindow, ipcMain, session as sessions, systemPreferences, utility
 import { execFile, spawn } from "node:child_process";
 import { release as osRelease } from "node:os";
 import { join } from "node:path";
+import { accumulator } from "./diarize.js";
+import { readVoices, rememberOwner, saveMeeting } from "./voices.js";
 
+/** With this much sound waiting to be written down, the others' chunks are not cut into turns until the worker has caught up. */
+const TURNS_WHILE_BEHIND_MS = 45_000;
+/** The cloud's turn-taking waits this long for the voice models before taking the chunk whole. */
+const SPLIT_MS = 60_000;
 /** More sound than this waiting to be written down (a slow computer), and the oldest goes, and the owner is told. */
 const MOST_BEHIND_MS = 15 * 60_000;
 /** Words that could not be sent are tried again this often: Perry's server may be restarting. */
@@ -135,7 +141,7 @@ export function systemTrouble(raw, platform = process.platform, mode = loopbackM
   if (platform === "darwin" && (raw === "no audio" || name === "NotAllowedError" || name === "SecurityError")) {
     return { why: "permission", fix: "systemAudio", error: "macOS isn't letting Perry hear the computer's sound. Open System Settings → Privacy & Security → Screen & System Audio Recording, turn on Perry (or Electron) under System Audio Recording Only, then start again. Only your microphone is being recorded." };
   }
-  if (platform === "win32" && name === "NotAllowedError") return { why: "permission", error: "Windows wouldn't let Perry capture the computer's sound. Only your microphone is being recorded." };
+  if (platform === "win32" && name === "NotAllowedError") return { why: "windows-permission", error: "Windows wouldn't let Perry capture the computer's sound. Only your microphone is being recorded." };
   return { why: raw === "unsupported" ? "unsupported" : "failed", error: `The computer's sound couldn't be captured${raw && raw !== "unsupported" ? ` (${raw})` : ""}. Only your microphone is being recorded.` };
 }
 
@@ -175,7 +181,7 @@ export async function microphoneAllowed(asking = () => {}) {
  * each change: { phase: "off" | "starting" | "listening" | "stopping", id, title,
  * startedAt, mic, system, behindMs, droppedMs, progress, error }.
  */
-export function listener({ here, models, call, tell, onError, microphone, saveMicrophone }) {
+export function listener({ here, models, voices = join(models, "..", "voices"), call, tell, onError, microphone, saveMicrophone }) {
   let current = null;
   let otherCall = null;
   /** Why the last one ended early, until the next begins; `fix` names the settings page that would help. */
@@ -228,16 +234,25 @@ export function listener({ here, models, call, tell, onError, microphone, saveMi
       allowLoadingUnsignedLibraries: true,
     });
     worker.on("message", (message) => onWorker(session, message));
+    if (session.people?.length) worker.postMessage({ configure: { people: session.people } });
     // Electron emits exit after this event. The existing exit handler owns recovery.
     worker.once("error", () => onError?.("Pet transcription worker exited"));
     worker.on("exit", () => {
       if (session.worker !== worker) return;
       session.worker = null;
       if (current !== session) return;
+      for (const answer of session.splits.values()) answer(null);
+      session.splits.clear();
+      session.crashes += 1;
+      // The cloud writes the words down; this worker only tells the voices apart. Without it the words are the same, undivided.
+      if (session.speech?.provider === "groq") {
+        if (session.crashes <= MOST_CRASHES) forkWorker(session);
+        else session.cluster = false;
+        return;
+      }
       // Fallen over, with a chunk in its hands: that one goes back first, and it starts again.
       if (session.writing) session.queue.unshift(session.writing);
       session.writing = null;
-      session.crashes += 1;
       if (session.crashes > MOST_CRASHES) {
         void end(session, "Perry's ears stopped working, so he stopped listening. What he wrote down so far is kept.");
         return;
@@ -256,6 +271,15 @@ export function listener({ here, models, call, tell, onError, microphone, saveMi
       session.progress = all.reduce((sum, file) => sum + file.loaded, 0) / Math.max(1, all.reduce((sum, file) => sum + file.total, 0));
       if (session.progress >= 1) delete session.progress;
       report();
+      return;
+    }
+    // The cloud's chunk only asked where the voices change: its words come from the cloud, one call a turn.
+    if (session.speech?.provider === "groq") {
+      // Everything this worker answers is a split. One that came after its wait ended has nobody waiting: not a chunk's words.
+      const asked = session.splits.get(message.seq);
+      session.splits.delete(message.seq);
+      if (message.type === "done" && message.state) learn(session, message);
+      asked?.(message.type === "done" ? message : null);
       return;
     }
     const chunk = session.writing;
@@ -279,8 +303,10 @@ export function listener({ here, models, call, tell, onError, microphone, saveMi
       session.wrote = true;
       session.spentMs += message.ms;
       session.heardMs += chunk ? chunk.endMs - chunk.startMs : 0;
+      if (message.print && chunk) gatherOwner(session, chunk, message.print);
+      if (message.state) learn(session, message);
       if (message.text && chunk) {
-        session.unsent.push({ seq: chunk.seq, source: chunk.source, startMs: chunk.startMs, endMs: chunk.endMs, text: message.text });
+        session.unsent.push(...segmentsFrom(session, chunk, message));
         session.words += message.text.split(/\s+/).filter(Boolean).length;
         session.spokeAt = Date.now();
         session.lastWords = { source: chunk.source, text: message.text.slice(-160), at: session.spokeAt };
@@ -292,18 +318,26 @@ export function listener({ here, models, call, tell, onError, microphone, saveMi
     settle(session);
   }
 
+  /** The voices the owner has named, to know them by; none when the file is missing or damaged. */
+  function remembered() {
+    try {
+      return Object.entries(readVoices(voices).people).map(([name, print]) => ({ name, vector: print.vector }));
+    } catch (error) {
+      console.error(`could not read the remembered voices: ${error}`);
+      return [];
+    }
+  }
+
   /** The next chunk to the worker, when it has none. */
   function pump(session) {
     // Chunks heard before Perry's server answered wait for it: it says how they are to be written down.
     if (session.released || !session.id || session.writing || session.speechRetry || !session.queue.length) return;
     if (session.speech?.provider === "groq") {
       const chunk = session.writing = session.queue.shift();
-      const audio = Buffer.alloc(chunk.samples.length * 2);
-      for (let i = 0; i < chunk.samples.length; i++) audio.writeInt16LE(Math.round(Math.max(-1, Math.min(1, chunk.samples[i])) * 32767), i * 2);
       const started = Date.now();
-      void call("speech:transcribe", { id: session.id, seq: chunk.seq, source: chunk.source, startMs: chunk.startMs, endMs: chunk.endMs, audio: audio.toString("base64") }).then(({ text }) => {
+      void writeInCloud(session, chunk).then((text) => {
         session.speechError = null;
-        onWorker(session, { type: "done", text, ms: Date.now() - started });
+        onWorker(session, { type: "done", text, ms: Date.now() - started, segments: chunk.plan.filter((part) => part.text).map(({ seq, startMs, endMs, text, speaker }) => ({ seq, source: chunk.source, startMs, endMs, text, ...(speaker ? { speaker } : {}) })) });
       }, (error) => {
         if (session.released || current !== session) return;
         session.writing = null;
@@ -335,7 +369,95 @@ export function listener({ here, models, call, tell, onError, microphone, saveMi
     }
     if (!session.worker) return;
     session.writing = session.queue.shift();
-    session.worker.postMessage(session.writing);
+    // The others on the call are cut into one voice's turns; the owner's own voice is only learned, for a phone to know them by.
+    // Writing each turn on its own costs Whisper more than the chunk whole: a computer falling behind goes back to whole chunks.
+    const mode = !session.cluster ? undefined : session.writing.source === "them" ? (behind(session) < TURNS_WHILE_BEHIND_MS ? "turns" : undefined) : session.memory ? "print" : undefined;
+    session.worker.postMessage({ ...session.writing, mode, state: session.state });
+  }
+
+  /**
+   * One chunk in the cloud's Whisper: the whole of it, or, for the others on the call, a call for each voice's turn
+   * (the worker tells where the voices change, and who each is). A turn already answered is not asked again when the
+   * chunk is retried. Gives the chunk's words; `chunk.plan` has each turn's.
+   */
+  async function writeInCloud(session, chunk) {
+    chunk.plan ??= await planTurns(session, chunk);
+    for (const part of chunk.plan) {
+      if (part.text !== undefined) continue;
+      const audio = Buffer.alloc(part.samples.length * 2);
+      for (let i = 0; i < part.samples.length; i++) audio.writeInt16LE(Math.round(Math.max(-1, Math.min(1, part.samples[i])) * 32767), i * 2);
+      const { text } = await call("speech:transcribe", { id: session.id, seq: part.seq, source: chunk.source, startMs: part.startMs, endMs: part.endMs, audio: audio.toString("base64"), ...(part.speaker ? { speaker: part.speaker } : {}) });
+      part.text = text;
+    }
+    return chunk.plan.map((part) => part.text).join(" ").trim();
+  }
+
+  /** A chunk's turns, each with its sound, time and speaker; the chunk whole, with none, when the voices cannot be told. */
+  async function planTurns(session, chunk) {
+    const whole = [{ seq: chunk.seq * 1000, startMs: chunk.startMs, endMs: chunk.endMs, samples: chunk.samples }];
+    if (chunk.source !== "them" || !session.cluster || !session.worker) return whole;
+    const answer = await new Promise((resolve) => {
+      const timer = setTimeout(() => { session.splits.delete(chunk.seq); resolve(null); }, SPLIT_MS);
+      session.splits.set(chunk.seq, (message) => { clearTimeout(timer); resolve(message); });
+      session.worker.postMessage({ ...chunk, mode: "split", state: session.state });
+    });
+    if (!answer?.parts?.length) return whole;
+    const length = chunk.endMs - chunk.startMs;
+    const plan = [];
+    for (const part of answer.parts) {
+      const from = Math.max(0, Math.round(part.start * 1000));
+      const to = Math.min(length, Math.round(part.end * 1000));
+      // 16 samples a millisecond, exactly: the cloud checks the length against the times.
+      if (to - from < 200) continue;
+      const samples = new Float32Array((to - from) * 16);
+      samples.set(chunk.samples.subarray(from * 16, to * 16));
+      plan.push({ seq: chunk.seq * 1000 + plan.length, startMs: chunk.startMs + from, endMs: chunk.startMs + to, samples, ...(part.speaker ? { speaker: part.speaker } : {}) });
+    }
+    return plan.length ? plan : whole;
+  }
+
+  /** The meeting's speakers as the worker has them now: kept for the next chunk, and any new ones (or names found for them) told to the server. */
+  function learn(session, message) {
+    session.state = message.state;
+    session.speakerPrints = message.prints;
+    session.printsChanged = true;
+    for (const part of message.parts ?? []) if (part.speaker && !session.known.has(part.speaker)) { session.known.add(part.speaker); session.introduced[part.speaker] = {}; }
+    for (const found of message.found ?? []) if (found.name) session.introduced[found.id] = { name: found.name, recognised: true };
+  }
+
+  /** What a chunk's words are as segments: a turn each when its voices were told apart. */
+  function segmentsFrom(session, chunk, message) {
+    if (message.segments) return message.segments;
+    const whole = () => [{ seq: chunk.seq * 1000, source: chunk.source, startMs: chunk.startMs, endMs: chunk.endMs, text: message.text }];
+    if (chunk.source !== "them" || !message.parts?.length) return whole();
+    const length = chunk.endMs - chunk.startMs;
+    const segments = [];
+    for (const part of message.parts) {
+      const text = part.text?.trim();
+      if (!text) continue;
+      const from = Math.max(0, Math.round(part.start * 1000));
+      segments.push({ seq: chunk.seq * 1000 + segments.length, source: "them", startMs: chunk.startMs + from, endMs: chunk.startMs + Math.max(from + 1, Math.min(length, Math.round(part.end * 1000))), text, ...(part.speaker ? { speaker: part.speaker } : {}) });
+    }
+    return segments.length ? segments : whole();
+  }
+
+  /** The owner's own voice, from what their microphone heard; a voice far from the rest (someone beside them) is left out. */
+  function gatherOwner(session, chunk, print) {
+    session.owner?.add(print, (chunk.endMs - chunk.startMs) / 1000);
+  }
+
+  /** Voiceprints kept for naming speakers later, and the owner's own voice, when the owner allows it. */
+  function keepVoices(session) {
+    // A meeting the owner deleted takes its voiceprints with it.
+    if (!session.memory || !session.id || session.gone) return;
+    try {
+      if (session.speakerPrints && session.printsChanged) saveMeeting(voices, session.id, { speakers: session.speakerPrints });
+      const owner = session.owner?.take();
+      if (owner) rememberOwner(voices, owner);
+      session.printsChanged = false;
+    } catch (error) {
+      console.error(`could not keep this meeting's voices: ${error}`);
+    }
   }
 
   /** Send what is written; `gone` means the owner deleted the meeting while it ran, and that ends it. */
@@ -346,8 +468,11 @@ export function listener({ here, models, call, tell, onError, microphone, saveMi
     try {
       while (session.unsent.length && !session.released) {
         const batch = session.unsent.slice(0, BATCH);
-        const { gone } = await call("meetings:appendSegments", { id: session.id, segments: batch, droppedMs: session.droppedMs });
+        const speakers = { ...session.introduced };
+        const { gone } = await call("meetings:appendSegments", { id: session.id, segments: batch, droppedMs: session.droppedMs, ...(Object.keys(speakers).length ? { speakers } : {}) });
         session.unsent.splice(0, batch.length);
+        // Told once: a name found later is another entry, and the owner's correction is not undone by sending the first again.
+        for (const id of Object.keys(speakers)) if (session.introduced[id] === speakers[id]) delete session.introduced[id];
         if (gone) {
           session.unsent.length = 0;
           session.queue.length = 0;
@@ -389,6 +514,7 @@ export function listener({ here, models, call, tell, onError, microphone, saveMi
         await new Promise((resolve) => { session.finishResolve = resolve; session.finishWait = setTimeout(resolve, RETRY_MS); });
       }
     }
+    keepVoices(session);
     release(session);
     if (current === session) current = null;
     lastError = session.endError ?? null;
@@ -412,6 +538,8 @@ export function listener({ here, models, call, tell, onError, microphone, saveMi
     session.monitor = null;
     session.finishResolve?.();
     session.closedPage?.();
+    for (const answer of session.splits.values()) answer(null);
+    session.splits.clear();
     closeWindow(session);
     const { worker } = session;
     session.worker = null;
@@ -514,7 +642,7 @@ export function listener({ here, models, call, tell, onError, microphone, saveMi
     if (!mode) result = { system: "unsupported" };
     else {
       // As though from a click: Chromium allows getDisplayMedia only after one.
-      const asking = mode === "monitor" ? listenToMonitor(session) : win.webContents.executeJavaScript(`window.perryListen.listenToComputer(${JSON.stringify(mode)})`, true);
+      const asking = mode === "monitor" ? listenToMonitor(session) : win.webContents.executeJavaScript("window.perryListen.listenToComputer()", true);
       result = await Promise.race([
         mode === "monitor" ? asking.then((system) => ({ system })) : asking,
         new Promise((resolve) => { session.systemTimer = setTimeout(() => resolve({ system: "The computer's sound didn't start in time." }), SYSTEM_START_MS); }),
@@ -668,6 +796,7 @@ export function listener({ here, models, call, tell, onError, microphone, saveMi
         callEndedAt: null, endingAt: null, endingLeft: null, endingWhy: null, keptGoing: false, quietKept: null, spokeAt: 0,
         asking: null, micOpenedAt: 0, micDevice: null, micFallback: false, micError: null, micFix: null, micMuted: 0, lastWords: null,
         systemWhy: null, systemError: null, systemFix: null, monitor: null,
+        splits: new Map(), cluster: false, people: [], state: undefined, speakerPrints: undefined, owner: null, memory: false, introduced: {}, known: new Set(), printsChanged: false,
       };
       lastEnded = null;
       report();
@@ -689,7 +818,14 @@ export function listener({ here, models, call, tell, onError, microphone, saveMi
         session.title = meeting.title;
         session.startedAt = meeting.startedAt;
         session.speech = meeting.speech;
-        if (session.speech?.provider !== "groq") forkWorker(session);
+        // Who said what: on unless Perry's server says otherwise, and without the models it does nothing.
+        if (meeting.speakers?.diarize !== false && process.env.PERRY_DIARIZE !== "0") {
+          session.memory = meeting.speakers?.memory === true;
+          session.cluster = true;
+          session.people = session.memory ? remembered() : [];
+          if (session.memory) session.owner = accumulator();
+        }
+        if (session.speech?.provider !== "groq" || session.cluster) forkWorker(session);
         if (opened.status === "rejected") throw opened.reason;
         if (current !== session || session.released) return view();
         micAnswer(session, opened.value);
@@ -707,6 +843,7 @@ export function listener({ here, models, call, tell, onError, microphone, saveMi
         reportHeard(session);
         session.alive = setInterval(() => {
           void call("meetings:alive", { id: session.id }).then(({ gone }) => { if (gone) { session.gone = true; void end(session); } }, () => {});
+          keepVoices(session);
         }, ALIVE_MS);
         if (session.mic === "live") void listenToComputer(session);
       } catch (error) {

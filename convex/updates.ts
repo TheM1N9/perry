@@ -4,9 +4,10 @@ import { v } from "convex/values";
 import { ArgumentError } from "../server/validate";
 import { PATHS } from "../runner/home";
 import { dashboardVersion } from "../lib/dashboard-version";
+import { updateProblem } from "../lib/update-text";
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
-import { action, internalAction, internalMutation, internalQuery, mutation, query, type ActionCtx, type QueryCtx } from "./_generated/server";
+import { action, internalAction, internalMutation, internalQuery, mutation, query, type ActionCtx, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { APPROVAL_TTL_MS } from "./approvals";
 import { ownerClock, timezoneOf } from "./jobs";
 import { assertDashboardKey } from "./lib/auth";
@@ -157,38 +158,106 @@ export const status = query({
   },
 });
 
+/** Ask for the update to be installed: now, or as soon as Perry isn't busy. */
+async function requestInstall(ctx: MutationCtx, expectedSha?: string): Promise<{ waitingFor?: string }> {
+  if (!supervised()) throw new ArgumentError("Open the Perry app on Perry's computer and choose Update Perry in its menu.");
+  const row = await ctx.db.query("updates").first();
+  if (!row || !available(row)) throw new ArgumentError(row?.problem ?? "There's nothing new to update to.");
+  if (row.downloading) throw new ArgumentError("Wait for the download to finish.");
+  if (expectedSha && (row.downloaded?.sha !== expectedSha || row.latest?.sha !== expectedSha)) throw new ArgumentError("The available update changed. Download it again.");
+  if (!row.requested && !row.wantedAt) await ctx.db.patch(row._id, { wantedAt: Date.now(), wantedTarget: expectedSha });
+  await ctx.scheduler.runAfter(0, internal.updates.tick, {});
+  return { waitingFor: await busyWith(ctx) };
+}
+
 /** Update now, from the dashboard or the pet; if Perry is busy, as soon as he isn't. */
 export const update = mutation({
   args: { key: v.string(), expectedSha: v.optional(v.string()) },
   handler: async (ctx, args): Promise<{ waitingFor?: string }> => {
     assertDashboardKey(args.key);
-    if (!supervised()) throw new ArgumentError("Open the Perry app on Perry's computer and choose Update Perry in its menu.");
-    const row = await ctx.db.query("updates").first();
-    if (!row || !available(row)) throw new ArgumentError(row?.problem ?? "There's nothing new to update to.");
-    if (row.downloading) throw new ArgumentError("Wait for the download to finish.");
-    if (args.expectedSha && (row.downloaded?.sha !== args.expectedSha || row.latest?.sha !== args.expectedSha)) throw new ArgumentError("The available update changed. Download it again.");
-    if (!row.requested && !row.wantedAt) await ctx.db.patch(row._id, { wantedAt: Date.now(), wantedTarget: args.expectedSha });
-    await ctx.scheduler.runAfter(0, internal.updates.tick, {});
-    return { waitingFor: await busyWith(ctx) };
+    return requestInstall(ctx, args.expectedSha);
   },
 });
 
-/** Fetch the update without stopping Perry or changing the running checkout. */
+export const install = internalMutation({
+  args: { expectedSha: v.string() },
+  handler: (ctx, args) => requestInstall(ctx, args.expectedSha),
+});
+
+/** Fetch the update without stopping Perry or changing the running checkout; false when one is already being fetched. */
+async function fetchUpdate(ctx: ActionCtx): Promise<boolean> {
+  const id = await ctx.runMutation(internal.updates.beginDownload, {});
+  if (!id) return false;
+  try {
+    const found = await standing(REPO);
+    const ready = await ctx.runMutation(internal.updates.finishDownload, { id, ...found });
+    if (!ready && found.problem) throw new ArgumentError(found.problem);
+    return ready;
+  } catch (error) {
+    await ctx.runMutation(internal.updates.failDownload, { id });
+    throw error;
+  }
+}
+
 export const download = action({
   args: { key: v.string() },
   handler: async (ctx, args): Promise<{ ready: boolean }> => {
     assertDashboardKey(args.key);
-    const id = await ctx.runMutation(internal.updates.beginDownload, {});
-    if (!id) return { ready: false };
-    try {
-      const found = await standing(REPO);
-      const ready = await ctx.runMutation(internal.updates.finishDownload, { id, ...found });
-      if (!ready && found.problem) throw new ArgumentError(found.problem);
-      return { ready };
-    } catch (error) {
-      await ctx.runMutation(internal.updates.failDownload, { id });
-      throw error;
+    return { ready: await fetchUpdate(ctx) };
+  },
+});
+
+/** A check this recent is as good as a new one. */
+const FRESH_MS = 60_000;
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export type StartResult = {
+  /** `current`: nothing to update to. `waiting`: handed over, and begins when Perry's work is done. `installing`: handed over, and begins now. */
+  outcome: "current" | "waiting" | "installing";
+  /** The version being installed. */
+  sha?: string;
+  waitingFor?: string;
+};
+
+/**
+ * The owner's one click: look for an update unless one was just looked for, fetch it, and hand it over to be installed,
+ * as soon as Perry's work is done. Every step is done here, so a page closed or reloaded partway through changes nothing,
+ * and asking again while it runs joins it.
+ */
+export const start = action({
+  args: { key: v.string() },
+  handler: async (ctx, args): Promise<StartResult> => {
+    assertDashboardKey(args.key);
+    if (!supervised()) throw new ArgumentError("Open the Perry app on Perry's computer and choose Update Perry in its menu.");
+    let plan = await ctx.runQuery(internal.updates.plan, {});
+    const handedOver = (): StartResult | null => plan.row?.requested ? { outcome: "installing", sha: plan.row.requested.target ?? plan.row.latest?.sha }
+      : plan.row?.wantedAt ? { outcome: "waiting", sha: plan.row.wantedTarget ?? plan.row.latest?.sha, waitingFor: plan.busy } : null;
+    const already = handedOver();
+    if (already) return already;
+
+    if (!available(plan.row) || Date.now() - (plan.row?.checkedAt ?? 0) > FRESH_MS) {
+      await checkNow(ctx);
+      plan = await ctx.runQuery(internal.updates.plan, {});
     }
+    if (plan.row?.problem) throw new ArgumentError(updateProblem(plan.row.problem));
+    if (!plan.row?.behind || !plan.row.latest) return { outcome: "current" };
+
+    if (!(plan.row.downloaded && plan.row.downloaded.sha === plan.row.latest.sha)) {
+      if (!(await fetchUpdate(ctx))) {
+        // Another page is fetching it: join, rather than fail.
+        const until = Date.now() + DOWNLOAD_MS;
+        do { await sleep(1000); plan = await ctx.runQuery(internal.updates.plan, {}); } while (plan.row?.downloading && Date.now() < until);
+      }
+      plan = await ctx.runQuery(internal.updates.plan, {});
+      const joined = handedOver();
+      if (joined) return joined;
+    }
+    const sha = plan.row?.latest?.sha;
+    if (!plan.row?.behind || !sha) return { outcome: "current" };
+    if (plan.row.problem) throw new ArgumentError(updateProblem(plan.row.problem));
+    if (plan.row.downloaded?.sha !== sha) throw new ArgumentError("The update couldn't be downloaded. Try again.");
+    const { waitingFor } = await ctx.runMutation(internal.updates.install, { expectedSha: sha });
+    return { outcome: waitingFor ? "waiting" : "installing", sha, waitingFor };
   },
 });
 
