@@ -2,7 +2,7 @@
  * What Perry did for a reply, in T3 Code's run fold above it: "Worked for 2m · 5 steps", which opens to the steps
  * in T3's work-log rows (src/t3/features/threads). The steps are read only when the fold opens.
  */
-import * as Haptics from "expo-haptics";
+import { haptic } from "~/ui/haptic";
 import { memo, useState } from "react";
 import { Platform, useWindowDimensions, View } from "react-native";
 import { useOptionalQuery } from "@/client/react";
@@ -47,7 +47,7 @@ export const WorkFold = memo(function WorkFold({ work, serverKey }: { work: Work
   const [open, setOpen] = useState(false);
   const label = workLabel(work);
   const toggle = () => {
-    if (Platform.OS !== "web") void Haptics.selectionAsync().catch(() => undefined);
+    haptic.select();
     setOpen((before) => !before);
   };
   return (

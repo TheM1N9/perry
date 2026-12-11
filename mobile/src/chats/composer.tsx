@@ -12,7 +12,6 @@
  * Only "is there something to send" and "does it wrap" are state here. What was typed and not sent stays with its
  * chat (drafts.ts).
  */
-import * as Haptics from "expo-haptics";
 import { useIsFocused } from "expo-router";
 import { memo, useCallback, useEffect, useId, useRef, useState } from "react";
 import { Linking, Platform, Pressable, Text as RNText, TextInput, useColorScheme, useWindowDimensions, View, type TextInputInstance } from "react-native";
@@ -20,6 +19,7 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import type { EngineKind } from "@/convex/lib/engines";
 import { ComposerAttachmentStrip } from "~/t3/components/ComposerAttachmentStrip";
 import { COMPOSER_BOTTOM_GUTTER, ComposerSurface } from "~/t3/components/ComposerSurface";
+import { haptic } from "~/ui/haptic";
 import { ComposerActionButton, ComposerInlineControl, ComposerToolbarButton } from "~/t3/components/ComposerToolbar";
 import { SymbolView } from "~/t3/components/ui/AppSymbol";
 import { AppText as Text } from "~/t3/components/ui/AppText";
@@ -74,7 +74,6 @@ const CONTROLS_WIDTH = 96;
 /** Room to spare before words go back beside the controls, so they don't go to and fro at the edge. */
 const FITS_WITH = 12;
 /** A tap's feedback where there is a motor to give it. */
-const tapFeedback = () => { if (Platform.OS !== "web") void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined); };
 
 const ATTACH_ACTIONS = [
   { id: "photos", title: "Photos", image: "photo" },
@@ -85,7 +84,7 @@ const ATTACH_ACTIONS = [
 /** What the logo shows: the model that answers and how long it thinks. */
 export type ComposerModel = { engine?: EngineKind; name: string; level?: string };
 
-export const Composer = memo(function Composer({ serverId, draftKey, busy, replying, disabled, focusFirst, room, bottomInset, model, onModel, onSend, onStop }: {
+export const Composer = memo(function Composer({ serverId, draftKey, busy, replying, disabled, focusFirst, room, bottomInset, model, onModel, onSend, onStop, stopping }: {
   serverId: string;
   /** Which chat's draft this box holds ("new" for a chat not made yet). */
   draftKey: string;
@@ -106,6 +105,8 @@ export const Composer = memo(function Composer({ serverId, draftKey, busy, reply
   /** False when it was not taken, so it stays in the box. */
   onSend: (text: string, files: LocalFile[]) => boolean;
   onStop: () => void;
+  /** The Stop was sent and not yet answered. */
+  stopping?: boolean;
 }) {
   const theme = useUniwindTheme();
   const { fontFamilies } = useAppearancePreferences();
@@ -222,7 +223,7 @@ export const Composer = memo(function Composer({ serverId, draftKey, busy, reply
     onChangeText("");
     setProblem(null);
     setAttaching(false);
-    tapFeedback();
+    haptic.light();
   };
 
   const attachDisabled = disabled || files.length >= MAX_FILES;
@@ -313,7 +314,7 @@ export const Composer = memo(function Composer({ serverId, draftKey, busy, reply
                     disabled={disabled} onPress={onModel} />
                 ) : null}
                 {replying && !something ? (
-                  <ComposerActionButton accessibilityLabel="Stop the reply" icon="stop.fill" onPress={onStop} />
+                  <ComposerActionButton accessibilityLabel={stopping ? "Stopping the reply" : "Stop the reply"} icon="stop.fill" disabled={stopping} onPress={onStop} />
                 ) : (
                   <ComposerActionButton accessibilityLabel={replying ? "Send, to steer the reply" : "Send"} icon="arrow.up" disabled={!canSend} onPress={send} />
                 )}

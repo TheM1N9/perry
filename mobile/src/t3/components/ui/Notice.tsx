@@ -5,6 +5,7 @@ import { useEffect, useRef } from "react";
 import { AccessibilityInfo, Platform, Pressable, View } from "react-native";
 
 import { cn } from "../../lib/cn";
+import { haptic } from "~/ui/haptic";
 import { AppText } from "./AppText";
 import { SymbolView, type AppSymbolName } from "./AppSymbol";
 import { GlassSurface } from "./GlassSurface";
@@ -28,7 +29,9 @@ export function Notice(props: {
   useEffect(() => {
     // Live regions reach TalkBack; VoiceOver needs an explicit announcement.
     if (Platform.OS === "ios" && announce.current) AccessibilityInfo.announceForAccessibility(props.message);
-  }, [props.message]);
+    // A failure felt as well as read, but not from a screen behind another.
+    if (danger && announce.current) haptic.error();
+  }, [props.message, danger]);
 
   const content = (
     <View className="flex-row items-start gap-3">
