@@ -394,7 +394,7 @@ try {
     // The app's menu: the keys desktop apps have.
     const menu = await app_.main<Array<{ label: string; items: Array<{ label?: string; accelerator?: string }> }>>(`return d.appMenu().map((m) => ({ label: m.label ?? m.role, items: Array.isArray(m.submenu) ? m.submenu.map((i) => ({ label: i.label ?? i.role, accelerator: i.accelerator })) : [] }));`);
     const accelerators = menu.flatMap((m) => m.items.map((i) => i.accelerator)).filter(Boolean);
-    check("menu:standardShortcuts", ["CmdOrCtrl+,", "CmdOrCtrl+N", "CmdOrCtrl+W", "CmdOrCtrl+1", "CmdOrCtrl+6"].every((key) => accelerators.includes(key)), menu);
+    check("menu:standardShortcuts", ["CmdOrCtrl+,", "CmdOrCtrl+N", "CmdOrCtrl+W", "CmdOrCtrl+1", "CmdOrCtrl+5"].every((key) => accelerators.includes(key)), menu);
     const tray = await app_.titles();
     check("tray:mostUsedFirst", tray.indexOf("Open Perry") === 0 && tray.includes("New chat") && tray.indexOf("New chat") < tray.indexOf("Talk to Perry") && tray.indexOf("Talk to Perry") < tray.indexOf("Quit Perry"), tray);
     check("tray:noEmptyGroup", !tray.some((label, index) => label === "-" && tray[index - 1] === "-"), tray);

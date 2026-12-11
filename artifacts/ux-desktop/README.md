@@ -68,7 +68,7 @@ runs), and never touches your display, `~/.perry` or the owner's Perry.
 - `e48`: the window focused with recent input counts as at the desk (no
   notification); focused but a minute idle does not (notified).
 - `menu`, `tray`: the app's menu has Settings, New Chat, Close Window and the
-  places on Cmd/Ctrl+1–6; the tray lists the most used first, with no empty group (two lines in a row).
+  places on Cmd/Ctrl+1–5; the tray lists the most used first, with no empty group (two lines in a row).
 - `chatListBytesPerChange`: what one chat change costs the pet and the tray to
   read again: the whole list before, the newest page after.
 - `screen:*`: each screen has at most one main button and no system words.

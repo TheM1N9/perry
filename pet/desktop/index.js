@@ -52,8 +52,9 @@ const LOAD_AGAIN_MS = 1000;
 const LOADS_AGAIN = 2;
 /** Why Perry couldn't open, when his start didn't say what this computer lacks. */
 const NO_REASON = "Something keeps it from starting. To see what, choose Troubleshooting → Check for problems in Perry's menu.";
-/** Cmd/Ctrl+1 to 6: the dashboard's places, as its sidebar lists them. */
-const PLACES = [["Chats", "/chat"], ["Board", "/board"], ["To-dos", "/todos"], ["Riff", "/live"], ["Meetings", "/meetings"], ["Library", "/library"]];
+/** Cmd/Ctrl+1 to 5: the dashboard's places, as its sidebar lists them. */
+// Riff is retired (issue #557): ["Riff", "/live"] is hidden, its page kept.
+const PLACES = [["Chats", "/chat"], ["Board", "/board"], ["To-dos", "/todos"], ["Meetings", "/meetings"], ["Library", "/library"]];
 /** How long Perry gets to say what he is in the middle of, when the owner quits. */
 const WORKING_MS = 2000;
 /** And, when he doesn't, how long `perry running` gets to say whether an update has him stopped (slower on Windows). */
