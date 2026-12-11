@@ -18,6 +18,7 @@ import { CitationChips, type Citation } from "./citations";
 import { readDraft, readDraftJson, writeDraft, writeDraftJson } from "./chat-store";
 import { ModelMenu, shortModelName } from "./model-menu";
 import { ProviderIcon } from "../provider-icon";
+import { DictationNote, MicButton, useDictation } from "./dictation";
 
 export const MAX_FILES = 10;
 export const MAX_BYTES = 50 * 1024 * 1024;
@@ -120,6 +121,20 @@ export function Composer({
   onCitationsChange?: (citations: Citation[]) => void;
 }) {
   const picker = useRef<HTMLInputElement>(null);
+  const editor = useRef<PromptHandle>(null);
+  /** The box has been clicked into or typed in: dictation then writes at its caret, not at the end of an untouched draft. */
+  const touched = useRef(false);
+  useImperativeHandle(ref, () => ({
+    focus: (at) => editor.current?.focus(at),
+    get element() { return editor.current?.element ?? null; },
+    around: () => editor.current?.around() ?? { before: "", after: "" },
+    replaceAroundCaret: (before, after, text) => editor.current?.replaceAroundCaret(before, after, text),
+  }), []);
+  const dictation = useDictation(editor, touched);
+  // Sending ends dictation: the microphone closes with the message, and words still being written down are dropped.
+  const send = (go: (() => void) | undefined) => go && (() => { dictation.halt(); go(); });
+  const submit = send(onSubmit)!;
+  const queue = send(onQueue);
   const [highlight, setHighlight] = useState(0);
   const [arrowed, setArrowed] = useState(false);
   const [dismissed, setDismissed] = useState(false);
@@ -181,6 +196,7 @@ export function Composer({
         )}
         onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); setDragging(true); } }}
         onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDragging(false); }}
+        onFocus={(event) => { if (editor.current?.element?.contains(event.target)) touched.current = true; }}
         onDrop={(event) => { setDragging(false); if (event.dataTransfer.files.length) { event.preventDefault(); if (!editingQueued) onAddFiles(Array.from(event.dataTransfer.files)); } }}
       >
         {citations.length > 0 && onCitationsChange && <CitationChips citations={citations} onChange={onCitationsChange} />}
@@ -194,11 +210,11 @@ export function Composer({
           <PickedFiles files={files} onRemove={onRemoveFile} disabled={Boolean(uploading || busy)} className="overflow-visible p-0" />
         </div> : <PickedFiles files={files} onRemove={onRemoveFile} disabled={Boolean(uploading)} />}
         <PromptEditor
-          ref={ref}
+          ref={editor}
           value={draft}
           onChange={onDraftChange}
           onCaret={onCaret}
-          onSubmit={onSubmit}
+          onSubmit={submit}
           onKeyDown={onKey}
           onFiles={(pasted) => { if (!editingQueued) onAddFiles(pasted); return true; }}
           placeholder={editingQueued ? "Edit the queued message" : waiting ? "Add to the reply, or stop it" : `Message ${assistant}`}
@@ -213,6 +229,7 @@ export function Composer({
           autoFocus={Boolean(editing)}
           className="max-h-[40vh] min-h-[52px] w-full overflow-y-auto px-5 pt-4 pb-1"
         />
+        <DictationNote dictation={dictation} />
         <div className={cn("flex flex-wrap items-center gap-1 px-2.5 pt-1 pb-2.5", editing && "justify-end")}>
           <Tooltip>
             <TooltipTrigger render={<Button type="button" variant="ghost" size="icon" className="rounded-full text-muted-foreground" aria-label="Attach files"
@@ -224,18 +241,19 @@ export function Composer({
           <input ref={picker} type="file" multiple hidden accept={ACCEPT} onChange={(event) => { onAddFiles(Array.from(event.target.files ?? [])); event.currentTarget.value = ""; }} />
           {pickers && <ModelPickers {...pickers} />}
           <span className="ml-auto" />
+          <MicButton dictation={dictation} disabled={Boolean(editing && (uploading || busy))} />
           {uploading && <span className="nums mr-1 flex items-center gap-1.5 text-xs text-muted-foreground" role="status"><Spinner className="size-3" />Uploading {uploading.index} of {uploading.total}</span>}
           {!editing && !editingQueued && waiting && !empty && <>
             {onStop && <Hint label="Stop the reply" keys="Esc"><Button type="button" size="icon" variant="secondary" className="size-9 shrink-0 rounded-full" aria-label="Stop the reply" onClick={onStop}><SquareIcon className="size-3.5 fill-current" /></Button></Hint>}
-            {onQueue && <Hint label="Send after this reply finishes"><Button type="button" size="sm" variant="secondary" className="shrink-0 rounded-full" aria-label="Queue message after the reply" onClick={onQueue} disabled={busy || Boolean(uploading)}>Queue</Button></Hint>}
+            {queue && <Hint label="Send after this reply finishes"><Button type="button" size="sm" variant="secondary" className="shrink-0 rounded-full" aria-label="Queue message after the reply" onClick={queue} disabled={busy || Boolean(uploading)}>Queue</Button></Hint>}
           </>}
           {editing ? <>
             <Button type="button" variant="ghost" size="sm" onClick={editing.onCancel} disabled={busy || Boolean(uploading)}>Cancel</Button>
-            <Button type="button" size="sm" onClick={onSubmit} disabled={empty || busy || waiting || Boolean(uploading)}>Save and resend</Button>
+            <Button type="button" size="sm" onClick={submit} disabled={empty || busy || waiting || Boolean(uploading)}>Save and resend</Button>
           </> : editingQueued ? <>
             {/* Its files stay with it; only the words change. */}
             <Button type="button" variant="ghost" size="sm" className="rounded-full" onClick={editingQueued.onCancel} disabled={busy}>Cancel</Button>
-            <Button type="button" size="sm" className="rounded-full" aria-label="Save the queued message" onClick={onSubmit} disabled={busy}>Save</Button>
+            <Button type="button" size="sm" className="rounded-full" aria-label="Save the queued message" onClick={submit} disabled={busy}>Save</Button>
           </> : stopping ? (
             <Hint label="Stop the reply" keys="Esc">
               <Button type="button" size="icon" className="size-9 rounded-full" aria-label="Stop the reply" onClick={onStop}>
@@ -246,7 +264,7 @@ export function Composer({
             // Nothing to send yet: a quiet grey circle, not a greyed-out teal one.
             <Hint label={waiting ? "Add to the reply" : "Send"} keys="Enter">
               <Button type="button" size="icon" variant={empty ? "secondary" : "default"} className={cn("size-9 rounded-full", empty && "text-muted-foreground disabled:opacity-100")} aria-label={waiting ? "Send into the reply" : "Send message"}
-                onClick={onSubmit} disabled={empty || busy || Boolean(uploading)}>
+                onClick={submit} disabled={empty || busy || Boolean(uploading)}>
                 {uploading ? <Spinner /> : <ArrowUpIcon className="size-[18px]" />}
               </Button>
             </Hint>
