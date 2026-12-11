@@ -7,6 +7,7 @@ import { router, Stack } from "expo-router";
 import { useEffect, useState } from "react";
 import { Alert, BackHandler, Linking, ScrollView, View } from "react-native";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
+import { useRecordingActivity } from "~/library/live-activity";
 import { useMeetingRecording } from "~/library/record";
 import { usePerry } from "~/perry/provider";
 import { UPDATE_PERRY_TO_RECORD } from "~/perry/skew";
@@ -37,6 +38,7 @@ export default function RecordMeeting() {
   const unsupported = connection.status === "online" && !connection.version.phoneRecording;
   const [title, setTitle] = useState("");
   const { phase, doneId } = recording;
+  useRecordingActivity(recording);
   const live = phase === "recording" || phase === "paused" || phase === "finishing";
 
   // Android's back button ignores the header and gesture options: while recording it asks, and never leaves silently.
