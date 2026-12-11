@@ -74,6 +74,8 @@ export function useMeetingRecording() {
     doneMs: 0, pieceBase: 0, since: 0, piece: 0,
     /** A stop or rotation that is under way: the recorder's own "finished" is then expected. */
     busy: false,
+    /** The rotation or interruption that holds `busy`, so Stop can wait for it instead of racing it. */
+    work: null as Promise<void> | null,
     /** A file is being recorded (or is paused): it is stopped to be sent; and whether paused by the owner, who may carry on in it. */
     open: false, resumable: false,
     mounted: true,
@@ -156,11 +158,15 @@ export function useMeetingRecording() {
     const state = run.current;
     if (state.busy || state.phase !== "recording") return;
     state.busy = true;
-    try {
-      await closePiece();
-      setPhaseNow("paused");
-      if (state.mounted) setNotice(why);
-    } finally { state.busy = false; }
+    const work = (async () => {
+      try {
+        await closePiece();
+        setPhaseNow("paused");
+        if (state.mounted) setNotice(why);
+      } finally { state.busy = false; state.work = null; }
+    })();
+    state.work = work;
+    await work;
   }, [closePiece]);
 
   const start = useCallback(async (title: string) => {
@@ -221,6 +227,9 @@ export function useMeetingRecording() {
   const stop = useCallback(async () => {
     const state = run.current;
     if (!state.id || (state.phase !== "recording" && state.phase !== "paused")) return;
+    // A piece being rotated (or the microphone being taken) finishes first: Stop then closes whatever it left open.
+    while (state.work) await state.work.catch(() => {});
+    if (!state.id || (state.phase !== "recording" && state.phase !== "paused")) return;
     state.busy = true;
     setPhaseNow("finishing");
     const id = state.id;
@@ -267,6 +276,23 @@ export function useMeetingRecording() {
     setElapsedMs(0); setSent(0); setWaiting(0);
   }, [client, key, recorder]);
 
+  /** Perry closed the meeting itself (the phone was out of contact for minutes): what it had is kept, so recording ends and the meeting is shown. */
+  const closedByPerry = useCallback(async () => {
+    const state = run.current;
+    const id = state.id;
+    if (!id || state.phase === "done") return;
+    state.abort.abort();
+    state.open = false;
+    try { if (recorder.isRecording) await recorder.stop(); } catch { /* Ended already. */ }
+    state.queue.length = 0;
+    state.id = null;
+    void setAudioModeAsync({ allowsRecording: false, allowsBackgroundRecording: false }).catch(() => {});
+    if (!state.mounted) return;
+    setNotice("Perry lost contact with the phone for a few minutes and closed this recording. What was sent is kept.");
+    setDoneId(id);
+    setPhaseNow("done");
+  }, [recorder]);
+
   // The clock, the piece's end, and Perry told it is still going; each stops with the recording and with the screen.
   useEffect(() => {
     if (phase !== "recording" && phase !== "paused" && phase !== "finishing") return;
@@ -275,10 +301,10 @@ export function useMeetingRecording() {
       setElapsedMs(totalMs());
       if (state.phase === "recording" && !state.busy && pieceMs() >= PIECE_MS) {
         state.busy = true;
-        void (async () => {
+        state.work = (async () => {
           try { await closePiece(); await openRecorder(); }
           catch (error) { setPhaseNow("paused"); setNotice(`Recording stopped: ${error instanceof Error ? error.message : String(error)}`); }
-          finally { state.busy = false; }
+          finally { state.busy = false; state.work = null; }
         })();
       }
     }, 500);
@@ -287,6 +313,7 @@ export function useMeetingRecording() {
       if (!state.id || state.phase === "finishing") return;
       void client.mutation(api.meetings.phoneAlive, { key, id: state.id }).then((answer) => {
         if (answer.gone) void discard();
+        else if (answer.closed) void closedByPerry();
         else if (answer.stopAsked) void stop();
       }, () => { /* Offline for a moment: the next one tells. */ });
     }, ALIVE_MS);
@@ -294,7 +321,7 @@ export function useMeetingRecording() {
       if ((update.hasError || update.mediaServicesDidReset || update.isFinished) && !run.current.busy) void interrupted("The recording was interrupted, perhaps by a call. What was recorded is kept; continue when you're ready.");
     });
     return () => { clearInterval(tick); clearInterval(alive); status.remove(); };
-  }, [phase, client, key, recorder, closePiece, openRecorder, interrupted, discard, stop]);
+  }, [phase, client, key, recorder, closePiece, openRecorder, interrupted, discard, closedByPerry, stop]);
 
   // Leaving the screen ends the recording: what was sent is written up by Perry, and the microphone is let go.
   useEffect(() => {

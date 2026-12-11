@@ -5,7 +5,7 @@
  */
 import { router, Stack } from "expo-router";
 import { useEffect, useState } from "react";
-import { Linking, ScrollView, View } from "react-native";
+import { Alert, BackHandler, Linking, ScrollView, View } from "react-native";
 import { useMeetingRecording } from "~/library/record";
 import { AppText as Text, AppTextInput } from "~/t3/components/ui/AppText";
 import { Button } from "~/t3/components/ui/Button";
@@ -24,6 +24,22 @@ export default function RecordMeeting() {
   const [title, setTitle] = useState("");
   const { phase, doneId } = recording;
   const live = phase === "recording" || phase === "paused" || phase === "finishing";
+
+  // Android's back button ignores the header and gesture options: while recording it asks, and never leaves silently.
+  const { stop } = recording;
+  useEffect(() => {
+    if (!live) return;
+    const press = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (phase !== "finishing") {
+        Alert.alert("Stop recording?", "Perry will write the meeting up from what you've recorded so far.", [
+          { text: "Keep recording", style: "cancel" },
+          { text: "Stop and write up", style: "destructive", onPress: () => void stop() },
+        ]);
+      }
+      return true;
+    });
+    return () => press.remove();
+  }, [live, phase, stop]);
 
   // Stopped: its notes, which Perry is writing.
   useEffect(() => {
