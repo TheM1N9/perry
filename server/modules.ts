@@ -56,6 +56,7 @@ import * as lib_internet from "../convex/lib/internet";
 import * as lib_library from "../convex/lib/library";
 import * as lib_meetings from "../convex/lib/meetings";
 import * as lib_notes from "../convex/lib/notes";
+import * as lib_notices from "../convex/lib/notices";
 import * as lib_pages from "../convex/lib/pages";
 import * as lib_plain from "../convex/lib/plain";
 import * as lib_price from "../convex/lib/price";
@@ -201,6 +202,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "lib/library": lib_library,
   "lib/meetings": lib_meetings,
   "lib/notes": lib_notes,
+  "lib/notices": lib_notices,
   "lib/pages": lib_pages,
   "lib/plain": lib_plain,
   "lib/price": lib_price,
