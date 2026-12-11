@@ -28,6 +28,7 @@ import { fileURLToPath } from "node:url";
 import { micTrouble, microphoneAllowed, settingsPage } from "../listen.js";
 import { hotkeys } from "../voice.js";
 import { call, reachable } from "./server.js";
+import { throttle } from "../throttle.js";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 /** As convex/lib/shortcuts.ts has it, until the dashboard says otherwise. */
@@ -108,8 +109,7 @@ export function createTalk({ petDir, models, state, fetch, connection, openRoute
       ...(process.platform === "darwin" ? { type: "panel" } : {}),
       webPreferences: {
         preload: join(HERE, "talk-preload.cjs"), sandbox: true, contextIsolation: true, partition: "perry-talk",
-        // Hidden until wanted, and heard all the same.
-        backgroundThrottling: false, autoplayPolicy: "no-user-gesture-required",
+        autoplayPolicy: "no-user-gesture-required",
       },
     });
     win.setAlwaysOnTop(true, "screen-saver");
@@ -437,8 +437,12 @@ export function createTalk({ petDir, models, state, fetch, connection, openRoute
       }
       end(current, { keysGoOn: true });
     }
+    const page = takePage();
+    // The page that listens runs at full speed for as long as this talk lasts; the spare one waits throttled. It goes
+    // with the page, which end() destroys.
+    throttle(page.win).hold("talking");
     const session = current = {
-      phase: "opening", mode, page: takePage(), connection: connection(), startedAt: Date.now(), over: false, listening: false,
+      phase: "opening", mode, page, connection: connection(), startedAt: Date.now(), over: false, listening: false,
       area: screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea,
       abort: new AbortController(), reach: null, requestId: randomUUID(), targetName: "", target: null, speech: null,
       waiting: [], waitingLength: 0, pieces: [], words: [], said: "", chatId: null,
