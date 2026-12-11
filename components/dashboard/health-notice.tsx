@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMutation, useQuery } from "@/client/react";
+import { useMutation, useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Fix } from "@/convex/health";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -18,7 +18,8 @@ import { ActionButton } from "./common";
 export function HealthNotice({ className }: { className?: string }) {
   const { dashboardKey } = useSession();
   const router = useRouter();
-  const issues = useQuery(api.health.issues, { key: dashboardKey });
+  // Beside the chat, never in its way: a Perry from before this has no such function, and then nothing shows.
+  const issues = useOptionalQuery(api.health.issues, { key: dashboardKey }, { missingOk: true }).value;
   const requestAuth = useMutation(api.engines.requestAuth);
   const requestUpdate = useMutation(api.engineUpdates.request);
   const requestInstall = useMutation(api.engineUpdates.install);

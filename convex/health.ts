@@ -49,7 +49,7 @@ export function issuesOf(runners: Doc<"runners">[], connectors: { toolkit: strin
       }
     }
   }
-  for (const toolkit of [...new Set(connectors.map((item) => item.toolkit))]) {
+  for (const toolkit of new Set(connectors.map((item) => item.toolkit))) {
     issues.push({ id: `connector:${toolkit}`, message: `The ${toolkit} connection expired, so Perry can't use it.`, fix: { kind: "open", href: "/apps", label: "Reconnect" } });
   }
   return issues;
