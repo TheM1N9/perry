@@ -9,6 +9,7 @@ import { AppState } from "react-native";
 import { BackendClient } from "@/client/backend";
 import { anywhereAddress, forgetAnywhere, removedAnywhere, type Anywhere } from "./anywhere";
 import { watchConnection, type Connection, type Found, type LaunchProbe, type NetworkState, type Seen } from "./connection";
+import { showPaired } from "./pair-link";
 import { redeem, RedeemError, type PairPayload } from "./pairing";
 import { duringUpdate } from "~/updates/perry-note";
 import { computerName, perryFetch, probeAddresses, type Gate } from "./server";
@@ -280,6 +281,8 @@ export function PerryProvider({ children }: { children: ReactNode }) {
     setConnection({ status: "connecting" });
     // Just found there: the connection need not ask it again.
     found.current = { url: probe.url, version: probe.version, at: probedAt, network: onNetwork };
+    // Said before the app's first screen is up, so the moment covers it from the first frame.
+    showPaired(server.name);
     open(server);
   }, [open]);
 
