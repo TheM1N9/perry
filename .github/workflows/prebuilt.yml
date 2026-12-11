@@ -55,7 +55,8 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
-          cache: pnpm
+          # Not on the owner's Mac, which keeps pnpm's store between runs (ci.yml says why).
+          cache: ${{ runner.environment == 'github-hosted' && 'pnpm' || '' }}
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
       # Real folders rather than pnpm's links, so the build packs and moves as it is, Windows included.
       - run: pnpm install --frozen-lockfile --config.node-linker=hoisted

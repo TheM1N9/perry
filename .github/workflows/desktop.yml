@@ -94,7 +94,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: pnpm
+          # Not on the owner's Mac, which keeps pnpm's store between runs (ci.yml says why).
+          cache: ${{ runner.environment == 'github-hosted' && 'pnpm' || '' }}
           cache-dependency-path: |
             pet/pnpm-lock.yaml
             pet/installer/pnpm-lock.yaml
