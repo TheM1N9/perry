@@ -4,9 +4,10 @@ import { v } from "convex/values";
 import { engineReady, isOnline, statusesOf } from "./engines";
 import { defaultEngine, guestEngine } from "./installation";
 import { ENGINE_LABELS, ENGINES, type EngineKind } from "./lib/engines";
+import { noticeOn } from "./lib/notices";
 import { BACKGROUND_CAP, roomOf } from "./lib/routing";
 import { limitWarning, standing } from "./lib/usage";
-import { noticeSaid } from "./notify";
+import { noticeSaid, withdrawNotices } from "./notify";
 import { liveRunners, usageByEngine, usedEngines } from "./usage";
 
 /**
@@ -52,8 +53,11 @@ export const sweep = internalMutation({
       .sort((a, b) => Number(reliedOn.has(b)) - Number(reliedOn.has(a)))[0];
     const outSince = { ...install.engineOutSince };
     let outChanged = false;
+    const speaks = noticeOn(install.notices, "health");
+    /** Engines with nothing wrong now: what was still waiting to be said of them is let go. */
+    const fine = new Set<string>();
     const say = async (key: string, text: string, kind: EngineKind) => {
-      if (await noticeSaid(ctx, key)) return;
+      if (!speaks || await noticeSaid(ctx, key)) return;
       await ctx.scheduler.runAfter(0, internal.notify.notice, { kind: "health", key, text, topic: `engine-${kind}` });
     };
 
@@ -72,6 +76,7 @@ export const sweep = internalMutation({
       if (!ready(kind)) continue;
       const { level, window, hit } = standing(usage[kind], now);
       const warning = limitWarning(kind, usage[kind], now, timeZone);
+      if (!warning || level === "ok") fine.add(`engine-${kind}`);
       if (!warning || level === "ok" || (level === "low" && window?.minutes !== undefined && window.minutes < DAY_MIN)) continue;
       const instead = other(kind);
       const suggestion = instead ? ` ${ENGINE_LABELS[instead]} is signed in and has room: say so if you want to use it until then (Settings → Engines).` : "";
@@ -80,6 +85,7 @@ export const sweep = internalMutation({
     }
     // An engine no longer relied on is let go, so a new sign-out later counts as new.
     for (const kind of Object.keys(outSince)) if (!reliedOn.has(kind as EngineKind)) { delete outSince[kind]; outChanged = true; }
+    await withdrawNotices(ctx, fine);
     if (outChanged) await ctx.db.patch(install._id, { engineOutSince: outSince });
     return null;
   },
