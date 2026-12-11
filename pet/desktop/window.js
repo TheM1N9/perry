@@ -7,7 +7,7 @@
  * the last move, nothing read from a minimized window.
  */
 
-import { BrowserWindow, ipcMain, nativeTheme, screen, session, shell, systemPreferences } from "electron";
+import { app, BrowserWindow, ipcMain, nativeTheme, screen, session, shell, systemPreferences } from "electron";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -178,6 +178,10 @@ export function mainWindow({ state, base, icon, onError, onClosed, onLoadFailed,
     const window = fromPage(event);
     event.returnValue = window && framed ? { name: FRAME_NAMES[process.platform] ?? "linux", fullscreen: window.isFullScreen() } : null;
   };
+  /** Asked as each page starts: this app's version for Settings, or "development" when run from a checkout. */
+  const onVersion = (event) => {
+    event.returnValue = fromPage(event) ? (app.isPackaged ? app.getVersion() : "development") : null;
+  };
   /** Told by the page whether it is dark, and when its zoom changes: the buttons follow it. */
   const onLook = (event, dark) => {
     const window = fromPage(event);
@@ -187,6 +191,7 @@ export function mainWindow({ state, base, icon, onError, onClosed, onLoadFailed,
     placeButtons(window);
   };
   ipcMain.on("desktop:frame", onFrame);
+  ipcMain.on("desktop:version", onVersion);
   ipcMain.on("desktop:look", onLook);
 
   function make() {
@@ -286,6 +291,7 @@ export function mainWindow({ state, base, icon, onError, onClosed, onLoadFailed,
       screen.off("display-removed", refit);
       screen.off("display-metrics-changed", refit);
       ipcMain.off("desktop:frame", onFrame);
+      ipcMain.off("desktop:version", onVersion);
       ipcMain.off("desktop:look", onLook);
       partition.setPermissionRequestHandler(null);
       partition.setPermissionCheckHandler(null);

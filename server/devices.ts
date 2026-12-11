@@ -80,7 +80,7 @@ const DEVICE_DENIED: ReadonlySet<string> = new Set([
   "whatsapp:startLinking", "whatsapp:unlink", "whatsapp:newPairingCode",
   // Updates: Perry's own and the engines'. A phone may look for Perry's and ask for it (PHONE_MAY). It may not turn the
   // night's update off: a lost phone would leave Perry without fixes, and nothing would show it.
-  "updates:update", "updates:download", "updates:check", "updates:setAuto", "engineUpdates:request", "engineUpdates:install",
+  "updates:update", "updates:start", "updates:download", "updates:check", "updates:setAuto", "engineUpdates:request", "engineUpdates:install",
   // Who can reach Perry: opening it to the network, or to the tailnet over Tailscale (convex/network.ts).
   "network:setAccess", "network:setRemote",
   // The same from anywhere: turning it on, whose relays it uses, and the key phones know this computer by (convex/anywhere.ts).

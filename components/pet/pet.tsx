@@ -26,7 +26,9 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { PlatypusArt } from "@/components/dashboard/platypus";
-import { updateReady, useUpdates } from "@/components/dashboard/updates";
+import { useUpdates } from "@/components/dashboard/updates";
+import { useUpdateFailure } from "@/components/dashboard/update-run";
+import { updateWords } from "@/lib/update-text";
 import { usePause } from "@/components/dashboard/pause";
 import { useNeedsYouCount } from "@/components/dashboard/needs-you-count";
 import { QuickAdd, StreakBadge, TodoRows } from "@/components/todos/todos";
@@ -310,7 +312,8 @@ function Pet() {
   const presence = useMutation(api.todos.presence);
   const decide = useMutation(api.approvals.decide);
   const setTimezone = useMutation(api.jobs.setTimezone);
-  const { view: updates, update } = useUpdates();
+  const { view: updates, kind: updateKind, update } = useUpdates();
+  const updateFailure = useUpdateFailure();
   // Perry paused (convex/pause.ts): he naps, says so once until the next pause, and resumes with a click.
   const { view: pauseView, setPaused } = usePause("pet");
   const pausedAt = pauseView?.paused?.at;
@@ -483,11 +486,11 @@ function Pet() {
   // A new version of him: said once, for a little while, with the click that updates.
   const [updateNews, setUpdateNews] = useState<number | null>(null);
   useEffect(() => {
-    const sha = updates && updateReady(updates) ? updates.latest?.sha : undefined;
+    const sha = updateKind === "available" ? updates?.latest?.sha : undefined;
     if (!sha || preferences.getItem(UPDATE_STORAGE) === sha) return;
     preferences.setItem(UPDATE_STORAGE, sha);
     setUpdateNews(Date.now() + UPDATE_SHOWS_MS);
-  }, [updates, preferences]);
+  }, [updateKind, updates?.latest?.sha, preferences]);
   // The engines he works with, near or at their plan's limit: said before a reply fails for it, not after.
   const planLimits = useQuery(api.usage.limits, { key });
   const limits = (planLimits?.engines ?? [])
@@ -515,10 +518,17 @@ function Pet() {
   }, [setPaused, say]);
   const updateNow = useCallback(() => {
     setUpdateNews(null);
-    // Downloading only fetches it; installing is what takes him away for a few minutes.
-    const installing = updates?.state === "ready";
-    void update().then((text) => say(installing ? "See you in a few minutes" : "Downloading the update", text, 6000), (cause) => say("I couldn't update", errorText(cause), 6000));
-  }, [update, say, updates?.state]);
+    // One click: he looks, fetches and installs, and is back in a few minutes.
+    void update().then((outcome) => {
+      if (outcome === "installing") say("Updating, back in a few minutes", undefined, 6000);
+      else if (outcome === "waiting") say("I'll update when I'm done", updates?.busy ? `I'm busy with ${updates.busy}` : undefined, 6000);
+      else if (outcome === "current") say("I'm up to date", undefined, 3000);
+    });
+  }, [update, say, updates?.busy]);
+  // What went wrong, said where the click was.
+  useEffect(() => {
+    if (updateFailure) say("I couldn't update", updateFailure.message, 8000);
+  }, [updateFailure?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Scheduled things run in the owner's timezone, which only this computer knows: Perry's own, not a laptop taken abroad.
   useEffect(() => {
@@ -967,11 +977,11 @@ function Pet() {
       </Bubble>
     );
   }
-  if (!bubble && updateNews && updateNews > now && updates && updateReady(updates)) {
+  if (!bubble && updateNews && updateNews > now && updateKind === "available") {
     ambient = true;
     bubble = (
-      <Bubble id="update" title={updates.state === "ready" ? "Update ready to install" : "An update is available"} detail={updates.state === "ready" ? "Reload when you’re ready to install it." : "Download it now and install when you’re ready."} onClose={() => setUpdateNews(null)}>
-        <BubbleButton primary onClick={updateNow}>{updates.state === "ready" ? "Reload to install" : "Download update"}</BubbleButton>
+      <Bubble id="update" title="A new version of me is ready" detail="One click updates me. I’m back in a few minutes." onClose={() => setUpdateNews(null)}>
+        <BubbleButton primary onClick={updateNow}>Update now</BubbleButton>
         <BubbleButton onClick={() => setUpdateNews(null)}>Later</BubbleButton>
       </Bubble>
     );
@@ -1033,12 +1043,10 @@ function Pet() {
           {limit.title}
         </Button>
       )
-      : updates?.state === "downloading" ? "Downloading update…"
-      : updates?.state === "updating" ? "Installing update…"
-        : updates?.state === "waiting" ? "The update will install when I’m done"
-          : updateReady(updates) ? (
-            <>A new version is ready ·{" "}
-              <Button variant="link" className="h-auto p-0 text-xs" onClick={updateNow}>{updates?.state === "ready" ? "Reload to install" : "Download update"}</Button>
+      : ["checking", "downloading", "waiting", "installing", "reloading"].includes(updateKind) ? updateWords(updateKind, { busy: updates?.busy }).title
+        : updateKind === "available" || updateKind === "failed" || updateKind === "reload" ? (
+            <>{updateKind === "available" ? "A new version is ready" : updateKind === "reload" ? "I’ve been updated" : "The update didn’t finish"} ·{" "}
+              <Button variant="link" className="h-auto p-0 text-xs" onClick={updateNow}>{updateKind === "available" ? "Update now" : updateKind === "reload" ? "Reload" : "Try again"}</Button>
             </>
           ) : quiet ? (
             <>Quiet until {new Date(quietUntil).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} ·{" "}
