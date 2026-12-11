@@ -3,7 +3,7 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { action, internalAction, internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { assertDashboardKey } from "./lib/auth";
-import { calendarItems, calendarPage, checkTemplate, guidanceOf, joinable, meetingsIn, templateChoices, templateOf, transcriptText, wordsOf, writtenUp, TEMPLATES_MAX, TYPED_HEADING, type CustomTemplate, type MeetingTemplate, type TemplateChoice, type Upcoming } from "./lib/meetings";
+import { calendarItems, calendarPage, checkTemplate, chatRequestId, guidanceOf, joinable, meetingsIn, snippetAround, templateChoices, templateOf, transcriptText, wordsOf, writtenUp, TEMPLATES_MAX, TYPED_HEADING, type CustomTemplate, type MeetingTemplate, type TemplateChoice, type TypedMark, type Upcoming } from "./lib/meetings";
 import { noteHref } from "./lib/notes";
 import { timezoneOf } from "./jobs";
 import { insertPage, removePage, scrubbed, writePage } from "./pages";
@@ -487,6 +487,84 @@ export const transcript = query({
   },
 });
 
+export type MeetingHit = {
+  id: Id<"meetings">; title: string; startedAt: number; status: Doc<"meetings">["status"];
+  titleMatch: boolean;
+  /** Where its written notes matched. */
+  note?: string;
+  /** Where what was said matched, earliest first: when, who, and the words around the match. */
+  said: Array<{ startMs: number; source: "you" | "them"; snippet: string }>;
+  /** More matches in what was said than are listed. */
+  moreSaid: number;
+};
+export type MeetingSearch = { results: MeetingHit[]; more: boolean };
+
+/** Meetings read for a search, newest first, and what is read of each one's words and notes. */
+const SEARCHED_MEETINGS = 500;
+const SAID_PER_MEETING = 3;
+
+/**
+ * Search every meeting: by title, by what Perry wrote and the owner typed, and by what was said, which has its own
+ * full-text index. `limit` grows for "Show more", so each reading is a bounded one; a meeting deleted takes its
+ * words with it (removeMeeting), and one the owner deleted with Undo still pending is hidden by the page.
+ */
+export const search = query({
+  args: { key: vKey, q: v.string(), limit: v.optional(v.number()) },
+  handler: async (ctx, args): Promise<MeetingSearch> => {
+    assertDashboardKey(args.key);
+    const text = args.q.trim().slice(0, 200);
+    const limit = Math.min(100, Math.max(1, Math.floor(args.limit ?? 20)));
+    if (text.length < 2) return { results: [], more: false };
+    const needle = text.toLocaleLowerCase();
+    const recent = (await ctx.db.query("meetings").withIndex("by_started").order("desc").take(SEARCHED_MEETINGS)).filter((row) => row.status !== "asked");
+    const byId = new Map<string, Doc<"meetings">>(recent.map((row) => [row._id, row]));
+    const byNote = new Map<string, Doc<"meetings">>(recent.flatMap((row) => (row.noteId ? [[row.noteId, row] as const] : [])));
+    const found = new Map<string, MeetingHit & { score: number }>();
+    const hit = (row: Doc<"meetings">) => {
+      let entry = found.get(row._id);
+      if (!entry) {
+        entry = { id: row._id, title: row.title, startedAt: row.startedAt, status: row.status, titleMatch: false, said: [], moreSaid: 0, score: 0 };
+        found.set(row._id, entry);
+      }
+      return entry;
+    };
+    for (const row of recent) {
+      if (row.title.toLocaleLowerCase().includes(needle)) { const entry = hit(row); entry.titleMatch = true; entry.score += 1000; }
+    }
+    for (const note of await ctx.db.query("notes").withSearchIndex("search_text", (q) => q.search("search", text)).take(200)) {
+      const row = byNote.get(note._id);
+      if (!row) continue;
+      const entry = hit(row);
+      // The words, not the headings, quote marks and bullets around them.
+      entry.note = snippetAround(note.content.replace(/^\s*(?:#{1,6}|>|[-*+])\s+/gm, ""), text, 160);
+      entry.score += 5;
+    }
+    for (const segment of await ctx.db.query("meetingSegments").withSearchIndex("search_text", (q) => q.search("text", text)).take(400)) {
+      const row = byId.get(segment.meetingId) ?? await ctx.db.get(segment.meetingId);
+      if (!row || row.status === "asked") continue;
+      const entry = hit(row);
+      entry.score += 1;
+      if (entry.said.length < SAID_PER_MEETING) entry.said.push({ startMs: segment.startMs, source: segment.source, snippet: snippetAround(segment.text, text) });
+      else entry.moreSaid += 1;
+    }
+    const ordered = [...found.values()].sort((a, b) => b.score - a.score || b.startedAt - a.startedAt);
+    return {
+      results: ordered.slice(0, limit).map(({ score: _score, said, ...entry }) => ({ ...entry, said: said.sort((a, b) => a.startMs - b.startMs) })),
+      more: ordered.length > limit,
+    };
+  },
+});
+
+/** The chat about this meeting, if it has been started: one for each meeting (its request id says so), made by the first question. */
+export const chat = query({
+  args: { key: vKey, id: v.string() },
+  handler: async (ctx, args): Promise<Id<"conversations"> | null> => {
+    assertDashboardKey(args.key);
+    const chat = await ctx.db.query("conversations").withIndex("by_create_request", (q) => q.eq("createRequestId", chatRequestId(args.id))).first();
+    return chat?._id ?? null;
+  },
+});
+
 /** The dashboard's Listen: the pet the owner touched last takes it, as with a look at the screen (screen.ts). */
 export const ask = mutation({
   args: { key: vKey, title: v.optional(v.string()), eventId: v.optional(v.string()) },
@@ -527,6 +605,40 @@ export const setTemplate = mutation({
     const meeting = await mine(ctx, args.id);
     if (meeting.status !== "asked" && meeting.status !== "listening") return null;
     await ctx.db.patch(args.id, { template: templateOf(args.template, await customTemplates(ctx)) });
+    return null;
+  },
+});
+
+/** Most lines of notes whose times are kept, and the longest one that is. */
+const MOST_MARKS = 400;
+const MARK_CHARS = 300;
+
+/**
+ * When the owner wrote each line of their notes: the page sends its lines with how long ago each was written (its own
+ * clock may differ from this one's), and each is kept as a time into the call. The page's words are not changed.
+ * Taken until the first write-up has the notes; after that they are as they were then.
+ */
+export const setTyped = mutation({
+  // A line without `ago` was there before this page opened: it keeps the time it already has, if any.
+  args: { key: vKey, id: v.id("meetings"), lines: v.array(v.object({ text: v.string(), ago: v.optional(v.number()) })) },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    assertDashboardKey(args.key);
+    const meeting = await ctx.db.get(args.id);
+    if (!meeting || meeting.typed !== undefined || meeting.status === "done" || meeting.status === "failed") return null;
+    const now = Date.now();
+    const last = (meeting.endedAt ?? now) - meeting.startedAt;
+    const before = [...(meeting.typedMarks ?? [])];
+    const typedMarks = args.lines.slice(-MOST_MARKS).flatMap((line) => {
+      const text = line.text.trim().slice(0, MARK_CHARS);
+      if (!text) return [];
+      if (line.ago === undefined || !Number.isFinite(line.ago)) {
+        const known = before.findIndex((mark) => mark.text === text);
+        return known < 0 ? [] : [before.splice(known, 1)[0]];
+      }
+      return [{ text, at: Math.round(Math.min(last, Math.max(0, now - Math.max(0, line.ago) - meeting.startedAt))) }];
+    });
+    await ctx.db.patch(args.id, { typedMarks });
     return null;
   },
 });
@@ -679,7 +791,7 @@ export const pendingNotes = query({
 /** Take one, with all it needs. Null when it is gone or taken. */
 export const claimNotes = mutation({
   args: { token: v.string(), id: v.id("meetings") },
-  handler: async (ctx, args): Promise<{ claim: string; title: string; named: boolean; transcript: string; typed: string; template: MeetingTemplate; guidance: string; attendees: string[] } | null> => {
+  handler: async (ctx, args): Promise<{ claim: string; title: string; named: boolean; transcript: string; typed: string; marks: TypedMark[]; template: MeetingTemplate; guidance: string; attendees: string[] } | null> => {
     await authenticate(ctx, args.token);
     if (await pausedAt(ctx)) return null;
     const meeting = await ctx.db.get(args.id);
@@ -695,6 +807,7 @@ export const claimNotes = mutation({
       named: meeting.named === true,
       transcript: transcriptText(await segmentsOf(ctx, args.id)),
       typed: meeting.typed ?? note?.content ?? "",
+      marks: meeting.typedMarks ?? [],
       template: templateOf(meeting.template, custom),
       guidance: guidanceOf(meeting.template, custom),
       attendees: meeting.attendees ?? [],
@@ -732,6 +845,8 @@ export const finishNotes = mutation({
   args: {
     token: v.string(), id: v.id("meetings"), claim: v.string(), title: v.optional(v.string()), markdown: v.optional(v.string()),
     actions: v.optional(v.array(v.object({ text: v.string(), owner: v.optional(v.string()), quote: v.optional(v.string()), at: v.optional(v.number()) }))), error: v.optional(v.string()),
+    /** What was said around some of the owner's lines (lib/meetings.ts enhancedNotes): set under them, in the page's "Your notes". */
+    expansions: v.optional(v.array(v.object({ line: v.number(), detail: v.string(), text: v.optional(v.string()) }))),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
@@ -755,7 +870,13 @@ export const finishNotes = mutation({
       note = await ctx.db.get(noteId);
     }
     const typed = meeting.typed ?? note!.content;
-    await writePage(ctx, note!, { title, content: writtenUp(clean.text, typed) }, { by: "assistant", outside: true });
+    // Their words are theirs: only the lines Perry added under (what was said on the call, so scrubbed like the rest) are new.
+    const expansions: Array<{ line: number; detail: string; text?: string }> = [];
+    for (const expansion of (args.expansions ?? []).slice(0, 100)) {
+      const detail = (await scrubbed(ctx, expansion.detail.slice(0, 600))).text.trim();
+      if (detail) expansions.push({ line: expansion.line, detail, ...(expansion.text ? { text: expansion.text.slice(0, 2000) } : {}) });
+    }
+    await writePage(ctx, note!, { title, content: writtenUp(clean.text, typed, expansions) }, { by: "assistant", outside: true });
     const revision = (await ctx.db.get(note!._id))!.revision;
     // What was said in the call is outside text: a quote is kept as the page's lines are, with secrets left out.
     const actions: NonNullable<Doc<"meetings">["actions"]> = [];

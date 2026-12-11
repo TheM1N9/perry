@@ -1,4 +1,4 @@
-import { guidanceOf, MEETING_PART_CHARS, msOfClock, wordsOf, type MeetingTemplate } from "../convex/lib/meetings";
+import { guidanceOf, MEETING_PART_CHARS, msOfClock, typedForWriter, typedLinesOf, wordsOf, type Expansion, type MeetingTemplate, type TypedMark } from "../convex/lib/meetings";
 import type { Engine } from "./engine";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
@@ -25,6 +25,8 @@ ${ABOUT_THE_WORDS}
 
 What they typed during the call shows what mattered to them: give those points weight, and expand on them from the transcript. Do not repeat their typing back as it is; it is kept separately.
 
+Their typing comes as numbered lines (L1, L2, ...), each with the time into the call it was written when that is known. For each line that has something to add, write a "lines" entry: its number and one to three short sentences of what was said around that time (a minute either side of it; the whole call when it has no time) that the line stands for: the number, name, reason or decision behind their few words. Plain sentences, no Markdown, never repeating their words, and skip lines with nothing to add. Those sentences are set under their line on their page, so the notes you write above should not repeat them.
+
 Say only what the transcript or their typing supports. Plain, specific and short: real names, numbers and dates as said, no filler, no "the team discussed". Markdown, starting with the first section's heading (##), with no title. Action items go in actionItems as well as in the notes; only ones someone actually took on or asked for, each as a short instruction.
 
 Action items are the person's to-do list, so they must be true. Never invent an owner or a due date: the owner is empty unless the transcript says who, which means someone was explicitly given the item or offered to do it ("You" for the person themselves, a name for someone else, never "Them"). Put a due date in the item only when someone said one, in their words. Give each item the evidence it came from: quote, a short snippet (under 200 characters) copied exactly from the transcript where it was taken on or asked for, and at, the time in the brackets at the start of that line (such as 12:03). Leave quote and at empty when you cannot point to the place.`;
@@ -34,6 +36,19 @@ const OUTPUT_SCHEMA = {
   properties: {
     title: { type: "string", description: "What this call was, in 2 to 6 words, as the person would name it." },
     markdown: { type: "string", description: "The notes, in Markdown." },
+    lines: {
+      type: "array",
+      description: "What was said around some of the person's typed lines.",
+      items: {
+        type: "object",
+        properties: {
+          line: { type: "integer", description: "The number after L." },
+          detail: { type: "string", description: "What was said around then, in one to three plain sentences." },
+        },
+        required: ["line", "detail"],
+        additionalProperties: false,
+      },
+    },
     actionItems: {
       type: "array",
       items: {
@@ -49,13 +64,13 @@ const OUTPUT_SCHEMA = {
       },
     },
   },
-  required: ["title", "markdown", "actionItems"],
+  required: ["title", "markdown", "lines", "actionItems"],
   additionalProperties: false,
 };
 
 /** `guidance`: how the template lays the notes out, as claimed (a template of the owner's has none built in); older callers leave it to the template id. */
-export type MeetingInput = { title: string; transcript: string; typed: string; template: MeetingTemplate; guidance?: string; attendees: string[] };
-export type MeetingWriteUp = { title: string; markdown: string; actions: Array<{ text: string; owner?: string; quote?: string; at?: number }>; model?: string };
+export type MeetingInput = { title: string; transcript: string; typed: string; marks?: TypedMark[]; template: MeetingTemplate; guidance?: string; attendees: string[] };
+export type MeetingWriteUp = { title: string; markdown: string; expansions: Expansion[]; actions: Array<{ text: string; owner?: string; quote?: string; at?: number }>; model?: string };
 type Pick = { model?: string; effort?: string };
 
 /** The transcript cut at line ends into parts a turn can read whole. */
@@ -125,7 +140,7 @@ function evidenceOf(item: { owner?: string | null; quote?: string | null; at?: s
 /** The write-up. Throws when the engine could not give one; the meeting keeps its transcript and can try again. */
 export async function writeUpMeeting(engine: Engine, input: MeetingInput, pick: Pick = {}, checkpoint?: string): Promise<MeetingWriteUp> {
   if (!engine.quickTurn) throw new Error(`${engine.label} cannot write up meetings.`);
-  const fingerprint = createHash("sha256").update(JSON.stringify({ input: { title: input.title, transcript: input.transcript, typed: input.typed, template: input.template, guidance: input.guidance, attendees: input.attendees }, pick, engine: engine.kind, instructions: INSTRUCTIONS, schema: OUTPUT_SCHEMA })).digest("hex");
+  const fingerprint = createHash("sha256").update(JSON.stringify({ input: { title: input.title, transcript: input.transcript, typed: input.typed, marks: input.marks, template: input.template, guidance: input.guidance, attendees: input.attendees }, pick, engine: engine.kind, instructions: INSTRUCTIONS, schema: OUTPUT_SCHEMA })).digest("hex");
   let saved: { fingerprint: string; parts: string[]; answer?: { text: string; model?: string } } = { fingerprint, parts: [] };
   if (checkpoint) {
     try {
@@ -141,6 +156,7 @@ export async function writeUpMeeting(engine: Engine, input: MeetingInput, pick: 
     await writeFile(`${checkpoint}.tmp`, JSON.stringify(saved));
     await rename(`${checkpoint}.tmp`, checkpoint);
   };
+  const typedLines = typedLinesOf(input.typed, input.marks);
   const transcript = saved.answer ? "" : await condensed(engine, input.transcript, pick, saved.parts, save);
   const answer = saved.answer ?? await engine.quickTurn({
     purpose: "meeting",
@@ -149,7 +165,7 @@ export async function writeUpMeeting(engine: Engine, input: MeetingInput, pick: 
       `How to lay it out: ${input.guidance?.trim() || guidanceOf(input.template)}`,
       `The call: ${input.title}`,
       ...(input.attendees.length ? [`Invited, from the calendar: ${input.attendees.join(", ")}`] : []),
-      input.typed.trim() ? `What they typed during the call:\n${input.typed.trim()}` : "They typed nothing during the call.",
+      typedLines.length ? `What they typed during the call, a line each (L number, then the time into the call when known):\n${typedForWriter(typedLines)}` : "They typed nothing during the call.",
       `The transcript:\n${transcript || "(Nothing was written down; work from what they typed.)"}`,
     ].join("\n\n"),
     outputSchema: OUTPUT_SCHEMA,
@@ -158,11 +174,11 @@ export async function writeUpMeeting(engine: Engine, input: MeetingInput, pick: 
   });
   saved.answer = answer;
   await save();
-  let parsed: { title: string; markdown: string; actionItems: Array<{ text: string; owner?: string | null; quote?: string | null; at?: string | null }> };
+  let parsed: { title: string; markdown: string; lines: Array<{ line: number; detail: string }>; actionItems: Array<{ text: string; owner?: string | null; quote?: string | null; at?: string | null }> };
   try {
     // Older answers, and models that leave a field out or say null for "none", still parse.
     const none = z.string().nullish();
-    parsed = z.object({ title: z.string(), markdown: z.string().trim().min(1), actionItems: z.array(z.object({ text: z.string(), owner: none, quote: none, at: none })) }).parse(JSON.parse(answer.text));
+    parsed = z.object({ title: z.string(), markdown: z.string().trim().min(1), lines: z.array(z.object({ line: z.number(), detail: z.string() })).default([]), actionItems: z.array(z.object({ text: z.string(), owner: none, quote: none, at: none })) }).parse(JSON.parse(answer.text));
   } catch (error) {
     delete saved.answer;
     await save();
@@ -173,6 +189,8 @@ export async function writeUpMeeting(engine: Engine, input: MeetingInput, pick: 
   return {
     title: String(parsed.title ?? "").trim(),
     markdown,
+    expansions: (parsed.lines ?? []).map((item) => ({ line: Math.trunc(item.line), detail: String(item.detail ?? "").trim() })).filter((item) => item.detail && item.line >= 1 && item.line <= typedLines.length)
+      .map((item) => ({ ...item, text: typedLines[item.line - 1].text })),
     actions: (parsed.actionItems ?? []).map((item) => ({ text: String(item.text ?? "").trim(), ...evidenceOf(item, input.transcript) })).filter((item) => item.text),
     model: answer.model,
   };

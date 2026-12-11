@@ -1156,6 +1156,11 @@ export default defineSchema({
     named: v.optional(v.boolean()),
     /** What the owner typed before the first write-up, kept for regenerating from. */
     typed: v.optional(v.string()),
+    /**
+     * When each line of the owner's notes was written, in milliseconds from the start of the call (meetings.setTyped),
+     * kept beside the page rather than in it, so the write-up can set each line next to what was said then.
+     */
+    typedMarks: v.optional(v.array(v.object({ text: v.string(), at: v.number() }))),
     claim: v.optional(v.string()),
     claimedAt: v.optional(v.number()),
     attempts: v.optional(v.number()),
@@ -1189,7 +1194,10 @@ export default defineSchema({
     startMs: v.number(),
     endMs: v.number(),
     text: v.string(),
-  }).index("by_meeting", ["meetingId", "seq"]),
+  })
+    .index("by_meeting", ["meetingId", "seq"])
+    // Searching what was said across every meeting (meetings.search).
+    .searchIndex("search_text", { searchField: "text" }),
 
   /** The owner's next few meetings, from a connected calendar, for the pet's heads-up. Replaced by each read. */
   upcomingMeetings: defineTable({
