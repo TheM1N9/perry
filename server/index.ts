@@ -326,5 +326,7 @@ async function startParts(runtime: Runtime): Promise<SyncEngine> {
   // Held handoffs of the chats that run on this computer, after a restart (all of them, unsynced).
   await runtime.runMutation("tasks:resumeHandoffs", { on: "this" }, { internal: true });
   runtime.start();
+  // How an update went is read now, not at the cron's first minute: the page that asked for it is waiting to reload.
+  void runtime.runAction("updates:tick", {}, { internal: true }).catch((error) => console.error(`[perry] could not read how the last update went: ${String(error)}`));
   return engine;
 }
