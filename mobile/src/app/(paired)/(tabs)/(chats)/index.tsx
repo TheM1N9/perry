@@ -18,6 +18,7 @@ import { api } from "@/convex/_generated/api";
 import { whyNotSettle } from "@/lib/settled";
 import { HealthNotice } from "~/chats/health-notice";
 import { NoEngineNotice } from "~/chats/no-engine";
+import { WhileAway } from "~/chats/while-away";
 import { VersionSkewNotice } from "~/updates/skew-notice";
 import { readCachedChatsNow, writeCachedChats, type CachedChat } from "~/chats/cache";
 import type { ChatListItem } from "~/chats/contract";
@@ -377,6 +378,7 @@ export default function Chats() {
         {connection.status === "outdated" || connection.status === "unauthorized" ? <ConnectionBanner /> : null}
         <VersionSkewNotice />
         {offline ? null : <HealthNotice serverKey={key} />}
+        {offline ? null : <WhileAway serverKey={key} serverId={serverId} />}
         {offline ? null : <NoEngineNotice serverKey={key} />}
         {projects && projectsKnown && (!search || project) ? (
           <View className="-mt-1 flex-row gap-2">

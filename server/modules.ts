@@ -8,6 +8,7 @@ import * as approvals from "../convex/approvals";
 import * as archive from "../convex/archive";
 import * as assistant from "../convex/assistant";
 import * as avatars from "../convex/avatars";
+import * as away from "../convex/away";
 import * as board from "../convex/board";
 import * as brain from "../convex/brain";
 import * as brainMap from "../convex/brainMap";
@@ -159,6 +160,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "archive": archive,
   "assistant": assistant,
   "avatars": avatars,
+  "away": away,
   "board": board,
   "brain": brain,
   "brainMap": brainMap,
