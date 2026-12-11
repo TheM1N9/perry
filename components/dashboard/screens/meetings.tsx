@@ -164,12 +164,12 @@ function Commitments({ removing }: { removing: ReadonlySet<string> }) {
               {" · "}{new Date(item.startedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}{item.at !== undefined ? ` · ${clockOf(item.at)}` : ""}
             </p>
           </div>
-          {group.title === "Yours" && (item.todo ? <StatusBadge>{item.todo.done ? "Done" : "On your to-dos"}</StatusBadge>
+          {group.title === "Yours" && (item.added ? <StatusBadge>{item.todo ? (item.todo.done ? "Done" : "On your to-dos") : "To-do removed"}</StatusBadge>
             : <ActionButton size="sm" variant="outline" action={() => add({ key, id: item.meeting, index: item.index })}>Add to to-dos</ActionButton>)}
         </div>
       </li>)}</List>
     </section>)}
-    {shown.more && <Button size="sm" variant="ghost" className="justify-self-start text-muted-foreground" onClick={() => setLimit((count) => count + 50)}>Show more</Button>}
+    {shown.more && limit < 200 && <Button size="sm" variant="ghost" className="justify-self-start text-muted-foreground" onClick={() => setLimit((count) => Math.min(200, count + 50))}>Show more</Button>}
   </div>;
 }
 

@@ -817,6 +817,8 @@ export type Commitment = {
   meeting: Id<"meetings">; title: string; startedAt: number; index: number;
   text: string; owner?: string; quote?: string; at?: number;
   todo?: { id: Id<"todos">; done: boolean };
+  /** It was made a to-do; `todo` is missing when the owner has since deleted that to-do. */
+  added?: true;
 };
 const COMMITMENT_MEETINGS = 300;
 
@@ -845,6 +847,7 @@ export const commitments = query({
           meeting: meeting._id, title: meeting.title, startedAt: meeting.startedAt, index, text: action.text,
           ...(action.owner ? { owner: action.owner } : {}), ...(action.quote ? { quote: action.quote } : {}), ...(action.at !== undefined ? { at: action.at } : {}),
           ...(todo ? { todo: { id: todo._id, done: todo.doneAt !== undefined } } : {}),
+          ...(action.todoId ? { added: true as const } : {}),
         });
       }
     }
