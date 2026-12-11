@@ -9,5 +9,8 @@ const INSTALL = "perry.install";
 export const readStored = () => globalThis.localStorage.getItem(NAME);
 export const writeStored = async (value: string) => globalThis.localStorage.setItem(NAME, value);
 export const clearStored = async () => globalThis.localStorage.removeItem(NAME);
+/** A browser has no port of its own to reach Perry by. */
+export const readAnywhere = () => null;
+export const writeAnywhere = async (_value: string) => {};
 export const readInstallId = async () => globalThis.localStorage.getItem(INSTALL);
 export const writeInstallId = async (value: string) => globalThis.localStorage.setItem(INSTALL, value);

@@ -1,0 +1,22 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'app.perry.anywhere'
+version = '1.0.0'
+
+android {
+  namespace "app.perry.anywhere"
+  defaultConfig {
+    versionCode 1
+    versionName '1.0.0'
+  }
+}
+
+dependencies {
+  // The version is the iPhone's and the computer's too (ios/PerryAnywhere.podspec, package.json).
+  // It brings iroh's builds for computers along (66 MB); app.json keeps them out of the app.
+  implementation 'computer.iroh:iroh-android:1.2.0'
+  implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0'
+}

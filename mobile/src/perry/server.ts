@@ -2,6 +2,7 @@
 import { fetch as expoFetch } from "expo/fetch";
 import { Platform } from "react-native";
 import type { BackendFetch } from "@/client/backend";
+import { isAnywhere } from "./anywhere";
 import { noteServerTime } from "./clock";
 
 /** The oldest and newest server API this app speaks (apiVersion from /api/version). */
@@ -11,6 +12,10 @@ const MAX_API_VERSION = 1;
 const PROBE_TIMEOUT_MS = 3_000;
 /** The first request to a ts.net address can wait while Tailscale issues its certificate (E20). */
 const FIRST_HTTPS_PROBE_TIMEOUT_MS = 15_000;
+/** Reaching Perry from anywhere starts with finding him through a relay. */
+const ANYWHERE_PROBE_TIMEOUT_MS = 8_000;
+/** The other addresses are asked this long before that one, which then stays unused at home and over Tailscale. */
+const ANYWHERE_HEAD_START_MS = 500;
 /** The change stream carries a comment every 15 s; this long without a byte means it has stalled. */
 const STREAM_STALL_MS = 40_000;
 
@@ -42,10 +47,10 @@ export function serverUrl(typed: string): string | null {
   }
 }
 
-/** Plain HTTP to anything but this device or a Tailscale address (Tailscale encrypts everything it carries) (E21). */
+/** Plain HTTP to anything but this device or a Tailscale address (Tailscale encrypts everything it carries, as iroh does) (E21). */
 export function unencrypted(url: string): boolean {
   const kind = addressKind(url);
-  return url.startsWith("http:") && kind !== "This device" && kind !== "Tailscale";
+  return url.startsWith("http:") && kind !== "This device" && kind !== "Tailscale" && kind !== "Anywhere";
 }
 
 export const UNENCRYPTED_WARNING = "This address is not encrypted (http): others on this network could read your key and messages. Use it only on a network you trust, or pair over Tailscale.";
@@ -56,6 +61,9 @@ const host = (url: string) => {
   const ipv6 = /^\[([^\]]+)\]/.exec(rest);
   return (ipv6 ? ipv6[1]! : rest.replace(/[:/?#].*$/, "")).toLowerCase();
 };
+
+/** The same for the owner to read: the port on this phone is no address of the computer's. */
+const named = (url: string) => isAnywhere(url) ? "your computer" : host(url);
 
 const ipv4 = (name: string) => /^\d+\.\d+\.\d+\.\d+$/.test(name) ? name.split(".").map(Number) : null;
 
@@ -82,7 +90,8 @@ function localNetwork(name: string): boolean {
 }
 
 /** How this phone reaches Perry at `url`, in a word: over Tailscale, the Wi-Fi it shares with the computer, or the internet. */
-export function addressKind(url: string): "Tailscale" | "Wi-Fi" | "This device" | "Internet" {
+export function addressKind(url: string): "Tailscale" | "Wi-Fi" | "This device" | "Internet" | "Anywhere" {
+  if (isAnywhere(url)) return "Anywhere";
   if (tailnet(url)) return "Tailscale";
   const name = host(url);
   if (name === "localhost" || name === "::1" || ipv4(name)?.[0] === 127) return "This device";
@@ -129,13 +138,14 @@ export async function probeServer(url: string, options: { signal?: AbortSignal; 
     if (version.apiVersion > MAX_API_VERSION) return { kind: "outdated", reason: "Update the app: Perry on your computer is newer than it understands.", update: "app" };
     return { kind: "ok", version: { apiVersion: version.apiVersion, serverId: version.serverId, perryVersion: String(version.perryVersion ?? ""), commit: String(version.commit ?? ""), name: computerName(String(version.name ?? "")) } };
   } catch (error) {
-    if (timedOut) return { kind: "unreachable", silent: true, reason: `No answer from ${host(url)} after ${timeoutMs / 1000} seconds.` };
+    if (timedOut) return { kind: "unreachable", silent: true, reason: `No answer from ${named(url)} after ${timeoutMs / 1000} seconds.` };
     const message = error instanceof Error ? error.message : String(error);
     // iOS, Android and browsers each word a name that does not resolve differently.
     if (/hostname could not be found|unable to resolve host|unknownhost|name_not_resolved|getaddrinfo|enotfound|no address associated/i.test(message)) {
       return { kind: "blocked", dns: true, reason: `${host(url)} cannot be found (DNS). ${tailnet(url) ? "Is Tailscale on?" : "Check the address and the network."}` };
     }
-    return { kind: "unreachable", reason: `Can't reach ${host(url)}.` };
+    // The port on this phone broke it off because its call got no answer: nobody refused.
+    return { kind: "unreachable", silent: isAnywhere(url), reason: `Can't reach ${named(url)}.` };
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", stop);
@@ -164,6 +174,9 @@ const CURRENT_ADDRESS_GRACE_MS = 1_500;
  * (BETTER_ADDRESS_GRACE_MS; longer for `current`, the one in use) for a better
  * one still asking, and no longer. An unencrypted address (Wi-Fi, over http)
  * waits for every encrypted one before it to answer or time out.
+ * The way that works from anywhere (anywhere.ts) is last in the list and asked
+ * last: once the others have had a moment, or all have failed, or at once when
+ * it is the one in use.
  * Nothing but this keyless request goes to an address before it has answered
  * with the right server id. The rest are let go once one is taken.
  */
@@ -174,6 +187,7 @@ export async function probeAddresses(urls: string[], options: { serverId?: strin
   signal?.addEventListener("abort", stop);
   if (signal?.aborted) stop();
   const probes: (Probe | undefined)[] = urls.map(() => undefined);
+  const isPerry = (probe: Probe | undefined) => probe?.kind === "ok" && (!serverId || probe.version.serverId === serverId);
   /** Each answer's clock, noted only for the address taken: another Perry answering meanwhile must not set it. */
   const clocks: (() => void)[] = [];
   /**
@@ -189,7 +203,7 @@ export async function probeAddresses(urls: string[], options: { serverId?: strin
       const probe = probes[index];
       const open = unencrypted(urls[index]!);
       if (probe === undefined) { if (!graceOver) return null; asking = true; askingEncrypted ||= !open; continue; }
-      if (probe.kind === "ok" && (!serverId || probe.version.serverId === serverId) && !(open && askingEncrypted)) return index;
+      if (isPerry(probe) && !(open && askingEncrypted)) return index;
       if (probe.kind === "outdated" && !asking) return index;
     }
     return null;
@@ -203,12 +217,15 @@ export async function probeAddresses(urls: string[], options: { serverId?: strin
       let grace: ReturnType<typeof setTimeout> | undefined;
       let since: number | undefined;
       let settled = false;
-      const finish = (index: number | null) => { if (settled) return; settled = true; clearTimeout(grace); resolve(index); };
+      let askLast: (() => void) | undefined;
+      let headStart: ReturnType<typeof setTimeout> | undefined;
+      const finish = (index: number | null) => { if (settled) return; settled = true; clearTimeout(grace); clearTimeout(headStart); resolve(index); };
       const look = () => {
         if (settled) return;
         const index = decided(false);
         if (index !== null) return finish(index);
         if (probes.every((probe) => probe !== undefined)) return finish(decided(true));
+        if (probes.every((probe, index) => probe !== undefined || isAnywhere(urls[index]!))) askLast?.();
         // An answer from a worse address: taken after the grace unless a better one answers first.
         const next = decided(true);
         if (next === null) return;
@@ -219,8 +236,13 @@ export async function probeAddresses(urls: string[], options: { serverId?: strin
       };
       if (!urls.length || signal?.aborted) return finish(null);
       urls.forEach((url, index) => {
-        void probeServer(url, { signal: controller.signal, timeoutMs: tsNet(url) && !warm?.has(url) ? FIRST_HTTPS_PROBE_TIMEOUT_MS : PROBE_TIMEOUT_MS, clock: (note) => { clocks[index] = note; } })
+        const timeoutMs = isAnywhere(url) ? ANYWHERE_PROBE_TIMEOUT_MS : tsNet(url) && !warm?.has(url) ? FIRST_HTTPS_PROBE_TIMEOUT_MS : PROBE_TIMEOUT_MS;
+        const ask = () => void probeServer(url, { signal: controller.signal, timeoutMs, clock: (note) => { clocks[index] = note; } })
           .then((probe) => { probes[index] = probe; look(); });
+        if (!isAnywhere(url) || url === current || urls.length === 1) return ask();
+        askLast = () => { askLast = undefined; clearTimeout(headStart); ask(); };
+        // Perry already answered on the Wi-Fi, and only a better address is waited for: this one isn't needed.
+        headStart = setTimeout(() => { if (!probes.some(isPerry)) askLast?.(); }, ANYWHERE_HEAD_START_MS);
       });
       controller.signal.addEventListener("abort", () => finish(null), { once: true });
     });
@@ -255,10 +277,11 @@ export async function probeAddresses(urls: string[], options: { serverId?: strin
   if (blocked) return { kind: "blocked", reason: blocked.probe.reason };
   const allTailnet = urls.length > 0 && urls.every(tailnet);
   // iOS asks once before the app may reach the local network; turned down, every LAN address fails like a dead one (E21).
-  const localHint = Platform.OS === "ios" && urls.some((url) => addressKind(url) === "Wi-Fi")
+  const anywhere = urls.some(isAnywhere);
+  const localHint = !anywhere && Platform.OS === "ios" && urls.some((url) => addressKind(url) === "Wi-Fi")
     ? " If you turned off Local Network for Perry, turn it on in the iPhone's Settings → Perry." : "";
   // Away from home, only the Tailscale addresses can work: worth saying when the phone has some to try (E5).
-  const awayHint = !allTailnet && urls.some(tailnet) ? " Away from your home network? Turn on Tailscale on this phone." : "";
+  const awayHint = !anywhere && !allTailnet && urls.some(tailnet) ? " Away from your home network? Turn on Tailscale on this phone." : "";
   return {
     kind: "unreachable",
     tailnet: allTailnet,
