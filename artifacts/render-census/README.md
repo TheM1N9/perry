@@ -39,7 +39,7 @@ throwaway home and Chrome profile are deleted when it ends.
    forced GC, JS heap, DOM nodes and JS event listeners. The slope over the laps after the first is the growth per lap.
 
 Commits are counted through React's DevTools hook (installed before the page loads), so the production build needs no
-instrumentation. Counting renders walks the fibers of each commit, which costs main-thread time: compare script time only
+instrumentation. With `CENSUS_NAMES=1` it also prints the components that rendered most per tick; names are readable only in a build that keeps them (`node node_modules/next/dist/bin/next build --no-mangling`). Counting renders walks the fibers of each commit, which costs main-thread time: compare script time only
 between runs of the same script.
 
 ## How it could fail

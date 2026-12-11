@@ -39,7 +39,7 @@ type Census = {
   peak: Sample;
   /** After the reader is back at the end ("Jump to latest"), once it has settled. */
   load: Sample & { commits: number; renders: number };
-  stream: { ticks: number; seconds: number; commitsPerTick: number; rendersPerTick: number; rowRendersPerTick: number; scriptMsPerTick: number; longFrames: number; heapMB: number; nodes: number };
+  stream: { ticks: number; seconds: number; commitsPerTick: number; rendersPerTick: number; rowRendersPerTick: number; scriptMsPerTick: number; longFrames: number; heapMB: number; nodes: number; top: Array<{ name: string; perTick: number }> };
   soak: { laps: Sample[]; heapMBPerLap: number; nodesPerLap: number; listenersPerLap: number };
 };
 
@@ -78,7 +78,7 @@ const js = <T = any>(expression: string, timeoutMs?: number) => browser!.evaluat
 // a function component React ran (PerformedWork), counted by the way React DevTools does: below a fiber whose children
 // are the same objects as before, nothing ran.
 const HOOK = `(() => {
-  const census = window.__census = { commits: 0, renders: 0, rowRenders: 0 };
+  const census = window.__census = { commits: 0, renders: 0, rowRenders: 0, byName: {} };
   const isFunction = (tag) => tag === 0 || tag === 11 || tag === 15;
   const count = (root) => {
     const stack = [root];
@@ -86,6 +86,8 @@ const HOOK = `(() => {
       const fiber = stack.pop();
       if (isFunction(fiber.tag) && (!fiber.alternate || (fiber.flags & 1))) {
         census.renders++;
+        const name = fiber.type?.displayName || fiber.type?.name || fiber.type?.render?.name || "anonymous";
+        census.byName[name] = (census.byName[name] || 0) + 1;
         if (typeof fiber.memoizedProps?.message?.id === "string") census.rowRenders++;
       }
       if (fiber.alternate && fiber.child === fiber.alternate.child) continue;
@@ -98,7 +100,7 @@ const HOOK = `(() => {
     onCommitFiberRoot(id, root) { census.commits++; count(root.current); },
     onCommitFiberUnmount() {}, onPostCommitFiberRoot() {}, onScheduleFiberRoot() {}, checkDCE() {},
   };
-  window.__census.reset = () => { census.commits = 0; census.renders = 0; census.rowRenders = 0; };
+  window.__census.reset = () => { census.commits = 0; census.renders = 0; census.rowRenders = 0; census.byName = {}; };
 })()`;
 
 const metrics = async () => {
@@ -203,6 +205,7 @@ try {
   })()`);
   await type(`MARKDOWN ${REPLY_CHARS} 40`);
   const from = { ...await metrics(), page: await js<{ commits: number; renders: number; rowRenders: number; ticks: number; at: number; loaf: number }>(`({ commits: __census.commits, renders: __census.renders, rowRenders: __census.rowRenders, ticks: __tick.ticks, at: performance.now(), loaf: __tick.loaf })`) };
+  await js(`window.__census.byName = {}, true`);
   await press("Enter");
   let seenLive = false;
   let last = from;
@@ -218,14 +221,19 @@ try {
   }
   const ticks = last.page.ticks - from.page.ticks;
   if (ticks < 20) throw new Error(`only ${ticks} streamed ticks were seen`);
+  // Which components rendered, per tick: readable only in a build that keeps names (next build --no-mangling).
+  const names = await js<Record<string, number>>(`__census.byName`);
+  const top = Object.entries(names).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([name, count]) => ({ name, perTick: round(count / ticks, 2) }));
   const after = await sample();
   const stream = {
     ticks, seconds: round((last.page.at - from.page.at) / 1000),
     commitsPerTick: round((last.page.commits - from.page.commits) / ticks, 2), rendersPerTick: round((last.page.renders - from.page.renders) / ticks, 1),
     rowRendersPerTick: round((last.page.rowRenders - from.page.rowRenders) / ticks, 2), scriptMsPerTick: round((last.script - from.script) / ticks, 2),
-    longFrames: last.page.loaf - from.page.loaf, heapMB: after.heapMB, nodes: after.nodes,
+    longFrames: last.page.loaf - from.page.loaf, heapMB: after.heapMB, nodes: after.nodes, top,
   };
   console.log(`stream  ${ticks} ticks in ${stream.seconds}s  commits/tick ${stream.commitsPerTick}  renders/tick ${stream.rendersPerTick}  row renders/tick ${stream.rowRendersPerTick}  script ms/tick ${stream.scriptMsPerTick}  long frames ${stream.longFrames}`);
+
+  if (process.env.CENSUS_NAMES) console.log(`top renders per tick: ${top.map((item) => `${item.name} ${item.perTick}`).join(", ")}`);
 
   // 3. The small chats opened one after another, lap after lap, then the long chat again. Memory read after each lap.
   const laps: Sample[] = [];
