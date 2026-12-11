@@ -1239,6 +1239,8 @@ export default defineSchema({
     endsAt: v.number(),
     joinUrl: v.optional(v.string()),
     attendees: v.optional(v.array(v.string())),
+    /** What the event says it is about (its description), cut short: the agenda in the brief before it (lib/brief.ts). */
+    description: v.optional(v.string()),
     /** The owner said not now, or already started it: no more heads-ups for this one. */
     dismissedAt: v.optional(v.number()),
   }).index("by_event", ["eventId"]),

@@ -39,6 +39,7 @@ import type * as lib_agent from "../lib/agent.js";
 import type * as lib_anywhere from "../lib/anywhere.js";
 import type * as lib_auth from "../lib/auth.js";
 import type * as lib_avatar from "../lib/avatar.js";
+import type * as lib_brief from "../lib/brief.js";
 import type * as lib_browser from "../lib/browser.js";
 import type * as lib_budget from "../lib/budget.js";
 import type * as lib_calendar from "../lib/calendar.js";
@@ -189,6 +190,7 @@ declare const fullApi: ApiFromModules<{
   "lib/anywhere": typeof lib_anywhere;
   "lib/auth": typeof lib_auth;
   "lib/avatar": typeof lib_avatar;
+  "lib/brief": typeof lib_brief;
   "lib/browser": typeof lib_browser;
   "lib/budget": typeof lib_budget;
   "lib/calendar": typeof lib_calendar;

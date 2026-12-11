@@ -179,6 +179,27 @@ function MeetingRow({ meeting }: { meeting: MeetingSummary }) {
   </li>;
 }
 
+/** What to know before a calendar meeting: what it is about, what was decided last time with the same people, and what is still open from then. */
+function EventBrief({ eventId }: { eventId: string }) {
+  const { dashboardKey: key } = useSession();
+  const brief = useQuery(api.meetings.brief, { key, eventId });
+  if (brief === undefined) return <Skeleton className="mt-3 h-20 w-full rounded-xl" />;
+  if (brief === null) return null;
+  const empty = !brief.agenda && !brief.before.length && !brief.open.length;
+  return <section aria-label="Brief" className="mt-3 rounded-xl border bg-card p-3.5 text-sm">
+    {empty && <p className="text-muted-foreground">Nothing from earlier meetings with these people.</p>}
+    {brief.agenda && <div><h3 className="text-xs font-medium text-muted-foreground">About</h3><p className="mt-0.5">{brief.agenda}</p></div>}
+    {brief.before.length > 0 && <div className="mt-3 first:mt-0"><h3 className="text-xs font-medium text-muted-foreground">Last time</h3>
+      <ul className="mt-0.5 grid gap-1.5">{brief.before.map((meeting) => <li key={meeting.id}>
+        <Link href={`/meetings/${meeting.id}`} className="font-medium underline-offset-2 hover:underline">{meeting.title}</Link>
+        <span className="text-xs text-muted-foreground"> · {new Date(meeting.startedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</span>
+        {meeting.decisions.length > 0 && <ul className="mt-0.5 list-disc pl-5 text-muted-foreground">{meeting.decisions.map((line, index) => <li key={index}>{line}</li>)}</ul>}
+      </li>)}</ul></div>}
+    {brief.open.length > 0 && <div className="mt-3 first:mt-0"><h3 className="text-xs font-medium text-muted-foreground">Still open</h3>
+      <ul className="mt-0.5 list-disc pl-5">{brief.open.map((item, index) => <li key={index}>{item.owner ? <span className="font-medium">{item.owner}: </span> : null}{item.text}</li>)}</ul></div>}
+  </section>;
+}
+
 /** The call being recorded now, above everything: how long, and the two things to do with it. */
 function LiveMeeting({ meeting }: { meeting: MeetingSummary & { stopAsked?: true } }) {
   const { dashboardKey: key } = useSession();
@@ -211,6 +232,7 @@ function ComingUp() {
   const now = useNow(30_000);
   const [all, setAll] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [briefOf, setBriefOf] = useState<string | null>(null);
   if (!data) return <section aria-label="Coming up" className="mb-10"><Skeleton className="h-24 w-full rounded-xl" /></section>;
   const events = data.events.filter((event) => event.endsAt > now);
   const sources = data.calendar?.sources ?? [];
@@ -231,9 +253,11 @@ function ComingUp() {
       <p className="truncate text-xs text-muted-foreground">{event.attendees?.length ? event.attendees.slice(0, 3).join(", ") : " "}</p>
       <div className="mt-3 flex gap-2">
         <ActionButton size="sm" variant="outline" action={() => takeNotes(event.eventId)}>Take notes</ActionButton>
+        <Button size="sm" variant="ghost" aria-expanded={briefOf === event.eventId} onClick={() => setBriefOf(briefOf === event.eventId ? null : event.eventId)}>Brief</Button>
         {event.joinUrl && <Button size="sm" variant="ghost" render={<a href={event.joinUrl} target="_blank" rel="noopener noreferrer" />}><VideoIcon />Join</Button>}
       </div>
     </li>)}</ul> : sources.length > 0 ? <p className="text-sm">No meetings in the next 24 hours.</p> : null}
+    {briefOf && events.some((event) => event.eventId === briefOf) && <EventBrief key={briefOf} eventId={briefOf} />}
     {events.length > 3 && <Button size="xs" variant="ghost" className="mt-2 text-muted-foreground" onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show ${events.length - 3} more`}</Button>}
     {data.calendar?.error && <p role="status" className="mt-3 text-sm text-destructive">{data.calendar.error}</p>}
     <p className="mt-3 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">

@@ -38,6 +38,7 @@ import * as lib_agent from "../convex/lib/agent";
 import * as lib_anywhere from "../convex/lib/anywhere";
 import * as lib_auth from "../convex/lib/auth";
 import * as lib_avatar from "../convex/lib/avatar";
+import * as lib_brief from "../convex/lib/brief";
 import * as lib_browser from "../convex/lib/browser";
 import * as lib_budget from "../convex/lib/budget";
 import * as lib_calendar from "../convex/lib/calendar";
@@ -186,6 +187,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "lib/anywhere": lib_anywhere,
   "lib/auth": lib_auth,
   "lib/avatar": lib_avatar,
+  "lib/brief": lib_brief,
   "lib/browser": lib_browser,
   "lib/budget": lib_budget,
   "lib/calendar": lib_calendar,
