@@ -2,7 +2,7 @@
  * An engine's logo, as the desktop draws it (components/dashboard/provider-icon.tsx). Adapted from T3 Code,
  * Copyright (c) 2026 T3 Tools Inc., MIT (see licenses/t3code-LICENSE).
  */
-import { Image } from "react-native";
+import { Picture } from "~/ui/picture";
 import Svg, { Path, Rect, Text as SvgText } from "react-native-svg";
 import type { EngineKind } from "@/convex/lib/engines";
 import { SymbolView } from "~/t3/components/ui/AppSymbol";
@@ -68,7 +68,7 @@ const INITIALS: Partial<Record<EngineKind, string>> = { fx: "fx", muse: "M", pi:
 export function EngineIcon({ engine, size = 18 }: { engine?: EngineKind; size?: number }) {
   const ink = useUniwindTheme()["--color-foreground"];
   const { themeAppearance } = useAppearancePreferences();
-  if (engine === "antigravity") return <Image source={require("../../assets/antigravity.png")} style={{ width: size, height: size }} accessibilityIgnoresInvertColors />;
+  if (engine === "antigravity") return <Picture source={require("../../assets/antigravity.png")} style={{ width: size, height: size }} accessibilityIgnoresInvertColors />;
   const mark = engine && MARKS[engine];
   if (mark) {
     return (

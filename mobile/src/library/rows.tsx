@@ -4,13 +4,14 @@
  * meeting's row (its time, title and first words, then its length or how its write-up stands, as the desktop's list).
  */
 import { memo, useState } from "react";
-import { Image, Pressable, View } from "react-native";
+import { Pressable, View } from "react-native";
 import type { LibraryItem } from "@/convex/library";
 import type { LibraryKind } from "@/convex/lib/library";
 import type { MeetingSummary } from "@/convex/meetings";
 import { SymbolView, type AppSymbolName } from "~/t3/components/ui/AppSymbol";
 import { AppText as Text } from "~/t3/components/ui/AppText";
 import { usePerry } from "~/perry/provider";
+import { Picture } from "~/ui/picture";
 import { cn } from "~/t3/lib/cn";
 import { imageSource, keptFile, type Server } from "./files";
 import { extension, fileDate, lengthOf, MEETING_STATUS, timeOf } from "./list";
@@ -46,9 +47,9 @@ export function Thumb({ item, server, large = false }: { item: Pick<LibraryItem,
     // The copy on the phone when there is one (viewed or shared before), which shows offline too; else from Perry.
     const kept = keptFailed ? null : keptFile(item.id);
     return (
-      // Decoded at the tile's size: Android scales it down as it loads; iOS draws it at the view's size. One that
-      // can't load (offline and not on the phone, or in a browser) shows its kind instead.
-      <Image key={kept ? "kept" : "perry"} accessibilityIgnoresInvertColors resizeMode="cover" resizeMethod="resize"
+      // Decoded at the tile's size and kept on disk (expo-image). One that can't load (offline and not on the phone,
+      // or in a browser) shows its kind instead.
+      <Picture key={kept ? "kept" : "perry"} accessibilityIgnoresInvertColors contentFit="cover" recyclingKey={kept ?? item.id}
         onError={() => { if (kept) setKeptFailed(true); else setFailed(true); }}
         source={kept ? { uri: kept } : imageSource(server, item.id)} style={{ width: "100%", height: "100%" }} />
     );
