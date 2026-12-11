@@ -45,6 +45,8 @@ export function MessageEditor({ message, assistant, waiting, onClose, onStop, on
 
   async function save() {
     if (saving || waiting || (!text.trim() && !files.length && !retained.some((item) => !item.removed))) return;
+    // Saving reads the text now: the microphone closes, and words still being written down are not for it.
+    input.current?.endDictation();
     setSaving(true); setError("");
     try {
       const attachmentIds = retained.flatMap((item) => item.id ? [item.id] : []);
