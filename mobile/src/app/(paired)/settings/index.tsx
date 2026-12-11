@@ -24,7 +24,7 @@ import { ListToggleRow } from "~/t3/components/ui/ListToggleRow";
 import { SettingsRow } from "~/t3/features/settings/components/SettingsRow";
 import { usePerryUpdate } from "~/updates/perry";
 import { AppUpdateSection } from "~/updates/rows";
-import { setHaptics, useHaptics } from "~/ui/haptic";
+import { haptic, setHaptics, useHaptics } from "~/ui/haptic";
 
 export { ScreenError as ErrorBoundary } from "~/ui";
 
@@ -51,7 +51,7 @@ export default function Settings() {
     title: "Unpair this phone?",
     message: `This phone forgets ${name || "Perry"}, along with its chats, Board, to-dos and files kept here, and gets no more notifications from it.`,
     choice: { label: "Unpair", destructive: true },
-    onChoose: () => { void unpair(); },
+    onChoose: () => { haptic.warning(); void unpair(); },
   });
 
   return (

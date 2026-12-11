@@ -8,7 +8,7 @@
  * itself, frame by frame. No exiting "ghost" or sliding sibling, which is what drew rows over each other.
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Platform, View } from "react-native";
+import { View } from "react-native";
 import Animated, { cancelAnimation, Easing, FadeIn, ReduceMotion, runOnJS, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withSequence, withTiming } from "react-native-reanimated";
 
 /** A status waits this long before it shows, and once shown stays at least as long. */

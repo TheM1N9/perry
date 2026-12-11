@@ -4,7 +4,7 @@
  */
 import { haptic } from "~/ui/haptic";
 import { memo, useState } from "react";
-import { Platform, useWindowDimensions, View } from "react-native";
+import { useWindowDimensions, View } from "react-native";
 import { useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Work, WorkStep } from "@/convex/dashboard";
