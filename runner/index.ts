@@ -462,7 +462,7 @@ async function main() {
   };
   const quickEngine = (...preferred: Array<EngineKind | undefined>): Engine | undefined => quickEngines(...preferred)[0];
   /** Whether an engine picked earlier may still take a quick turn: asked right before each, as it may be updating or busy by now. */
-  const stillQuick = (engine: Engine) => quickEngines().includes(engine);
+  const stillQuick = (engine: Engine) => quickEngines(engine.kind).includes(engine);
   /** An engine's quick turn failed: when it was for want of plan, it is passed over for a while. */
   const quickFailed = (engine: Engine, error: unknown) => {
     if (LIMIT.test(message(error))) spent.set(engine.kind, Date.now() + SPENT_MS);
@@ -1554,7 +1554,6 @@ ${text}` } : asked;
   let meetingLease: ReturnType<typeof setInterval> | undefined;
   const writeMeetings = async () => {
     if (writingMeeting) return;
-    if (!quickEngine()) return;
     writingMeeting = true;
     try {
       const requests = await client.query(api.meetings.pendingNotes, { token });

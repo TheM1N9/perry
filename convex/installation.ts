@@ -4,7 +4,7 @@ import type { Doc } from "./_generated/dataModel";
 import { internalAction, internalMutation, internalQuery, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { anonymousBytes } from "../lib/process-memory";
 import { embedderReady } from "./lib/embed";
-import { isRunnable, RUNNABLE_ENGINES, type EngineKind } from "./lib/engines";
+import { isRunnable, parseModelKey, RUNNABLE_ENGINES, type EngineKind } from "./lib/engines";
 import { vAccess, vChannel, vEngine } from "./schema";
 
 /**
@@ -160,8 +160,9 @@ async function bringForward(ctx: MutationCtx, install: Doc<"installation">) {
     if (!chat.engine && chat.channel === "web" && !chat.jobId && !chat.taskId && !chat.contactId) await ctx.db.patch(chat._id, { engine });
   }
   for (const job of await ctx.db.query("jobs").collect()) {
-    const engine = ran.get(job._id);
-    if (engine && job.model && !job.engine) await ctx.db.patch(job._id, { engine });
+    // A model with no engine is from before engines, when every model was a Codex one: it keeps running there, as the
+    // owner picked it, however the job's chat ran. Not a pick of Perry's.
+    if (job.model && !job.engine) await ctx.db.patch(job._id, { engine: ran.get(job._id) ?? parseModelKey(job.model).engine ?? "codex" });
   }
   const waiting = await ctx.db.query("codexTurns").filter((q) => q.or(q.eq(q.field("status"), "queued"), q.eq(q.field("status"), "running"))).collect();
   for (const turn of waiting) {

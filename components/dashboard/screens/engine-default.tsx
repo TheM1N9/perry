@@ -175,15 +175,25 @@ export function GuestEngine() {
   // Settings waits for all of them before it shows this (EnginesSection).
   if (current === undefined || preferred === undefined || computers === undefined) return null;
   const lockable = computers.map((computer) => ({ ...computer, engines: computer.engines.filter((engine) => engine.lockable) }));
-  const options = defaultOptions(lockable, plans?.engines ?? [], current, now);
-  const chosen = options.find((option) => option.kind === current);
+  // With none chosen, the default serves while a computer can lock it down, signed in or not (routing's lockedEngine).
+  const lockableKinds = new Set(lockable.flatMap((computer) => computer.engines.map((engine) => engine.kind)));
+  const defaultLocks = Boolean(preferred && lockableKinds.has(preferred));
+  const shown = current ?? (defaultLocks && preferred ? preferred : null);
+  const options = defaultOptions(lockable, plans?.engines ?? [], shown, now);
+  const chosen = options.find((option) => option.kind === shown);
   const names = [...new Set(lockable.flatMap((computer) => computer.engines.map((engine) => engine.label)))].sort().join(" and ");
   // With none chosen, the default serves while it can be locked down; otherwise Perry waits to be told.
-  const serving = !current && preferred && options.some((option) => option.kind === preferred);
+  const serving = !current && defaultLocks && preferred;
   const description = !options.length ? "No engine that can be locked down is on a connected computer."
     : serving ? `${ENGINE_LABELS[preferred]}, your default engine, serves them until you choose one.`
       : !current ? `${preferred ? `${ENGINE_LABELS[preferred]}, your default engine, can't be locked down. ` : ""}Choose one.${names ? ` Only ${names} can be locked down.` : ""}`
-        : undefined;
+        : preferred && !defaultLocks ? `${ENGINE_LABELS[preferred]}, your default engine, can't be locked down, so it can't take them.`
+          : undefined;
+  /** Back to the default engine serving them: only while it can be locked down; otherwise Perry would ask again. */
+  const useDefault = () => {
+    void setGuest({ key: dashboardKey, engine: null })
+      .then(() => toast.success("Chats with other people now follow your default engine."), (cause) => toast.error(`Couldn't change the engine for chats with other people. ${errorText(cause)}`));
+  };
   const choose = (engine: EngineKind | null) => {
     if (!engine || engine === current) return;
     void setGuest({ key: dashboardKey, engine })
@@ -198,6 +208,7 @@ export function GuestEngine() {
             <>
               {chosen?.trouble && <StatusBadge tone="warning">{chosen.trouble}</StatusBadge>}
               {chosen?.fix && <Button size="sm" variant="outline" nativeButton={false} render={<Link href={chosen.fix.href} />}>{chosen.fix.label}</Button>}
+              {current && defaultLocks && <Button size="sm" variant="ghost" onClick={useDefault}>Use my default engine</Button>}
               <Select modal={false} items={options.map(({ kind, label }) => ({ value: kind, label }))} value={current} onValueChange={choose}>
                 <SelectTrigger aria-label="Engine for chats with other people" className="min-h-11 w-48 sm:min-h-9">
                   <SelectValue>{() => chosen ? <><ProviderIcon engine={chosen.kind} aria-hidden />{chosen.label}</> : serving ? <><ProviderIcon engine={preferred} aria-hidden />{ENGINE_LABELS[preferred]}</> : "Choose an engine"}</SelectValue>

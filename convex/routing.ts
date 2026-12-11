@@ -196,7 +196,16 @@ export async function taskAsk(ctx: QueryCtx, task: Doc<"tasks">, avoid?: EngineK
 /** The dashboard and direct messages resolve the same selection as the background scheduler. */
 export async function choiceForChat(ctx: QueryCtx, chat: Doc<"conversations">): Promise<Choice | null> {
   const task = chat.taskId ? await ctx.db.get(chat.taskId) : null;
-  return await choose(ctx, task ? await taskAsk(ctx, task) : chatAsk(chat));
+  // Locked-down work with no engine to lock down for it has no choice to show: the chat still opens.
+  return await chooseOrNull(ctx, task ? await taskAsk(ctx, task) : chatAsk(chat));
+}
+
+/** `choose`, with the owner-facing trouble (no engine can be locked down for this work) as no choice: for readers that only show or follow it. */
+export async function chooseOrNull(ctx: QueryCtx, ask: Ask): Promise<Choice | null> {
+  try { return await choose(ctx, ask); } catch (error) {
+    if (error instanceof ArgumentError) return null;
+    throw error;
+  }
 }
 
 /**
@@ -259,9 +268,14 @@ export const jobBlocked = internalQuery({
 
 export const forTask = internalQuery({
   args: { id: v.id("tasks"), avoid: v.optional(v.array(vEngine)) },
-  handler: async (ctx, args): Promise<Choice | null> => {
+  handler: async (ctx, args): Promise<Choice | { blocked: string } | null> => {
     const task = await ctx.db.get(args.id);
-    return task ? await choose(ctx, await taskAsk(ctx, task, args.avoid)) : null;
+    if (!task) return null;
+    // Locked-down work (an initiative's preparation) with no engine to lock down: it waits, and the owner is told why.
+    try { return await choose(ctx, await taskAsk(ctx, task, args.avoid)); } catch (error) {
+      if (error instanceof ArgumentError) return { blocked: error.message };
+      throw error;
+    }
   },
 });
 

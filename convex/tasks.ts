@@ -9,7 +9,7 @@ import { ENGINE_LABELS } from "./lib/engines";
 import type { Choice } from "./lib/routing";
 import { LIMIT_HIT } from "./lib/usage";
 import { projectFrom } from "./projects";
-import { choose, routeOf, taskAsk } from "./routing";
+import { chooseOrNull, routeOf, taskAsk } from "./routing";
 import { vPerryPick, vRoute } from "./schema";
 import { assertRunning, pausedAt } from "./pause";
 import { approvalQuestion, decisionReceipt, ownerChat } from "./taskDecisions";
@@ -364,7 +364,12 @@ export const admitTurn = internalMutation({
     }
     // Where this turn runs, on what and why; or, with no engine that has room, back in line until one has.
     // With no engine to route to (no default chosen), it goes on unrouted and is refused there, asking for one.
-    const choice: Choice | null = await ctx.runQuery(internal.routing.forTask, { id: task._id });
+    const picked: Choice | { blocked: string } | null = await ctx.runQuery(internal.routing.forTask, { id: task._id });
+    if (picked && "blocked" in picked) {
+      await ctx.runMutation(internal.tasks.wait, { id: task._id, until: Date.now() + BLOCKED_RETRY_MS, why: picked.blocked });
+      return null;
+    }
+    const choice = picked;
     if (choice?.wait) {
       await ctx.runMutation(internal.tasks.wait, { id: task._id, until: choice.wait.until, why: choice.wait.why });
       return null;
@@ -402,6 +407,9 @@ export const routed = internalMutation({
     return null;
   },
 });
+
+/** How long a task waits before it is looked at again when no engine can be locked down for it. */
+const BLOCKED_RETRY_MS = 30 * 60_000;
 
 /** Say what a limit did to a task, once until one of its turns goes through. */
 async function tellOnce(ctx: MutationCtx, task: Doc<"tasks">, text: string, tries = task.recovery?.tries ?? 0) {
@@ -442,7 +450,7 @@ export async function recoverTask(ctx: MutationCtx, task: Doc<"tasks">): Promise
   const tries = task.recovery?.tries ?? 0;
   if (tries >= MAX_RECOVERIES) return false;
   const refused = task.route?.engine;
-  const choice = await choose(ctx, await taskAsk(ctx, task, refused ? [refused] : undefined));
+  const choice = await chooseOrNull(ctx, await taskAsk(ctx, task, refused ? [refused] : undefined));
   if (!choice) return false;
   const what = `${refused ? ENGINE_LABELS[refused] : "Its engine"} refused it for its plan's limit`;
   await requeue(ctx, task, choice.wait);
