@@ -7,14 +7,15 @@ import * as Network from "expo-network";
 import { createContext, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AppState } from "react-native";
 import { BackendClient } from "@/client/backend";
+import { anywhereAddress, forgetAnywhere, removedAnywhere, type Anywhere } from "./anywhere";
 import { watchConnection, type Connection, type Found, type LaunchProbe, type NetworkState, type Seen } from "./connection";
 import { redeem, RedeemError, type PairPayload } from "./pairing";
 import { duringUpdate } from "~/updates/perry-note";
 import { computerName, perryFetch, probeAddresses, type Gate } from "./server";
-import { clearStored, readStored, writeStored } from "./store";
+import { clearStored, readAnywhere, readStored, writeStored } from "./store";
 
-/** `url` is the address in use; `urls` all of the server's, in the order they are tried. */
-export type Server = { url: string; urls: string[]; key: string; serverId: string; name: string; deviceId?: string };
+/** `url` is the address in use; `urls` all of the server's, in the order they are tried; `anywhere` the way that works from any network, tried last. */
+export type Server = { url: string; urls: string[]; key: string; serverId: string; name: string; deviceId?: string; anywhere?: Anywhere };
 type Session = { server: Server; client: BackendClient; gate: Gate };
 
 /** Why pair() did not pair, as a state the screen can show. `code`: the server turned the code down. */
@@ -53,6 +54,9 @@ const IDLE = { ttlMs: 20 * 60_000, limit: 150 };
 
 const REMOVED = "This phone was removed from Perry. To use it again, make a new code in Perry's Settings → Devices.";
 
+/** With an address to pair at again: the port on this phone (anywhere.ts) closes with the pairing. */
+const removedFrom = ({ url, urls }: Server) => ({ message: REMOVED, url: urls.includes(url) ? url : urls[0]! });
+
 function parseServer(stored: string | null): Server | null {
   if (!stored) return null;
   try {
@@ -63,6 +67,16 @@ function parseServer(stored: string | null): Server | null {
     return { url: urls[0]!, urls, key: value.key, serverId: value.serverId, name: computerName(value.name ?? ""), ...(value.deviceId ? { deviceId: value.deviceId } : {}) };
   } catch {
     return null; // A stored value this app cannot read: pair again.
+  }
+}
+
+/** How this phone reaches its Perry from any network, when it was set up for it. */
+function storedAnywhere(): Anywhere | undefined {
+  try {
+    const value = JSON.parse(readAnywhere() ?? "null") as Anywhere | null;
+    return value?.secret && value.perry ? value : undefined;
+  } catch {
+    return undefined;
   }
 }
 
@@ -132,6 +146,7 @@ export function PerryProvider({ children }: { children: ReactNode }) {
     found.current = null;
     launchProbe.current = null;
     keptWarm.current = Infinity;
+    forgetAnywhere();
     await keeping.current;
     await clearStored();
   }, []);
@@ -140,9 +155,10 @@ export function PerryProvider({ children }: { children: ReactNode }) {
   // change it missed. What the phone keeps on disk still paints the lists at once.
   const open = useCallback((server: Server) => {
     const gate: Gate = { calls: false, stream: false };
-    const refused = () => { void forget({ message: REMOVED, url: server.url }); };
+    const refused = () => { void forget(removedFrom(server)); };
     const client = new BackendClient(server.url, { fetch: perryFetch(server.key, gate, refused), idle: IDLE, keepShown: true });
     setNotice(null);
+    if (!server.anywhere) forgetAnywhere();
     setSession({ server, gate, client });
   }, [forget]);
 
@@ -161,8 +177,9 @@ export function PerryProvider({ children }: { children: ReactNode }) {
       warm.current = atLaunch.warm ?? new Set(parseWarm(stored, server.urls));
       keptWarm.current = parseWarm(stored, server.urls).length;
       launchProbe.current = atLaunch.probe;
-      open(server);
-    }
+      const anywhere = storedAnywhere();
+      open(anywhere ? { ...server, anywhere } : server);
+    } else forgetAnywhere();
     setReady(true);
   }, [open]);
 
@@ -201,7 +218,13 @@ export function PerryProvider({ children }: { children: ReactNode }) {
     const controller = new AbortController();
     const { server, client, gate } = session;
     void watchConnection({
-      url: server.url, urls: server.urls, serverId: server.serverId, key: server.key, client, gate,
+      url: server.url,
+      urls: async () => {
+        const anywhere = server.anywhere && await anywhereAddress(server.anywhere);
+        return anywhere ? [...server.urls, anywhere] : server.urls;
+      },
+      removed: async () => server.anywhere ? removedAnywhere() : false,
+      serverId: server.serverId, key: server.key, client, gate,
       signal: controller.signal, network: () => network.current, seen: seen.current, warm: warm.current, found, launch: launchProbe,
       report: (connection) => {
         setConnection(duringUpdate(connection, server.serverId));
@@ -213,7 +236,7 @@ export function PerryProvider({ children }: { children: ReactNode }) {
       },
       // Another address answers (the phone left the Wi-Fi): the same server over it, with a client of its own.
       moved: (url) => { if (!controller.signal.aborted) open({ ...server, url }); },
-      refused: () => { void forget({ message: REMOVED, url: server.url }); },
+      refused: () => { void forget(removedFrom(server)); },
     });
     return () => controller.abort();
   }, [session, active, attempt, open, forget]);
