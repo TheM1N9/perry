@@ -83,10 +83,11 @@ jobs:
         include: ${{ fromJSON(needs.changes.outputs.full == 'true'
           && '[{"os":"windows-latest","shards":2,"start":"230,185"},{"os":"macos-latest","shards":1,"start":"0"},{"os":"ubuntu-latest","shards":2,"start":"145,90"}]'
           || '[{"os":"ubuntu-latest","shards":2,"start":"145,90"}]') }}
-    # The Mac check runs on the owner's own Mac (a self-hosted runner labelled perry-mac) for main, a tag, a manual run
-    # or a pull request from a branch of this repository: GitHub's macOS arm64 runners are often short. A pull request
-    # from a fork never does, so no outsider's code runs there; their PR workflows also wait for approval.
-    runs-on: ${{ matrix.os == 'macos-latest' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","macOS","ARM64","perry-mac"]') || matrix.os }}
+    # A pull request's Mac check runs on GitHub's macOS runners, free for a public repository and several at once, so
+    # pull requests no longer queue behind each other on one machine; a job GitHub can't start in time is re-run by
+    # rerun-unstarted.yml. Pushes (qa, main) and manual runs use the owner's own Mac (a self-hosted runner labelled
+    # perry-mac). No pull request runs there, so no outsider's code ever does.
+    runs-on: ${{ matrix.os == 'macos-latest' && github.event_name != 'pull_request' && fromJSON('["self-hosted","macOS","ARM64","perry-mac"]') || matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
