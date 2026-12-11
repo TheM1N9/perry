@@ -2055,6 +2055,8 @@ export default defineSchema({
     .index("by_status", ["status"])
     .index("by_run", ["runId"])
     .index("by_conversation_status", ["conversationId", "status"])
+    // A chat's finished turns not saved yet (getChatMessages): found in the index, without reading each turn's instructions.
+    .index("by_conversation_status_saved", ["conversationId", "status", "savedAt"])
     .index("by_reset_wait", ["waiting.until"]),
 
   /** Bounded stream bookkeeping; reply text is stored as append-only deltas. */
