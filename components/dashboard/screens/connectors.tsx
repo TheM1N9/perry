@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { useAction } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { CatalogApp, ConnectedAccount, TokenAuthOption } from "@/convex/composio";
+import { connectCallback } from "@/lib/connect-return";
 import { errorText } from "@/lib/format";
 import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
@@ -289,9 +290,19 @@ export function Connectors() {
     setBusy(from);
     try {
       const accountId = from.startsWith("account:") ? from.slice("account:".length) : undefined;
-      const callbackUrl = `${window.location.origin}${window.location.pathname}?connected=${encodeURIComponent(slug)}${accountId ? `&account=${encodeURIComponent(accountId)}` : ""}`;
+      // The desktop app marks its pages (pet/desktop/preload.cjs) when it opens perry:// links.
+      const inApp = document.documentElement.hasAttribute("data-desktop-links");
+      const callbackUrl = connectCallback(window.location.origin, window.location.pathname, slug, accountId, inApp);
       const result = await connectToolkit({ key: dashboardKey, toolkit: slug, callbackUrl, accountId });
-      // Same tab, so Composio can send you back here when sign-in ends.
+      if (result.redirectUrl && inApp) {
+        // The app sends a sign-in to the system browser (Google and others refuse an app's own window), which ends
+        // on /connected and opens the app on this screen again.
+        window.open(result.redirectUrl, "_blank", "noopener,noreferrer");
+        toast.info(`Finish signing in to ${slug} in your browser. Perry opens again when it's done.`);
+        setBusy(null);
+        return;
+      }
+      // In a browser, the same tab, so Composio can send you back here when sign-in ends.
       if (result.redirectUrl) return window.location.assign(result.redirectUrl);
       if (result.status === "ACTIVE" && !result.error) {
         toast.success(`${slug} is reconnected.`);
