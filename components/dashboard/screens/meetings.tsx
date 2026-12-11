@@ -2,14 +2,13 @@
 
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { CopyIcon, FileTextIcon, MessageSquareIcon, MicIcon, MoreHorizontalIcon, PencilIcon, PlusIcon, RefreshCwIcon, SearchIcon, SquareIcon, TextQuoteIcon, Trash2Icon, TriangleAlertIcon, VideoIcon, XIcon } from "lucide-react";
+import { CopyIcon, FileTextIcon, MailIcon, MessageSquareIcon, MicIcon, MoreHorizontalIcon, PencilIcon, PlusIcon, RefreshCwIcon, SearchIcon, SquareIcon, TextQuoteIcon, Trash2Icon, TriangleAlertIcon, VideoIcon, XIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { toast } from "sonner";
 import { useAction, useConvex, useMutation, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
-import { MEETING_TEMPLATES, clockOf, transcriptText } from "@/convex/lib/meetings";
-import type { MeetingTemplate } from "@/convex/lib/meetings";
+import { clockOf, emailsOf, mailtoHref, templateChoices, transcriptText } from "@/convex/lib/meetings";
 import type { MeetingSummary, MeetingView } from "@/convex/meetings";
 import type { NoteView } from "@/convex/notes";
 import { noteHref } from "@/convex/lib/notes";
@@ -51,6 +50,13 @@ function dayOf(at: number, now: number) {
 const NO_SPEECH = "No speech transcribed yet.";
 /** Only what isn't simply done: a finished meeting says nothing about itself. */
 const statusOf = { asked: "Waiting for your computer", listening: "Recording", writing: "Writing notes…", done: null, failed: "Needs attention" } as const;
+
+/** The templates to choose from, the owner's with the built-in ones; the built-in ones alone until they arrive. */
+function TemplateOptions() {
+  const { dashboardKey: key } = useSession();
+  const choices = useQuery(api.meetings.templates, { key }) ?? templateChoices();
+  return choices.map((item) => <option key={item.id} value={item.id}>{item.label}</option>);
+}
 
 /** The dashboard's Take notes: asks this person's computer to listen, then opens the meeting. */
 function useTakeNotes() {
@@ -202,7 +208,11 @@ function MeetingDetail({ meeting }: { meeting: MeetingView }) {
   const sendChat = useMutation(api.dashboard.sendChat);
   const [title, setTitle] = useState(meeting.title);
   const [transcript, setTranscript] = useState(false);
+  // Where in the transcript an action item's time sends the reader; `n` makes the same time again a new request.
+  const [jump, setJump] = useState<{ at: number; n: number }>();
   const [rewriting, setRewriting] = useState(false);
+  const [following, setFollowing] = useState(false);
+  const draft = useMutation(api.meetings.draftFollowUp);
   const titleBox = useRef<HTMLInputElement>(null);
   // Set by the menu's Rename, read when the menu hands back the focus.
   const renameAsked = useRef(false);
@@ -240,6 +250,11 @@ function MeetingDetail({ meeting }: { meeting: MeetingView }) {
     } else await copyText(await text);
     toast.success("Transcript copied.");
   };
+  const showAt = (at: number) => { setJump((last) => ({ at, n: (last?.n ?? 0) + 1 })); setTranscript(true); };
+  const openFollowUp = () => {
+    setFollowing(true);
+    if (!meeting.followUp) void attempt(() => draft({ key, id: meeting.id }));
+  };
   const askPerry = async () => {
     const chat = await createChat({ key });
     await sendChat({ key, id: chat, text: `Let's review meeting ${meeting.id}. Read its transcript and notes first, then help me with my questions.` });
@@ -260,6 +275,7 @@ function MeetingDetail({ meeting }: { meeting: MeetingView }) {
         }}>
           <DropdownMenuItem onClick={() => { renameAsked.current = true; }}><PencilIcon />Rename</DropdownMenuItem>
           <DropdownMenuItem disabled={live || writing} onClick={() => setRewriting(true)}><RefreshCwIcon />{meeting.status === "failed" ? "Retry write-up…" : "Write up again…"}</DropdownMenuItem>
+          <DropdownMenuItem disabled={meeting.status !== "done"} onClick={openFollowUp}><MailIcon />Draft follow-up…</DropdownMenuItem>
           <DropdownMenuItem onClick={() => void attempt(askPerry)}><MessageSquareIcon />Ask Perry</DropdownMenuItem>
           {note && <DropdownMenuItem render={<Link href={noteHref(note.id)} />}><FileTextIcon />Edit in Brain</DropdownMenuItem>}
           <DropdownMenuItem onClick={() => void copyTranscript().catch((error) => error instanceof Error && error.message === NO_SPEECH ? toast.info(NO_SPEECH) : toast.error(errorText(error)))}><CopyIcon />Copy transcript</DropdownMenuItem>
@@ -306,10 +322,19 @@ function MeetingDetail({ meeting }: { meeting: MeetingView }) {
             {meeting.actions.length > 0 && <section aria-label="Action items" className="mt-10">
               <h2 className="mb-1 text-md font-semibold tracking-[-0.01em]">Action items</h2>
               <List label="Action items">{meeting.actions.map((action, index) => <li key={index} className="flex items-start justify-between gap-4 py-3">
-                <div className="min-w-0"><p className="leading-relaxed">{action.text}</p>{action.owner && <p className="mt-0.5 text-xs text-muted-foreground">{action.owner}</p>}</div>
+                <div className="min-w-0">
+                  <p className="leading-relaxed">{action.text}</p>
+                  {action.owner && <p className="mt-0.5 text-xs text-muted-foreground">{action.owner}</p>}
+                  {(action.quote || action.at !== undefined) && <p className="mt-1 text-xs text-muted-foreground">
+                    {action.quote && <span className="italic">“{action.quote}”</span>}
+                    {action.at !== undefined && <button type="button" onClick={() => showAt(action.at!)} aria-label={`Show in the transcript at ${clockOf(action.at)}`}
+                      className={cn("rounded-sm tabular-nums underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring", action.quote && "ml-1.5")}>{clockOf(action.at)}</button>}
+                  </p>}
+                </div>
                 <ActionButton variant="ghost" size="sm" disabled={action.added} action={() => add({ key, id: meeting.id, index })}>{action.added ? "Added" : <><PlusIcon />Add to to-dos</>}</ActionButton>
               </li>)}</List>
             </section>}
+            {meeting.status === "done" && meeting.summary && <Button variant="outline" size="sm" className="mt-10" onClick={openFollowUp}><MailIcon />{meeting.followUp?.body ? "View follow-up" : "Draft follow-up"}</Button>}
             {meeting.thoughts && <section aria-label="Your notes" className="mt-10">
               <h2 className="mb-2 text-md font-semibold tracking-[-0.01em]">Your notes</h2>
               <Markdown text={meeting.thoughts} />
@@ -317,9 +342,10 @@ function MeetingDetail({ meeting }: { meeting: MeetingView }) {
           </>}
         </div>
       </main>
-      {transcript && <TranscriptPanel meeting={meeting} onClose={() => setTranscript(false)} />}
+      {transcript && <TranscriptPanel meeting={meeting} jump={jump} onClose={() => setTranscript(false)} />}
     </div>
     <RewriteDialog meeting={meeting} open={rewriting} onOpenChange={setRewriting} />
+    <FollowUpDialog meeting={meeting} open={following} onOpenChange={setFollowing} />
   </>;
 }
 /** Problems with the recording, one line each, above the notes. */
@@ -361,12 +387,12 @@ function LiveBar({ meeting, onStop }: { meeting: MeetingView; onStop: () => Prom
       <label className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
         <span className="max-sm:sr-only">Notes will be written as</span>
         <select value={template} onChange={(event) => {
-          const next = event.target.value as MeetingTemplate;
+          const next = event.target.value;
           setTemplate(next);
           // Saved at once, for the write-up when the call ends.
           void chooseTemplate({ key, id: meeting.id, template: next }).catch((error) => { setTemplate(meeting.template); toast.error(errorText(error)); });
         }} className="h-7 rounded-md border bg-background px-2 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-ring">
-          {Object.entries(MEETING_TEMPLATES).map(([value, item]) => <option key={value} value={value}>{item.label}</option>)}
+          <TemplateOptions />
         </select>
       </label>
       <span className="flex-1" />
@@ -391,8 +417,8 @@ function RewriteDialog({ meeting, open, onOpenChange }: { meeting: MeetingView; 
       </DialogHeader>
       <label className="grid gap-1.5 text-sm">
         <span className="text-xs text-muted-foreground">Template</span>
-        <select value={template} onChange={(event) => setTemplate(event.target.value as MeetingTemplate)} className="h-9 rounded-md border bg-background px-3 text-base focus-visible:outline-2 focus-visible:outline-ring">
-          {Object.entries(MEETING_TEMPLATES).map(([value, item]) => <option key={value} value={value}>{item.label}</option>)}
+        <select value={template} onChange={(event) => setTemplate(event.target.value)} className="h-9 rounded-md border bg-background px-3 text-base focus-visible:outline-2 focus-visible:outline-ring">
+          <TemplateOptions />
         </select>
       </label>
       <DialogFooter>
@@ -406,8 +432,50 @@ function RewriteDialog({ meeting, open, onOpenChange }: { meeting: MeetingView; 
   </Dialog>;
 }
 
+/** The follow-up email: drafted from the notes, kept on the meeting. Copy it or open it in the mail app; Perry sends nothing. */
+function FollowUpDialog({ meeting, open, onOpenChange }: { meeting: MeetingView; open: boolean; onOpenChange: (open: boolean) => void }) {
+  const { dashboardKey: key } = useSession();
+  const draft = useMutation(api.meetings.draftFollowUp);
+  const followUp = meeting.followUp;
+  const writing = followUp?.state === "writing";
+  const to = emailsOf(meeting.attendees);
+  return <Dialog open={open} onOpenChange={onOpenChange}>
+    <DialogContent className="sm:max-w-xl">
+      <DialogHeader>
+        <DialogTitle>Follow-up email</DialogTitle>
+        <DialogDescription>Drafted from your notes and action items. Edit it here, then copy it or open it in your mail app; Perry doesn’t send anything.</DialogDescription>
+      </DialogHeader>
+      {writing ? <div role="status" className="flex items-center gap-3 py-6 text-sm"><Spinner />Drafting from your notes…</div>
+        : <>
+          {followUp?.state === "failed" && <p role="alert" className="text-sm text-destructive">{followUp.error ?? "Couldn’t draft this."}</p>}
+          {followUp?.body !== undefined
+            ? <FollowUpForm key={`${followUp.at}`} subject={followUp.subject ?? ""} body={followUp.body} to={to} />
+            : !followUp && <div role="status" className="flex items-center gap-3 py-6 text-sm"><Spinner />Drafting from your notes…</div>}
+        </>}
+      <DialogFooter>
+        <Button variant="ghost" onClick={() => onOpenChange(false)}>Close</Button>
+        {followUp && !writing && <ActionButton variant="outline" action={() => draft({ key, id: meeting.id })}><RefreshCwIcon />{followUp.state === "failed" ? "Try again" : "Draft again"}</ActionButton>}
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>;
+}
+
+function FollowUpForm({ subject: first, body: text, to }: { subject: string; body: string; to: string[] }) {
+  const [subject, setSubject] = useState(first);
+  const [body, setBody] = useState(text);
+  return <div className="grid gap-3">
+    <p className="truncate text-xs text-muted-foreground" title={to.join(", ")}>{to.length ? `To: ${to.join(", ")}` : "No email addresses on this meeting’s invite; add them in your mail app."}</p>
+    <Input aria-label="Subject" value={subject} maxLength={200} onChange={(event) => setSubject(event.target.value)} className="text-base sm:text-sm" />
+    <Textarea aria-label="Email body" value={body} onChange={(event) => setBody(event.target.value)} className="min-h-64 text-base sm:text-sm" />
+    <div className="flex flex-wrap justify-end gap-2">
+      <ActionButton variant="outline" disabled={!body.trim()} action={async () => { await copyText(`Subject: ${subject}\n\n${body}`); toast.success("Follow-up copied."); }}><CopyIcon />Copy</ActionButton>
+      <Button disabled={!body.trim()} nativeButton={false} render={<a href={mailtoHref(to, subject, body)} />}><MailIcon />Open in mail</Button>
+    </div>
+  </div>;
+}
+
 /** The transcript beside the notes: on a wide screen a column, on a narrow one over the page. */
-function TranscriptPanel({ meeting, onClose }: { meeting: MeetingView; onClose: () => void }) {
+function TranscriptPanel({ meeting, jump, onClose }: { meeting: MeetingView; jump?: { at: number; n: number }; onClose: () => void }) {
   const { dashboardKey: key } = useSession();
   const segments = useQuery(api.meetings.transcript, { key, id: meeting.id });
   const [visibleSegments, setVisibleSegments] = useState(200);
@@ -451,6 +519,26 @@ function TranscriptPanel({ meeting, onClose }: { meeting: MeetingView; onClose: 
   useLayoutEffect(() => {
     if (box.current && following.current) box.current.scrollTop = box.current.scrollHeight;
   }, [segments?.length]);
+  // An action item's time: the line said then is shown and marked, wherever it is among the earlier speech.
+  const [marked, setMarked] = useState<number>();
+  const jumped = useRef<number | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (!jump || !segments || jumped.current === jump.n) return;
+    const said = segments.filter((segment) => segment.text);
+    if (!said.length) return;
+    jumped.current = jump.n;
+    let index = 0;
+    for (const [at, segment] of said.entries()) if (segment.startMs <= jump.at) index = at;
+    setSearch("");
+    setVisibleSegments((count) => Math.max(count, said.length - index));
+    following.current = false;
+    setMarked(said[index].seq);
+  }, [jump, segments]);
+  useLayoutEffect(() => {
+    const list = box.current;
+    const line = marked === undefined ? null : list?.querySelector<HTMLElement>(`[data-seq="${marked}"]`);
+    if (list && line) list.scrollTop += line.getBoundingClientRect().top - list.getBoundingClientRect().top - list.clientHeight / 3;
+  }, [marked, jump?.n]);
   const matches = (text: string) => !search || text.toLocaleLowerCase().includes(search.toLocaleLowerCase());
   const shown = (segments ?? []).filter((segment) => segment.text && matches(segment.text));
   return <aside ref={panel} aria-label="Transcript" onKeyDown={(event) => { if (event.key === "Escape" && !event.defaultPrevented) onClose(); }}
@@ -468,7 +556,7 @@ function TranscriptPanel({ meeting, onClose }: { meeting: MeetingView; onClose: 
       onScroll={(event) => { const el = event.currentTarget; following.current = el.scrollHeight - el.clientHeight - el.scrollTop < 40; }}>
       {shown.length > visibleSegments && <Button variant="ghost" size="sm" onClick={() => { following.current = false; setVisibleSegments((count) => count + 200); }}>Show earlier speech</Button>}
       {segments === undefined ? <ListSkeleton rows={3} /> : !segments.length ? <EmptyState title={live ? "Listening for the conversation" : "No speech transcribed"}>{meeting.status === "asked" ? "Keep the Perry desktop app open on your computer." : live ? "The first words appear after a phrase is transcribed. The local model downloads once on first use." : "Check your microphone and system audio before the next recording."}</EmptyState>
-        : shown.slice(-visibleSegments).map((segment) => <div key={segment.seq}>
+        : shown.slice(-visibleSegments).map((segment) => <div key={segment.seq} data-seq={segment.seq} className={cn(segment.seq === marked && "-mx-2 -my-1 rounded-md bg-warning/15 px-2 py-1")}>
           <p className="mb-1 flex items-baseline gap-2 text-xs"><span className="font-medium">{segment.source === "you" ? "You" : "Others"}</span><span className="tabular-nums text-muted-foreground">{clockOf(segment.startMs)}</span></p>
           <p className="whitespace-pre-wrap text-sm leading-6"><Highlighted text={segment.text} search={search} /></p>
         </div>)}

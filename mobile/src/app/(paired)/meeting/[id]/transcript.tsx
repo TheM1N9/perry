@@ -6,7 +6,7 @@
  * offline.
  */
 import { Stack, useLocalSearchParams } from "expo-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FlatList, View } from "react-native";
 import { useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
@@ -21,7 +21,7 @@ import { ConnectionBanner } from "~/ui";
 export { ScreenError as ErrorBoundary } from "~/ui";
 
 export default function Transcript() {
-  const { id = "" } = useLocalSearchParams<{ id: string }>();
+  const { id = "", at } = useLocalSearchParams<{ id: string; at?: string }>();
   const { session, connection } = usePerry();
   const { key, serverId } = session!.server;
   const offline = connection.status !== "online";
@@ -34,16 +34,32 @@ export default function Transcript() {
   }, [serverId, id]);
   const said = (segments.value ?? kept)?.filter((segment) => segment.text.trim());
   // The kept transcript, shown because Perry can't answer: said so, as the notes page says it.
+  // An action item's time: the line said then is marked and scrolled to, once, wherever it is in the call.
+  const target = at !== undefined && Number.isFinite(Number(at)) ? Number(at) : undefined;
+  const mark = target === undefined || !said ? -1 : said.reduce((found, segment, index) => (segment.startMs <= target ? index : found), 0);
+  const list = useRef<FlatList<MeetingSegment>>(null);
+  const scrolled = useRef(false);
+  useEffect(() => {
+    if (mark < 0 || scrolled.current) return;
+    scrolled.current = true;
+    list.current?.scrollToIndex({ index: mark, viewPosition: 0.3, animated: false });
+  }, [mark]);
   const asSeen = segments.value === undefined && kept !== undefined && (offline || segments.unavailable);
   return (
     <View className="flex-1 bg-screen">
       <Stack.Screen options={{ title: "Transcript" }} />
       <FlatList
+        ref={list}
+        // Far lines are measured when scrolled to: the list goes to where they roughly are, then is asked again.
+        onScrollToIndexFailed={(info) => {
+          list.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: false });
+          scrolled.current = false;
+        }}
         testID="meeting-transcript-page"
         data={said ?? []}
         keyExtractor={(segment) => String(segment.seq)}
         contentInsetAdjustmentBehavior="automatic"
-        initialNumToRender={30}
+        initialNumToRender={Math.max(30, mark + 6)}
         contentContainerStyle={{ width: "100%", maxWidth: 640, alignSelf: "center", paddingHorizontal: 16, paddingTop: 12, paddingBottom: 40, gap: 18 }}
         ListHeaderComponent={
           <View className="gap-3">
@@ -51,8 +67,8 @@ export default function Transcript() {
             {asSeen ? <Text className="text-sm text-foreground-muted">Can't reach Perry. This is the transcript as last seen.</Text> : null}
           </View>
         }
-        renderItem={({ item: segment }) => (
-          <View className="gap-1">
+        renderItem={({ item: segment, index }) => (
+          <View className={`gap-1 ${index === mark ? "-mx-2 rounded-lg bg-subtle-strong px-2 py-1" : ""}`}>
             <View className="flex-row items-baseline gap-2">
               <Text className="font-t3-semibold text-sm text-foreground">{segment.source === "you" ? "You" : "Others"}</Text>
               <Text className="text-xs tabular-nums text-foreground-tertiary">{clockOf(segment.startMs)}</Text>

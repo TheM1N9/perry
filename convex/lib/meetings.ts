@@ -23,9 +23,57 @@ export const MEETING_TEMPLATES = {
   },
 } as const;
 
-export type MeetingTemplate = keyof typeof MEETING_TEMPLATES;
+/** A template's id: a built-in's key above, or the id of one the owner made (Settings → Meetings). */
+export type MeetingTemplate = string;
 export const DEFAULT_TEMPLATE: MeetingTemplate = "general";
-export const templateOf = (id?: string): MeetingTemplate => (id && Object.prototype.hasOwnProperty.call(MEETING_TEMPLATES, id) ? (id as MeetingTemplate) : DEFAULT_TEMPLATE);
+/** A template the owner wrote, kept in the installation's settings beside the built-in ones. */
+export type CustomTemplate = { id: string; label: string; guidance: string };
+export type TemplateChoice = CustomTemplate & { custom: boolean };
+export const TEMPLATE_LABEL_MAX = 40;
+export const TEMPLATE_GUIDANCE_MAX = 1200;
+export const TEMPLATES_MAX = 20;
+
+const isBuiltIn = (id: string) => Object.prototype.hasOwnProperty.call(MEETING_TEMPLATES, id);
+/** The id to use: the one named if it exists among the built-in and the owner's templates (one deleted since is not), else General. */
+export const templateOf = (id?: string, custom: readonly CustomTemplate[] = []): MeetingTemplate => (id && (isBuiltIn(id) || custom.some((item) => item.id === id)) ? id : DEFAULT_TEMPLATE);
+/** Every template to choose from: the built-in ones, then the owner's. */
+export const templateChoices = (custom: readonly CustomTemplate[] = []): TemplateChoice[] => [
+  ...Object.entries(MEETING_TEMPLATES).map(([id, item]) => ({ id, label: item.label, guidance: item.guidance, custom: false })),
+  ...custom.map((item) => ({ ...item, custom: true })),
+];
+/** How to lay a write-up out for a template id, General when it no longer exists. */
+export const guidanceOf = (id: string | undefined, custom: readonly CustomTemplate[] = []): string => {
+  const key = templateOf(id, custom);
+  return isBuiltIn(key) ? MEETING_TEMPLATES[key as keyof typeof MEETING_TEMPLATES].guidance : custom.find((item) => item.id === key)!.guidance;
+};
+/** A template as it may be saved, or why not: names are plain and distinct, guidance has a size. */
+export function checkTemplate(input: { label: string; guidance: string }, others: readonly { label: string }[]): { label: string; guidance: string } {
+  const label = input.label.trim().replace(/\s+/g, " ");
+  const guidance = input.guidance.trim();
+  if (!label || label.length > TEMPLATE_LABEL_MAX) throw new Error(`Name the template in 1 to ${TEMPLATE_LABEL_MAX} characters.`);
+  if (!guidance || guidance.length > TEMPLATE_GUIDANCE_MAX) throw new Error(`Say how the notes should be laid out, in up to ${TEMPLATE_GUIDANCE_MAX} characters.`);
+  const taken = new Set([...Object.values(MEETING_TEMPLATES).map((item) => item.label), ...others.map((item) => item.label)].map((name) => name.toLocaleLowerCase()));
+  if (taken.has(label.toLocaleLowerCase())) throw new Error(`There is already a template called “${label}”.`);
+  return { label, guidance };
+}
+
+const EMAIL = /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/;
+/** The attendees the calendar gave as addresses; those it gave by name only have none to write to. */
+export const emailsOf = (attendees: readonly string[] | undefined): string[] => [...new Set((attendees ?? []).map((item) => item.trim()).filter((item) => EMAIL.test(item)))];
+/** A mailto: link for a draft: the subject and body encoded as mail clients read them, with line breaks as CRLF. */
+export const mailtoHref = (to: readonly string[], subject: string, body: string): string =>
+  `mailto:${to.map(encodeURIComponent).join(",").replace(/%40/g, "@")}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body.replace(/\r?\n/g, "\r\n"))}`;
+
+/** Words only, lower case: how a quote is looked for in what was said, however the transcription punctuated it. */
+export const wordsOf = (text: string): string => text.toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+/** What an action item's `at` and a transcript line's clock share: "12:03" or "1:02:03" as milliseconds into the call, or undefined. */
+export function msOfClock(text: string): number | undefined {
+  const parts = /^\s*\[?(\d{1,3}):(\d{2})(?::(\d{2}))?\]?\s*$/.exec(text);
+  if (!parts) return undefined;
+  const [, a, b, c] = parts;
+  return (c === undefined ? Number(a) * 60 + Number(b) : Number(a) * 3600 + Number(b) * 60 + Number(c)) * 1000;
+}
 
 /** The heading the owner's own typing goes under, kept word for word below what Perry writes. */
 export const TYPED_HEADING = "Your notes";
