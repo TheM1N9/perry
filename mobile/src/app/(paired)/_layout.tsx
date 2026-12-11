@@ -24,6 +24,7 @@ import { forgetKeptRetention } from "~/settings/chats";
 import { clearCachedTodos } from "~/todos/cache";
 import { TodoNotices } from "~/todos/undo";
 import { PushProvider } from "~/push/push";
+import { ShareInbox } from "~/share/inbox";
 import { useUniwindTheme } from "~/t3/lib/useUniwindTheme";
 import { font, useColors } from "~/theme";
 import { useGlassHeader } from "~/ui/header";
@@ -44,6 +45,7 @@ export default function PairedLayout() {
       <PushProvider>
         <Switched />
         <Outbox />
+        <ShareInbox />
         <AppUpdates />
         <PairLinkWhilePaired />
         <TodoNotices key={session.server.key}><Screens /></TodoNotices>
