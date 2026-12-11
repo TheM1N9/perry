@@ -17,7 +17,7 @@ Checks, all passing on the branch (`branch.json`):
 - **Removed skill:** a skill removed on disk and read again with Refresh doesn't come back on the next visit.
 - **Remaining skills:** the page lists the remaining ones.
 - **Sign-in return:** a return from a Composio sign-in (`?connected=`) reads the accounts afresh, so a skeleton shows first.
-- **Catalog requests:** one per visit.
+- **Catalog requests:** one per visit (`catalogCallsFirstVisit` in each round).
 - **Errors:** no uncaught page errors.
 
 To run it again: `git show <this PR's first commit>:artifacts/apps-paint/run.ts > artifacts/apps-paint/run.ts`, then `pnpm build && bun artifacts/apps-paint/run.ts <outDir> <label>`.
