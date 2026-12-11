@@ -1,4 +1,5 @@
 import { v } from "convex/values";
+import type { MutationCtx } from "../_generated/server";
 
 /**
  * The classes of notice Perry raises on his own (issue #595, #602), beside the
@@ -27,3 +28,36 @@ export const noticeOn = (notices: Partial<Record<NoticeClass, boolean>> | undefi
 
 /** What a phone shows for a notice of this class when it hides previews, and the title it is shown with. */
 export const NOTICE_TITLE: Record<NoticeClass, string> = { health: "Perry needs you", brief: "Your day", headsUp: "Heads-up", news: "Good news" };
+
+/** What a later notice replaces, as kept on the notice's record: short, so the same name is found again. */
+export const topicName = (topic: string) => topic.slice(0, 40);
+
+/** A notice's place in `sent.fromId`: the server's own memory that this was said, whichever pet, phone or computer asked. */
+export const NOTICE = "notice:";
+/** How long a notice may wait to be said; after it, it is let go (push waits no longer, and a record is pruned in two weeks). */
+const WAIT_MOST_MS = 24 * 3_600_000;
+
+/**
+ * What a notice was about is over (the engine is signed in again): any of that topic still waiting, for a phone to
+ * be told or for quiet hours or a call to end, is let go, so the owner is not told of a problem that has passed.
+ * Answers how many records were let go.
+ */
+export async function withdrawNotices(ctx: MutationCtx, topics: Set<string>): Promise<number> {
+  let withdrawn = 0;
+  if (!topics.size) return withdrawn;
+  const now = Date.now();
+  const recent = await ctx.db.query("sent").withIndex("by_sent", (q) => q.gte("sentAt", now - WAIT_MOST_MS)).collect();
+  for (const row of recent) {
+    if (row.noticeClass && row.name && topics.has(row.name) && row.fromId?.startsWith(NOTICE) && row.cancelledAt === undefined) {
+      await ctx.db.patch(row._id, { cancelledAt: now });
+      withdrawn += 1;
+    }
+  }
+  for (const row of await ctx.db.query("sent").withIndex("by_delivery", (q) => q.eq("deliveryState", "held")).take(200)) {
+    if (row.noticeClass && row.name && topics.has(row.name)) {
+      await ctx.db.patch(row._id, { deliveryState: "failed", cancelledAt: now, seenAt: now, deliveryError: "No longer needed." });
+      withdrawn += 1;
+    }
+  }
+  return withdrawn;
+}

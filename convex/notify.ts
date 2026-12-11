@@ -7,7 +7,7 @@ import { APPROVAL_TTL_MS, asker, ASK, BRAIN_TTL_MS, ESCALATE_MS, isPendingForOwn
 import { DESK_ACTIVE_MS, deskUsedAt, recipientsFor, vPushKind, type PushKind, type Recipient } from "./push";
 import { questionWaiting } from "./questions";
 import { inCall, runningPets } from "./todos";
-import { noticeOn, NOTICE_TITLE, URGENT, vNoticeClass, type NoticeClass } from "./lib/notices";
+import { NOTICE, noticeOn, NOTICE_TITLE, topicName, URGENT, vNoticeClass, type NoticeClass } from "./lib/notices";
 import { hide, savedValues } from "./vault";
 import type { PushMessage } from "../server/push";
 import { loadConversation } from "./brain";
@@ -137,25 +137,14 @@ export const reviewDecision = internalAction({
   },
 });
 
-/** A notice's place in `sent.fromId`: the server's own memory that this was said, whichever pet, phone or computer asked. */
-const NOTICE = "notice:";
 /** The phone push that carries each class of notice, where it has one. */
 const NOTICE_PUSH: Partial<Record<NoticeClass, PushKind>> = { health: "health" };
 
-/**
- * What a notice was about is over (the engine is signed in again): any of that topic still waiting, for a phone to
- * be told or for quiet hours or a call to end, is let go, so the owner is not told of a problem that has passed.
- */
-export async function withdrawNotices(ctx: MutationCtx, topics: Set<string>): Promise<void> {
-  if (!topics.size) return;
-  const now = Date.now();
-  const recent = await ctx.db.query("sent").withIndex("by_sent", (q) => q.gte("sentAt", now - WAIT_MOST_MS)).collect();
-  for (const row of recent) {
-    if (row.noticeClass && row.name && topics.has(row.name) && row.fromId?.startsWith(NOTICE) && row.cancelledAt === undefined) await ctx.db.patch(row._id, { cancelledAt: now });
-  }
-  for (const row of await ctx.db.query("sent").withIndex("by_delivery", (q) => q.eq("deliveryState", "held")).take(200)) {
-    if (row.noticeClass && row.name && topics.has(row.name)) await ctx.db.patch(row._id, { deliveryState: "failed", cancelledAt: now, seenAt: now, deliveryError: "No longer needed." });
-  }
+/** Whether a notice of this topic, raised since then, actually reached the owner: pushed to a phone, or delivered to a messaging app. */
+export async function noticeWentOut(ctx: QueryCtx, topic: string, since: number): Promise<boolean> {
+  const collapse = `health-${topicName(topic)}`.slice(0, 60);
+  if (await ctx.db.query("sent").withIndex("by_from", (q) => q.eq("fromId", `${PUSH}${collapse}`).gte("createdAt", since)).first()) return true;
+  return (await ctx.db.query("sent").withIndex("by_sent", (q) => q.gte("sentAt", since)).collect()).some((row) => row.noticeClass && row.name === topicName(topic) && row.channel !== "web" && row.deliveryState === "delivered");
 }
 
 /** Whether a notice for this key was already raised, so a sweep need not ask again. */
@@ -188,7 +177,7 @@ export const notice = internalAction({
     const target: Target | null = await ctx.runQuery(internal.channels.target, {});
     if (!target) return true;
     const admitted: { id: Id<"sent">; held: boolean } = await ctx.runMutation(internal.notify.admit, {
-      from: "other", text: args.text, noticeClass: args.kind, channel: target.channel, ...(args.topic ? { name: args.topic.slice(0, 40) } : {}),
+      from: "other", text: args.text, noticeClass: args.kind, channel: target.channel, ...(args.topic ? { name: topicName(args.topic) } : {}),
       ...(target.channel !== "web" ? { recipient: target.externalId } : {}), keepsRules: target.channel !== "web",
     });
     if (!admitted.held) await send(ctx, target, args.text, undefined, [admitted.id]);
@@ -208,7 +197,7 @@ export const recordNotice = internalMutation({
     if (await ctx.db.query("sent").withIndex("by_from", (q) => q.eq("fromId", fromId)).first()) return null;
     const now = Date.now();
     // Not a message to anyone: the record of one, which a push reads its words from. Channel "web" is never held nor counted.
-    const id = await ctx.db.insert("sent", { from: "other", fromId, ...(args.topic ? { name: args.topic.slice(0, 40) } : {}), text: args.text, channel: "web", noticeClass: args.kind, createdAt: now, sentAt: now, seenAt: now, deliveryState: "delivered" });
+    const id = await ctx.db.insert("sent", { from: "other", fromId, ...(args.topic ? { name: topicName(args.topic) } : {}), text: args.text, channel: "web", noticeClass: args.kind, createdAt: now, sentAt: now, seenAt: now, deliveryState: "delivered" });
     await forgetOld(ctx);
     return id;
   },

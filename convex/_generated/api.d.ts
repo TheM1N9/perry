@@ -17,6 +17,7 @@ import type * as channels from "../channels.js";
 import type * as codex from "../codex.js";
 import type * as compaction from "../compaction.js";
 import type * as composio from "../composio.js";
+import type * as computerHealth from "../computerHealth.js";
 import type * as computers from "../computers.js";
 import type * as connectorAccounts from "../connectorAccounts.js";
 import type * as connectorHealth from "../connectorHealth.js";
@@ -172,6 +173,7 @@ declare const fullApi: ApiFromModules<{
   codex: typeof codex;
   compaction: typeof compaction;
   composio: typeof composio;
+  computerHealth: typeof computerHealth;
   computers: typeof computers;
   connectorAccounts: typeof connectorAccounts;
   connectorHealth: typeof connectorHealth;

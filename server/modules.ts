@@ -16,6 +16,7 @@ import * as channels from "../convex/channels";
 import * as codex from "../convex/codex";
 import * as compaction from "../convex/compaction";
 import * as composio from "../convex/composio";
+import * as computerHealth from "../convex/computerHealth";
 import * as computers from "../convex/computers";
 import * as connectorAccounts from "../convex/connectorAccounts";
 import * as connectorHealth from "../convex/connectorHealth";
@@ -169,6 +170,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "codex": codex,
   "compaction": compaction,
   "composio": composio,
+  "computerHealth": computerHealth,
   "computers": computers,
   "connectorAccounts": connectorAccounts,
   "connectorHealth": connectorHealth,

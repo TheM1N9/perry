@@ -16,6 +16,7 @@ import { choose, jobAsk, routeOf, type Route } from "./routing";
 import { assertRunning, missedPatch, pausedAt } from "./pause";
 import { ArgumentError } from "../server/validate";
 import { clip } from "./lib/plain";
+import { topicName, withdrawNotices } from "./lib/notices";
 import { describe, quietNote, sinceOf, WINDOW_MS, type Collected, type Source } from "./lib/mailwatch";
 import { FORGET_SESSION } from "./engines";
 
@@ -743,6 +744,34 @@ export async function recoverJob(ctx: MutationCtx, job: Doc<"jobs">): Promise<bo
   return true;
 }
 
+/** Failed runs in a row after which the owner is told. */
+const FAILING_AFTER = 2;
+
+/**
+ * Two runs in a row failed, for a reason the owner can act on (not a plan's limit, which Perry waits out, nor a
+ * computer that went away mid-run): say so once, with the reason, and for the owner's own schedules ask whether
+ * to pause it. The ask is a notice, not a job's message: those count toward "three ignored, offer to pause". A run
+ * that goes through ends the streak, and lets go of a notice still waiting.
+ */
+async function noteFailing(ctx: MutationCtx, job: Doc<"jobs">, error: string | undefined, offline: boolean) {
+  if (job.duplicateOf) return;
+  if (!error) {
+    if (!job.failing) return;
+    await ctx.db.patch(job._id, { failing: undefined });
+    if (job.failing.count >= FAILING_AFTER) await withdrawNotices(ctx, new Set([topicName(`job-${job._id}`)]));
+    return;
+  }
+  if (offline || LIMIT_HIT.test(error)) return;
+  const failing = { count: (job.failing?.count ?? 0) + 1, since: job.failing?.since ?? Date.now() };
+  await ctx.db.patch(job._id, { failing });
+  if (failing.count !== FAILING_AFTER) return;
+  const why = clip(error.split("\n").find((line) => line.trim())?.trim() ?? "no reason given", 140);
+  await ctx.scheduler.runAfter(0, internal.notify.notice, {
+    kind: "health", key: `job:${job._id}:failing:${failing.since}`, topic: `job-${job._id}`,
+    text: `“${job.name}” failed twice: ${why.replace(/[.\s]+$/, "")}.${job.builtin ? " It runs again at its next time." : " Want me to pause it? Just say so."}`,
+  });
+}
+
 /** After a job's turn: remember how it went, and tell the owner if it had something to say. */
 export const finished = internalMutation({
   args: { id: v.id("jobs"), result: v.optional(v.string()), error: v.optional(v.string()), turnId: v.optional(v.id("codexTurns")), offline: v.optional(v.boolean()) },
@@ -782,6 +811,7 @@ export const finished = internalMutation({
       return null;
     }
     await ctx.db.patch(job._id, { lastResult: report === undefined ? undefined : clip(report, 500), lastError: args.error === undefined || job.duplicateOf ? undefined : clip(args.error, 500), ...(args.error ? {} : { recovery: undefined }) });
+    await noteFailing(ctx, job, args.error, args.offline === true);
     // Stopped by a plan's limit: it runs again where there is room, or after the reset.
     const recovering = args.error && LIMIT_HIT.test(args.error) && await recoverJob(ctx, (await ctx.db.get(job._id))!);
     if (job.activeFiles?.length && !recovering) {

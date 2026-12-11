@@ -1,5 +1,15 @@
 import { v } from "convex/values";
+import { internal } from "./_generated/api";
 import { internalMutation, internalQuery } from "./_generated/server";
+import { topicName, withdrawNotices } from "./lib/notices";
+
+/** What a connected app is called, and what Perry can't do for the owner while it needs reconnecting. */
+const APPS: Record<string, { name: string; lost: string }> = {
+  gmail: { name: "Gmail", lost: "I can't watch your inbox for you" },
+  googlecalendar: { name: "Google Calendar", lost: "I can't watch your calendar for you" },
+  outlook: { name: "Outlook", lost: "I can't watch your mail and calendar for you" },
+};
+const nameOf = (toolkit: string) => APPS[toolkit]?.name ?? (toolkit ? toolkit[0].toUpperCase() + toolkit.slice(1) : "A connected app");
 
 /** Health belongs to one provider account, never to a toolkit as a whole. */
 export const read = internalQuery({
@@ -26,6 +36,19 @@ export const observe = internalMutation({
     const fields = { observedAt: args.startedAt, authExpiredAt: args.expired ? args.startedAt : undefined };
     if (row) await ctx.db.patch(row._id, fields);
     else await ctx.db.insert("connectorHealth", { accountId: args.accountId, toolkit: args.toolkit, ...fields });
+    const topic = topicName(`connector-${args.accountId}`);
+    if (args.expired && row?.authExpiredAt === undefined) {
+      // The account just stopped working, once for each time (not for each failed read after it): the key is when it began.
+      const who = (await ctx.db.query("connectorAccounts").withIndex("by_account", (q) => q.eq("accountId", args.accountId)).first())?.identity;
+      const app = APPS[args.toolkit];
+      await ctx.scheduler.runAfter(0, internal.notify.notice, {
+        kind: "health", key: `connector:${args.accountId}:expired:${args.startedAt}`, topic,
+        text: `Your ${nameOf(args.toolkit)}${who ? ` (${who})` : ""} needs reconnecting. Until then ${app?.lost ?? "I can't use it"}. Reconnect it in Connectors.`,
+      });
+    } else if (!args.expired && row?.authExpiredAt !== undefined) {
+      // Reconnected before the owner was told, or while the notice waited for quiet hours or a call: it is let go.
+      await withdrawNotices(ctx, new Set([topic]));
+    }
     return null;
   },
 });

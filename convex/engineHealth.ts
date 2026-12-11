@@ -4,10 +4,10 @@ import { v } from "convex/values";
 import { engineReady, isOnline, statusesOf } from "./engines";
 import { defaultEngine, guestEngine } from "./installation";
 import { ENGINE_LABELS, ENGINES, type EngineKind } from "./lib/engines";
-import { noticeOn } from "./lib/notices";
+import { noticeOn, withdrawNotices } from "./lib/notices";
 import { BACKGROUND_CAP, roomOf } from "./lib/routing";
 import { limitWarning, standing } from "./lib/usage";
-import { noticeSaid, withdrawNotices } from "./notify";
+import { noticeSaid } from "./notify";
 import { liveRunners, usageByEngine, usedEngines } from "./usage";
 
 /**
