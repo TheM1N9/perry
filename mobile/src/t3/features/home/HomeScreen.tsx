@@ -11,7 +11,7 @@
 // browser's list is short and has neither.
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import type { LegendListRef } from "@legendapp/list/react-native";
-import { use, useCallback, useEffect, useRef, useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
+import { use, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
 import { Platform, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent, type GestureResponderEvent } from "react-native";
 import { GestureDetector, useNativeGesture } from "react-native-gesture-handler";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
@@ -118,6 +118,8 @@ export function HomeScreen(props: HomeScreenProps) {
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- activateVisibleRows reads the list's ref
   }, [swipeEnabled, rows]);
 
+  // The row count too: a row the caller reuses as it was keeps its object, and its trailing divider follows the count.
+  const extraData = useMemo(() => ({ extra: props.extraData, count: rows.length }), [props.extraData, rows.length]);
   const renderItem = ({ item, index }: { readonly item: HomeListRow; readonly index: number }) => {
     const { key: _key, ...row } = item;
     return (
@@ -147,7 +149,7 @@ export function HomeScreen(props: HomeScreenProps) {
       estimatedListSize={{ width: screen.width, height: screen.height }}
       drawDistance={THREAD_LIST_V2_DRAW_DISTANCE}
       recycleItems
-      extraData={props.extraData}
+      extraData={extraData}
       ListHeaderComponent={props.header}
       ListFooterComponent={props.footer}
       ListEmptyComponent={props.empty}

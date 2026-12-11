@@ -30,12 +30,13 @@ export async function compatible(file: LocalFile, size?: { width?: number; heigh
   const large = format !== undefined && Math.max(size?.width ?? 0, size?.height ?? 0) > PHOTO_MAX_SIDE;
   if (!heic && !large) return file;
   const context = ImageManipulator.manipulate(file.uri, large ? { maxWidth: PHOTO_MAX_SIDE, maxHeight: PHOTO_MAX_SIDE } : undefined);
-  const rendered = await context.renderAsync();
+  let rendered;
   let image;
   try {
+    rendered = await context.renderAsync();
     image = await rendered.saveAsync({ format: format!, compress: format === SaveFormat.PNG ? 1 : 0.9 });
   } finally {
-    rendered.release();
+    rendered?.release();
     context.release();
   }
   dropOwnCopy(file.uri);
