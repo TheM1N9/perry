@@ -2,7 +2,7 @@ import { streamBody } from "./lib/turn-stream";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { internalMutation, type MutationCtx } from "./_generated/server";
-import { clearedInputs, FINALIZE_LEASE_MS, queueSteer } from "./codex";
+import { clearedInputs, FINALIZE_LEASE_MS, pickRunner, queueSteer } from "./codex";
 import { turnHealth } from "./lib/turn-health";
 import { settleRunSpans } from "./lib/settle-traces";
 import { settleHandoffs } from "./tasks";
@@ -113,7 +113,19 @@ export const sweep = internalMutation({
         handled.add(turn.conversationId);
         continue;
       }
-      const health = turnHealth(turn, turn.runnerId ? runnerById.get(turn.runnerId) ?? null : null, now);
+      // Perry's own upkeep (a stateless built-in job turn) does not sit on a computer that went away for ten or fifteen
+      // minutes: a queued turn goes to another online computer that can run it, else it ends quietly, and the job runs
+      // again at its next time (jobs.finished).
+      const upkeep = turn.stateless === true;
+      const health = turnHealth(turn, turn.runnerId ? runnerById.get(turn.runnerId) ?? null : null, now, upkeep);
+      if (upkeep && health.abandon && turn.status === "queued" && turn.engine) {
+        const chat = await ctx.db.get(turn.conversationId);
+        const next = chat ? await pickRunner(ctx, chat, turn.engine) : null;
+        if (next && next !== turn.runnerId) {
+          await ctx.db.patch(turn._id, { runnerId: next, lastHeartbeatAt: now });
+          continue;
+        }
+      }
       if (turn.status === "running") {
         const marked = (turn as typeof turn & { unresponsiveAt?: number }).unresponsiveAt;
         if (health.unresponsive && marked === undefined) {
