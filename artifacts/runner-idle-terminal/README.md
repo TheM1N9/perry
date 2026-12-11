@@ -15,7 +15,7 @@ Two costs from the runner on a long-running Perry:
 
 ## The check
 
-`run.ts` (removed after verification; restore it with `git show 5643b4e5:artifacts/runner-idle-terminal/run.ts`) runs Perry's backend the way `perry run` serves it: `/api/backend/call` through `server/api.ts`, and the change stream route. It starts the real runner (`runner/index.ts`) as its own process, with stand-in Codex (signed in) and Claude Code CLIs. A dashboard client (`client/backend.ts`) follows `machines:state` and replays the terminal panel's write logic. Run with `bun artifacts/runner-idle-terminal/run.ts <checkout> <out.json> 180`, once on `origin/main` (`main.json`) and once on this branch (`branch.json`), on the same Mac.
+`run.ts` (removed after verification; restore it with `git show a9313c80:artifacts/runner-idle-terminal/run.ts`) runs Perry's backend the way `perry run` serves it: `/api/backend/call` through `server/api.ts`, and the change stream route. It starts the real runner (`runner/index.ts`) as its own process, with stand-in Codex (signed in) and Claude Code CLIs. A dashboard client (`client/backend.ts`) follows `machines:state` and replays the terminal panel's write logic. Run with `bun artifacts/runner-idle-terminal/run.ts <checkout> <out.json> 180`, once on `origin/main` (`main.json`) and once on this branch (`branch.json`), on the same Mac.
 
 **Idle, 180 s, one runner, one dashboard tab following `engines:list` as the sidebar does:**
 
