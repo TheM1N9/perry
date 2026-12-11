@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="site/public/film/poster.jpg" alt="Perry, a personal AI assistant that runs on your computer" width="640">
+  <img src="site/public/og.png" alt="Perry, a personal AI assistant that runs on your computer" width="640">
 </p>
 
 # Perry
