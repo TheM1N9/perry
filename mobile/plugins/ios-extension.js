@@ -36,9 +36,6 @@ const withIosExtension = (config, options) => withXcodeProject(config, (config) 
   const project = config.modResults;
   const { name } = options;
   const bundleId = `${config.ios?.bundleIdentifier ?? "app.perry.mobile"}.${options.bundleSuffix}`;
-  // A prebuild over an existing ios/ has the target already.
-  if (project.pbxTargetByName(name)) return config;
-
   const folder = path.join(platformProjectRoot, name);
   fs.mkdirSync(folder, { recursive: true });
   const files = options.sources.map((source) => {
@@ -60,9 +57,12 @@ const withIosExtension = (config, options) => withXcodeProject(config, (config) 
     ...options.info,
   }));
 
+  // A prebuild over an existing ios/ has the target already: its files are the new ones, and that is all.
+  if (project.pbxTargetByName(name)) return config;
+
   const mainTarget = project.getFirstTarget();
+  // Also embeds it in the app and makes the app depend on it.
   const target = project.addTarget(name, "app_extension", name, bundleId);
-  project.addTargetDependency(mainTarget.uuid, [target.uuid]);
   const group = project.addPbxGroup([...files, "Info.plist", ...(entitlements ? [entitlements] : [])], name, name);
   const mainGroup = project.getFirstProject().firstProject.mainGroup;
   project.addToPbxGroup(group.uuid, mainGroup);

@@ -29,7 +29,8 @@ public final class RecordingActivityModule: Module {
         phase: phase, startedAt: Date(timeIntervalSince1970: startedAt / 1000),
         pausedAt: pausedAt.map { Date(timeIntervalSince1970: $0 / 1000) })
       let content = ActivityContent(state: state, staleDate: nil)
-      if let activity = Activity<PerryRecordingAttributes>.activities.first {
+      // One already ended and waiting out its dismissal is not this recording's.
+      if let activity = Activity<PerryRecordingAttributes>.activities.first(where: { $0.activityState == .active }) {
         await activity.update(content)
         return true
       }

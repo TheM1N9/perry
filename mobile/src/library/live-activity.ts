@@ -42,9 +42,10 @@ export function useRecordingActivity(recording: Recording) {
     if (!native) return;
     const at = Date.now();
     const since = at - now.current.elapsedMs;
-    if (phase === "recording") shown.current = true, void native.show("recording", since, null).catch(() => {});
-    else if (phase === "paused") shown.current = true, void native.show("paused", since, at).catch(() => {});
-    else if (phase === "finishing") void native.show("writing", since, at).catch(() => {});
+    if (phase === "recording" || phase === "paused") {
+      shown.current = true;
+      void native.show(phase, since, phase === "paused" ? at : null).catch(() => {});
+    } else if (phase === "finishing") void native.show("writing", since, at).catch(() => {});
     else if (shown.current) {
       // Sent, or given up: what it last said stays a moment when the notes are being written, and goes at once otherwise.
       shown.current = false;
