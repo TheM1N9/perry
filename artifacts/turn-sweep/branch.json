@@ -1,0 +1,207 @@
+{
+  "runtime": "bun 1.4.5",
+  "at": "2026-12-11T16:28:51.412Z",
+  "openMs": 1401.34,
+  "before": {
+    "turns": 772,
+    "mb": 87.54
+  },
+  "after": {
+    "turns": 772,
+    "mb": 12.27
+  },
+  "longestChatTurns": 152,
+  "getChatMessagesNewest50Ms": {
+    "beforeSweeps": 15.15,
+    "afterSweeps": 5.16
+  },
+  "sweepSteady": {
+    "p50Ms": 0.15,
+    "statements": 11,
+    "rows": 12,
+    "tablesWritten": 0
+  },
+  "sweepsWhileClearing": 20,
+  "sweeps": [
+    {
+      "ms": 34.98,
+      "statements": 331,
+      "rows": 252,
+      "tablesWritten": 1
+    },
+    {
+      "ms": 35.16,
+      "statements": 331,
+      "rows": 252,
+      "tablesWritten": 1
+    },
+    {
+      "ms": 36.9,
+      "statements": 331,
+      "rows": 252,
+      "tablesWritten": 1
+    },
+    {
+      "ms": 31.99,
+      "statements": 331,
+      "rows": 252,
+      "tablesWritten": 1
+    },
+    {
+      "ms": 34.52,
+      "statements": 330,
+      "rows": 252,
+      "tablesWritten": 1
+    },
+    {
+      "ms": 41.37,
+      "statements": 331,
+      "rows": 252,
+      "tablesWritten": 1
+    },
+    {
+      "ms": 38.17,
+      "statements": 331,
+      "rows": 252,
+      "tablesWritten": 1
+    },
+    {
+      "ms": 38.56,
+      "statements": 331,
+      "rows": 252,
+      "tablesWritten": 1
+    },
+    {
+      "ms": 50.53,
+      "statements": 331,
+      "rows": 252,
+      "tablesWritten": 1
+    },
+    {
+      "ms": 42.69,
+      "statements": 331,
+      "rows": 252,
+      "tablesWritten": 1
+    },
+    {
+      "ms": 33.5,
+      "statements": 331,
+      "rows": 252,
+      "tablesWritten": 1
+    },
+    {
+      "ms": 31.97,
+      "statements": 331,
+      "rows": 252,
+      "tablesWritten": 1
+    },
+    {
+      "ms": 37.8,
+      "statements": 331,
+      "rows": 252,
+      "tablesWritten": 1
+    },
+    {
+      "ms": 41.23,
+      "statements": 331,
+      "rows": 252,
+      "tablesWritten": 1
+    },
+    {
+      "ms": 50.82,
+      "statements": 331,
+      "rows": 252,
+      "tablesWritten": 1
+    },
+    {
+      "ms": 21.07,
+      "statements": 331,
+      "rows": 252,
+      "tablesWritten": 1
+    },
+    {
+      "ms": 51.36,
+      "statements": 331,
+      "rows": 252,
+      "tablesWritten": 1
+    },
+    {
+      "ms": 28.93,
+      "statements": 331,
+      "rows": 252,
+      "tablesWritten": 1
+    },
+    {
+      "ms": 21.87,
+      "statements": 331,
+      "rows": 252,
+      "tablesWritten": 1
+    },
+    {
+      "ms": 17.43,
+      "statements": 107,
+      "rows": 84,
+      "tablesWritten": 1
+    },
+    {
+      "ms": 0.44,
+      "statements": 11,
+      "rows": 12,
+      "tablesWritten": 0
+    },
+    {
+      "ms": 0.17,
+      "statements": 11,
+      "rows": 12,
+      "tablesWritten": 0
+    },
+    {
+      "ms": 0.15,
+      "statements": 11,
+      "rows": 12,
+      "tablesWritten": 0
+    },
+    {
+      "ms": 0.13,
+      "statements": 11,
+      "rows": 12,
+      "tablesWritten": 0
+    },
+    {
+      "ms": 0.12,
+      "statements": 11,
+      "rows": 12,
+      "tablesWritten": 0
+    },
+    {
+      "ms": 0.12,
+      "statements": 11,
+      "rows": 12,
+      "tablesWritten": 0
+    },
+    {
+      "ms": 0.13,
+      "statements": 11,
+      "rows": 12,
+      "tablesWritten": 0
+    },
+    {
+      "ms": 0.11,
+      "statements": 11,
+      "rows": 12,
+      "tablesWritten": 0
+    },
+    {
+      "ms": 0.21,
+      "statements": 11,
+      "rows": 12,
+      "tablesWritten": 0
+    },
+    {
+      "ms": 0.26,
+      "statements": 11,
+      "rows": 12,
+      "tablesWritten": 0
+    }
+  ]
+}

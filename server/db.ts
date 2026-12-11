@@ -156,7 +156,9 @@ export class Store {
   constructor(readonly sql: DatabaseSync, readonly tables: Record<string, TableDef>) {
     // Before any reads, imports or snapshots; also scrubs old freelist/WAL pages.
     if (tables.vault || tables.secrets) migrateCredentialDatabase(sql);
-    sql.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = OFF; PRAGMA busy_timeout = 5000; PRAGMA secure_delete = ON;");
+    // journal_size_limit: a WAL that grew while a long read held it back is cut back to 32 MB once checkpointed,
+    // rather than keeping its largest size on disk for good.
+    sql.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = OFF; PRAGMA busy_timeout = 5000; PRAGMA secure_delete = ON; PRAGMA journal_size_limit = 33554432;");
     sql.exec(`CREATE TABLE IF NOT EXISTS _ids (id TEXT PRIMARY KEY, tbl TEXT NOT NULL) WITHOUT ROWID`);
     sql.exec(`CREATE TABLE IF NOT EXISTS _indexes (name TEXT PRIMARY KEY, version TEXT NOT NULL)`);
     for (const [table, def] of Object.entries(tables)) {
@@ -323,8 +325,13 @@ export class Store {
   }
 
   private row(table: string, id: string): Doc | null {
+    return this.stored(table, id)?.doc ?? null;
+  }
+
+  /** A document, and its JSON as stored. */
+  private stored(table: string, id: string): { doc: Doc; text: string } | null {
     const row = this.prepare(`SELECT _id, _creationTime, doc FROM ${docTable(table)} WHERE _id = ?`).get(id) as { _id: string; _creationTime: number; doc: string } | undefined;
-    return row ? { _id: row._id, _creationTime: row._creationTime, ...JSON.parse(row.doc) } : null;
+    return row ? { doc: { _id: row._id, _creationTime: row._creationTime, ...JSON.parse(row.doc) }, text: row.doc } : null;
   }
 
   get(id: unknown, reads?: Set<string>): Doc | null {
@@ -354,14 +361,24 @@ export class Store {
     return id;
   }
 
-  private write(id: string, value: Record<string, unknown>, replacing: boolean, writes?: Set<string>): string {
+  /**
+   * The table written, or null when the write changes nothing: its JSON is what is stored and it gives no vector. Then
+   * nothing is written, and no table is reported changed, so no device refetches what reads it (pingdotgg/t3code#19429).
+   */
+  private write(id: string, value: Record<string, unknown>, replacing: boolean, writes?: Set<string>): string | null {
     const table = this.tableOf(id);
-    const current = table ? this.row(table, id) : null;
-    if (!table || !current) throw new Error(`Document ${id} does not exist.`);
+    const stored = table ? this.stored(table, id) : null;
+    if (!table || !stored) throw new Error(`Document ${id} does not exist.`);
+    const current = stored.doc;
     const { _id, _creationTime, ...fields } = replacing ? value : { ...current, ...value };
+    // A vector is kept apart from the JSON (takeVectors), and replacing removes one not given: those always write.
+    const vectorDefs = this.tables[table]?.vectorIndexes ?? [];
+    const vectorsTouched = vectorDefs.length > 0 && (replacing || vectorDefs.some((def) => def.vectorField in value));
     // A field set to undefined is removed, as in Convex.
     const kept = Object.fromEntries(Object.entries(this.takeVectors(table, id, protectCredential(table, fields), replacing)).filter(([, field]) => field !== undefined));
-    this.prepare(`UPDATE ${docTable(table)} SET doc = ? WHERE _id = ?`).run(JSON.stringify(kept), id);
+    const text = JSON.stringify(kept);
+    if (text === stored.text && !vectorsTouched) return null;
+    this.prepare(`UPDATE ${docTable(table)} SET doc = ? WHERE _id = ?`).run(text, id);
     this.touched(table, id);
     if (table === "notes") noteWriteTags(writes, current, kept);
     if (this.sync?.tracks(table)) {
@@ -375,11 +392,13 @@ export class Store {
     return table;
   }
 
-  patch(id: string, value: Record<string, unknown>, writes?: Set<string>): string {
+  /** The table written, or null when nothing changed. */
+  patch(id: string, value: Record<string, unknown>, writes?: Set<string>): string | null {
     return this.write(id, value, false, writes);
   }
 
-  replace(id: string, value: Record<string, unknown>, writes?: Set<string>): string {
+  /** The table written, or null when nothing changed. */
+  replace(id: string, value: Record<string, unknown>, writes?: Set<string>): string | null {
     return this.write(id, value, true, writes);
   }
 

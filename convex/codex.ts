@@ -1370,7 +1370,8 @@ export const retryOn = internalMutation({
       ...(afterReset ? { lastHeartbeatAt: Date.now() } : {}),
     });
     // Done with, and not finalized: the retry's own finalize saves the chat's messages and ends the run.
-    await ctx.db.patch(turn._id, { retrying: undefined, waiting: undefined, finalizedAt: Date.now() });
+    // Its inputs were copied to the retry just above.
+    await ctx.db.patch(turn._id, { retrying: undefined, waiting: undefined, finalizedAt: Date.now(), ...clearedInputs(Date.now()) });
     const tried = attempts.sort((a, b) => a.createdAt - b.createdAt).flatMap(attempt => attempt.engine ? [ENGINE_LABELS[attempt.engine]] : []);
     const route = { ...args.route, why: `${args.route.why.slice(0, 650)}${afterReset ? " Resumed on the selected engine after its usage reset." : ""}${handoff.progressed ? " Continued with recorded progress." : ""} Attempted engines: ${[...tried, ENGINE_LABELS[engine]].join(" → ")}.`, retried: true };
     await ctx.db.patch(turn.runId, { route });
@@ -1546,7 +1547,7 @@ export const markFinalized = internalMutation({
     const job = await ctx.db.get(args.id);
     if (!job || job.finalizedAt !== undefined || job.retrying || (job.status !== "done" && job.status !== "error")) return null;
     const finishedAt = job.finishedAt ?? Date.now();
-    await ctx.db.patch(job._id, { finalizedAt: Date.now() });
+    await ctx.db.patch(job._id, { finalizedAt: Date.now(), ...clearedInputs(Date.now()) });
     // Terminal response and delivery steps are durable now; drop the temporary
     // body and Telegram bookkeeping rather than retain a second reply copy.
     await deleteStream(ctx, job._id);
@@ -1619,6 +1620,14 @@ export const beginFinalize = internalMutation({
 
 /** Long enough for a finalize with slow uploads to finish; a crashed one is retried after it. */
 export const FINALIZE_LEASE_MS = 10 * 60_000;
+
+/**
+ * What a turn lets go of once it is finalized: what it told its engine (instructions, history, recalled memory). Only
+ * an unfinalized turn is ever read for them: the runner as it claims one, a retry (retryOn) or a steer (queue.ts,
+ * tasks.ts) as it copies a queued or running one. They were ~95% of a turn's bytes, which every read of a chat's turns
+ * parsed again (pingdotgg/t3code#29806, #8988). The prompt stays: it is the owner's own message.
+ */
+export const clearedInputs = (now: number) => ({ instructions: "", history: undefined, recalled: undefined, inputsClearedAt: now });
 
 export const markStep = internalMutation({
   args: { id: v.id("codexTurns"), step: v.union(v.literal("reportedAt"), v.literal("savedAt"), v.literal("deliveredAt")) },

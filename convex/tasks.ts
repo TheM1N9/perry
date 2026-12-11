@@ -109,8 +109,7 @@ function promptFor(task: Doc<"tasks">): string {
 
 /** Unfinished delivery also owns the task until markFinalized calls afterTurn in the same transaction. */
 async function turnAhead(ctx: QueryCtx, conversationId: Id<"conversations">): Promise<boolean> {
-  const turns = await ctx.db.query("codexTurns").withIndex("by_conversation_status", q => q.eq("conversationId", conversationId))
-    .filter(q => q.eq(q.field("finalizedAt"), undefined)).collect();
+  const turns = await ctx.db.query("codexTurns").withIndex("by_conversation_finalized", q => q.eq("conversationId", conversationId).eq("finalizedAt", undefined)).collect();
   return turns.some(turn => turn.kind !== "compact" && !turn.flush && !turn.checkpoint);
 }
 
@@ -771,8 +770,8 @@ export const resume = internalMutation({
     if (task.status === "failed" || task.initiative || task.expiredApprovalId && chat) {
       if (!task.turns || !chat || chat.taskId !== task._id) return false;
       // A prior finalizer calls afterTurn; let it settle before a retry can be failed by that old turn.
-      const turns = await ctx.db.query("codexTurns").withIndex("by_conversation_status", (q) => q.eq("conversationId", chat._id)).collect();
-      if (turns.some((turn) => turn.kind !== "compact" && !turn.flush && !turn.checkpoint && turn.finalizedAt === undefined)) return false;
+      const turns = await ctx.db.query("codexTurns").withIndex("by_conversation_finalized", (q) => q.eq("conversationId", chat._id).eq("finalizedAt", undefined)).collect();
+      if (turns.some((turn) => turn.kind !== "compact" && !turn.flush && !turn.checkpoint)) return false;
     }
     // Whatever it says next is news, even the same question again.
     if (task.expiredApprovalId && chat) await ctx.db.patch(chat._id, { access: "supervised" });
