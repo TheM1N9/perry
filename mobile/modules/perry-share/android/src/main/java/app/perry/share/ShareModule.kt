@@ -15,11 +15,11 @@ class ShareModule : Module() {
     Name("PerryShare")
     Events("onShared")
 
-    /** What the activity was opened with, once: a second call finds nothing. */
-    Function("takeShared") { read(appContext.currentActivity?.intent) }
+    /** What the activity was opened with, once: a second call finds nothing. Off the main thread: it copies files. */
+    AsyncFunction("takeShared") { read(appContext.currentActivity?.intent) }
 
     /** The app was already running when something was sent to it. */
-    OnNewIntent { intent -> read(intent)?.let { sendEvent("onShared", it) } }
+    OnNewIntent { intent -> Thread { read(intent)?.let { sendEvent("onShared", it) } }.start() }
   }
 
   @Suppress("DEPRECATION")

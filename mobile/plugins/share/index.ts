@@ -19,14 +19,16 @@ const FILTERS = [
   { action: "android.intent.action.SEND_MULTIPLE", mime: "image/*" },
 ];
 
-const withShare: ConfigPlugin = (config) => {
+/** `{ ios: false }`: Android only (PERRY_IOS_SHARE=off). */
+const withShare: ConfigPlugin<{ ios?: boolean } | undefined> = (config, options) => {
   const group = groupOf(config.ios?.bundleIdentifier);
-  config = withEntitlementsPlist(config, (config) => {
+  const ios = options?.ios !== false;
+  if (ios) config = withEntitlementsPlist(config, (config) => {
     config.modResults["com.apple.security.application-groups"] = [group];
     return config;
   });
   // The module reads the group's name from here.
-  config = withInfoPlist(config, (config) => { config.modResults.PerryAppGroup = group; return config; });
+  if (ios) config = withInfoPlist(config, (config) => { config.modResults.PerryAppGroup = group; return config; });
   config = withAndroidManifest(config, (config) => {
     const main = config.modResults.manifest.application?.[0]?.activity?.find((activity) => activity.$["android:name"] === ".MainActivity");
     if (!main) throw new Error("share: no .MainActivity in the Android manifest.");
@@ -37,6 +39,7 @@ const withShare: ConfigPlugin = (config) => {
     }
     return config;
   });
+  if (!ios) return config;
   return withIosExtension(config, {
     name: "PerryShareExtension",
     bundleSuffix: "share",

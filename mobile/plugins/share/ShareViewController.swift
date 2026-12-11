@@ -67,6 +67,10 @@ final class ShareModel: ObservableObject {
           links.append(url.absoluteString)
         } else if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier), let text = try await provider.loadItem(forTypeIdentifier: UTType.plainText.identifier) as? String {
           texts.append(text)
+        } else if let type = provider.registeredTypeIdentifiers.first(where: { UTType($0)?.conforms(to: .data) == true }),
+                  let entry = try await Self.copyFile(of: provider, type: type, into: files, index: saved.count) {
+          // A video, a document, anything else that is a file.
+          saved.append(entry)
         }
       }
       var item: [String: Any] = [

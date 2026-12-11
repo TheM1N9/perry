@@ -29,7 +29,7 @@ import { usePerry } from "~/perry/provider";
 type Shared = { text?: string | null; files: LocalFile[] };
 type Native = {
   container?(): string | null;
-  takeShared?(): Shared | null;
+  takeShared?(): Promise<Shared | null>;
   addListener(event: "onQueued" | "onShared", listener: (event: Shared) => void): { remove(): void };
 };
 type Item = { id: string; kind: "chat" | "todo"; chatId?: string; note: string; text: string; links: string[]; files: { name: string; mime: string; path: string }[]; at: number };
@@ -41,6 +41,8 @@ const MOST_AT_ONCE = 10;
 /** A share the app never took in this long (it was never opened, or not paired) is dropped with its files. */
 const STALE_MS = 7 * 24 * 3_600_000;
 const MOST_FILES = 10;
+/** A photo over this is resized, when it is a kind that can be (files.ts: compatible). */
+const LARGE_PHOTO_BYTES = 1_500_000;
 
 const containerOf = () => { const uri = native?.container?.(); return uri ? new Directory(uri) : null; };
 
@@ -62,15 +64,18 @@ async function drain(container: Directory, send: (item: Item, files: LocalFile[]
   for (const { folder, item } of found.slice(0, MOST_AT_ONCE)) {
     if (Date.now() - item.at > STALE_MS) { folder.delete(); continue; }
     const files: LocalFile[] = [];
-    for (const entry of item.files.slice(0, MOST_FILES)) {
+    // A to-do has only the files' names: nothing is moved, and nothing is left in the cache.
+    for (const entry of item.kind === "todo" ? [] : item.files.slice(0, MOST_FILES)) {
       const from = new File(folder, entry.path);
       if (!from.exists) continue;
       // Into the app's cache, where the outbox clears a file once it is sent (dropOwnCopy); a move, so a large file is never copied.
-      const to = new File(Paths.cache, "share", item.id, entry.name);
+      // Under its queued name (numbered): two files of a share can have the same name.
+      const to = new File(Paths.cache, "share", item.id, entry.path.split("/").pop()!);
       to.parentDirectory.create({ intermediates: true, idempotent: true });
       from.move(to);
       const file: LocalFile = { uri: to.uri, name: entry.name, mime: entry.mime, size: await sizeOf(to.uri) };
-      files.push(entry.mime.startsWith("image/") ? await compatible(file).catch(() => file) : file);
+      // HEIC becomes JPEG, and a large photo is made smaller as it is decoded (its size isn't known here, so a big file is taken for a big picture).
+      files.push(entry.mime.startsWith("image/") ? await compatible(file, file.size > LARGE_PHOTO_BYTES ? { width: 4000, height: 4000 } : undefined).catch(() => file) : file);
     }
     // Not sent (no connection): the files go back where they were, and the whole share waits for the next time.
     if (!(await send(item, files).catch(() => false))) {
@@ -104,7 +109,7 @@ export function ShareInbox() {
         openNewChat(serverId);
         router.navigate("/chat/new");
       };
-      take(native.takeShared?.());
+      void native.takeShared?.().then(take, () => {});
       const subscription = native.addListener("onShared", take);
       return () => { alive = false; subscription.remove(); };
     }
@@ -113,7 +118,7 @@ export function ShareInbox() {
     let again = false;
     const send = async (item: Item, files: LocalFile[]): Promise<boolean> => {
       if (item.kind === "todo") {
-        const title = [item.note.trim(), item.text.trim(), ...item.links, ...files.map((file) => file.name)].filter(Boolean).join(" — ").replace(/\s+/g, " ").slice(0, 200);
+        const title = [item.note.trim(), item.text.trim(), ...item.links, ...item.files.map((file) => file.name)].filter(Boolean).join(" — ").replace(/\s+/g, " ").slice(0, 200);
         if (!title) return true;
         await client.mutation(api.todos.add, { key, title });
         return true;
