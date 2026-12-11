@@ -8,17 +8,20 @@ import { withExpoPlist, type ConfigPlugin } from "expo/config-plugins";
 const withUpdatesScope: ConfigPlugin = (config) => withExpoPlist(config, (plist) => { plist.modResults.EXUpdatesScopeKey = "perry"; return plist; });
 
 /**
- * app.json, and one switch: `PERRY_IOS_PUSH=off` builds the iPhone app without push, as an Apple account that
+ * app.json, and two switches: `PERRY_IOS_PUSH=off` builds the iPhone app without push, as an Apple account that
  * isn't paid needs (Xcode refuses to sign an app that asks for it). The app then says in Settings that
  * notifications are off and why, and asks for no permission (src/push/device.ts, E43). Android is unaffected.
+ * `PERRY_IOS_SHARE=off` builds the iPhone app without the share sheet extension, which needs an App Group: one the same Apple account
+ * cannot have (plugins/share). The share sheet then doesn't list Perry; Android's is unaffected.
  */
 export default ({ config }: ConfigContext): ExpoConfig => {
   const iosPush = process.env.PERRY_IOS_PUSH?.trim().toLowerCase() !== "off";
+  const iosShare = process.env.PERRY_IOS_SHARE?.trim().toLowerCase() !== "off";
   const app = {
     ...config,
     name: config.name ?? "Perry",
     slug: config.slug ?? "perry",
-    plugins: (config.plugins ?? []).map((plugin) => plugin === "expo-notifications" && !iosPush ? ["expo-notifications", { enableRemoteNotifications: false }] : plugin),
+    plugins: (config.plugins ?? []).map((plugin) => plugin === "expo-notifications" && !iosPush ? ["expo-notifications", { enableRemoteNotifications: false }] : plugin === "./plugins/share" && !iosShare ? ["./plugins/share", { ios: false }] : plugin),
     extra: { ...config.extra, iosPush },
     // This build's native side, as a hash: an update made for another is never offered, nor taken.
     runtimeVersion: { policy: "fingerprint" },
