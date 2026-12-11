@@ -26,7 +26,8 @@ import { useUniwindTheme } from "~/t3/lib/useUniwindTheme";
 import { FeedList, type FeedListRef } from "./feed-list";
 import { deliveryLabel, outgoingLabel, useThrottled, when } from "./labels";
 import { isWaiting, type Outgoing } from "./outbox";
-import { took, useSecondClock, useWorkRowSizing, WorkFold } from "./work";
+import { useVisibleSecondClock } from "~/t3/features/threads/use-visible-second-clock";
+import { took, useWorkRowSizing, WorkFold } from "./work";
 
 /** The server's live text stops growing here (convex/lib/turn-stream.ts, STREAM_LIMIT). */
 const STREAM_LIMIT = 100_000;
@@ -52,7 +53,8 @@ export type Entry =
   | { kind: "live"; key: string; id: Id<"conversations">; since?: number; after?: string }
   | { kind: "failure"; key: string; failure: { error?: string; errorCode?: string } };
 
-export function ChatFeed({ chatKey, entries, server, onRetry, onDiscard, header, onAtEndChange, onStartReached,
+/** Memoized: the chat screen redraws for its keyboard, composer and docks, and the list needs none of that. */
+export const ChatFeed = memo(function ChatFeed({ chatKey, entries, server, onRetry, onDiscard, header, onAtEndChange, onStartReached,
   contentInsetEndAdjustment, keyboardOffset, freeze, listRef }: {
   /** The chat: a new one starts a new list. */
   chatKey: string;
@@ -174,7 +176,7 @@ export function ChatFeed({ chatKey, entries, server, onRetry, onDiscard, header,
       />
     </View>
   );
-}
+});
 
 const FeedRow = memo(function FeedRow({ entry, server, markdownStyles, userBubbleMaxWidth, onRetry, onDiscard }: {
   entry: Entry; server: Server; markdownStyles: MarkdownStyleSets; userBubbleMaxWidth: number;
@@ -356,12 +358,10 @@ function LiveReply({ server, id, since, after, markdownStyles }: { server: Serve
   const step = activity?.running ? activity.step?.label : undefined;
   const capped = (stream?.length ?? 0) >= STREAM_LIMIT;
   const [mounted] = useState(serverNow);
-  const now = useSecondClock(true);
-  const working = `Working for ${took(Math.max(0, now - (since ?? mounted)))}`;
   return (
     <View testID="live-reply" accessibilityLiveRegion="polite" className="mb-5">
       <RunFoldRow>
-        <RunFoldWorking label={working} rowSizing={rowSizing} />
+        <WorkingFor since={since ?? mounted} rowSizing={rowSizing} />
       </RunFoldRow>
       {step || !text ? <ThreadThinkingRow rowSizing={rowSizing} iconSubtleColor={iconColor} label={step ?? "Thinking"} testID="live-step" /> : null}
       {text ? (
@@ -372,4 +372,10 @@ function LiveReply({ server, id, since, after, markdownStyles }: { server: Serve
       {capped ? <Text className="px-1 text-sm text-foreground-muted">This reply is too long to show as it is written. It appears in full when it is done.</Text> : null}
     </View>
   );
+}
+
+/** "Working for 12s": its own second clock, so the reply's words aren't drawn again each second; still while covered. */
+function WorkingFor({ since, rowSizing }: { since: number; rowSizing: ReturnType<typeof useWorkRowSizing> }) {
+  const now = useVisibleSecondClock(true);
+  return <RunFoldWorking label={`Working for ${took(Math.max(0, now - since))}`} rowSizing={rowSizing} />;
 }

@@ -3,7 +3,7 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { engineUsable, FORGET_SESSION, isOnline, statusesOf } from "./engines";
-import { engineFor } from "./installation";
+import { defaultEngine, engineFor } from "./installation";
 import { assertDashboardKey } from "./lib/auth";
 import { ENGINE_LABELS, type EngineKind } from "./lib/engines";
 import { ArgumentError } from "../server/validate";
@@ -75,7 +75,9 @@ export async function chooseComputer(ctx: MutationCtx, chat: Doc<"conversations"
   }
   const preferred = engine ?? await engineFor(ctx, chat);
   if (!preferred) throw new ArgumentError("Choose an engine before selecting a computer.");
-  const nextEngine = engines.includes(preferred) ? preferred : engines[0];
+  // Not on that computer: the owner's default engine if it is there, else the first one it has.
+  const fallback = await defaultEngine(ctx);
+  const nextEngine = engines.includes(preferred) ? preferred : fallback && engines.includes(fallback) ? fallback : engines[0];
   const nextModel = model ?? (engine === undefined || engine === chat.engine ? chat.model : undefined);
   const supported = nextEngine === preferred && statusesOf(target).some(status => status.kind === nextEngine && status.models.some(item => item.id === nextModel));
   if (project && !fixed) await ctx.db.patch(project._id, { runnerId: id });

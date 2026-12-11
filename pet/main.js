@@ -40,6 +40,7 @@ import { listener, settingsPage } from "./listen.js";
 import { noticeCalls } from "./notice-calls.js";
 import { meetingNotice, recordingTrayIcon } from "./meeting-notice.js";
 import { createDesktop } from "./desktop/index.js";
+import { linkIn } from "./desktop/links.js";
 import { appDuties } from "./duties.js";
 import { desktopState, reachable, readSettings, settingsFile } from "./desktop/server.js";
 import { watchPath } from "./desktop/watch.js";
@@ -74,8 +75,17 @@ process.on("unhandledRejection", (error) => reportPetError("Unhandled pet operat
 const openExternal = (url) => { void shell.openExternal(url).catch(error => reportPetError("Could not open link", error)); };
 /** Where the voice model is kept once downloaded. */
 const MODELS = process.env.PERRY_MODELS_DIR ?? join(HOME, "models");
-/** Room for the platypus and his bubble or panel: above him, or below him near the top of a screen. */
+/**
+ * His window as it was first: room for the platypus and his panel at its first size. His spot (pet.json) is
+ * still the top-left corner of a window this size with him in its bottom-right one, however big his panel
+ * is now (see frame), so a spot kept before the panel could be resized still puts him where he was.
+ */
 const SIZE = { width: 404, height: 620 };
+/** His panel's size: where it starts, and how small and how big it may be made. What the window has around it is CHROME. */
+const PANEL = { start: { width: 372, height: 480 }, min: { width: 340, height: 420 }, max: { width: 720, height: 900 } };
+const CHROME = { width: SIZE.width - PANEL.start.width, height: SIZE.height - PANEL.start.height };
+/** What a window hanging below him needs over CHROME for the same panel: the room under his body, where the panel starts (page: Stage). */
+const BELOW_EXTRA = 38;
 /** The part of the window he stands in, at its bottom-right corner away from the edges of the screen. */
 const BODY = { width: 150, height: 170 };
 /**
@@ -191,15 +201,38 @@ function keepOnScreen(x, y) {
  * moved: his page is told where he is in the window (`place`: how far up and
  * left of its bottom-right corner, and whether they open below him).
  */
-function frame(spot) {
+function frame(spot, panel, pinned) {
   const area = areaOf(spot.x, spot.y);
-  const above = spot.y + SIZE.height - BODY.height - area.y;
-  const under = area.y + area.height - (spot.y + SIZE.height);
-  const below = above < SIZE.height - BODY.height && under > above;
-  const x = clamp(spot.x, area.x, area.x + area.width - SIZE.width);
-  const y = clamp(below ? spot.y + SIZE.height - BODY.height : spot.y, area.y, area.y + area.height - SIZE.height);
-  return { bounds: { x, y, ...SIZE }, place: { x: spot.x - x, y: spot.y - y, below } };
+  // His body's bottom-right corner on the screen: the window grows from it, whatever size his panel is.
+  const right = spot.x + SIZE.width;
+  const bottom = spot.y + SIZE.height;
+  // His panel, no bigger than his screen has room for.
+  const fit = { width: Math.min(panel.width, area.width - CHROME.width), height: Math.min(panel.height, area.height - CHROME.height - BELOW_EXTRA) };
+  const above = bottom - BODY.height - area.y;
+  const under = area.y + area.height - bottom;
+  // Held while the panel is being resized, so it does not flip over to the other side of him under the pointer.
+  const below = pinned?.below ?? (above < fit.height + CHROME.height - BODY.height && under > above);
+  // Below him, the panel starts under him, so the window has that much more for it to be the size it is above him.
+  const size = { width: fit.width + CHROME.width, height: fit.height + CHROME.height + (below ? BELOW_EXTRA : 0) };
+  const x = clamp(right - size.width, area.x, area.x + area.width - size.width);
+  const y = clamp(below ? bottom - BODY.height : bottom - size.height, area.y, area.y + area.height - size.height);
+  // Where the panel may grow to from here, on the side it grows toward: up (or down, below him), and left (or right, once the window meets the left edge).
+  const toRight = pinned?.toRight ?? right - size.width < area.x;
+  const room = {
+    width: toRight ? area.width - CHROME.width : right - area.x - CHROME.width,
+    height: below ? area.y + area.height - (bottom - BODY.height) - CHROME.height - BELOW_EXTRA : bottom - area.y - CHROME.height,
+  };
+  // x and y: how far up and left of the window's bottom-right corner he stands in a window this size; spot: where his spot is from the window's top-left, for dragging him.
+  return {
+    bounds: { x, y, ...size },
+    place: { x: right - (x + size.width), y: bottom - (y + size.height), spot: { x: spot.x - x, y: spot.y - y }, below, panel: fit, toRight, room },
+  };
 }
+
+const keepPanel = (panel) => ({
+  width: Math.round(clamp(Number(panel?.width) || PANEL.start.width, PANEL.min.width, PANEL.max.width)),
+  height: Math.round(clamp(Number(panel?.height) || PANEL.start.height, PANEL.min.height, PANEL.max.height)),
+});
 
 function startingPlace() {
   const saved = readState();
@@ -361,10 +394,13 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
   /** Where he stands (see keepOnScreen), and his window for it (frame). */
   let spot = null;
   let framed = null;
+  /** His panel's size, as the owner last made it (pet.json), and while it is being made (pet:resize): which way it grows, held until it is let go. */
+  let panel = keepPanel(readState().panel);
+  let resizing = null;
   /** He stands at a spot: his window goes where it keeps all of him on screen, and his page hears where he is in it. */
   const standAt = (to) => {
     spot = to;
-    framed = frame(spot);
+    framed = frame(spot, panel, resizing);
     // The size is set with the place each time: on a scaled screen, moving alone can grow a window a pixel at a time.
     liveWindow()?.setBounds(framed.bounds);
     sendToPet("pet:place", framed.place);
@@ -487,6 +523,8 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
   function makeWindow() {
     const old = win;
     solid = false;
+    // A page that was resizing his panel is gone: its end will not come.
+    if (resizing) { resizing = null; standAt(spot); }
     clearDrag();
     const self = new BrowserWindow({
       ...framed.bounds,
@@ -816,10 +854,19 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
   const stopDuties = () => { duties?.dispose(); duties = null; };
   // For the end-to-end check (artifacts/desktop-app), which asks for DevTools.
   if (process.env.PERRY_PET_DEVTOOLS_PORT) {
-    globalThis.perryDesktop = desktop;
-    // And for artifacts/one-app: what runs with the pet off, and the Notetaker.
+    globalThis.perryDesktop = desktop;    // And for artifacts/one-app: what runs with the pet off, and the Notetaker.
     globalThis.perryOneApp = { duties: () => duties?.inspect() ?? null, meeting: () => meetings?.state() ?? null, petOn: () => !petAway };
   }
+
+  // A perry:// link the system opened (Windows and Linux hand it over in the command line, below; a Mac, here, even
+  // before the app is ready): the desktop app comes to the page it means (links.js). Held until it is up.
+  app.on("open-url", (event, url) => {
+    event.preventDefault();
+    desktop.link(url);
+  });
+  // Opened by one: its page is shown once the desktop app starts (below).
+  const startedWith = argv.includes("--quit") ? null : linkIn(argv);
+  if (startedWith) desktop.link(startedWith);
 
   app.on("second-instance", (_event, _commandLine, _cwd, data) => {
     const args = data?.argv ?? [];
@@ -828,6 +875,10 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       if (!desktop.enabled()) desktopFile.save({ pet: wanted });
       return leave();
     }
+    // A perry:// link opened it (Windows and Linux): the window comes to the page it means. Before the app is up it
+    // is held, and the `--desktop` below starts it there.
+    const opened = args.includes("--quit") ? null : linkIn(args);
+    if (opened && desktop.link(opened) && desktop.enabled()) return;
     // `perry stop` or `perry pet off` (--keep-app): the desktop app stays, as it starts and stops Perry itself; off, he goes.
     if (args.includes("--quit") && args.includes("--keep-app") && desktop.enabled()) {
       if (args.includes("--pet-off") && !petAway) { desktopFile.save({ pet: false }); sendHome(); refreshMenu(); }
@@ -891,7 +942,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     }
 
     spot = startingPlace();
-    framed = frame(spot);
+    framed = frame(spot, panel, null);
     // A screen unplugged may take him with it; one changed (its size, its scale, the taskbar) may leave less room around him.
     const restand = () => { standAt(keepOnScreen(spot.x, spot.y)); applyMouse(); };
     screen.on("display-added", applyMouse);
@@ -924,6 +975,30 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
         }
       }
     });
+    // His panel is resized from its free corner: "start" holds which way it grows, "move" asks for a size (kept within his screen and his limits), "end" lets go and keeps it, and a size of null puts it back to where it started.
+    ipcMain.on("pet:resize", (event, phase, width, height) => {
+      if (!ownPage(event)) return;
+      if (phase === "start") {
+        resizing = { below: framed.place.below, toRight: framed.place.toRight };
+        return;
+      }
+      if (phase === "end") {
+        resizing = null;
+      } else if (phase === "move" || phase === "reset") {
+        const room = framed.place.room;
+        const asked = phase === "reset" ? PANEL.start : { width: Number(width), height: Number(height) };
+        if (!Number.isFinite(asked.width) || !Number.isFinite(asked.height)) return;
+        panel = keepPanel({
+          width: Math.min(asked.width, Math.max(PANEL.min.width, room.width)),
+          height: Math.min(asked.height, Math.max(PANEL.min.height, room.height)),
+        });
+      } else return;
+      standAt(spot);
+      if (phase === "move") return;
+      const kept = readState().panel;
+      const keeps = panel.width === PANEL.start.width && panel.height === PANEL.start.height ? undefined : panel;
+      if (JSON.stringify(kept) !== JSON.stringify(keeps)) saveState({ panel: keeps });
+    });
     // A drag starts: the circle appears at the bottom middle of his screen. It ends: over the circle, he goes.
     ipcMain.on("pet:drag", (event, phase, bodyX, bodyY) => {
       const target = liveWindow();
@@ -932,7 +1007,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
         dragFrom = spot;
         // The page says where his body is in his window; taken from his spot, it holds however the window is placed.
         body = Number(bodyX) && Number(bodyY)
-          ? { x: Number(bodyX) - framed.place.x, y: Number(bodyY) - framed.place.y }
+          ? { x: Number(bodyX) - framed.place.spot.x, y: Number(bodyY) - framed.place.spot.y }
           : { x: SIZE.width - 68, y: SIZE.height - 69 };
         const area = screen.getDisplayNearestPoint({ x: dragFrom.x + body.x, y: dragFrom.y + body.y }).workArea;
         dismiss.setBounds({ x: Math.round(area.x + (area.width - DISMISS.size) / 2), y: area.y + area.height - DISMISS.size - 8, width: DISMISS.size, height: DISMISS.size });
@@ -1037,7 +1112,8 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       if (meetings.state().phase === "off") { if (!meetingPrompt.answer()) void listenNow(); }
       else void meetings.stop();
     });
-    listenKeys.change(readState().listenHotkey ?? "CommandOrControl+Shift+L");
+    // Option+N (Alt+N elsewhere) until the dashboard says otherwise: convex/lib/shortcuts.ts has the same.
+    listenKeys.change(readState().listenHotkey ?? "Alt+N");
     const pasteLast = () => {
       if (!lastHeard) return sendToPet("pet:pasted", "nothing");
       void voice.paste(lastHeard).then((how) => sendToPet("pet:pasted", how), () => sendToPet("pet:pasted", "failed"));
@@ -1131,6 +1207,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       stopDuties();
       meetingPrompt.dispose();
       meetings.dispose();
+      for (const keys of [listenKeys, pasteKeys, look]) keys?.dispose();
       desktop.dispose();
     };
     app.on("before-quit", beforeQuit);

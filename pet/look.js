@@ -184,5 +184,10 @@ export function lookKey(press) {
     hotkey = accelerator;
     return { hotkey };
   };
-  return { change, current: () => hotkey };
+  /** Give the keys back, as he quits. */
+  const dispose = () => {
+    if (hotkey) globalShortcut.unregister(hotkey);
+    hotkey = null;
+  };
+  return { change, dispose, current: () => hotkey };
 }

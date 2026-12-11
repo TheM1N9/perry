@@ -78,15 +78,18 @@ export const checkIn = mutation({
     // Before updating lastSeenAt, freeze any omitted legacy turn at the last
     // actual machine heartbeat, not at this unrelated check-in.
     await heartbeatActiveTurns(ctx, runner, args.activeTurnIds, now);
-    await ctx.db.patch(runner._id, {
+    const fields = {
       turnHeartbeats: args.activeTurnIds !== undefined,
       platform: args.platform ?? runner.platform,
       hostname: args.hostname ?? runner.hostname,
       workdir: args.workdir ?? runner.workdir,
       policy,
       autoApprove: policy === "trust",
-      lastSeenAt: now,
-    });
+    };
+    // lastSeenAt is written on every check-in, so it is never older than one interval (30 s) and a single missed
+    // check-in never shows the runner offline (90 s). The other fields go in only when they changed.
+    const changed = Object.fromEntries(Object.entries(fields).filter(([field, value]) => value !== runner[field as keyof typeof fields]));
+    await ctx.db.patch(runner._id, { ...changed, lastSeenAt: now });
 
     return { name: runner.name, policy };
   },

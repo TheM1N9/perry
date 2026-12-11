@@ -21,6 +21,7 @@ import { watchPerry } from "./live.js";
 import { opensAtLogin, setOpenAtLogin } from "./login.js";
 import { dashboardPages } from "./pages.js";
 import { keepPerry } from "./keeper.js";
+import { registerLinks, routeOfLink } from "./links.js";
 import { reports } from "./report.js";
 import { bundledPerry } from "./release.js";
 import { oldSetupInUse, releaseMoveDue, removeOldSetup, setupFlow } from "./setup.js";
@@ -52,8 +53,9 @@ const LOAD_AGAIN_MS = 1000;
 const LOADS_AGAIN = 2;
 /** Why Perry couldn't open, when his start didn't say what this computer lacks. */
 const NO_REASON = "Something keeps it from starting. To see what, choose Troubleshooting → Check for problems in Perry's menu.";
-/** Cmd/Ctrl+1 to 6: the dashboard's places, as its sidebar lists them. */
-const PLACES = [["Chats", "/chat"], ["Board", "/board"], ["To-dos", "/todos"], ["Riff", "/live"], ["Meetings", "/meetings"], ["Library", "/library"]];
+/** Cmd/Ctrl+1 to 5: the dashboard's places, as its sidebar lists them. */
+// Riff is retired (issue #557): ["Riff", "/live"] is hidden, its page kept.
+const PLACES = [["Chats", "/chat"], ["Board", "/board"], ["To-dos", "/todos"], ["Meetings", "/meetings"], ["Library", "/library"]];
 /** How long Perry gets to say what he is in the middle of, when the owner quits. */
 const WORKING_MS = 2000;
 /** And, when he doesn't, how long `perry running` gets to say whether an update has him stopped (slower on Windows). */
@@ -86,6 +88,10 @@ export function createDesktop(host) {
   let launcherWatch = null;
 
   let enabled = false;
+  /** The page a perry:// link asked for while the app was still starting (the system opened it with the link): the newest only. */
+  let pendingRoute = null;
+  /** Whether the app is up, with its window and menus: until then a link waits (pendingRoute). */
+  let up = false;
   let connection = null;
   let win = null;
   /** The windows its dashboard opens, and its downloads (pages.js). */
@@ -1155,6 +1161,8 @@ export function createDesktop(host) {
   }
 
   async function bringUp(hidden) {
+    // This app is now the one perry:// links open (links.js).
+    registerLinks();
     connection = resolveConnection({ repo, home });
     atLogin = opensAtLogin();
     pages = dashboardPages({ base: () => connection.base, icon, onError: reportError });
@@ -1224,12 +1232,30 @@ export function createDesktop(host) {
     if (available) Menu.setApplicationMenu(Menu.buildFromTemplate(appMenu()));
     refreshMenu();
     // Window-only, hidden would be nowhere at all.
-    if (!hidden || (!available && !host.pet.isOn())) open();
+    // A link that opened the app, with no window to hide.
+    const asked = pendingRoute;
+    pendingRoute = null;
+    if (asked || !hidden || (!available && !host.pet.isOn())) open(asked ?? undefined);
+    up = true;
+  }
+
+  /**
+   * A perry:// link the system opened (links.js): the app comes to the page it means, which is where a sign-in in
+   * the browser finished. Held until the app is up when it was opened by the link; anything it doesn't know is ignored.
+   */
+  function link(url) {
+    const route = routeOfLink(url);
+    if (!route) return false;
+    if (up) open(route);
+    else pendingRoute = route;
+    return true;
   }
 
   function dispose() {
     if (!enabled) return;
     enabled = false;
+    up = false;
+    pendingRoute = null;
     life++;
     ++loads;
     keeper.rest();
@@ -1280,6 +1306,7 @@ export function createDesktop(host) {
     dispose,
     mayQuit,
     open,
+    link,
     refreshMenu,
     enabled: () => enabled,
     /** Whether its window shows the Perry at this address. */

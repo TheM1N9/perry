@@ -21,7 +21,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useConvex, useMutation, useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { MeetingSummary, MeetingView } from "@/convex/meetings";
-import { clockOf } from "@/convex/lib/meetings";
+import { clockOf, heardLines } from "@/convex/lib/meetings";
 import { errorText, fullDate } from "@/lib/format";
 import { useAsk } from "~/board/ask";
 import { outboxFor, useOutbox } from "~/chats/outbox";
@@ -210,8 +210,7 @@ function Warnings({ meeting }: { meeting: MeetingView }) {
   const lines = [
     meeting.error,
     meeting.droppedMs ? `Transcription fell behind. About ${clockOf(meeting.droppedMs)} of audio is missing.` : undefined,
-    meeting.heard && !meeting.heard.system ? "Microphone only: the computer’s sound could not be captured." : undefined,
-    meeting.heard && !meeting.heard.mic ? "Computer sound only: the microphone could not be captured." : undefined,
+    ...heardLines(meeting.heard),
   ].filter((line): line is string => Boolean(line));
   if (!lines.length) return null;
   return (
@@ -305,7 +304,7 @@ function AskBar({ meeting, disabled, onHeight }: { meeting: MeetingView; disable
     if (item?.chatId) {
       setAsking(null);
       setText("");
-      router.push({ pathname: "/chat/[id]", params: { id: item.chatId } });
+      router.push({ pathname: "/chat/[id]", params: { id: item.chatId, from: "library" } });
     } else if (item?.stage === "failed" && !item.transient) {
       // A new chat that never became one is taken back, and the question stays in the field to try again. One cut off
       // by the connection stays asking: the outbox sends it again once Perry is back.

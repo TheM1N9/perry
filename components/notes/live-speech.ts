@@ -114,6 +114,8 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
   const queue = useRef<Promise<void>>(Promise.resolve());
   const pending = useRef(0);
   const kept = useRef<string[]>([]);
+  /** Bumped by `abandon`: words written down for a piece cut (or kept) before it are dropped, not given to `onWords`. */
+  const epoch = useRef(0);
   const keptTimer = useRef<number>(0);
   const polling = useRef<number>(0);
   /** Hide was pressed on the download's row: it stays away until the download ends or the owner asks again. */
@@ -160,11 +162,12 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
   };
 
   /** Send one piece to be written down. After a failure, the pieces after it wait with it, in order. */
-  const send = async (pcm: string) => {
+  const send = async (pcm: string, tag: number) => {
+    if (tag !== epoch.current) return;
     if (kept.current.length) { keep(pcm); return; }
     try {
       const result = await dictate({ key, audio: pcm });
-      if (!mounted.current) return;
+      if (!mounted.current || tag !== epoch.current) return;
       if ("missing" in result) {
         keep(pcm);
         setModel((was) => ({ state: "missing", size: was?.size ?? "" }));
@@ -173,7 +176,7 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
       }
       if (result.text) words.current(result.text);
     } catch (cause) {
-      if (!mounted.current) return;
+      if (!mounted.current || tag !== epoch.current) return;
       keep(pcm);
       setError(`Couldn't write down what you said: ${errorText(cause)}`);
       halt();
@@ -191,7 +194,7 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
   };
 
   /** Write one piece down, after those before it. */
-  const write = (audio: Promise<string | null>) => enqueue(async () => {
+  const write = (audio: Promise<string | null>, tag: number) => enqueue(async () => {
     let pcm: string | null;
     try { pcm = await audio; }
     catch {
@@ -199,13 +202,15 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
       if (mounted.current) setError("Part of what you said couldn't be read, so it was left out.");
       return;
     }
-    if (pcm && mounted.current) await send(pcm);
+    if (pcm && mounted.current) await send(pcm, tag);
   });
 
   /** Stop a piece's recorder; what it recorded is written down when `keep`. */
   const finish = (piece: Piece, keepIt: boolean) => {
     if (piece.recorder.state === "inactive") return;
-    piece.recorder.onstop = keepIt ? () => write(pcmOf(new Blob(piece.chunks, { type: piece.recorder.mimeType }))) : null;
+    // Tagged now, as the piece is cut: an `abandon` straight after the stop must still reach it.
+    const tag = epoch.current;
+    piece.recorder.onstop = keepIt ? () => write(pcmOf(new Blob(piece.chunks, { type: piece.recorder.mimeType })), tag) : null;
     piece.recorder.stop();
   };
 
@@ -364,6 +369,16 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
     else settle();
   };
 
+  /**
+   * Stop, and drop the words of everything said so far that is not yet written down: they were for a message
+   * that has gone (sent) or a chat that has gone. What failed to be written down stays for Try again, unless `forget`.
+   */
+  const abandon = (forget = false) => {
+    stop();
+    epoch.current++;
+    if (forget) discard();
+  };
+
   /** Ask for the speech model; dictation can start once it is in. */
   const download = async () => {
     try {
@@ -382,12 +397,13 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
     setFailed(0);
     setError("");
     // Taken from inside the queue: pieces still ahead of this step join what failed first, and keep their order.
+    const tag = epoch.current;
     enqueue(async () => {
       const pieces = kept.current;
       kept.current = [];
       window.clearTimeout(keptTimer.current);
       if (mounted.current) setFailed(0);
-      for (const pcm of pieces) if (mounted.current) await send(pcm);
+      for (const pcm of pieces) if (mounted.current) await send(pcm, tag);
     });
   };
   const discard = () => {
@@ -397,5 +413,5 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
     setError("");
   };
 
-  return { supported, phase, interim: "", writing: writing > 0, error, model, failed, start, stop, download, retry, discard, clearModel: () => { hidden.current = true; setModel(null); }, clearError: () => setError("") };
+  return { supported, phase, interim: "", writing: writing > 0, error, model, failed, start, stop, abandon, download, retry, discard, clearModel: () => { hidden.current = true; setModel(null); }, clearError: () => setError("") };
 }

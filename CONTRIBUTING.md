@@ -2,7 +2,8 @@
 
 Thanks for helping. Open an [issue](https://github.com/TheM1N9/perry/issues)
 before starting on anything large, so the approach can be agreed first. Every
-change goes in through a pull request against `main`.
+change goes in through a pull request against `qa`. When `qa` passes CI, it is
+merged into `main` in one pull request; `main` is what ships.
 
 ## Running from source
 

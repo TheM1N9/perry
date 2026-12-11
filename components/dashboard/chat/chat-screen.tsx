@@ -21,6 +21,7 @@ import { loadOutbox, removeOutboxJob, saveOutboxJob, writeDraft, type OutboxJob 
 import { useFileDrafts } from "./use-file-drafts";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
+import type { ChatAgent } from "@/convex/dashboard";
 import type { Artifact } from "@/convex/interactive";
 import {
   ACCESS_HINTS, ACCESS_LABELS, ACCESSES, chatModel, currentModel, describeAccess, describeEfforts, describeModels, effortUnused, findModel,
@@ -76,6 +77,8 @@ import { SettleButton, SettledNotice } from "../settle";
 const TaskBar = dynamic(() => import("../task-bar").then((module) => module.TaskBar), { ssr: false });
 
 const messageKey = (message: ChatMessage) => message.id;
+const agentKey = (agent: ChatAgent) => agent.id;
+const NO_AGENTS: ChatAgent[] = [];
 const workKey = (work: Turn) => work.runId;
 /** A message's stages before its computer has taken it. */
 const UNCLAIMED: ReadonlySet<NonNullable<ChatMessage["delivery"]>["stage"]> = new Set(["uploading", "sending", "preparing", "transcribing", "queued"]);
@@ -164,10 +167,14 @@ export function ChatScreen() {
   const summary = useChatSummary(selectedId) ?? undefined;
   const parent = useChatSummary(summary?.parentConversationId) ?? undefined;
   const chat = useQuery(api.dashboard.getChat, selectedId ? { key: dashboardKey, id: selectedId } : "skip");
-  const chatArgs = selectedId && chat ? { key: dashboardKey, id: selectedId } : "skip";
+  // A chat in the chat list is there, and the list says whether it is someone else's: its details are asked for beside
+  // getChat rather than one round trip after it. One the list doesn't have (yet) waits for getChat, which says whether
+  // it is there at all; one gone since, once getChat says so, stops asking.
+  const known = chat !== undefined ? chat : summary;
+  const chatArgs = selectedId && known ? { key: dashboardKey, id: selectedId } : "skip";
   const agentQuery = useOptionalQuery(api.dashboard.getChatAgents, chatArgs);
-  const agents = agentQuery.value ?? [];
-  const ownerChatReady = Boolean(chat && !chat.contact);
+  const agents = useStableRecords(agentQuery.value ?? NO_AGENTS, agentKey);
+  const ownerChatReady = Boolean(known && !known.contact);
   const { results: newest, status: messageStatus, loadMore } = usePaginatedQuery(
     api.dashboard.getChatMessages,
     selectedId ? { key: dashboardKey, id: selectedId } : "skip",
@@ -441,6 +448,20 @@ export function ChatScreen() {
   const historicalWork = useStableRecords(useMemo(() => [...workOf.values()], [workOf]), workKey);
   const stableWorkOf = useMemo(() => new Map(historicalWork.map((item) => [item.runId, item])), [historicalWork]);
   const rowWork = useMemo(() => new Map([...workOf].map(([id, item]) => [id, stableWorkOf.get(item.runId)])), [workOf, stableWorkOf]);
+  // Each reply's agents, the same array while they are the same agents, so a refetch of the chat's agents (one of them
+  // working) re-renders only the rows whose agents changed, not every row with one.
+  const shownRowAgents = useRef(new Map<string, ChatAgent[]>());
+  const rowAgents = useMemo(() => {
+    const next = new Map<string, ChatAgent[]>();
+    for (const [id, item] of rowWork) {
+      const found = agentsForWork(agents, item);
+      if (!found) continue;
+      const before = shownRowAgents.current.get(id);
+      next.set(id, before?.length === found.length && before.every((agent, index) => agent === found[index]) ? before : found);
+    }
+    return next;
+  }, [agents, rowWork]);
+  useLayoutEffect(() => { shownRowAgents.current = rowAgents; }, [rowAgents]);
   const timeline = useMemo(() => {
     const anchors = new Map<string, string>();
     for (const message of conversation) {
@@ -513,7 +534,7 @@ export function ChatScreen() {
   const preferredEngine = draftEngine ?? lastPicks?.engine;
   const targetEngines = computerOptions?.computers.find((item) => item.id === draftTarget)?.engines;
   const engine: EngineKind | undefined = selectedId ? chat?.engine
-    : preferredEngine && targetEngines?.length && !targetEngines.includes(preferredEngine) ? targetEngines[0] : preferredEngine;
+    : preferredEngine && targetEngines?.length && !targetEngines.includes(preferredEngine) ? (defaultEngine && targetEngines.includes(defaultEngine) ? defaultEngine : targetEngines[0]) : preferredEngine;
   // Perry never picks an engine for the owner: with none for this chat and no default, it asks (below).
   const noEngine = defaultEngine === null && !engine && !chat?.contact && (!selectedId || chat !== undefined);
   const candidateModel = selectedId ? chat?.model : draftModel ?? lastPicks?.model;
@@ -704,6 +725,8 @@ export function ChatScreen() {
     };
     // The message shows at once, and the composer is empty for the next one; a failure keeps it in the chat, with Retry.
     setDraft(""); draftControl.current?.writeCitations([]); setFiles([]); setError(""); setNotice("");
+    // Sent: dictation closes with the message, and what it was still writing down is not for the next one.
+    composer.current?.endDictation();
     await deliver(job);
   }
 
@@ -973,7 +996,7 @@ export function ChatScreen() {
     if (!queueEdit || busy) return;
     setBusy(true); setError("");
     try {
-      if (await editQueued({ key: dashboardKey, conversationId: queueEdit.conversationId, id: queueEdit.id, text })) endQueueEdit();
+      if (await editQueued({ key: dashboardKey, conversationId: queueEdit.conversationId, id: queueEdit.id, text })) { composer.current?.endDictation(); endQueueEdit(); }
       else {
         setQueueEdit(null);
         setError("That message started before your edit was saved. Your words are still in the composer.");
@@ -1167,7 +1190,7 @@ export function ChatScreen() {
                   key={message.id}
                   message={message}
                   work={rowWork.get(message.id)}
-                  agents={agentsForWork(agents, rowWork.get(message.id))}
+                  agents={rowAgents.get(message.id)}
                   assistant={assistant}
                   latest={message.id === lastMessage?.id}
                   canEdit={!app && !summary?.isAgent}
@@ -1228,7 +1251,7 @@ export function ChatScreen() {
           <ChatAnnouncer chatId={selectedId ?? null} status={summary?.status} />
           {summary?.taskId && ownerChatReady && <TaskBar key={summary.taskId} taskId={summary.taskId} />}
           {summary?.isAgent && parent ? <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-border/50 bg-muted/30 px-4 py-3 text-sm" data-agent-bar>
-            <BotIcon className="size-4 text-muted-foreground" /><span className="font-medium">{model || ENGINE_LABELS[engine ?? "codex"]}</span><span className="text-muted-foreground">{effort}</span>
+            <BotIcon className="size-4 text-muted-foreground" /><span className="font-medium">{model || (engine ? ENGINE_LABELS[engine] : "")}</span><span className="text-muted-foreground">{effort}</span>
             <span className="flex-1 text-muted-foreground"><AgentStatus agent={summary.agent} /></span><span className="text-xs text-muted-foreground">Runs on its own</span>
             <Link href={`/chat/${parent.id}`} className="inline-flex min-h-11 touch-manipulation items-center gap-1.5 rounded-md px-2 font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"><ArrowUpLeftIcon className="size-4" />Open parent</Link>
           </div> : <ComposerDraft ref={draftControl} refreshSkills={refreshSkills} storageKey={`perry.prompt.${paramId ?? (inProject ? `project.${inProject}` : "new")}`}>{({ draft, setDraft, citations, setCitations, before, setBefore }) => {
@@ -1300,6 +1323,7 @@ export function ChatScreen() {
           <Composer
             ref={composer}
             assistant={assistant}
+            scope={draftScope}
             draft={draft}
             citations={queueEdit ? [] : citations}
             onCitationsChange={setCitations}

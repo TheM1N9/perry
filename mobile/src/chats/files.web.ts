@@ -8,9 +8,12 @@ export async function sizeOf(uri: string): Promise<number> {
 }
 
 /** A browser hands over what it can show; nothing to convert. */
-export async function compatible(file: LocalFile): Promise<LocalFile> {
+export async function compatible(file: LocalFile, _size?: { width?: number; height?: number }): Promise<LocalFile> {
   return file;
 }
+
+/** A browser keeps no copies of its own to delete. */
+export function dropOwnCopy(_uri: string) {}
 
 /** A browser's addresses don't move. */
 export const moved = (file: LocalFile) => file;
