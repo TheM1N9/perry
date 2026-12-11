@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { Image, Linking, Pressable, View } from "react-native";
+import { Linking, Pressable, View } from "react-native";
 import type { MarkdownImageBlock, MarkdownImageOccurrence, MarkdownImageSource } from "react-native-enriched-markdown";
 import { AppText as Text } from "~/t3/components/ui/AppText";
 import { SymbolView } from "~/t3/components/ui/AppSymbol";
+import { Picture } from "~/ui/picture";
 
 /**
  * Pictures from the web in words Perry or someone else wrote, as on the dashboard (components/dashboard/chat/web-picture.tsx):
@@ -31,9 +32,9 @@ function WebPicture({ url, alt, site }: { url: string; alt: string; site: string
   const name = `${alt || "Picture"} from ${site}`;
   if (state === "shown") {
     return (
-      <Image testID="web-picture" accessibilityLabel={name} accessibilityIgnoresInvertColors resizeMode="contain" className="mb-2 w-full rounded-[14px] bg-subtle"
+      <Picture testID="web-picture" accessibilityLabel={name} accessibilityIgnoresInvertColors contentFit="contain" recyclingKey={url} className="mb-2 w-full rounded-[14px] bg-subtle"
         style={{ aspectRatio: ratio, maxHeight: 384 }} source={{ uri: url }}
-        onLoad={({ nativeEvent: { source } }) => { if (source.width > 0 && source.height > 0) setRatio(source.width / source.height); }}
+        onLoad={({ source }) => { if (source.width > 0 && source.height > 0) setRatio(source.width / source.height); }}
         onError={() => setState("failed")} />
     );
   }

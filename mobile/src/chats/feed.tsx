@@ -5,7 +5,7 @@
  * what is on screen stays put as they come in.
  */
 import { memo, useEffect, useRef, useState } from "react";
-import { Image, Keyboard, Platform, Pressable, useWindowDimensions, View, type GestureResponderEvent } from "react-native";
+import { Keyboard, Platform, Pressable, useWindowDimensions, View, type GestureResponderEvent } from "react-native";
 import type { SharedValue } from "react-native-reanimated";
 import { useConnection, useOptionalQuery, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
@@ -23,6 +23,7 @@ import { ThreadThinkingRow } from "~/t3/features/threads/thread-work-log";
 import { THREAD_FEED_MAINTAIN_SCROLL_AT_END, THREAD_FEED_MAINTAIN_SCROLL_AT_END_THRESHOLD } from "~/t3/features/threads/threadFeedEndFollow";
 import { MobileEnrichedMarkdownText } from "~/t3/native/EnrichedMarkdownText";
 import { useUniwindTheme } from "~/t3/lib/useUniwindTheme";
+import { Picture } from "~/ui/picture";
 import { FeedList, type FeedListRef } from "./feed-list";
 import { deliveryLabel, outgoingLabel, useThrottled, when } from "./labels";
 import { isWaiting, type Outgoing } from "./outbox";
@@ -217,7 +218,7 @@ function Photos({ items, server, mine }: { items: Shown[]; server: Server; mine:
       {photos.map((item, index) => {
         const uri = uriOf(item);
         return (
-          <Image key={index} accessibilityLabel={item.fileName} accessibilityIgnoresInvertColors resizeMode="cover"
+          <Picture key={index} accessibilityLabel={item.fileName} accessibilityIgnoresInvertColors contentFit="cover" recyclingKey={uri}
             className="rounded-[14px] bg-subtle" style={{ width: 220, aspectRatio: 1.3 }}
             source={!item.local ? { uri, headers: { authorization: `Bearer ${server.key}` } } : { uri }} />
         );

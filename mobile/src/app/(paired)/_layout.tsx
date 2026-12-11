@@ -21,6 +21,7 @@ import { PairLinkWhilePaired } from "~/perry/pair-link-sheet";
 import { clearPlace, Place } from "~/perry/place";
 import { usePerry } from "~/perry/provider";
 import { forgetKeptRetention } from "~/settings/chats";
+import { clearPictureCaches } from "~/ui/picture";
 import { clearCachedTodos } from "~/todos/cache";
 import { TodoNotices } from "~/todos/undo";
 import { PushProvider } from "~/push/push";
@@ -81,7 +82,7 @@ function Outbox() {
   // The session swaps its client when the phone moves to another of the server's addresses: messages on their way go on over it.
   useEffect(() => outbox.attach(client), [outbox, client]);
   // Unpairing ends the session: so do the messages being sent, the drafts, a new chat's picks, the projects' names, where the app was, the chat list, Board, to-dos and Library kept
-  // for offline, the Library's downloads, where the app's updates come from, and that Perry was updating.
+  // for offline, the Library's downloads, the pictures kept on disk, where the app's updates come from, and that Perry was updating.
   useEffect(() => () => {
     outbox.close();
     clearDrafts();
@@ -96,6 +97,7 @@ function Outbox() {
     forgetKeptRetention();
     forgetUpdates();
     clearNote();
+    clearPictureCaches();
   }, [outbox]);
   return null;
 }
