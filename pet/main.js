@@ -490,8 +490,6 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
   let recheckHold = null;
   /** Speech to text, in a process of its own that exits when idle (transcriber.js): the model is never held by this one. */
   let voiceModel = null;
-  // Start the worker with the microphone, including recordings started from the pet panel.
-  const warmVoice = (event) => { if (ownPage(event) && !quitting) voiceModel?.warm(); };
   let hotkeyError = null;
   /** The hotkey that shows him the screen (look.js), and why he does not have the one asked for. */
   let look = null;
@@ -540,8 +538,6 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     // Let go, or cancelled, before he could hear: nothing is left to start.
     if (type !== "start" && talkAsked) { talkAsked = 0; return; }
     if (type === "start") {
-      // The model loads while he is being talked to, not before.
-      voiceModel?.warm();
       // Talking to him brings him back if he was hidden, without taking the focus from what you are in.
       if (!liveWindow()?.isVisible()) show();
       // His window is still being made: said once its page listens.
@@ -1231,7 +1227,6 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     const saved = readState().hotkey ?? process.env.PERRY_PET_HOTKEY ?? DEFAULT_HOTKEY;
     if (take(saved).error && saved !== DEFAULT_HOTKEY) take(DEFAULT_HOTKEY);
     voiceModel = transcriber({ here: HERE, models: MODELS, onStalled: () => reportPetError("The voice worker stalled") });
-    ipcMain.on("pet:voice-warm", warmVoice);
     ipcMain.on("pet:open", (_event, path) => openDashboard(path));
     ipcMain.handle("pet:open-in-app", (event, path) => ownPage(event) && openInApp(path));
     meetings = listener({ here: HERE, models: MODELS, voices: join(HOME, "voices"), call: callMeeting, onError: reportPetError, tell: (state) => {
@@ -1269,6 +1264,9 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     if (globalThis.perryFakeKeys) globalThis.perryFakeKeys.paste = pasteLast;
     pasteKeys.change(readState().pasteHotkey ?? "CommandOrControl+Alt+Shift+V");
     const ownPage = (event) => event.sender === petPage();
+    // Both hotkey and panel recordings start the worker once the microphone is active.
+    const warmVoice = (event) => { if (ownPage(event) && !quitting) voiceModel?.warm(); };
+    ipcMain.on("pet:voice-warm", warmVoice);
     const renderError = (event) => { if (ownPage(event)) reportPetError("Pet page render failed"); };
     ipcMain.on("pet:render-error", renderError);
     ipcMain.handle("pet:meeting-state", (event) => ownPage(event) ? meetings.state() : null);

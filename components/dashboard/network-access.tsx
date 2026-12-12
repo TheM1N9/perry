@@ -214,7 +214,7 @@ function RemoteAccess() {
 /** The same without Tailscale: paired phones reach this computer over iroh (convex/anywhere.ts). */
 function Anywhere() {
   const { dashboardKey } = useSession();
-  const view = useQuery(api.anywhere.status, { key: dashboardKey });
+  const view = useQuery(api.devices.list, { key: dashboardKey })?.anywhere;
   const set = useMutation(api.anywhere.set);
   const [busy, setBusy] = useState(false);
   const turn = async (on: boolean) => {
