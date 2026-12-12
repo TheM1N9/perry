@@ -12,7 +12,7 @@ const AHEAD = [api.board.get, api.library.list, api.settle.getRetention, api.mee
 
 /** `listKnown`: the chat list has come (or a kept one shows), so what comes after the chats doesn't compete with it. */
 export function useWarmUp(key: string, chats: ReadonlyArray<{ id: string }>, online: boolean, listKnown: boolean) {
-  // One tab read alongside one chat's three reads. A slow history can't block all the other tabs.
+  // Tab and chat reads share three background slots. The fourth stays available for navigation.
   useWarmChats(key, chats, online);
   usePrefetch(AHEAD.map((name) => ({ name, args: { key } })), online && listKnown);
 }

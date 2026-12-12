@@ -12,7 +12,7 @@ This pass follows [#618](https://github.com/TheM1N9/perry/issues/618) and [#691]
 
 ## What stays in memory
 
-The [live query client](../client/backend.ts) gives a visible screen priority over speculative reads. It allows four concurrent subscription reads. Inactive ordinary answers have an estimated 8 MiB budget per client, up to 64 entries for one minute by default. Mobile keeps its existing 150-entry, 20-minute limits within that byte budget. The [separate chat budget](../client/recent-chat.ts) allows up to 30 saved first pages for two minutes, at most 300 KiB each and 4 MiB combined. Live replies and older pages do not qualify.
+The [live query client](../client/backend.ts) allows four concurrent subscription reads. Only visible screens and chats being opened can take the fourth slot. Inactive ordinary answers have an estimated 8 MiB budget per client, up to 64 entries for one minute by default. Mobile keeps its existing 150-entry, 20-minute limits within that byte budget. The [separate chat budget](../client/recent-chat.ts) allows up to 30 saved first pages for two minutes, at most 300 KiB each and 4 MiB combined. Live replies and older pages do not qualify.
 
 These are estimates from serialized data. Active subscriptions, decoded objects, the framework's route cache and native windows contribute separately to total memory. A gap in the change stream or a vault change clears idle answers. No new persistent cache was added.
 

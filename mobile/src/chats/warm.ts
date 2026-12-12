@@ -84,7 +84,8 @@ export function holdChat(client: BackendClient, key: string, id: string) {
 
 /** Start the tapped chat's reads during navigation and show the tapped title until the chat answers. */
 export function prepareChat(client: BackendClient, key: string, { id, title }: { id: string; title: string }) {
-  holdChat(client, key, id);
+  // Give this tap priority until the chat screen mounts and calls holdChat.
+  client.prefetchChat(key, id, true);
   const titles = titlesOf(client);
   titles.delete(id);
   titles.set(id, title);

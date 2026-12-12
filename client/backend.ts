@@ -528,6 +528,8 @@ export class BackendClient {
     // A prefetch's listener can span lock/re-unlock. Its invalidated request
     // cannot satisfy a new subscriber, even though the subscription is active.
     if (wasIdle || due || (!sub.loaded && sub.revision > 0)) void this.fetch(sub);
+    // A queued prefetch may now use the slot reserved for a visible screen.
+    if (wasBackground && !options.background) this.dispatchQuery();
     this.watchVisibility();
     this.connect();
     return () => {
@@ -649,6 +651,7 @@ export class BackendClient {
     if (this.chatHold?.key === key && this.chatHold.id === id) {
       if (opening) {
         this.chatHold.opening = true;
+        this.dispatchQuery();
         clearTimeout(this.chatHold.timer);
         this.chatHold.timer = setTimeout(() => this.releaseChatHold(), CHAT_PREFETCH_HOLD_MS);
       }
@@ -666,6 +669,7 @@ export class BackendClient {
     }, { background: true }));
     this.chatHold = { key, id, opening, stop: () => { for (const stop of stops) stop(); },
       timer: setTimeout(() => this.releaseChatHold(), CHAT_PREFETCH_HOLD_MS) };
+    if (opening) this.dispatchQuery();
   }
 
   releaseChatHold() {
@@ -727,7 +731,8 @@ export class BackendClient {
 
   /** Pick at dispatch time. Give the open transcript and chat details the first available slots
    * before sidebar badges. A speculative chat still waits behind anything visible. */
-  private nextQuery() {
+  private dispatchQuery() {
+    if (this.activeQueries >= 4) return;
     let firstRead: (() => void) | undefined;
     let visible: (() => void) | undefined;
     for (const [sub, grant] of this.queryWaiters) {
@@ -736,13 +741,15 @@ export class BackendClient {
         // A chat opened by URL still waits for its editor to mount. Keep the usual
         // background invalidation rules, but give its first reads the same priority.
         const args = sub.args as { key?: string; id?: string };
-        if (!background || (this.chatHold?.opening && this.chatHold.id === args.id && this.chatHold.key === args.key)) return grant;
+        if (!background || (this.chatHold?.opening && this.chatHold.id === args.id && this.chatHold.key === args.key)) return grant();
       }
       if (background) continue;
       if (!sub.loaded) firstRead ??= grant;
       visible ??= grant;
     }
-    return firstRead ?? visible ?? this.queryWaiters.values().next().value;
+    // Leave the last slot free for navigation even when all speculative reads stall.
+    const next = firstRead ?? visible ?? (this.activeQueries < 3 ? this.queryWaiters.values().next().value : undefined);
+    next?.();
   }
 
   /** Bound reconnect/refresh bursts while leaving admission for writes and the other clients. */
@@ -757,13 +764,14 @@ export class BackendClient {
           if (released) return;
           released = true;
           this.activeQueries--;
-          this.nextQuery()?.();
+          this.dispatchQuery();
         });
       };
       const abort = () => { this.queryWaiters.delete(sub); signal.removeEventListener("abort", abort); reject(signal.reason); };
       if (signal.aborted) { abort(); return; }
-      if (this.activeQueries < 4) grant();
-      else { this.queryWaiters.set(sub, grant); signal.addEventListener("abort", abort, { once: true }); }
+      this.queryWaiters.set(sub, grant);
+      signal.addEventListener("abort", abort, { once: true });
+      this.dispatchQuery();
     });
   }
 

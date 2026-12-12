@@ -399,6 +399,8 @@ export function createDesktop(host) {
     const window = open(existing ? undefined : route);
     if (!window || !existing) return;
     if (onDashboard() && signedIn && !window.webContents.isLoadingMainFrame()) {
+      // Supersede any older load still waiting for a connection or version probe.
+      ++loads;
       offeredRoute = route;
       window.webContents.send("desktop:navigate", route);
       return;
