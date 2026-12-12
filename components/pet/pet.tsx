@@ -596,7 +596,7 @@ function Pet() {
   // comes back), and the shell tells him when holding to talk starts or stops working (pet:hotkey-state).
   // That he is still there the server knows from his open change stream (convex/lib/petLiveness.ts), so there is no
   // heartbeat. What no system tells an app is when the owner goes idle or comes back: that is looked at here, on this
-  // computer, as often as is safe (power.heartbeatMs: 60 to 110 s; not at all while the screen is locked or the computer
+  // computer, as often as is safe (every 30 s at most; not at all while the screen is locked or the computer
   // asleep), and said to the server only when it changes.
   // Refused (this computer removed from Perry's Settings, or the key changed), he is locked out from then on.
   const [refused, setRefused] = useState<string | null>(null);
@@ -661,7 +661,8 @@ function Pet() {
       void Promise.resolve(window.perryPet?.idleSeconds() ?? 0).catch(() => 0).then((seconds) => {
         if (!gone && (seconds < PET_ACTIVE_SECONDS) !== wasActive.current) report.current();
       });
-    }, power.heartbeatMs);
+    // Local only (nothing leaves this computer unless it changed), and often enough that his word that the owner left is not late.
+    }, Math.min(power.heartbeatMs, 30_000));
     return () => { gone = true; window.clearInterval(timer); };
   }, [power.heartbeatMs, connection]);
 
