@@ -8,8 +8,10 @@
  * itself, frame by frame. No exiting "ghost" or sliding sibling, which is what drew rows over each other.
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { View } from "react-native";
-import Animated, { cancelAnimation, Easing, FadeIn, ReduceMotion, runOnJS, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withSequence, withTiming } from "react-native-reanimated";
+import { Animated as NativeAnimated, View } from "react-native";
+import Animated, { cancelAnimation, Easing, FadeIn, ReduceMotion, runOnJS, useSharedValue, useAnimatedStyle, withSequence, withTiming } from "react-native-reanimated";
+import { useUniwindTheme } from "~/t3/lib/useUniwindTheme";
+import { useSlideLoop } from "~/ui/slide-loop";
 
 /** A status waits this long before it shows, and once shown stays at least as long. */
 const STEADY_MS = 400;
@@ -74,26 +76,20 @@ export function Collapse({ leaving, gap = 0, onGone, children }: { leaving: bool
   );
 }
 
-/** The thin line along the top while the Board updates: shown after 0.4 s, never a blank spinner. */
+/** The thin line along the top while the Board updates: shown after 0.4 s, never a blank spinner. Its sweep runs on the native driver (ui/slide-loop.ts). */
 export function ProgressLine({ active }: { active: boolean }) {
   const shown = useSteady(active);
-  const reduce = useReducedMotion();
+  const theme = useUniwindTheme();
   const [width, setWidth] = useState(0);
-  const travel = useSharedValue(0);
-  useEffect(() => {
-    if (!shown || reduce || width <= 0) return;
-    travel.set(0);
-    travel.set(withRepeat(withTiming(1, { duration: 1100, easing: Easing.inOut(Easing.quad) }), -1, false));
-    return () => cancelAnimation(travel);
-  }, [shown, reduce, width, travel]);
-  const style = useAnimatedStyle(() => ({ transform: [{ translateX: -width / 3 + travel.value * (width + width / 3) }] }));
+  const { progress, reduced } = useSlideLoop(shown && width > 0);
   return (
     <View accessibilityElementsHidden={!shown} importantForAccessibility={shown ? "auto" : "no-hide-descendants"}
       accessibilityRole="progressbar" accessibilityLabel={shown ? "Updating the Board" : undefined}
       className="h-0.5 w-full overflow-hidden" onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
-      {shown ? reduce
+      {shown ? reduced
         ? <View className="h-full w-full bg-primary opacity-60" />
-        : <Animated.View className="h-full bg-primary" style={[{ width: width / 3 }, style]} />
+        : <NativeAnimated.View style={{ height: "100%", width: width / 3, backgroundColor: theme["--color-primary"],
+            transform: [{ translateX: progress.interpolate({ inputRange: [0, 1], outputRange: [-width / 3, width] }) }] }} />
         : null}
     </View>
   );
