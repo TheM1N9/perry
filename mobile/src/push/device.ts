@@ -18,11 +18,45 @@ const IMPORTANCE = {
   low: Notifications.AndroidImportance.LOW,
 } as const;
 
+// Set as this module loads, not when the provider mounts: a push in that gap would be dropped while the app is in front.
+const showBanner = async () => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: false, shouldSetBadge: false });
+Notifications.setNotificationHandler({ handleNotification: showBanner });
+
+/**
+ * Android's push is Perry's own data-only FCM message (server/fcm.ts), shown by expo-notifications' service itself while the app is
+ * in the background, and never while it is in front: its handler is not asked about a data-only message, "for consistency with iOS"
+ * (NotificationsHandler.kt), where it is a silent push. So an approval, a question or a due to-do arriving with Perry open was dropped.
+ * The iPhone shows a banner for them (the handler above); this shows the same here, as a local notification of the same channel, tag
+ * (so a newer one replaces it), buttons and data. Call the returned function to stop.
+ */
+export function showInForeground(): () => void {
+  if (Platform.OS !== "android" || expoGoAndroid()) return () => {};
+  const subscription = Notifications.addNotificationReceivedListener((notification) => {
+    const { trigger, content, identifier } = notification.request;
+    // A local notification (this one, once shown) comes back here: only a push from Firebase, with no notification of its own, is meant.
+    const message = trigger && "type" in trigger && trigger.type === "push" ? (trigger as { remoteMessage?: { notification?: unknown; data?: Record<string, string> } }).remoteMessage : undefined;
+    if (!message || message.notification) return;
+    const raw = message.data ?? {};
+    // An activity update for the chat's own notification has no words: it is not one to show.
+    if (!content.title && !content.body) return;
+    void Notifications.scheduleNotificationAsync({
+      identifier: raw.tag || identifier,
+      content: {
+        title: content.title ?? undefined,
+        body: content.body ?? undefined,
+        data: content.data,
+        ...(raw.categoryId ? { categoryIdentifier: raw.categoryId } : {}),
+        sound: false,
+      },
+      trigger: { channelId: raw.channelId || "default" },
+    }).catch(() => {});
+  });
+  return () => subscription.remove();
+}
+
 /** The channels Android needs before it will ask (one for each kind of notification), and the buttons an approval's notification gets. */
 export async function setup(): Promise<void> {
-  Notifications.setNotificationHandler({
-    handleNotification: async () => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: false, shouldSetBadge: false }),
-  });
+  Notifications.setNotificationHandler({ handleNotification: showBanner });
   if (Platform.OS === "android") {
     await Notifications.setNotificationChannelAsync("default", { name: "Perry", importance: Notifications.AndroidImportance.HIGH });
     // Set again each start, which changes nothing the owner chose in the phone's settings (Android keeps those).

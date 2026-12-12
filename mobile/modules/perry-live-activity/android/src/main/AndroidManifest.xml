@@ -6,13 +6,5 @@
   <application>
     <!-- The recording's buttons (Pause, Continue, Stop) and a chat's "out of date" alarm: all in the app's own process. -->
     <receiver android:name="app.perry.liveactivity.ActionReceiver" android:exported="false" />
-    <!-- Stop on a chat's notification: no screen of its own. When the app is not running it opens it, so the Stop is carried out there. -->
-    <activity
-      android:name="app.perry.liveactivity.StopChatActivity"
-      android:exported="false"
-      android:excludeFromRecents="true"
-      android:noHistory="true"
-      android:taskAffinity=""
-      android:theme="@android:style/Theme.NoDisplay" />
   </application>
 </manifest>

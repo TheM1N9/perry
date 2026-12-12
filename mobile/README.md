@@ -79,8 +79,16 @@ R8's way in a release build.
 
 What Android doesn't have yet: push (needs a Firebase file, so Settings → Notifications says the build can't
 receive them and the Board stays), lock-screen live updates for a recording or a running reply, app shortcuts (the
-Siri equivalent), Pause and Stop in the recording's notification, and predictive back (off in the manifest, so the Back
-button and gesture work as before).
+Siri equivalent) and Pause and Stop in the recording's notification. (Most of these have since landed: see the sections below.)
+
+**Predictive back** is on (`android.predictiveBackGestureEnabled` in app.json, `enableOnBackInvokedCallback` in the manifest). The native
+stack, the sheets, the tabs and the recording's own `BackHandler` all answer to it; checked on Android 16 with the back gesture.
+
+**Notifications on Android** show Perry's silhouette (`assets/notification-icon.png`, white on transparent, which expo-notifications makes
+into `notification_icon` for every density, with the app's teal `#0c7a70`; `assets/notification-icon.svg` is its source). A push that comes
+while the app is in front is shown too, as on the iPhone: expo-notifications hands a data-only message (what Perry sends) to its handler only
+when the app is in the background, so `showInForeground` in `src/push/device.ts` presents it as a local notification of the same channel,
+tag, buttons and data.
 
 **Signing a release.** `plugins/android-signing` makes the release build's signing config in the generated `android/app/build.gradle`,
 from three environment variables Gradle reads at build time (the password is never printed, and never in a file of the repository):
@@ -404,8 +412,9 @@ keeps it moving; with `PERRY_IOS_PUSH=off`, the same with the app awake, and "Op
 **Android** (the same module's `PerryChatActivity`, `ChatNotifier.kt`; `src/chats/live-activity.ts` is the same controller): one ongoing
 notification, promoted on Android 16 (`Notification.ProgressStyle`, no end to it, when the reply is working), with the chat's title, the step,
 a chronometer, and Stop; "Needs you · …", "Reply ready" with the first line, and failed read as on the iPhone, a tap opens `perry:///chat/<id>`.
-Stop is a screen-less activity (`StopChatActivity`): with the app running it goes to JavaScript at once (`dashboard.stopChat`); with the app
-ended it opens the app on the chat and the Stop is carried out there. One at a time (a single notification id); ended at unpair and on a vault
+Stop is a broadcast to `StopChatReceiver` (modules/perry-intents), which calls `dashboard:stopChat` itself with the quick dialogs' client
+(`PerryClient`, the pairing from the vault): no JavaScript, so it works as well an hour into the background, or with the app ended, as with the
+app open. The notification then says "Stopped", or why not ("Couldn't reach Perry to stop it", Stop left to press again). One at a time (a single notification id); ended at unpair and on a vault
 change as on the iPhone. React Native pauses JavaScript timers while the app is in the background, so on Android the controller sends an update
 the moment the step changes instead of after a timer, and the "out of date" mark is a native alarm (10 minutes without news). Local updates only
 while the app's process lives: `ChatNotifier.update` is the hook for FCM (phase 3), which will let the computer update it; nothing registers with

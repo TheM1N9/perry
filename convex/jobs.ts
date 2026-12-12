@@ -172,8 +172,19 @@ const EVENT_COOLDOWN_MS = 20_000;
 /** An event's details, as a run is given them. */
 const EVENT_CHARS = 3_000;
 
+/**
+ * The owner's zone when nothing has reported it yet (the dashboard and the pet do, once open; `setTimezone` has no row to keep it in
+ * before the first one exists): this computer's own, which is the owner's, as Perry runs on it. "UTC" only where it has none.
+ */
+export function hostZone(): string {
+  try { return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"; } catch { return "UTC"; }
+}
+
+/** The owner's timezone as an installation says it. */
+export const zoneOf = (install: { timezone?: string } | null | undefined): string => install?.timezone ?? hostZone();
+
 export async function timezoneOf(ctx: { db: QueryCtx["db"] }): Promise<string> {
-  return (await ctx.db.query("installation").first())?.timezone ?? "UTC";
+  return zoneOf(await ctx.db.query("installation").first());
 }
 
 export const ownerTimezone = internalQuery({ args: {}, returns: v.string(), handler: (ctx) => timezoneOf(ctx) });

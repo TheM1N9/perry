@@ -4,6 +4,7 @@ import { v } from "convex/values";
 import { clip } from "./lib/plain";
 import { noticeOn } from "./lib/notices";
 import { noticeSaid } from "./notify";
+import { zoneOf } from "./jobs";
 
 /**
  * What the owner said in a call they would do (issue #601): a day later, one heads-up for each meeting that has
@@ -69,7 +70,7 @@ export const sweep = internalMutation({
         if (await noticeSaid(ctx, key)) continue;
         await ctx.scheduler.runAfter(0, internal.notify.notice, {
           kind: "headsUp", key, topic: `commitment-${todo._id}`,
-          text: `Still open: “${clip(todo.title, 120)}”, from “${clip(meeting.title, 80)}”. It was due ${new Date(todo.dueAt).toLocaleString("en-GB", { timeZone: install.timezone ?? "UTC", weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false })}.`,
+          text: `Still open: “${clip(todo.title, 120)}”, from “${clip(meeting.title, 80)}”. It was due ${new Date(todo.dueAt).toLocaleString("en-GB", { timeZone: zoneOf(install), weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false })}.`,
           actions: [{ kind: "done", label: "Mark done", todoId: todo._id }, { kind: "snooze", label: "Tomorrow", todoId: todo._id, minutes: 24 * 60 }, { kind: "open", label: "Open notes", to: "meeting", id: meeting._id }],
           expiresAt: now + 24 * 3_600_000,
         });

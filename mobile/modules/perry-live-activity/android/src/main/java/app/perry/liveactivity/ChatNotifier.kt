@@ -1,7 +1,7 @@
 /**
  * A running chat reply as one ongoing notification, drawn from what src/chats/live-activity.ts says (the same words as the iPhone's
  * ChatWidget.swift). Everything it needs is kept in a small SharedPreferences file, so the ones that run without JavaScript (the
- * "out of date" alarm, a Stop pressed after the app was ended) and a push that updates it later work from the same state.
+ * "out of date" alarm, the answer to a Stop) and a push that updates it later work from the same state.
  *
  * PUSH HOOK (phase 3, FCM): a FirebaseMessagingService that gets Perry's "chat activity" message calls [update] with the chat's
  * fields. It posts or changes the notification exactly as the app's own JavaScript does and, like it, keeps the one-at-a-time rule.
@@ -160,26 +160,30 @@ internal object ChatNotifier {
     return builder.build()
   }
 
-  /** Stop has a screen-less activity, not a receiver: it can open the app when it is not running, which a receiver may not do. */
+  /**
+   * Stop is carried out by a receiver of its own that asks Perry itself, with no JavaScript (app.perry.intents.StopChatReceiver, in
+   * another module and so named): the app's JavaScript is not reached for a press an hour after the app went to the background.
+   * It answers to ActionReceiver, which comes to [stopped] or [stopFailed].
+   */
   private fun stopIntent(context: Context, chatId: String): PendingIntent {
-    val intent = Intent(context, StopChatActivity::class.java).putExtra(PerryNotify.EXTRA_CHAT, chatId).setAction("app.perry.chat.STOP.$chatId")
-      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
-    return PendingIntent.getActivity(context, chatId.hashCode(), intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    val intent = Intent().setClassName(context.packageName, "app.perry.intents.StopChatReceiver").putExtra(PerryNotify.EXTRA_CHAT, chatId).setAction("app.perry.chat.STOP.$chatId")
+    return PendingIntent.getBroadcast(context, chatId.hashCode(), intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
   }
 
-  // A Stop pressed while the app was not running: kept until JavaScript listens, and a couple of minutes at most.
-  private const val PENDING_MS = 120_000L
-
-  fun keepStop(context: Context, chatId: String) {
-    prefs(context).edit().putString("pendingStop", chatId).putLong("pendingStopAt", System.currentTimeMillis()).apply()
+  /** Perry stopped the reply: it says so for a moment, as the app's own Stop does (src/chats/live-activity-watch.tsx). */
+  fun stopped(context: Context, chatId: String) {
+    val chat = load(context) ?: return
+    if (chat.chatId != chatId || !chat.running || current(context) == null) return
+    update(context, chat.copy(state = "stopped", step = "Stopped", endedAt = System.currentTimeMillis()))
+    end(context, chatId, STOPPED_SECONDS)
   }
 
-  fun takeStop(context: Context): String? {
-    val prefs = prefs(context)
-    val id = prefs.getString("pendingStop", null) ?: return null
-    val fresh = System.currentTimeMillis() - prefs.getLong("pendingStopAt", 0) < PENDING_MS
-    prefs.edit().remove("pendingStop").remove("pendingStopAt").apply()
-    return if (fresh) id else null
+  /** Stop did not get through: why, in the notification, whose Stop can be pressed again. */
+  fun stopFailed(context: Context, chatId: String, note: String?) {
+    val chat = load(context) ?: return
+    if (chat.chatId != chatId || !chat.running || current(context) == null) return
+    update(context, chat.copy(step = note ?: "Couldn't stop it"))
   }
+
+  private const val STOPPED_SECONDS = 20.0
 }
-

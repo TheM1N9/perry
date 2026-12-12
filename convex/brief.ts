@@ -2,7 +2,7 @@ import { internal } from "./_generated/api";
 import { internalMutation } from "./_generated/server";
 import { v } from "convex/values";
 import { BRAIN_TTL_MS, isPendingForOwner } from "./approvals";
-import { ownerClock } from "./jobs";
+import { ownerClock, zoneOf } from "./jobs";
 import { clip } from "./lib/plain";
 import { noticeOn } from "./lib/notices";
 import { pendingOwnerQuestions } from "./questions";
@@ -27,7 +27,7 @@ export const sweep = internalMutation({
   handler: async (ctx) => {
     const install = await ctx.db.query("installation").first();
     if (!install || install.paused?.at || !noticeOn(install.notices, "brief")) return null;
-    const timezone = install.timezone ?? "UTC";
+    const timezone = zoneOf(install);
     const now = Date.now();
     const today = new Date(now).toLocaleDateString("en-CA", { timeZone: timezone });
     if (install.briefDay === today) return null;

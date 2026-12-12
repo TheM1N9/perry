@@ -33,6 +33,9 @@ internal object PerryNotify {
   const val ACTION_RESUME = "app.perry.recording.RESUME"
   const val ACTION_STOP = "app.perry.recording.STOP"
   const val ACTION_CHAT_STALE = "app.perry.chat.STALE"
+  /** Said by modules/perry-intents (StopChatReceiver) once Stop on a chat's notification was, or was not, carried out. */
+  const val ACTION_CHAT_STOPPED = "app.perry.chat.STOPPED"
+  const val ACTION_CHAT_STOP_FAILED = "app.perry.chat.STOP_FAILED"
   const val EXTRA_CHAT = "chatId"
 
   fun manager(context: Context): NotificationManager = context.getSystemService(NotificationManager::class.java)

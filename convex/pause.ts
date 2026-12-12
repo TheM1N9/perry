@@ -7,6 +7,7 @@ import { describeMissed, PAUSED_ERROR, type MissedRun } from "./lib/commands";
 import { stopTurns } from "./codex";
 import { discardPending } from "./phoneInbox";
 import { vPauseSource } from "./schema";
+import { zoneOf } from "./jobs";
 
 /**
  * Pause Perry (issue #204): one switch that stops everything, as OpenDots'
@@ -109,7 +110,7 @@ async function resume(ctx: MutationCtx): Promise<{ changed: boolean; missed: Mis
 
 /** Schedules with runs missed while paused, the first missed first, worded for the owner's clock. */
 async function missedRuns(ctx: Reader): Promise<MissedRun<Id<"jobs">>[]> {
-  const timezone = (await ctx.db.query("installation").first())?.timezone ?? "UTC";
+  const timezone = zoneOf(await ctx.db.query("installation").first());
   const jobs = (await ctx.db.query("jobs").collect()).filter((job) => job.missed);
   return jobs.sort((a, b) => a.missed!.at - b.missed!.at).map((job) => ({
     id: job._id,

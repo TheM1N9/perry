@@ -2,7 +2,7 @@ import { internal } from "./_generated/api";
 import { internalMutation } from "./_generated/server";
 import { v } from "convex/values";
 import { isOnline } from "./engines";
-import { ownerClock } from "./jobs";
+import { ownerClock, zoneOf } from "./jobs";
 import { noticeOn, settleNotices } from "./lib/notices";
 import { noticeSaid } from "./notify";
 import { liveRunners } from "./usage";
@@ -42,14 +42,14 @@ export const sweep = internalMutation({
     const newest = runners.reduce((best, runner) => (runner.lastSeenAt ?? 0) > (best.lastSeenAt ?? 0) ? runner : best);
     const seen = newest.lastSeenAt;
     if (!seen || now - seen < GONE_FOR_MS || install.offlineSince === seen) return null;
-    const clock = ownerClock(install.timezone ?? "UTC", now);
+    const clock = ownerClock(zoneOf(install), now);
     if (clock < FROM || clock > UNTIL || !noticeOn(install.notices, "health")) return null;
     const key = `computer:offline:${seen}`;
     if (await noticeSaid(ctx, key)) return null;
     await ctx.db.patch(install._id, { offlineSince: seen });
     await ctx.scheduler.runAfter(0, internal.notify.notice, {
       kind: "health", key, topic: "computer-offline", actions: [{ kind: "open", label: "Open Devices", to: "devices" }],
-      text: `Your ${newest.name} has been offline since ${ownerClock(install.timezone ?? "UTC", seen)}, so scheduled jobs and the heartbeat haven't run. They carry on when it is back.`,
+      text: `Your ${newest.name} has been offline since ${ownerClock(zoneOf(install), seen)}, so scheduled jobs and the heartbeat haven't run. They carry on when it is back.`,
     });
     return null;
   },

@@ -37,7 +37,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     android: { ...config.android, ...(androidServices ? { googleServicesFile: androidServices } : {}) },
     name: config.name ?? "Perry",
     slug: config.slug ?? "perry",
-    plugins: (config.plugins ?? []).map((plugin) => plugin === "expo-notifications" && !iosPush ? ["expo-notifications", { enableRemoteNotifications: false }] : plugin === "./plugins/share" && !iosShare ? ["./plugins/share", { ios: false }] : plugin),
+    plugins: (config.plugins ?? []).map((plugin) => Array.isArray(plugin) && plugin[0] === "expo-notifications" && !iosPush ? ["expo-notifications", { ...plugin[1], enableRemoteNotifications: false }] : plugin === "./plugins/share" && !iosShare ? ["./plugins/share", { ios: false }] : plugin),
     extra: { ...config.extra, iosPush, androidPush: androidServices !== null },
     // This build's native side, as a hash: an update made for another is never offered, nor taken.
     runtimeVersion: { policy: "fingerprint" },
