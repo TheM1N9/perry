@@ -4,10 +4,10 @@ import { v } from "convex/values";
 import { engineReady, isOnline, statusesOf } from "./engines";
 import { defaultEngine, guestEngine } from "./installation";
 import { ENGINE_LABELS, ENGINES, type EngineKind } from "./lib/engines";
-import { noticeOn } from "./lib/notices";
+import { noticeOn, settleNotices } from "./lib/notices";
 import { BACKGROUND_CAP, roomOf } from "./lib/routing";
 import { limitWarning, standing } from "./lib/usage";
-import { noticeSaid, withdrawNotices } from "./notify";
+import { noticeSaid } from "./notify";
 import { liveRunners, usageByEngine, usedEngines } from "./usage";
 
 /**
@@ -74,8 +74,15 @@ export const sweep = internalMutation({
       trouble.set(kind, { key: stateKey(kind, `${level}:${window?.label ?? "limit"}:${hourOf(window?.resetsAt ?? hit?.at)}`), text: `${warning.title}. ${warning.detail}` });
     }
     if (outChanged) await ctx.db.patch(install._id, { engineOutSince: outSince });
-    // What was still waiting to be said of an engine with nothing wrong now is let go.
-    await withdrawNotices(ctx, new Set(ENGINES.filter((kind) => !trouble.has(kind)).map((kind) => `engine-${kind}`)));
+    // What was still waiting to be said of an engine that is well again is let go.
+    // Only an engine that is signed in with room is past its trouble: one that is out of view (its computer off, uninstalled) is not.
+    const recovered = ENGINES.filter((kind) => !trouble.has(kind) && ready(kind) && (!usage[kind] || standing(usage[kind], now).level === "ok"));
+    const closures = await settleNotices(ctx, new Set(recovered.map((kind) => `engine-${kind}`)),
+      (topic, key) => {
+        const label = ENGINE_LABELS[topic.slice("engine-".length) as EngineKind] ?? "An engine";
+        return key.includes(":signed-out:") ? `${label} is signed in again.` : `${label} has room on its plan again.`;
+      });
+    for (const closure of closures) await ctx.scheduler.runAfter(0, internal.notify.notice, { kind: "news", ...closure });
     if (!trouble.size || !noticeOn(install.notices, "health")) return null;
 
     // Only the engines the owner relies on are worth a notice: the default, the one for chats with other people, for meetings, or any Perry ran on this week.

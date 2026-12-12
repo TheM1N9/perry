@@ -778,7 +778,7 @@ try {
     await scenario("B62", "One chat on the phone, the desktop app and the owner's API at once; both steer at the same moment", async () => {
       desktop = await desktops!.launch([], { PERRY_HOME: laptop });
       const d = desktop;
-      await until(async () => (await d.page<string>(`document.body.innerText`)).includes("Pair with your Perry"), "the desktop's pairing screen", 60);
+      await until(() => d.page<boolean>(`(() => { for (const id of ["welcome-go", "pick-add", "start-go"]) document.getElementById(id)?.click(); return Boolean(document.getElementById("pairing")); })()`), "the desktop's pairing screen", 60);
       const { code } = await call<{ code: string }>("devices:pairStart", { key: KEY, kind: "desktop" });
       await d.page(`document.getElementById("address").value = ${JSON.stringify(DASH)}; document.getElementById("code").value = ${JSON.stringify(code)}; document.getElementById("pairing").requestSubmit(), true`);
       await until(() => d.signedIn(DASH), "the paired desktop signed in", 90);

@@ -20,6 +20,15 @@ crons.interval(
 // Tell the owner when an engine they rely on is signed out or near its plan's limit (engineHealth.ts).
 crons.interval("check the engines", { minutes: 5 }, internal.engineHealth.sweep, {});
 
+// Tell the owner when no computer of theirs has been seen for a while, and when one is back (computerHealth.ts).
+crons.interval("check the computers", { minutes: 5 }, internal.computerHealth.sweep, {});
+
+// A day after a call, what the owner said they would do and has not put on their to-dos (followUps.ts).
+crons.interval("follow up on calls", { hours: 1 }, internal.followUps.sweep, {});
+
+// The daily brief, at the owner's time (brief.ts): reads one row until it is time.
+crons.interval("send the daily brief", { minutes: 5 }, internal.brief.sweep, {});
+
 // Proactivity: scheduled jobs and the heartbeat. Each job decides if it is due.
 crons.interval("run due jobs", { minutes: 1 }, internal.jobs.tick, {});
 

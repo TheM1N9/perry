@@ -151,7 +151,7 @@ export class OpenCodeEngine extends AcpEngine {
         ...base, installed: true, version, signedIn,
         auth: connected ? { type: "opencode", label: providers.join(", ") } : {},
         models: signedIn ? modelsOr(models, this.label) : [],
-        message: signedIn ? connected ? undefined : "Free models need no account. Run `opencode auth login` on this computer to use your own providers."
+        message: signedIn ? connected ? undefined : "Ready with free models, no account needed. Connect a provider in OpenCode to use a paid model."
           : "Run `opencode auth login` on this computer to sign in.",
         error: signedIn ? undefined : listError,
       };

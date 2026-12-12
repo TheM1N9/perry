@@ -145,7 +145,7 @@ export function usePaginatedQuery<Q extends Paginated>(
   query: Q,
   args: Omit<FunctionArgs<Q>, "paginationOpts"> | "skip",
   options: { initialNumItems: number },
-): { results: Item<Q>[]; status: PaginationStatus; loadMore: (numItems: number) => void; isLoading: boolean } {
+): { results: Item<Q>[]; status: PaginationStatus; loadMore: (numItems: number) => void; trimTo: (numItems: number) => void; isLoading: boolean } {
   const client = useClient();
   const name = functionName(query);
   const generation = client.chatCacheGeneration;
@@ -159,11 +159,13 @@ export function usePaginatedQuery<Q extends Paginated>(
   const sameScope = previous && previous.client === client && previous.name === name && previous.key === argsKey && previous.generation === generation;
   if (args === "skip" || !sameScope) shown.current = undefined;
   if (args !== "skip" && page !== undefined) shown.current = { client, name, key: argsKey, generation, numItems, page };
-  // Only a size increase may reuse a smaller page; loading another chat or a
-  // redacted/session-invalidated query must never carry the old transcript.
-  const current = page ?? (sameScope && numItems > previous.numItems ? previous.page : undefined);
+  // Another size of the same query may stand in while it loads (a larger one, or after trimTo a smaller one);
+  // loading another chat or a redacted/session-invalidated query must never carry the old transcript.
+  const current = page ?? (sameScope && numItems !== previous.numItems ? previous.page : undefined);
   const loadingMore = current !== undefined && page === undefined;
   const status: PaginationStatus = args === "skip" || current === undefined ? "LoadingFirstPage" : loadingMore ? "LoadingMore" : current.isDone ? "Exhausted" : "CanLoadMore";
   const loadMore = useCallback((more: number) => setSize((previous) => ({ key: argsKey, numItems: (previous.key === argsKey ? previous.numItems : options.initialNumItems) + more })), [argsKey, options.initialNumItems]);
-  return { results: (current?.page ?? []) as Item<Q>[], status, loadMore, isLoading: status === "LoadingFirstPage" || status === "LoadingMore" };
+  /** Drop the older pages: the query asks for the newest `keep` again, and the rest is let go once it answers. */
+  const trimTo = useCallback((keep: number) => setSize((previous) => previous.key === argsKey && previous.numItems > keep ? { key: argsKey, numItems: keep } : previous), [argsKey]);
+  return { results: (current?.page ?? []) as Item<Q>[], status, loadMore, trimTo, isLoading: status === "LoadingFirstPage" || status === "LoadingMore" };
 }

@@ -13,6 +13,7 @@ export function LiveReply({ conversationId, onContentChange, work, workFrom, ...
   conversationId: Id<"conversations">;
   onContentChange: () => void;
 }) {
+  "use memo";
   const { dashboardKey } = useSession();
   const latest = useQuery(api.turnStreams.getChatStream, { key: dashboardKey, id: conversationId });
   // A finished reply's stream ends a moment before the saved reply arrives: its words stay until then, rather than

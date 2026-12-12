@@ -12,10 +12,12 @@ import * as away from "../convex/away";
 import * as board from "../convex/board";
 import * as brain from "../convex/brain";
 import * as brainMap from "../convex/brainMap";
+import * as brief from "../convex/brief";
 import * as channels from "../convex/channels";
 import * as codex from "../convex/codex";
 import * as compaction from "../convex/compaction";
 import * as composio from "../convex/composio";
+import * as computerHealth from "../convex/computerHealth";
 import * as computers from "../convex/computers";
 import * as connectorAccounts from "../convex/connectorAccounts";
 import * as connectorHealth from "../convex/connectorHealth";
@@ -27,6 +29,7 @@ import * as devices from "../convex/devices";
 import * as engineHealth from "../convex/engineHealth";
 import * as engineUpdates from "../convex/engineUpdates";
 import * as engines from "../convex/engines";
+import * as followUps from "../convex/followUps";
 import * as health from "../convex/health";
 import * as history from "../convex/history";
 import * as http from "../convex/http";
@@ -41,6 +44,7 @@ import * as lib_agent from "../convex/lib/agent";
 import * as lib_anywhere from "../convex/lib/anywhere";
 import * as lib_auth from "../convex/lib/auth";
 import * as lib_avatar from "../convex/lib/avatar";
+import * as lib_brief from "../convex/lib/brief";
 import * as lib_browser from "../convex/lib/browser";
 import * as lib_budget from "../convex/lib/budget";
 import * as lib_calendar from "../convex/lib/calendar";
@@ -164,10 +168,12 @@ export const modules: Record<string, Record<string, unknown>> = {
   "board": board,
   "brain": brain,
   "brainMap": brainMap,
+  "brief": brief,
   "channels": channels,
   "codex": codex,
   "compaction": compaction,
   "composio": composio,
+  "computerHealth": computerHealth,
   "computers": computers,
   "connectorAccounts": connectorAccounts,
   "connectorHealth": connectorHealth,
@@ -179,6 +185,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "engineHealth": engineHealth,
   "engineUpdates": engineUpdates,
   "engines": engines,
+  "followUps": followUps,
   "health": health,
   "history": history,
   "http": http,
@@ -193,6 +200,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "lib/anywhere": lib_anywhere,
   "lib/auth": lib_auth,
   "lib/avatar": lib_avatar,
+  "lib/brief": lib_brief,
   "lib/browser": lib_browser,
   "lib/budget": lib_budget,
   "lib/calendar": lib_calendar,

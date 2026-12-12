@@ -127,7 +127,7 @@ export const vEngine = v.union(
 );
 /** What the owner does to finish signing an engine in (lib/engines.ts, LoginInteraction). */
 export const vLoginInteraction = v.union(
-  v.object({ type: v.literal("browser"), url: v.string() }),
+  v.object({ type: v.literal("browser"), url: v.string(), needsCode: v.optional(v.boolean()) }),
   v.object({ type: v.literal("deviceCode"), verificationUrl: v.string(), userCode: v.string() }),
   v.object({ type: v.literal("terminal"), command: v.string() }),
   v.object({ type: v.literal("credentials"), message: v.string() }),
@@ -155,6 +155,8 @@ export const vEngineStatus = v.object({
   guestLockdown: v.optional(v.boolean()),
   /** The ways in, for an engine with more than one (fx's providers, Gemini's key or Google): Settings shows a button each. */
   methods: v.optional(v.array(v.object({ id: v.string(), label: v.string() }))),
+  /** The engine's desktop app is on that computer (runner/apps.ts): a sign-in there is usually the one its CLI takes. */
+  app: v.optional(v.object({ name: v.string() })),
 });
 /** An engine's plan limits, as it reports them (lib/usage.ts, PlanLimits). */
 export const vPlanLimits = v.object({
@@ -206,6 +208,8 @@ export const vEngineAuth = v.object({
   method: v.optional(v.string()),
   status: v.union(v.literal("queued"), v.literal("running"), v.literal("done"), v.literal("error")),
   interaction: v.optional(vLoginInteraction),
+  /** A code the owner pasted for a sign-in that waits for one (engines.submitAuthCode), until the runner takes it. */
+  code: v.optional(v.string()),
   error: v.optional(v.string()),
 });
 
@@ -328,8 +332,14 @@ export default defineSchema({
     quietHours: v.optional(v.object({ start: v.string(), end: v.string() })),
     /** How many of Perry's own messages may reach the phone in a day; the rest wait for tomorrow. Unset: no limit. */
     dailyLimit: v.optional(v.number()),
+    /** When every computer was last seen, for an outage the owner was told of (computerHealth.ts); cleared when one is back. */
+    offlineSince: v.optional(v.number()),
     /** Engines the owner relies on that are signed out on every computer that has them, and since when (engineHealth.ts); cleared once one is signed in. */
     engineOutSince: v.optional(v.record(v.string(), v.number())),
+    /** When the daily brief goes, as HH:MM in the owner's timezone (brief.ts). Unset: 08:00. */
+    briefAt: v.optional(v.string()),
+    /** The day (YYYY-MM-DD, the owner's) a brief was last sent or let go, so there is one a day. */
+    briefDay: v.optional(v.string()),
     /** Which of Perry's own notices may speak (lib/notices.ts); a class left out is on. */
     notices: v.optional(vNotices),
     /** True lets an urgent notice (and an approval or question) through quiet hours: "important only". Unset: quiet hours hold everything. */
@@ -370,6 +380,12 @@ export default defineSchema({
      * rather than sent to it.
      */
     onboarding: v.optional(v.union(v.literal("pending"), v.literal("done"), v.literal("skipped"))),
+    /**
+     * The "Get started" checklist in the sidebar, after the welcome page: set when the page ends (never on an install
+     * from before it, which is not nagged), dismissed by the owner. `appConnected` is a Composio app connected there,
+     * which is the one checklist item the other data does not show.
+     */
+    getStarted: v.optional(v.object({ startedAt: v.number(), dismissed: v.optional(v.boolean()), appConnected: v.optional(v.boolean()) })),
     /**
      * Pause Perry (pause.ts): while set, nothing starts (turns, schedules,
      * watches, the heartbeat, events, background tasks) and what was running
@@ -598,6 +614,8 @@ export default defineSchema({
     hotkeyHold: v.optional(v.string()),
     /** The same for his other global shortcuts, by shortcut id (convex/lib/shortcuts.ts): Look. */
     keys: v.optional(v.record(v.string(), v.object({ hotkey: v.optional(v.string()), error: v.optional(v.string()) }))),
+    /** What the desktop app on that computer has been allowed by the system, by permission (pet:permissions): the dashboard's Get started checklist reads it. */
+    permissions: v.optional(v.record(v.string(), v.boolean())),
   }),
 
   /**
@@ -633,6 +651,12 @@ export default defineSchema({
       meetings: v.optional(v.boolean()),
       /** Perry can't work until the owner acts: an engine signed out, a computer offline (notify.notice, class "health"). */
       health: v.optional(v.boolean()),
+      /** A problem fixed, or a long task finished (notify.notice, class "news"). */
+      news: v.optional(v.boolean()),
+      /** A meeting moved or cancelled, and what to follow up after one (class "headsUp"). */
+      headsUps: v.optional(v.boolean()),
+      /** The daily brief (class "brief"). */
+      briefs: v.optional(v.boolean()),
       /** Show what was said in the notification; off shows only that something happened. */
       previews: v.optional(v.boolean()),
       /** Keep escalating to Telegram and WhatsApp as well, instead of the phone alone. */
@@ -889,6 +913,8 @@ export default defineSchema({
     finishedAt: v.optional(v.number()),
     /** Installing a CLI that isn't on that computer, into Perry's own folder for it (runner/versions.ts, installPlan). */
     install: v.optional(v.boolean()),
+    /** Sign the engine in once the install is done (engines.setUp), so one tap installs and signs in. */
+    signIn: v.optional(v.boolean()),
   }).index("by_runner_engine", ["runnerId", "engine"]),
 
   /**
@@ -1244,6 +1270,8 @@ export default defineSchema({
     endsAt: v.number(),
     joinUrl: v.optional(v.string()),
     attendees: v.optional(v.array(v.string())),
+    /** What the event says it is about (its description), cut short: the agenda in the brief before it (lib/brief.ts). */
+    description: v.optional(v.string()),
     /** The owner said not now, or already started it: no more heads-ups for this one. */
     dismissedAt: v.optional(v.number()),
   }).index("by_event", ["eventId"]),
@@ -1752,6 +1780,8 @@ export default defineSchema({
     waiting: v.optional(vWaiting),
     /** A built-in job's last time came with no engine ready for it (jobs.noEngine): why, until a run goes through. */
     noEngine: v.optional(v.string()),
+    /** Runs in a row that failed for a reason other than a plan's limit, and when the first did (jobs.finished); cleared by a run that goes through. */
+    failing: v.optional(v.object({ count: v.number(), since: v.number() })),
     /** A limit stopped it and Perry is getting it going again: told once, cleared when a run goes through. */
     recovery: v.optional(v.object({ at: v.number(), tries: v.number() })),
     /** The chat it was set up in, where its results go (channels.ts). Unset: the owner's messaging channel. */
@@ -1882,7 +1912,8 @@ export default defineSchema({
     .index("by_job_turn", ["jobTurnId"])
     .index("by_decision_task", ["taskDecision.taskId", "createdAt"])
     .index("by_decision_turn", ["taskDecision.turnId"])
-    .index("by_from", ["fromId", "createdAt"]),
+    .index("by_from", ["fromId", "createdAt"])
+    .index("by_notice", ["noticeClass", "createdAt"]),
 
   /**
    * What is waiting to go out on WhatsApp. The connection lives in the server

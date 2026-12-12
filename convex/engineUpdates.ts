@@ -1,7 +1,7 @@
 import { v, type Infer } from "convex/values";
-import { mutation, query, type QueryCtx } from "./_generated/server";
-import type { Id } from "./_generated/dataModel";
-import { isOnline, statusesOf } from "./engines";
+import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import type { Doc, Id } from "./_generated/dataModel";
+import { isOnline, startSignIn, statusesOf } from "./engines";
 import { assertDashboardKey } from "./lib/auth";
 import { canInstall, CLI_SOURCES, ENGINE_LABELS, updateOf, type CliSource, type EngineKind } from "./lib/engines";
 import { authenticate } from "./runner";
@@ -96,6 +96,24 @@ export const install = mutation({
   },
 });
 
+/**
+ * Install an engine's CLI, for the dashboard's one-tap set up (engines.setUp): as `install`, and once it is
+ * installed its sign-in is started (progress, below). One already being installed is marked the same.
+ */
+export async function queueInstall(ctx: MutationCtx, runner: Doc<"runners">, engine: EngineKind): Promise<"installing"> {
+  const source = CLI_SOURCES[engine];
+  const label = ENGINE_LABELS[engine];
+  if (!source) throw new ArgumentError(`${label} can't be installed from Perry.`);
+  if (!canInstall(engine, runner.platform as NodeJS.Platform | undefined)) throw new ArgumentError(`${label} isn't made for ${runner.name}'s system.`);
+  const rows = await rowsOf(ctx, runner._id, engine);
+  const open = rows.find((row) => OPEN.includes(row.status) && row.install);
+  if (open) { if (!open.signIn) await ctx.db.patch(open._id, { signIn: true }); return "installing"; }
+  if (rows.some((row) => OPEN.includes(row.status))) throw new ArgumentError(`${label} is being updated on ${runner.name}.`);
+  for (const row of rows) await ctx.db.delete(row._id);
+  await ctx.db.insert("engineUpdates", { runnerId: runner._id, engine, status: "queued", install: true, signIn: true, command: shownInstall(source), requestedAt: Date.now() });
+  return "installing";
+}
+
 /** What Settings shows for an install until the runner says the exact command it runs. Nothing here is ever run. */
 function shownInstall(source: CliSource): string {
   if (source.type === "npm") return `npm install ${[source.package, ...source.with ?? []].join(" ")}`;
@@ -177,6 +195,8 @@ export const progress = mutation({
       ...(args.status === "running" && !row.startedAt ? { startedAt: Date.now() } : {}),
       ...(finished ? { finishedAt: Date.now() } : {}),
     });
+    // A one-tap set up goes on to sign in: the runner reported the installed engine before it said done.
+    if (args.status === "done" && row.install && row.signIn) await startSignIn(ctx, runner, row.engine);
     return null;
   },
 });

@@ -15,7 +15,7 @@ import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { OverlayPortalHost } from "~/t3/components/ui/OverlayPortal";
-import { PAIRED_MOMENT_MS, showPaired, usePairedMoment, useSwitching } from "~/perry/pair-link";
+import { PAIRED_MOMENT_MS, showPaired, useHolding, usePairedMoment, useSwitching } from "~/perry/pair-link";
 import { PerryProvider, usePerry } from "~/perry/provider";
 import { SymbolView } from "~/t3/components/ui/AppSymbol";
 import { AppText as Text } from "~/t3/components/ui/AppText";
@@ -45,33 +45,40 @@ export default function RootLayout() {
 }
 
 /**
- * Pairing until there is a server, the tabs after. Switching to another Perry (src/perry/pair-link.ts), one "Pairing…"
+ * Pairing (app/pair) until there is a server, the tabs after. Switching to another Perry (src/perry/pair-link.ts), one "Pairing…"
  * covers both swaps, which happen without sliding, until the new pairing's tabs are up.
  */
 function Navigation() {
   const { ready, session } = usePerry();
   const switching = useSwitching();
+  // A pairing that just worked keeps the pairing screens up a moment, for the Connect button's tick (onboarding/flow.tsx).
+  const holding = useHolding();
   const paired = usePairedMoment();
   const colors = useColors();
   // "Paired with …" shows for a moment, then the app's first screen; the timer goes with the moment.
+  // The Connect button's tick is that pairing's moment already, so a held pairing drops this one rather than showing two.
   useEffect(() => {
     if (paired === null) return;
+    if (holding) {
+      showPaired(null);
+      return;
+    }
     const timer = setTimeout(() => showPaired(null), PAIRED_MOMENT_MS);
     return () => clearTimeout(timer);
-  }, [paired]);
+  }, [paired, holding]);
   if (!ready) return null;
   const animation = switching ? "none" : undefined;
   return (
     <View style={styles.root}>
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
-        <Stack.Protected guard={session !== null}>
+        <Stack.Protected guard={session !== null && !holding}>
           <Stack.Screen name="(paired)" options={{ animation }} />
         </Stack.Protected>
-        <Stack.Protected guard={session === null}>
+        <Stack.Protected guard={session === null || holding}>
           <Stack.Screen name="pair" options={{ animation }} />
         </Stack.Protected>
       </Stack>
-      {paired !== null ? (
+      {paired !== null && !holding ? (
         // Reduce Motion, which reanimated reads from the system, skips the fades; the words still show for the moment.
         <Animated.View entering={FadeIn.duration(180)} exiting={FadeOut.duration(180)} accessibilityLiveRegion="polite" accessible accessibilityLabel={`Paired with ${paired}`}
           style={[StyleSheet.absoluteFill, { backgroundColor: colors.background, alignItems: "center", justifyContent: "center", gap: 12, paddingHorizontal: 32 }]}>
