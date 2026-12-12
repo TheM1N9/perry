@@ -577,7 +577,7 @@ export class BackendClient {
     if (this.subscriptions.get(key) !== sub) return;
     // A change may be waiting for the next background batch when a hover ends. Don't
     // turn a transcript due for replacement into an idle copy of a deleted message.
-    const keepHistory = sub.retainedBytes && !sub.missed && !sub.deferred && !sub.again
+    const keepHistory = sub.retainedBytes && !sub.inFlight && !sub.missed && !sub.deferred && !sub.again
       && !this.refreshPending?.due.has(sub) && !this.backgroundDue.has(sub);
     clearTimeout(sub.expiry);
     clearTimeout(sub.retry);
@@ -799,8 +799,8 @@ export class BackendClient {
           // What says the same as before keeps its objects, so only the rows that changed draw again.
           if (changed) sub.value = reuseUnchanged(sub.value, result.same ? JSON.parse(text) : result.value);
           // Reuse the wire text to estimate the decoded result and (when present) its patch base.
-          sub.retainedBytes = isChatHistory(sub.name) ? retainedChatBytes(sub.name, sub.args, sub.value, text)
-            : (text?.length ?? 0) * (sub.etag ? 4 : 2) + 1024;
+          const bytes = (text?.length ?? 0) * (sub.etag ? 4 : 2) + 1024;
+          sub.retainedBytes = isChatHistory(sub.name) ? retainedChatBytes(sub.name, sub.args, sub.value, bytes) : bytes;
           const optimistic = this.optimisticUpdates.size ? this.replayOptimisticUpdates() : undefined;
           // The same answer as the one kept is told too: it is now the current one (isCurrent, isOutlived).
           if ((changed || confirmed) && !optimistic?.has(sub)) this.notify(sub);
@@ -975,19 +975,29 @@ export class BackendClient {
     if (!due.length) return Promise.resolve();
     // A reconnect or a tab becoming visible is already one batch. Start now so queued first reads cover
     // the gap, instead of sending a second wave after those reads have left.
-    if (immediate) return Promise.all(due.map(sub => this.fetch(sub)));
-    if (this.refreshPending) { for (const sub of due) this.refreshPending.due.set(sub, sub.revision); return this.refreshPending.promise; }
+    if (immediate && !this.refreshPending) return Promise.all(due.map(sub => this.fetch(sub)));
+    if (this.refreshPending) {
+      const pending = this.refreshPending;
+      for (const sub of due) pending.due.set(sub, sub.revision);
+      // Flush the combined batch, so the original write still waits for the same reads.
+      if (immediate) { clearTimeout(pending.timer); this.flushRefresh(); }
+      return pending.promise;
+    }
     let resolve!: (value: unknown) => void;
     const promise = new Promise<unknown>(done => { resolve = done; });
     const pending = { due: new Map(due.map(sub => [sub, sub.revision])), promise, resolve, timer: undefined as ReturnType<typeof setTimeout> | undefined };
     this.refreshPending = pending;
-    pending.timer = setTimeout(() => {
-      this.refreshPending = undefined;
-      const due = [...pending.due].filter(([sub, revision]) => sub.listeners.size > 0 && sub.revision === revision
-        && this.subscriptions.get(keyOf(sub.name, sub.args)) === sub);
-      pending.resolve(Promise.all(due.map(([sub]) => this.fetch(sub))));
-    }, 250);
+    pending.timer = setTimeout(() => this.flushRefresh(), 250);
     return promise;
+  }
+
+  private flushRefresh() {
+    const pending = this.refreshPending;
+    if (!pending) return;
+    this.refreshPending = undefined;
+    const due = [...pending.due].filter(([sub, revision]) => sub.listeners.size > 0 && sub.revision === revision
+      && this.subscriptions.get(keyOf(sub.name, sub.args)) === sub);
+    pending.resolve(Promise.all(due.map(([sub]) => this.fetch(sub))));
   }
 
   /** Overlapping writes replay against one frozen query value until that query's batch settles. */

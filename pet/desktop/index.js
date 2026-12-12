@@ -162,10 +162,17 @@ export function createDesktop(host) {
   /** A look at Perry begun as the pointer came onto the tray icon (WARM_MS), for the open that may follow. */
   let warm = null;
   // A paired Perry reports its frame support in locate. Locally the health and version checks are independent.
-  const probeWindow = (target) => ({
-    found: (watcher?.locating() ?? locate(fetch, target)).catch(() => ({ state: "down", base: target.base })),
-    version: hasTray !== false && !target.serverId ? serverVersion(fetch, target.base) : null,
-  });
+  const probeWindow = (target) => {
+    const source = watcher;
+    const shared = source?.locating();
+    // Replacing the watcher aborts its pending probe. That says nothing about server health.
+    const found = shared ? shared.then(result => enabled && source !== watcher && target === connection ? locate(fetch, target) : result)
+      : locate(fetch, target);
+    return {
+      found: found.catch(() => ({ state: "down", base: target.base })),
+      version: hasTray !== false && !target.serverId ? serverVersion(fetch, target.base) : null,
+    };
+  };
 
   const originOf = (url) => { try { return new URL(url).origin; } catch { return null; } };
   const onDashboard = () => {

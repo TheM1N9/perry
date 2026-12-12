@@ -14,7 +14,7 @@ export function isChatPayload(name: string) {
   return isChatHistory(name) || name === "dashboard:getChat" || name === "dashboard:getChatRuns" || name === "dashboard:getRunSteps" || name === "turnStreams:getChatStream";
 }
 
-export function retainedChatBytes(name: string, args: unknown, value: unknown, text?: string): number {
+export function retainedChatBytes(name: string, args: unknown, value: unknown, bytes: number): number {
   if (!isChatHistory(name)) return 0;
   const input = args as { key?: string; id?: string; paginationOpts?: { cursor?: unknown; numItems?: number } } | null;
   const page = value as { page?: Array<{ pending?: boolean; status?: string }> } | null;
@@ -22,7 +22,6 @@ export function retainedChatBytes(name: string, args: unknown, value: unknown, t
   if (!input?.key || !input.id || input.paginationOpts?.cursor !== null
     || (size !== CHAT_PAGE_SIZE && size !== PET_CHAT_PAGE_SIZE) || !Array.isArray(page?.page)
     || page.page.length > size || page.page.some((message) => message.pending || (message.status && message.status !== "success"))) return 0;
-  // UTF-16 upper bound, including object overhead allowance. No persisted copy.
-  const bytes = (text ?? JSON.stringify(value)).length * 2 + 1024;
+  // The client's estimate includes the patch base when it keeps one.
   return bytes <= 300 * 1024 ? bytes : 0;
 }

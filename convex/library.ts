@@ -385,7 +385,10 @@ export const sync = internalAction({
   returns: v.object({ added: v.number(), dropped: v.number() }),
   handler: async (ctx, args): Promise<{ added: number; dropped: number }> => {
     // Opening the Library during launch may already have started this scan.
-    if (args.startup && Date.now() - refreshedAt < 30_000) return { added: 0, dropped: 0 };
+    if (args.startup) {
+      if (Date.now() - refreshedAt < 30_000) return { added: 0, dropped: 0 };
+      refreshedAt = Date.now();
+    }
     const files = walk(PATHS.files);
     let added = 0;
     for (let at = 0; at < files.length; at += 250) {

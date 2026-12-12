@@ -35,7 +35,12 @@ let held: { path: string; stops: Array<() => void>; timer: ReturnType<typeof set
 
 export function warmScreen(client: BackendClient, key: string, href: string) {
   const path = href.split("?")[0];
-  if (held?.path === path) return;
+  if (held?.path === path) {
+    // A click after a long hover still needs the hold through the route transition.
+    clearTimeout(held.timer);
+    held.timer = setTimeout(releaseScreen, 5000);
+    return;
+  }
   releaseScreen();
   const slash = path.lastIndexOf("/");
   const parent = path.slice(0, slash);
