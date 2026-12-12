@@ -2276,6 +2276,8 @@ export default defineSchema({
     queuedTurnId: v.optional(v.id("codexTurns")),
     createdAt: v.number(),
     appliedAt: v.optional(v.number()),
+    /** The engine showed it read it only after the reply it was sent into (its result), so the chat shows it below that reply. */
+    late: v.optional(v.boolean()),
   })
     .index("by_runner_status", ["runnerId", "status"])
     .index("by_turn_status", ["turnId", "status"])

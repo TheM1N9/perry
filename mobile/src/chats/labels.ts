@@ -17,8 +17,9 @@ export function deliveryLabel(delivery: MessageDelivery | undefined, queued?: Ch
     case "transcribing": return "Transcribing…";
     case "queued": return queued && !queued.now ? `Queued · ${ordinal(queued.position)} in line` : "Queued for a reply";
     case "starting": return `Starting ${engine}`;
-    case "waiting": return `Queued for ${engine}`;
-    case "sent": return delivery.following ? "Added to the reply" : `Sent to ${engine}`;
+    // A message sent into a running reply says nothing: it sits where it was sent.
+    case "waiting": return delivery.following ? null : `Queued for ${engine}`;
+    case "sent": return delivery.following ? null : `Sent to ${engine}`;
     case "held": return "Waiting for usage reset";
     case "stopped": return "Stopped";
     case "failed": return "Reply failed";

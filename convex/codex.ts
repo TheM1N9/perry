@@ -594,13 +594,13 @@ export const pendingSteers = query({
  * could not ("no active turn", a turn id mismatch), and it is queued instead.
  */
 export const ackSteer = mutation({
-  args: { token: v.string(), id: v.id("codexSteers"), applied: v.boolean(), error: v.optional(v.string()) },
+  args: { token: v.string(), id: v.id("codexSteers"), applied: v.boolean(), late: v.optional(v.boolean()), error: v.optional(v.string()) },
   returns: v.null(),
   handler: async (ctx, args) => {
     const runner = await authenticate(ctx, args.token);
     const steer = await ctx.db.get(args.id);
     if (!steer || steer.runnerId !== runner._id || steer.status !== "pending") return null;
-    if (args.applied) await ctx.db.patch(steer._id, { status: "applied", appliedAt: Date.now() });
+    if (args.applied) await ctx.db.patch(steer._id, { status: "applied", appliedAt: Date.now(), ...(args.late ? { late: true } : {}) });
     else await queueSteer(ctx, steer, { error: args.error });
     return null;
   },
