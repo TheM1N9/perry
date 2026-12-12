@@ -11,16 +11,16 @@
  * Android: ACTION_SEND opens the app, which puts the text and files in New chat's box for the owner to send.
  */
 import { requireOptionalNativeModule } from "expo";
-import { useRouter } from "expo-router";
+import { usePathname, useRouter } from "expo-router";
 import { Directory, File, Paths } from "expo-file-system";
 import * as Notifications from "expo-notifications";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { AppState, Platform } from "react-native";
 import { useConvex } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { readCachedChatsNow } from "~/chats/cache";
-import { keepDraft, readDraft } from "~/chats/drafts";
+import { addToDraft, readDraft } from "~/chats/drafts";
 import { compatible, sizeOf, type LocalFile } from "~/chats/files";
 import { outboxFor } from "~/chats/outbox";
 import { newPicks, openNewChat } from "~/chats/picks";
@@ -92,6 +92,9 @@ async function drain(container: Directory, send: (item: Item, files: LocalFile[]
 export function ShareInbox() {
   const client = useConvex();
   const router = useRouter();
+  const pathname = usePathname();
+  const pathRef = useRef(pathname);
+  useEffect(() => { pathRef.current = pathname; }, [pathname]);
   const { server } = usePerry().session!;
   const outbox = outboxFor(server, client);
   const { key, serverId } = server;
@@ -102,15 +105,20 @@ export function ShareInbox() {
 
     if (Platform.OS === "android") {
       const take = (shared: Shared | null | undefined) => {
-        if (!shared || !alive) return;
-        const draft = readDraft(serverId, "new");
-        const text = [draft.text.trimEnd(), shared.text?.trim()].filter(Boolean).join("\n");
-        keepDraft(serverId, "new", { ...draft, text, files: [...draft.files, ...shared.files].slice(0, MOST_FILES) });
+        // A share the phone already handed over is kept even when this effect ran again meanwhile (a new connection): only the
+        // moving to New chat waits for the screen to be there.
+        if (!shared) return;
+        // The drafts are loaded first (reading loads them): the app can have opened on the Board, Library or Settings.
+        readDraft(serverId, "new");
+        // Into the box if New chat is open (the app opens on it), else into its draft.
+        addToDraft(serverId, "new", shared.files, MOST_FILES, shared.text);
         openNewChat(serverId);
-        router.navigate("/chat/new");
+        // Not again when it already shows: the app opened on New chat, and a second one would be under the first.
+        if (alive && pathRef.current !== "/chat/new") router.navigate("/chat/new");
       };
-      void native.takeShared?.().then(take, () => {});
+      // Listening first: a share arriving between the two is then sent as an event, not kept for a next mount.
       const subscription = native.addListener("onShared", take);
+      void native.takeShared?.().then(take, () => {});
       return () => { alive = false; subscription.remove(); };
     }
 

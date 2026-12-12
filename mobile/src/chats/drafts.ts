@@ -46,10 +46,10 @@ export function keepDraft(serverId: string, chat: string, draft: Draft) {
 }
 
 /** The composers open on each chat's draft, the newest last, so a photo picked before one opened reaches it. A chat can be open twice, one over another. */
-const boxes = new Map<string, Array<(files: LocalFile[]) => void>>();
+const boxes = new Map<string, Array<(files: LocalFile[], text?: string) => void>>();
 
 /** Called by a chat's composer while it shows; returns how to stop. */
-export function openBox(chat: string, add: (files: LocalFile[]) => void): () => void {
+export function openBox(chat: string, add: (files: LocalFile[], text?: string) => void): () => void {
   boxes.set(chat, [...boxes.get(chat) ?? [], add]);
   return () => {
     const left = boxes.get(chat)?.filter((box) => box !== add);
@@ -58,14 +58,17 @@ export function openBox(chat: string, add: (files: LocalFile[]) => void): () => 
   };
 }
 
-/** Files picked for a chat: into the composer open on it, or its draft when it was left meanwhile. */
-export function addToDraft(serverId: string, chat: string, files: LocalFile[], most: number) {
+/** What is typed and what was added after it, on lines of their own. */
+export const joinText = (typed: string, added: string | null | undefined) => [typed.trimEnd(), added?.trim()].filter(Boolean).join("\n");
+
+/** Files (and, from a share, words) for a chat: into the composer open on it, or its draft when it was left meanwhile. */
+export function addToDraft(serverId: string, chat: string, files: LocalFile[], most: number, text?: string | null) {
   // Unpaired, or paired with another Perry, while they were picked: there is no draft to add to.
   if (held?.serverId !== serverId) return;
   const box = boxes.get(chat)?.at(-1);
-  if (box) return box(files);
+  if (box) return box(files, text ?? undefined);
   const draft = readDraft(serverId, chat);
-  keepDraft(serverId, chat, { ...draft, files: [...draft.files, ...files].slice(0, most) });
+  keepDraft(serverId, chat, { text: joinText(draft.text, text), files: [...draft.files, ...files].slice(0, most) });
 }
 
 /** Writes what is waiting to be written, as the app leaves the screen. */

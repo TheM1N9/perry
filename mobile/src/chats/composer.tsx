@@ -27,7 +27,7 @@ import { Menu } from "~/t3/components/ui/Menu";
 import { useAppearancePreferences } from "~/t3/features/settings/appearance/AppearancePreferencesProvider";
 import { useComposerTextRole } from "~/t3/features/settings/appearance/useScaledTextRole";
 import { useUniwindTheme } from "~/t3/lib/useUniwindTheme";
-import { addToDraft, heldDraft, keepDraft, openBox, readDraft } from "./drafts";
+import { addToDraft, heldDraft, joinText, keepDraft, openBox, readDraft } from "./drafts";
 import { EngineIcon } from "./engine-icon";
 import type { LocalFile } from "./files";
 import { MAX_FILES, pickFiles, pickPhotos, takePhoto, type Picked } from "./pick";
@@ -113,6 +113,8 @@ export const Composer = memo(function Composer({ serverId, draftKey, busy, reply
   const input = useRef<TextInputInstance>(null);
   const [first] = useState(() => readDraft(serverId, draftKey));
   const text = useRef(first.text);
+  /** Words that came from a share while the box was open: how many times the input started again. */
+  const [shared, setShared] = useState(0);
   const [hasText, setHasText] = useState(() => first.text.trim().length > 0);
   const nextId = useRef(0);
   const withIds = (added: LocalFile[]) => added.map((file) => ({ ...file, id: String(nextId.current++) }));
@@ -187,9 +189,15 @@ export const Composer = memo(function Composer({ serverId, draftKey, busy, reply
     setMeasured(value && above.current && taking.current <= 1 && !value.includes("\n") ? value : null);
   }, [keep]);
 
-  const take = useRef<(added: LocalFile[]) => void>(undefined);
-  useEffect(() => { take.current = (added) => changeFiles((items) => [...items, ...withIds(added)].slice(0, MAX_FILES)); });
-  useEffect(() => openBox(draftKey, (added) => take.current?.(added)), [draftKey]);
+  const take = useRef<(added: LocalFile[], words?: string) => void>(undefined);
+  useEffect(() => {
+    take.current = (added, words) => {
+      if (added.length) changeFiles((items) => [...items, ...withIds(added)].slice(0, MAX_FILES));
+      // The box is not controlled: a new key makes it start again from the words as they now are.
+      if (words?.trim()) { text.current = joinText(text.current, words); keep(); setHasText(true); setShared((count) => count + 1); }
+    };
+  });
+  useEffect(() => openBox(draftKey, (added, words) => take.current?.(added, words)), [draftKey]);
   // A new chat sent while a photo was being picked is this chat by then. One picked before it was made comes along.
   const chat = useRef(draftKey);
   useEffect(() => {
@@ -284,7 +292,7 @@ export const Composer = memo(function Composer({ serverId, draftKey, busy, reply
               </View>
             ) : null}
             {/* iPhone leaves words already typed in the colour they were typed in: light and dark each have their own box. */}
-            <TextInput key={scheme} ref={input} defaultValue={text.current} autoFocus={writing.current && shows} onFocus={() => { writing.current = true; }} onBlur={() => { writing.current = false; }} onChangeText={onChangeText} multiline
+            <TextInput key={`${scheme}-${shared}`} ref={input} defaultValue={text.current} autoFocus={writing.current && shows} onFocus={() => { writing.current = true; }} onBlur={() => { writing.current = false; }} onChangeText={onChangeText} multiline
               onContentSizeChange={(event) => onContentSize(event.nativeEvent.contentSize.height)}
               placeholder={replying ? "Steer the reply…" : "Message Perry"} placeholderTextColor={theme["--color-foreground-muted"]} cursorColor={theme["--color-focus"]} selectionColor={theme["--color-focus"]}
               accessibilityLabel={replying ? "Message, to steer the reply" : "Message"} editable={!disabled} allowFontScaling={Platform.OS !== "ios"}

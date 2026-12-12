@@ -38,8 +38,8 @@ function tabsKey(state: { routes?: readonly { name: string; state?: unknown }[] 
   return undefined;
 }
 
-/** The words stay only on the web, whose tab bar shows nothing else. */
-const LABEL_HIDDEN = Platform.OS !== "web";
+/** The words stay on the web, whose tab bar shows nothing else, and on Android, where four bare icons (two of them ticks) don't say which tab is which. */
+const LABEL_HIDDEN = Platform.OS === "ios";
 
 export default function TabsLayout() {
   const { session } = usePerry();
