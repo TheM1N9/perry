@@ -247,6 +247,13 @@ type Connection = {
   stderr: string;
 };
 
+/**
+ * How long an agent process (`opencode acp`, Grok, Kiro and the rest, each a few
+ * hundred MB) waits with no turn before it is ended (PERRY_ACP_CLOSE_MIN, default
+ * 3). Chats keep their sessions on disk, so the next message starts it and resumes.
+ */
+const ACP_CLOSE_MS = (Number(process.env.PERRY_ACP_CLOSE_MIN) || 3) * 60_000;
+
 /** ACP's permission option kinds as the runner's; "reject once" comes before "reject always", so declining picks it. */
 const OPTION_KINDS: Record<PermissionOption["kind"], RequestOption["kind"]> = {
   allow_once: "accept", allow_always: "acceptForSession", reject_once: "decline", reject_always: "decline",
@@ -329,6 +336,8 @@ export abstract class AcpEngine implements Engine {
   protected readonly options: Required<AcpOptions>;
   private conn: Connection | null = null;
   private starting: Promise<Connection> | null = null;
+  /** Ends the agent process once it has had no turn for ACP_CLOSE_MS (rest). */
+  private closing?: ReturnType<typeof setTimeout>;
   /**
    * Every agent process this engine started and has not seen exit. One still
    * starting, or being closed, is not `conn`, and must not outlive the runner
@@ -409,6 +418,25 @@ export abstract class AcpEngine implements Engine {
     return this.starting;
   }
 
+  /**
+   * Between turns: the agent process is ended once nothing has used it for
+   * ACP_CLOSE_MS, as T3 Code does (it idles a provider session out after 2
+   * minutes). Chats keep their session ids, so the next turn starts it again
+   * and resumes (session/resume or session/load) with the context kept.
+   */
+  private rest() {
+    clearTimeout(this.closing);
+    const conn = this.conn;
+    if (!conn || conn.closed) return;
+    this.closing = setTimeout(() => {
+      if (this.conn !== conn || conn.closed) return;
+      // A turn, a quick turn or a start still going is using it: look again after another wait.
+      if (this.starting || this.quickTurns || [...conn.sessions.values()].some((session) => session.turn)) return this.rest();
+      this.close(conn);
+    }, ACP_CLOSE_MS);
+    this.closing.unref?.();
+  }
+
   /** Whether the agent is running now, for a status that must not start it. */
   protected get running(): boolean { return Boolean(this.conn && !this.conn.closed && !this.conn.connection.signal.aborted); }
 
@@ -453,6 +481,7 @@ ${line}`.slice(-4000); this.onText(line); });
       })]), this.options.startupMs, `${this.label}'s ACP server`);
       await this.authenticate(conn);
       this.conn = conn;
+      this.rest();
       return conn;
     } catch (error) {
       this.close(conn, false);
@@ -476,7 +505,7 @@ ${line}`.slice(-4000); this.onText(line); });
   private close(conn: Connection, graceful = true) {
     if (conn.closed && !graceful) return;
     conn.closed = true;
-    if (this.conn === conn) this.conn = null;
+    if (this.conn === conn) { this.conn = null; clearTimeout(this.closing); }
     try { conn.child.stdin.end(); } catch { /* the process already exited */ }
     if (!graceful) { killTree(conn.child, "SIGKILL"); return; }
     if (process.platform !== "win32") killTree(conn.child, "SIGTERM");
@@ -491,6 +520,7 @@ ${line}`.slice(-4000); this.onText(line); });
    * ignores its stdin closing (Antigravity's server) would be left running.
    */
   kill(): void {
+    clearTimeout(this.closing);
     if (this.conn) this.close(this.conn, false);
     for (const child of this.children) killTree(child, "SIGKILL");
     this.children.clear();
@@ -814,6 +844,8 @@ ${line}`.slice(-4000); this.onText(line); });
 
   async runTurn(input: TurnInput, sink: TurnSink): Promise<TurnResult> {
     const conn = await this.ensure().catch((error) => { throw this.explain(error); });
+    // A full wait from now, so it is never ended between getting here and the turn starting.
+    this.rest();
     let session: Session;
     try {
       session = await this.session(conn, input, sink);
@@ -863,6 +895,7 @@ ${line}`.slice(-4000); this.onText(line); });
       this.endThought(turn);
       if (turn.plan) turn.sink.onEvent?.({ type: "item", phase: "completed", item: this.planItem(turn, true), atMs: Date.now() });
       if (session.turn === turn) delete session.turn;
+      this.rest();
     }
     const usage = usageOf(last);
     if (usage) {
@@ -1008,6 +1041,7 @@ ${line}`.slice(-4000); this.onText(line); });
       if (!this.quickTurns) for (const done of this.quickIdle.splice(0)) done();
       if (cursor) this.conn?.sessions.delete(cursor);
       rmSync(cwd, { recursive: true, force: true });
+      this.rest();
     });
     running.catch(() => { /* one past its time is no longer waited for */ });
     let timer: ReturnType<typeof setTimeout> | undefined;

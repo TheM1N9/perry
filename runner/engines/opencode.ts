@@ -21,6 +21,9 @@ import { DEFAULT_MODEL } from "./acp";
 
 const INSTALL = "Install OpenCode on this computer (see https://opencode.ai), then sign in here if you want a paid model.";
 
+/** How long the connected accounts are remembered between status probes; a login, a logout or a fresh look reads them again. */
+const CONNECTED_FOR_MS = 5 * 60_000;
+
 type Provider = { id: string; name?: string; connections: Array<{ type: string; id?: string; name?: string }> };
 
 /** Parse `opencode models`: one model id per line, named by its last segment. What each takes comes from ACP. */
@@ -32,6 +35,7 @@ export function parseModels(output: string): EngineModel[] {
 export class OpenCodeEngine extends AcpEngine {
   private readonly cli = commandOf("PERRY_OPENCODE_COMMAND", "opencode");
   private listed: { at: number; models: EngineModel[] } | null = null;
+  private accounts: { at: number; providers: Provider[] } | null = null;
 
   constructor(warn?: (line: string) => void) {
     super({
@@ -76,20 +80,30 @@ export class OpenCodeEngine extends AcpEngine {
 
   /** Whether a provider account or key is connected, as `opencode auth list` says. The free models need none. */
   private async authenticated(): Promise<boolean> {
-    return (await this.connected()).length > 0;
+    return (await this.connected(true)).length > 0;
   }
 
   /** The providers with an account or key connected, by name ("Claude Agent", "OpenRouter"). */
-  private async connected(): Promise<string[]> {
+  private async connected(fresh = false): Promise<string[]> {
     try {
-      return (await this.providers()).filter((item) => item.connections.length > 0).map((item) => item.name || item.id);
+      return (await this.providers(fresh)).filter((item) => item.connections.length > 0).map((item) => item.name || item.id);
     } catch {
       return [];
     }
   }
 
-  private async providers(): Promise<Provider[]> {
-    const ran = await runCli(this.cli, ["auth", "list", "--format", "json"], 20_000);
+  /** The accounts as `opencode auth list` says, read at most every CONNECTED_FOR_MS: the runner probes every 30 s. */
+  private async providers(fresh = false): Promise<Provider[]> {
+    if (!fresh && this.accounts && Date.now() - this.accounts.at < CONNECTED_FOR_MS) return this.accounts.providers;
+    const providers = await this.readProviders();
+    this.accounts = { at: Date.now(), providers };
+    return providers;
+  }
+
+  private async readProviders(): Promise<Provider[]> {
+    // --standalone: OpenCode 2 otherwise starts its resident background service (`opencode serve --service`,
+    // 200-460 MB, parent launchd) for the probe and leaves it running; a private server ends with the command.
+    const ran = await runCli(this.cli, ["auth", "list", "--format", "json", "--standalone"], 20_000);
     if (ran.code !== 0) throw new Error(ran.stderr.trim() || "OpenCode could not list provider accounts.");
     const found: unknown = JSON.parse(ran.stdout);
     if (!Array.isArray(found) || found.some((item) => typeof item?.id !== "string" || !Array.isArray(item.connections))) {
@@ -118,7 +132,7 @@ export class OpenCodeEngine extends AcpEngine {
     try {
       let listError: string | undefined;
       if (!this.listed || Date.now() - this.listed.at > 2 * 60_000) {
-        const ran = await runCli(this.cli, ["models"], 30_000);
+        const ran = await runCli(this.cli, ["models", "--standalone"], 30_000);
         // Only a successful listing says anything about models: a failed one
         // must not turn OpenCode's error text into a model id.
         if (ran.code === 0) this.listed = { at: Date.now(), models: parseModels(ran.stdout) };
@@ -176,16 +190,16 @@ export class OpenCodeEngine extends AcpEngine {
   /** A logout that did not remove the credentials says so, rather than letting the owner think it did. */
   async logout(): Promise<void> {
     try {
-      const providers = await this.providers();
+      const providers = await this.providers(true);
       for (const provider of providers) {
         for (const connection of provider.connections) {
           if (connection.type !== "credential") continue;
           if (!connection.id) throw new Error("OpenCode did not return a credential ID. Run `opencode auth logout` in a terminal.");
-          const ran = await runCli(this.cli, ["auth", "logout", provider.id, connection.id], 30_000);
+          const ran = await runCli(this.cli, ["auth", "logout", provider.id, connection.id, "--standalone"], 30_000);
           if (ran.code !== 0) throw new Error(ran.stderr.trim().split("\n")[0] || `opencode auth logout exited with code ${ran.code}`);
         }
       }
-      if ((await this.providers()).some((provider) => provider.connections.length > 0)) throw new Error("OpenCode still has a connected provider. Unset its provider environment variables on this computer to finish signing out.");
+      if ((await this.providers(true)).some((provider) => provider.connections.length > 0)) throw new Error("OpenCode still has a connected provider. Unset its provider environment variables on this computer to finish signing out.");
     } finally {
       this.listed = null;
       this.kill();
