@@ -27,7 +27,13 @@ import { PanelLeftIcon } from "lucide-react"
 
 const SIDEBAR_COOKIE_NAME = "sidebar_state"
 const SIDEBAR_COOKIE_MAX_AGE = 60 * 60 * 24 * 7
-const SIDEBAR_WIDTH = "16rem"
+const SIDEBAR_WIDTH = 256
+/** The widths a dragged sidebar stays between, and how far past the least it takes to fold it shut. */
+const SIDEBAR_MIN = 208
+const SIDEBAR_MAX = 480
+const SIDEBAR_FOLD_PAST = 48
+const SIDEBAR_KEY_STEP = 16
+const SIDEBAR_WIDTH_KEY = "perry-sidebar-width"
 const SIDEBAR_WIDTH_MOBILE = "18rem"
 const SIDEBAR_WIDTH_ICON = "3rem"
 const SIDEBAR_KEYBOARD_SHORTCUT = "b"
@@ -40,7 +46,12 @@ type SidebarContextProps = {
   setOpenMobile: (open: boolean) => void
   isMobile: boolean
   toggleSidebar: () => void
+  /** The width in px of the expanded sidebar, kept on this device. */
+  width: number
+  setWidth: (width: number) => void
 }
+
+const clampSidebar = (width: number) => Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, Math.round(width)))
 
 const SidebarContext = React.createContext<SidebarContextProps | null>(null)
 /** Whether a collapsed sidebar is peeking (shown expanded over the page), so its rows show their labels. */
@@ -77,6 +88,23 @@ function SidebarProvider({
 }) {
   const isMobile = useIsMobile()
   const [openMobile, setOpenMobile] = React.useState(false)
+
+  // The dragged width: read once on this device, written when a drag or a key press ends.
+  const [width, setWidthState] = React.useState(SIDEBAR_WIDTH)
+  React.useLayoutEffect(() => {
+    try {
+      const saved = Number(localStorage.getItem(SIDEBAR_WIDTH_KEY))
+      if (saved) setWidthState(clampSidebar(saved))
+    } catch { /* storage blocked or full: the width lasts for this visit only */ }
+  }, [])
+  const setWidth = React.useCallback((next: number) => {
+    const clamped = clampSidebar(next)
+    setWidthState(clamped)
+    try {
+      if (clamped === SIDEBAR_WIDTH) localStorage.removeItem(SIDEBAR_WIDTH_KEY)
+      else localStorage.setItem(SIDEBAR_WIDTH_KEY, String(clamped))
+    } catch { /* storage blocked or full: the width lasts for this visit only */ }
+  }, [])
 
   // This is the internal state of the sidebar.
   // We use openProp and setOpenProp for control from outside the component.
@@ -133,8 +161,10 @@ function SidebarProvider({
       openMobile,
       setOpenMobile,
       toggleSidebar,
+      width,
+      setWidth,
     }),
-    [state, open, setOpen, isMobile, openMobile, setOpenMobile, toggleSidebar]
+    [state, open, setOpen, isMobile, openMobile, setOpenMobile, toggleSidebar, width, setWidth]
   )
 
   return (
@@ -143,13 +173,15 @@ function SidebarProvider({
         data-slot="sidebar-wrapper"
         style={
           {
-            "--sidebar-width": SIDEBAR_WIDTH,
+            "--sidebar-width": `${width}px`,
             "--sidebar-width-icon": SIDEBAR_WIDTH_ICON,
             ...style,
           } as React.CSSProperties
         }
         className={cn(
           "group/sidebar-wrapper flex min-h-svh w-full has-data-[variant=inset]:bg-sidebar",
+          // While the edge is dragged the sidebar follows the pointer, with no easing.
+          "data-resizing:select-none data-resizing:**:data-[slot=sidebar-container]:transition-none data-resizing:**:data-[slot=sidebar-gap]:transition-none",
           className
         )}
         {...props}
@@ -294,22 +326,82 @@ function SidebarTrigger({
   )
 }
 
-function SidebarRail({ className, ...props }: React.ComponentProps<"button">) {
-  const { toggleSidebar } = useSidebar()
+/**
+ * The sidebar's edge: drag it to resize (past the least, it folds), double-click or Home to reset, arrows to nudge.
+ * Folded, a click opens it. The drag writes one CSS variable on the wrapper and sets React state once, on release;
+ * pointer capture keeps the move events on this element, so there is no window listener to remove.
+ */
+function SidebarRail({ className, ...props }: React.ComponentProps<"div">) {
+  const { state, setOpen, width, setWidth, toggleSidebar } = useSidebar()
+  const drag = React.useRef<{ x: number; from: number; wrapper: HTMLElement } | null>(null)
+  // The click that ends a drag lands on the edge too: it must not open what the drag just folded.
+  const dragged = React.useRef(false)
+  const folded = state === "collapsed"
+
+  const settle = (wrapper: HTMLElement) => {
+    wrapper.removeAttribute("data-resizing")
+    wrapper.style.setProperty("--sidebar-width", `${width}px`)
+  }
+  const end = (event: React.PointerEvent<HTMLDivElement>, commit: boolean) => {
+    const d = drag.current
+    if (!d) return
+    drag.current = null
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
+    d.wrapper.removeAttribute("data-resizing")
+    if (!commit) return settle(d.wrapper)
+    const raw = d.from + (event.clientX - d.x)
+    if (raw < SIDEBAR_MIN - SIDEBAR_FOLD_PAST) {
+      settle(d.wrapper)
+      setOpen(false)
+    } else if (clampSidebar(raw) === width) settle(d.wrapper)
+    else setWidth(raw)
+  }
 
   return (
-    <button
+    <div
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Resize sidebar"
+      aria-valuemin={SIDEBAR_MIN}
+      aria-valuemax={SIDEBAR_MAX}
+      aria-valuenow={folded ? 0 : width}
+      tabIndex={folded ? -1 : 0}
       data-sidebar="rail"
       data-slot="sidebar-rail"
-      aria-label="Toggle Sidebar"
-      tabIndex={-1}
-      onClick={toggleSidebar}
-      title="Toggle Sidebar"
+      title={folded ? "Open sidebar" : "Drag to resize, double-click to reset"}
+      onClick={() => { if (folded && !dragged.current) toggleSidebar(); dragged.current = false }}
+      onDoubleClick={() => { if (!folded) setWidth(SIDEBAR_WIDTH) }}
+      onPointerDown={(event) => {
+        const wrapper = event.currentTarget.closest<HTMLElement>('[data-slot="sidebar-wrapper"]')
+        if (event.button !== 0 || folded || !wrapper) return
+        event.currentTarget.setPointerCapture(event.pointerId)
+        dragged.current = false
+        drag.current = { x: event.clientX, from: width, wrapper }
+        wrapper.setAttribute("data-resizing", "")
+      }}
+      onPointerMove={(event) => {
+        const d = drag.current
+        if (!d) return
+        dragged.current = true
+        d.wrapper.style.setProperty("--sidebar-width", `${clampSidebar(d.from + (event.clientX - d.x))}px`)
+      }}
+      onPointerUp={(event) => end(event, true)}
+      onPointerCancel={(event) => end(event, false)}
+      onLostPointerCapture={(event) => end(event, false)}
+      onKeyDown={(event) => {
+        if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+          event.preventDefault()
+          setWidth(width + (event.key === "ArrowRight" ? SIDEBAR_KEY_STEP : -SIDEBAR_KEY_STEP))
+        } else if (event.key === "Home") {
+          event.preventDefault()
+          setWidth(SIDEBAR_WIDTH)
+        }
+      }}
       className={cn(
-        "absolute inset-y-0 z-20 hidden w-4 transition-all ease-out group-data-[side=left]:-right-4 group-data-[side=right]:left-0 after:absolute after:inset-y-0 after:start-1/2 after:w-[2px] hover:after:bg-sidebar-border sm:flex ltr:-translate-x-1/2 rtl:-translate-x-1/2",
-        "in-data-[side=left]:cursor-w-resize in-data-[side=right]:cursor-e-resize",
-        "[[data-side=left][data-state=collapsed]_&]:cursor-e-resize [[data-side=right][data-state=collapsed]_&]:cursor-w-resize",
-        "group-data-[collapsible=offcanvas]:translate-x-0 group-data-[collapsible=offcanvas]:after:left-full hover:group-data-[collapsible=offcanvas]:bg-sidebar",
+        "absolute inset-y-0 z-20 hidden w-4 touch-none outline-none sm:flex ltr:-translate-x-1/2 rtl:-translate-x-1/2 group-data-[side=left]:-right-4 group-data-[side=right]:left-0",
+        "after:absolute after:inset-y-0 after:start-1/2 after:w-[2px] hover:after:bg-sidebar-border focus-visible:after:bg-ring group-data-[collapsible=icon]:cursor-e-resize",
+        "cursor-col-resize group-data-[state=collapsed]:cursor-e-resize",
+        "group-data-[collapsible=offcanvas]:translate-x-0 group-data-[collapsible=offcanvas]:after:left-full",
         "[[data-side=left][data-collapsible=offcanvas]_&]:-right-2",
         "[[data-side=right][data-collapsible=offcanvas]_&]:-left-2",
         className
