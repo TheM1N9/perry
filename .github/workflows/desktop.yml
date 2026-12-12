@@ -240,11 +240,12 @@ jobs:
         with:
           node-version: 22
       - run: pnpm --dir mobile install --frozen-lockfile
-      # Without push, as the app is built with a free Apple ID: an update is only for a build like it.
+      # Without push or the share sheet, as the app is built with a free Apple ID: an update is only for a build like it.
       - run: node scripts/app-update.mjs "$RUNNER_TEMP/phone-app"
         working-directory: mobile
         env:
           PERRY_IOS_PUSH: 'off'
+          PERRY_IOS_SHARE: 'off'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: phone-app-unsigned
