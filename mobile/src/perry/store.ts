@@ -18,7 +18,11 @@ export const readInstallId = () => SecureStore.getItemAsync(INSTALL);
 export const writeInstallId = (value: string) => SecureStore.setItemAsync(INSTALL, value);
 
 /** A pairing made before the intents existed has no copy for them yet: once at launch, not only when it next changes. */
+/** Storage that cannot be read now is left to the provider, which reads it again and retries. A phone not paired has nothing for them to keep: a copy a failed unpairing left is removed. */
 {
-  const paired = readStored();
-  if (paired) void keepForIntents(paired);
+  try {
+    const paired = readStored();
+    if (paired) void keepForIntents(paired);
+    else void forgetForIntents().catch(() => {});
+  } catch { /* Unreadable now (not unpaired): left alone; the provider's own read says so. */ }
 }

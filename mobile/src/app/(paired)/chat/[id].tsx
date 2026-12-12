@@ -25,6 +25,7 @@ import { ApprovalDock, QuestionDock, useChatRequests, useUserInputMotion } from 
 import { ChatFeed, type Entry, type Server } from "~/chats/feed";
 import { COMPOSER_OVERLAYS, ComposerDock, useScrollToEnd, type FeedListRef } from "~/chats/feed-list";
 import { heldDraft, keepDraft, readDraft, type Draft } from "~/chats/drafts";
+import { useKeptMessages, useOpenedChat } from "~/chats/kept-messages";
 import { ComposerLine, NewChatHeader, Question, QUESTION_GAP, WhereItRuns, WhichProject } from "~/chats/new-chat";
 import { NoEngineNotice } from "~/chats/no-engine";
 import { outboxFor, useOutbox } from "~/chats/outbox";
@@ -111,6 +112,8 @@ export default function Thread() {
   const writable = fresh ? !made : Boolean(chat) || (chat === undefined && Boolean(kept && !kept.label?.endsWith("read only")));
   // A deleted chat is let go of, not kept asking.
   useEffect(() => { if (id && chat === null) releaseChat(client, id); }, [client, id, chat]);
+  const keptMessages = useKeptMessages(serverId, key, id);
+  useOpenedChat(id, Boolean(chat));
   const { results, status, loadMore } = usePaginatedQuery(api.dashboard.getChatMessages, id ? { key, id } : "skip", { initialNumItems: PAGE });
   // Asked beside the chat, not after it. A chat that isn't there makes this read fail, which shows nothing more: the
   // hook has run before anything throws, so catching keeps the hooks' order (as board/count.ts does).
@@ -128,7 +131,8 @@ export default function Thread() {
   const markSeen = useMutation(api.dashboard.markChatSeen);
 
   // As the dashboard orders them: what is saved, then what is on its way, each oldest first.
-  const messages = useMemo(() => [...results].sort((a, b) => Number(Boolean(a.pending)) - Number(Boolean(b.pending)) || a.createdAt - b.createdAt), [results]);
+  const said = status === "LoadingFirstPage" ? keptMessages : results;
+  const messages = useMemo(() => [...said].sort((a, b) => Number(Boolean(a.pending)) - Number(Boolean(b.pending)) || a.createdAt - b.createdAt), [said]);
   const listed = useMemo(() => new Set(messages.flatMap((message) => message.attachmentKey ? [message.attachmentKey] : [])), [messages]);
   // Kept while nothing in them changes, so the feed's entries (and every row) aren't made again on each render.
   const madeRequest = made?.requestId;

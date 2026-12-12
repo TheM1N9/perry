@@ -60,6 +60,7 @@ import * as lib_errors from "../convex/lib/errors";
 import * as lib_graph from "../convex/lib/graph";
 import * as lib_idempotency from "../convex/lib/idempotency";
 import * as lib_internet from "../convex/lib/internet";
+import * as lib_jobUsage from "../convex/lib/jobUsage";
 import * as lib_library from "../convex/lib/library";
 import * as lib_mailwatch from "../convex/lib/mailwatch";
 import * as lib_meetings from "../convex/lib/meetings";
@@ -114,6 +115,7 @@ import * as memories from "../convex/memories";
 import * as models from "../convex/models";
 import * as network from "../convex/network";
 import * as notes from "../convex/notes";
+import * as notices from "../convex/notices";
 import * as notify from "../convex/notify";
 import * as pages from "../convex/pages";
 import * as pause from "../convex/pause";
@@ -216,6 +218,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "lib/graph": lib_graph,
   "lib/idempotency": lib_idempotency,
   "lib/internet": lib_internet,
+  "lib/jobUsage": lib_jobUsage,
   "lib/library": lib_library,
   "lib/mailwatch": lib_mailwatch,
   "lib/meetings": lib_meetings,
@@ -270,6 +273,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "models": models,
   "network": network,
   "notes": notes,
+  "notices": notices,
   "notify": notify,
   "pages": pages,
   "pause": pause,

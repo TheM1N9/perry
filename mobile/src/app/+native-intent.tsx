@@ -12,7 +12,8 @@ export function redirectSystemPath({ path, initial }: { path: string; initial: b
   if (initial && restarted) return "/";
   // Siri's Start and Stop taking notes (src/intents/notes.ts); unpaired, the screen is shut and the pairing shows.
   const notes = routeNotesLink(path, initial);
-  if (notes !== undefined) return notes;
+  // A warm link is somewhere sent too: Place then keeps the record screen instead of resetting to New chat (src/perry/place.tsx).
+  if (notes !== undefined) { if (!initial) sentSomewhere(); return notes; }
   // Back after a while the app opens on New chat, unless a link says where to go.
   if (!initial) sentSomewhere();
   if (!initial && isPairedUp() && pairLinkOf(path) !== null) return null;

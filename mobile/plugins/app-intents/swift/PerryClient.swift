@@ -70,16 +70,36 @@ enum PerryClient {
         return URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
     }()
 
-    /// The first address that answers /api/version as the paired server. Every address is asked at once.
+    /// Plain http to anything but this device or Tailscale (which encrypts what it carries): the key is not sent over it while an
+    /// encrypted address is still being asked (src/perry/server.ts `unencrypted`).
+    private static func unencrypted(_ origin: URL) -> Bool {
+        guard origin.scheme == "http", let host = origin.host?.lowercased() else { return false }
+        if host == "localhost" || host == "::1" || host.hasPrefix("127.") || host.hasSuffix(".ts.net") || host.hasPrefix("fd7a:115c:a1e0:") { return false }
+        let parts = host.split(separator: ".").compactMap { Int($0) }
+        if parts.count == 4, parts[0] == 100, (64..<128).contains(parts[1]) { return false }
+        return true
+    }
+
+    /// The first address that answers /api/version as the paired server. Every address is asked at once; one that answers
+    /// over unencrypted http waits for every encrypted one to answer or fail, as the app does.
     static func reach() async throws -> Reached {
         guard let session = session() else { throw PerryIntentError.notPaired }
-        let found = await withTaskGroup(of: Reached?.self) { group -> Reached? in
-            for address in session.urls {
-                guard let origin = URL(string: address) else { continue }
-                group.addTask { await probe(origin, session) }
+        let origins = session.urls.map { URL(string: $0) }
+        let found = await withTaskGroup(of: (Int, Reached?).self) { group -> Reached? in
+            for (index, origin) in origins.enumerated() {
+                guard let origin else { continue }
+                group.addTask { (index, await probe(origin, session)) }
             }
-            for await result in group {
-                if let result { group.cancelAll(); return result }
+            /// nil: not answered yet (an address that cannot be asked counts as answered, with no answer).
+            var results: [Reached??] = origins.map { $0 == nil ? .some(nil) : nil }
+            for await (index, result) in group {
+                results[index] = .some(result)
+                var askingEncrypted = false
+                for (position, entry) in results.enumerated() {
+                    let open = origins[position].map(unencrypted) ?? false
+                    guard let answer = entry else { askingEncrypted = askingEncrypted || !open; continue }
+                    if let answer, !(open && askingEncrypted) { group.cancelAll(); return answer }
+                }
             }
             return nil
         }

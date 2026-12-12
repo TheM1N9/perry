@@ -64,6 +64,22 @@ function watch(changed: () => void) {
   return () => { watching.delete(changed); };
 }
 
+/** How long "Paired with …" shows before the app's first screen. */
+export const PAIRED_MOMENT_MS = 1000;
+let pairedWith: string | null = null;
+
+/** Pairing worked: the computer's name is shown over the app (app/_layout.tsx) as its first screen comes up; gone after PAIRED_MOMENT_MS, or when `showPaired(null)` says so. */
+export function showPaired(name: string | null) {
+  if (pairedWith === name) return;
+  pairedWith = name;
+  for (const changed of [...watching]) changed();
+}
+
+/** The computer just paired with, while the success moment shows; else null. */
+export function usePairedMoment(): string | null {
+  return useSyncExternalStore(watch, () => pairedWith);
+}
+
 /** perry://pair?…, or the same at /pair in a browser; null for any other address. */
 export function pairLinkOf(url: string): PairPayload | Error | null {
   const own = parsePairLink(url);

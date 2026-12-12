@@ -253,8 +253,11 @@ export type ProviderAgentUpdate = {
   status: "running" | "done" | "failed" | "cancelled";
 };
 
-/** One model response's tokens. Cached input is part of input, reasoning part of output. */
-export type TokenUsage = { inputTokens: number; cachedInputTokens: number; outputTokens: number; reasoningTokens: number; totalTokens: number };
+/**
+ * One model response's tokens. Cached input (read) and cache writes are parts of input, reasoning part of output.
+ * `cacheWriteTokens` is left out by an engine that does not report it, never sent as 0.
+ */
+export type TokenUsage = { inputTokens: number; cachedInputTokens: number; cacheWriteTokens?: number; outputTokens: number; reasoningTokens: number; totalTokens: number };
 
 export type TurnEvent =
   /** Text of one message as it is written: `text` is all of it so far. */

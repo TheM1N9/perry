@@ -179,7 +179,7 @@ function RunRow({ run }: { run: RunView }) {
             </div>
             {run.usage?.inputTokens !== undefined && (
               <p className="nums text-xs text-muted-foreground">
-                {run.usage.inputTokens.toLocaleString()} in · {(run.usage.cachedInputTokens ?? 0).toLocaleString()} cached · {(run.usage.outputTokens ?? 0).toLocaleString()} out
+                {run.usage.inputTokens.toLocaleString()} in · {(run.usage.cachedInputTokens ?? 0).toLocaleString()} cached · {run.usage.cacheWriteTokens !== undefined && `${run.usage.cacheWriteTokens.toLocaleString()} cache write · `}{(run.usage.outputTokens ?? 0).toLocaleString()} out
                 {run.usage.reasoningTokens ? ` (${run.usage.reasoningTokens.toLocaleString()} reasoning)` : ""}
               </p>
             )}

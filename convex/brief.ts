@@ -59,7 +59,7 @@ export const sweep = internalMutation({
     // A streak is company for a brief, not a reason for one.
     if (!lines.length) return null;
     if (todos.streak >= 2) lines.push(`A ${todos.streak}-day to-do streak`);
-    await ctx.scheduler.runAfter(0, internal.notify.notice, { kind: "brief", key: `brief:${today}`, topic: "brief", text: `Today:\n${lines.map((line) => `• ${line}`).join("\n")}` });
+    await ctx.scheduler.runAfter(0, internal.notify.notice, { kind: "brief", key: `brief:${today}`, topic: "brief", actions: [{ kind: "open", label: "Open to-dos", to: "todos" }], expiresAt: now + 12 * 3_600_000, text: `Today:\n${lines.map((line) => `• ${line}`).join("\n")}` });
     return null;
   },
 });

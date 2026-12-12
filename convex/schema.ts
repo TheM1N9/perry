@@ -1,7 +1,7 @@
 import { TURN_ERROR_CODES } from "../lib/turn-errors";
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
-import { vNotices, vNoticeClass } from "./lib/notices";
+import { vNotices, vNoticeActions, vNoticeClass } from "./lib/notices";
 
 export const vTurnErrorCode = v.union(...TURN_ERROR_CODES.map((code) => v.literal(code)));
 
@@ -43,6 +43,8 @@ export const vLineBy = v.union(v.literal("owner"), v.literal("assistant"), v.lit
 export const vUsage = v.object({
   inputTokens: v.optional(v.number()),
   cachedInputTokens: v.optional(v.number()),
+  /** Tokens written to the prompt cache, also part of input; unset where the engine does not report them. */
+  cacheWriteTokens: v.optional(v.number()),
   outputTokens: v.optional(v.number()),
   reasoningTokens: v.optional(v.number()),
   totalTokens: v.optional(v.number()),
@@ -1809,6 +1811,11 @@ export default defineSchema({
       sources: v.array(vSource), goalsAt: v.optional(v.number()), threadsAt: v.optional(v.number()),
       before: v.optional(v.object({ sources: v.array(vSource), goalsAt: v.optional(v.number()), threadsAt: v.optional(v.number()) })),
     })),
+    /** What its runs used the last week, a day at a time (lib/jobUsage.ts): unset until an engine reports tokens for a run. */
+    tokenUse: v.optional(v.object({
+      days: v.array(v.object({ day: v.string(), runs: v.number(), input: v.number(), cacheRead: v.number(), cacheWrite: v.optional(v.number()), output: v.number() })),
+      last: v.optional(v.number()),
+    })),
     lastError: v.optional(v.string()),
     /** When the owner dismissed its last error from Needs you. */
     seenAt: v.optional(v.number()),
@@ -1904,6 +1911,12 @@ export default defineSchema({
     heldFor: v.optional(v.union(v.literal("quiet"), v.literal("limit"), v.literal("call"))),
     /** A notice of one of Perry's own classes (lib/notices.ts): it is not counted against the daily limit. */
     noticeClass: v.optional(vNoticeClass),
+    /** What the screens offer as a button on a notice (lib/notices.ts, vNoticeAction). */
+    actions: v.optional(vNoticeActions),
+    /** After this a notice is no longer worth saying, to a phone it waited for or on a screen (a brief once the meeting began). */
+    expiresAt: v.optional(v.number()),
+    /** The owner put it away on a screen. */
+    dismissedAt: v.optional(v.number()),
   })
     .index("by_sent", ["sentAt"])
     .index("by_reserved", ["reservedAt"])

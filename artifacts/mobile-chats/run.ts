@@ -306,16 +306,23 @@ try {
   const heldBefore = await chatWords();
   await toList();
   await sleep(1500);
+  /** The words kept on the phone's disk, of every chat. */
+  const keptCopies = () => js(`Object.keys(localStorage).filter((key) => key.startsWith("perry.private.")).map((key) => localStorage.getItem(key)).join(" ")`) as Promise<string>;
+  const keptBefore = await keptCopies();
 
   holdChatMs = 8000;
   await call("vault:save", { label: "E2E one", value: words[0], by: "owner", conversationId: vaultChat });
   await sleep(1500);
+  const keptAtVault = await keptCopies();
   await openVaultChat();
   await sleep(1200);
   const afterVault = await chatWords();
   holdChatMs = 0;
   const hiddenOnce = await until(async () => { const now = await chatWords(); return now.includes("[saved in Logins & secrets]") && now.includes(words[1]); }, "Perry's answer, the word hidden", 30).then(() => true, () => false);
   const vaultAnswered = await chatWords();
+  const keptAgain = await until(async () => (await keptCopies()).includes(words[1]), "the copy made again", 20).then(() => keptCopies(), () => "");
+  check("vaultChangeDeletesWhatThePhoneKept", keptBefore.includes(words[0]) && keptAtVault === "" && keptAgain.includes(words[1]) && !keptAgain.includes(words[0]),
+    { keptBefore: keptBefore.includes(words[0]), keptAtVault: keptAtVault.length, keptAgain: [keptAgain.includes(words[0]), keptAgain.includes(words[1])] });
   check("vaultChangeEmptiesWhatMemoryHeld", heldBefore.includes(words[0]) && !afterVault.includes(words[0]) && hiddenOnce && !vaultAnswered.includes(words[0]),
     { heldBefore: heldBefore.includes(words[0]), afterVault: afterVault.includes(words[0]), hiddenOnce, answeredHasWord: vaultAnswered.includes(words[0]) });
   await toList();
@@ -329,6 +336,7 @@ try {
   cutStream(false);
   const streamBack = await until(() => streams.size > 0, "the change stream back", 60).then(() => true, () => false);
   await sleep(1500);
+  const keptAtReconnect = await keptCopies();
   await openVaultChat();
   await sleep(1200);
   const afterReconnect = await chatWords();
@@ -336,6 +344,8 @@ try {
   const hiddenTwice = await until(async () => { const now = await chatWords(); return now.split("[saved in Logins & secrets]").length - 1 >= 2 && !now.includes(words[1]); }, "Perry's answer, both words hidden", 30).then(() => true, () => false);
   check("streamBackAfterMissedChangeEmptiesWhatMemoryHeld", streamBack && !afterReconnect.includes(words[1]) && hiddenTwice,
     { streamBack, afterReconnect: afterReconnect.includes(words[1]), hiddenTwice });
+  const keptHidden = await until(async () => (await keptCopies()).includes("[saved in Logins & secrets]"), "the copy made again, both words hidden", 20).then(() => keptCopies(), () => "");
+  check("streamBackDeletesWhatThePhoneKept", keptAtReconnect === "" && keptHidden !== "" && !words.some((word) => keptHidden.includes(word)), { keptAtReconnect: keptAtReconnect.length, keptHidden: keptHidden.length });
   await shot("1c-vault-hidden");
   await toList();
 
@@ -1029,6 +1039,26 @@ try {
   listCountFrom = Infinity;
   check("coldStartPaintsKeptListBeforeLiveOne", keptFirst && lineShown && spinnerWithCache === 0, { keptFirst, lineShown, spinnerWithCache });
 
+  // --- The app opened again on a chat: its last words at once, before Perry has answered ---------------------------
+  await go(`/chat/${longChat}`);
+  await until(async () => (await keptCopies()).includes(`Fake grok reply to: seed message ${process.env.LONG ?? 36}`), "the chat kept", 30).catch(() => undefined);
+  const askedBefore = messageCalls.length;
+  holdChatMs = 9000;
+  const launchedAt = Date.now();
+  await launch(1);
+  // From the app opened again to the chat's last words on screen, with Perry's answer still held back.
+  const lastWords = `Fake grok reply to: seed message ${process.env.LONG ?? 36}`;
+  await until(async () => (await chatWords()).includes(lastWords), "the kept words", 9).catch(() => undefined);
+  const openToWordsMs = Date.now() - launchedAt;
+  const atLaunch = await chatWords();
+  await shot("28-relaunch-kept-words");
+  holdChatMs = 0;
+  const thenAll = await until(() => js(`[...document.querySelectorAll('[data-testid^="message-"]')].length > 0`) as Promise<boolean>, "Perry's messages", 20).then(() => true, () => false);
+  await until(async () => messageCalls.length > askedBefore, "the chat asked again", 20);
+  await sleep(9000);
+  const afterAnswer = await chatWords();
+  check("relaunchShowsTheChatsLastWordsAtOnce", atLaunch.includes(`Fake grok reply to: seed message ${process.env.LONG ?? 36}`) && thenAll && afterAnswer.includes(`Fake grok reply to: seed message ${process.env.LONG ?? 36}`), { atLaunch: atLaunch.slice(-200), thenAll, openToWordsMs });
+
   // --- Cold start without Perry: the last list, read only, and the header saying why (E49) --------------------------
   offline = true;
   await go("/");
@@ -1048,12 +1078,18 @@ try {
   await until(async () => (await text()).includes("as last seen"), "the offline list again", 60);
   const oldWords = { shown: (await text()).includes("OLD-KEPT-WORDS"), kept: await js(`(localStorage.getItem("perry.chats") ?? "").includes("OLD-KEPT-WORDS")`) as boolean };
   check("keptListHoldsNoMessageWords", keptHasNoWords && !oldWords.shown && !oldWords.kept, { keptHasNoWords, ...oldWords });
-  // Nothing Perry saved in a chat is kept on the phone's disk, though chats were read, made ready and opened (warm.ts).
-  // The outbox is left out: it keeps what the owner wrote until Perry has it (outbox.ts), as it did before. So are the
-  // chats' titles (the kept list), one of which is that chat's first message: only later messages and replies are looked for.
-  const keptWords = await js(`Object.keys(localStorage).filter((key) => key !== "perry.outbox").map((key) => localStorage.getItem(key)).join(" ")`) as string;
-  const savedWords = ["seed message", "Fake grok reply", "SLOW again", "here are two files"].filter((words) => keptWords.includes(words));
-  check("noSavedMessageWordsOnTheDisk", savedWords.length === 0, { savedWords, keys: await js(`Object.keys(localStorage)`) });
+  // Only the newest words of the last five chats opened are on the phone's disk, though more were read, made ready and
+  // opened (warm.ts, kept-messages.ts): no files, no tool's output. The outbox is left out: it keeps what the owner wrote
+  // until Perry has it (outbox.ts). So are the chats' titles (the kept list), one of which is that chat's first message.
+  const onDisk = await js(`Object.fromEntries(Object.keys(localStorage).map((key) => [key, localStorage.getItem(key)]))`) as Record<string, string>;
+  const copies = Object.entries(onDisk).filter(([name]) => name.startsWith("perry.private.")).map(([name, value]) => ({ id: name.slice("perry.private.".length), ...JSON.parse(value) as { messages: Array<Record<string, unknown>> } }));
+  const elsewhere = Object.entries(onDisk).filter(([name]) => name !== "perry.outbox" && !name.startsWith("perry.private.")).map(([, value]) => value).join(" ");
+  const savedWords = ["seed message", "Fake grok reply", "SLOW again", "here are two files"].filter((words) => elsewhere.includes(words));
+  const lastOpened = (JSON.parse(onDisk["perry.opened"] ?? "{}") as { ids?: string[] }).ids ?? [];
+  const fields = [...new Set(copies.flatMap((copy) => copy.messages.flatMap((message) => Object.keys(message))))].sort();
+  const most = { messages: Math.max(0, ...copies.map((copy) => copy.messages.length)), letters: Math.max(0, ...copies.map((copy) => copy.messages.reduce((sum, message) => sum + String(message.text).length, 0))) };
+  check("keepsOnlyTheLastFiveChatsNewestWords", savedWords.length === 0 && copies.length > 0 && copies.length <= 5 && lastOpened.length === 5 && copies.every((copy) => lastOpened.includes(copy.id))
+    && fields.every((field) => ["attachmentKey", "createdAt", "id", "role", "runId", "text"].includes(field)) && most.messages === 20 && most.letters <= 30_000, { savedWords, bytesPerChat: copies.map((copy) => JSON.stringify(copy).length), copies: copies.length, lastOpened: lastOpened.length, fields, most });
 
   // --- Cold start without Perry and nothing kept: a plain offline state, never an endless "Loading chats" -------
   await js(`(() => { localStorage.removeItem("perry.chats"); return true; })()`);
@@ -1066,6 +1102,19 @@ try {
   check("offlineWithoutKeptListShowsNoSpinner", offlineSpinners === 0 && !offlineText.includes("Loading chats") && (await count('[data-testid="chat-row"]')) === 0, { offlineSpinners, text: offlineText.slice(0, 300) });
   await shot("11-offline-nothing-kept");
   offline = false;
+
+  // --- Unpaired: no words are left on the phone ------------------------------------------------------------------
+  await go(`/chat/${longChat}`);
+  await until(async () => (await keptCopies()) !== "", "a chat kept", 60);
+  await go("/settings");
+  await until(() => visible('[data-testid="settings-unpair"]'), "Settings", 30);
+  await tap('[data-testid="settings-unpair"]');
+  await until(() => visible('[data-testid="action-sheet"]'), "Unpair asks first", 10);
+  await tap('[data-testid="action-sheet"] [aria-label="Unpair"]');
+  await until(() => visible('input[aria-label="Pairing code"]'), "the pair screen again", 30);
+  await sleep(1500);
+  const leftBehind = await js(`Object.keys(localStorage).filter((key) => key.startsWith("perry.private.") || key === "perry.opened")`) as string[];
+  check("unpairingLeavesNoWords", leftBehind.length === 0, { leftBehind });
 
   notes.pageErrors = pageErrors.slice(0, 20);
   check("noUncaughtPageErrors", pageErrors.length === 0, pageErrors.slice(0, 5));
