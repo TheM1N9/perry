@@ -17,6 +17,9 @@ const FILTERS = [
   { action: "android.intent.action.SEND", mime: "image/*" },
   { action: "android.intent.action.SEND", mime: "application/pdf" },
   { action: "android.intent.action.SEND_MULTIPLE", mime: "image/*" },
+  // Videos and any other file: the share menu lists Perry for all of them, as the iPhone's does (the extension takes any file).
+  { action: "android.intent.action.SEND", mime: "*/*" },
+  { action: "android.intent.action.SEND_MULTIPLE", mime: "*/*" },
 ];
 
 /** `{ ios: false }`: Android only (PERRY_IOS_SHARE=off). */

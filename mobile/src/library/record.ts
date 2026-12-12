@@ -13,7 +13,9 @@
  * piece, and the recording waits, paused, for the owner to continue.
  */
 import { RecordingPresets, getRecordingPermissionsAsync, requestRecordingPermissionsAsync, setAudioModeAsync, useAudioRecorder, type RecordingOptions } from "expo-audio";
+import * as Notifications from "expo-notifications";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Platform } from "react-native";
 import { BackendError } from "@/client/backend";
 import { useConvex } from "@/client/react";
 import { api } from "@/convex/_generated/api";
@@ -187,11 +189,21 @@ export function useMeetingRecording() {
     setPhaseNow("starting");
     try {
       let permission = await getRecordingPermissionsAsync();
-      if (!permission.granted && permission.canAskAgain) permission = await requestRecordingPermissionsAsync();
+      let prompted = false;
+      if (!permission.granted && permission.canAskAgain) { prompted = true; permission = await requestRecordingPermissionsAsync(); }
       if (!permission.granted) {
         setPhaseNow("idle");
         return setProblem({ message: "Perry can't use the microphone. Allow it in the phone's Settings → Perry, then try again.", settings: true });
       }
+      // Android 13+ hides the notification a recording runs under until the app may post notifications, and that notification is
+      // how the owner sees the phone is still listening with the screen off. Asked once, here; saying no still records.
+      if (Platform.OS === "android") {
+        const notifications = await Notifications.getPermissionsAsync().catch(() => null);
+        if (notifications && !notifications.granted && notifications.canAskAgain) { prompted = true; await Notifications.requestPermissionsAsync().catch(() => {}); }
+      }
+      // The system's permission box takes the app to the background, and its connection to Perry is made again as it comes back:
+      // a write sent in that moment is lost ("could not confirm"), and this one is not safe to send twice. Let the connection settle.
+      if (prompted) await new Promise<void>((resolve) => setTimeout(resolve, 1500));
       // Felt first: while the phone is set to record, iOS keeps haptics quiet.
       haptic.rigid();
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true, allowsBackgroundRecording: true });

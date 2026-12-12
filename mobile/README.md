@@ -52,7 +52,58 @@ pnpm exec expo run:ios --device --configuration Release
 A debug build loads its JavaScript from Metro on the Mac. For a phone that should
 work away from the Mac, add `--configuration Release`, which builds the
 JavaScript into the app.
-Android: `pnpm exec expo run:android` with Android Studio's SDK.
+### Android
+
+With the Android SDK (platform 36 or later, its build tools and an emulator or phone) and JDK 17 (`ANDROID_HOME`
+and `JAVA_HOME` set):
+
+```bash
+cd mobile
+pnpm exec expo prebuild --platform android --clean       # writes android/ (not committed)
+pnpm exec expo run:android --variant debug               # builds, installs, starts Metro
+pnpm exec expo run:android --variant release             # JavaScript built in, signed with the debug key
+```
+
+A debug build asks Metro for a manifest signed like the app's updates, so start Metro with
+`expo start --dev-client --private-key-path <key>` for a certificate you made yourself
+(`expo-updates codesigning:generate`, with `certs/phone-updates.crt` swapped for the new one while you work, never
+committed). On an emulator `adb reverse tcp:8081 tcp:8081` lets it reach Metro, and Perry on the same computer is
+`http://10.0.2.2:<port>`. A device that is not an emulator ought to build one ABI only (`-PreactNativeArchitectures=arm64-v8a`).
+
+What is iPhone-only stays out of the Android build by itself: `perry-live-activity`, `perry-private-files` and
+`t3-native-controls` list only `apple` in their `expo-module.config.json`, and the app-intents, live-activity and
+share-extension plugins change only the Xcode project. `perry-anywhere` and `perry-share` have Kotlin
+(`modules/*/android`). iroh's builds for computers, which its Android library brings along, are left out of the APK
+(`app.json`, `packagingOptions`), and `modules/perry-anywhere/android/consumer-rules.pro` keeps iroh's JNA bindings out of
+R8's way in a release build.
+
+What Android doesn't have yet: push (needs a Firebase file, so Settings → Notifications says the build can't
+receive them and the Board stays), lock-screen live updates for a recording or a running reply, app shortcuts (the
+Siri equivalent), Pause and Stop in the recording's notification, and predictive back (off in the manifest, so the Back
+button and gesture work as before).
+
+**Signing a release.** `plugins/android-signing` makes the release build's signing config in the generated `android/app/build.gradle`,
+from three environment variables Gradle reads at build time (the password is never printed, and never in a file of the repository):
+
+| Variable | Default |
+| --- | --- |
+| `PERRY_ANDROID_KEYSTORE` | `~/.perry-android/perry-release.keystore`, when it exists |
+| `PERRY_ANDROID_KEY_ALIAS` | `perry-release` |
+| `PERRY_ANDROID_KEYSTORE_PASSWORD_FILE` | `~/.perry-android/keystore-password.txt` (the store and key share it) |
+
+```bash
+pnpm exec expo prebuild --platform android --clean
+cd android
+./gradlew assembleRelease     # app/build/outputs/apk/release/app-release.apk
+./gradlew bundleRelease       # app/build/outputs/bundle/release/app-release.aab
+$ANDROID_HOME/build-tools/<version>/apksigner verify --print-certs app/build/outputs/apk/release/app-release.apk
+```
+
+The signed APK's certificate has the SHA-256 `3A:F9:2E:A5:…:8A:F3`, which is what Firebase and Google Play are told to
+expect. Without the keystore or the password file the release build falls back to the debug key and says so in Gradle's
+output: that APK installs, but it is not Perry's, and a phone with the signed one can't take it as an update (nor the other
+way round: uninstall first). The keystore and the password live in `~/.perry-android/` (mode 600) and are never committed
+(`.gitignore` refuses `*.keystore`, `*.jks`, `*.p12` and `keystore-password*`).
 
 Once installed, `pnpm --dir mobile start` serves the JavaScript to it; native
 changes (a new native module, `app.json`) need the build again.
@@ -350,8 +401,9 @@ from `src/share/inbox.tsx`: into the chat outbox (uploads, waiting without a con
 to-do; a to-do that can't be added for want of a connection stays queued until the app is next in front. iOS gives an extension
 no background time to reach the computer, and none to start the app, so with Perry closed the share waits in the folder and a
 notification says "Open Perry to send it"; with the app running (even in the background) it goes at once. The extension lists the
-recent chats the app last wrote for it. Android: an `ACTION_SEND` filter on the main activity; the app opens New chat with the
-text and files in the box (`modules/perry-share/android`).
+recent chats the app last wrote for it. Android: an `ACTION_SEND` and `ACTION_SEND_MULTIPLE` filter on the main activity, for text, photos, PDFs, video and any other
+file (`*/*`); the app opens New chat once, with the text and files added to what is in the box, also when New chat is already
+showing. A share that comes while the phone is unpaired is kept until it is paired (`modules/perry-share/android`).
 
 The extension needs the **App Group**, which Xcode registers for the team that signs the app and the extension (set it on the
 `Perry` and `PerryShareExtension` targets): a paid Apple Developer account. With a free Apple ID build with

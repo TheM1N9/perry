@@ -15,12 +15,29 @@ class ShareModule : Module() {
     Name("PerryShare")
     Events("onShared")
 
-    /** What the activity was opened with, once: a second call finds nothing. Off the main thread: it copies files. */
-    AsyncFunction("takeShared") { read(appContext.currentActivity?.intent) }
+    /** What the activity was opened with, or what came while nobody listened (unpaired), once: a second call finds nothing. Off the main thread: it copies files. */
+    AsyncFunction("takeShared") {
+      val waiting = synchronized(lock) { pending.also { pending = null } }
+      waiting ?: read(appContext.currentActivity?.intent)
+    }
 
-    /** The app was already running when something was sent to it. */
-    OnNewIntent { intent -> Thread { read(intent)?.let { sendEvent("onShared", it) } }.start() }
+    /** The share inbox is only there while the phone is paired. */
+    OnStartObserving("onShared") { synchronized(lock) { listening = true } }
+    OnStopObserving("onShared") { synchronized(lock) { listening = false } }
+
+    /** The app was already running when something was sent to it. Kept for the inbox when none is listening, not dropped. */
+    OnNewIntent { intent ->
+      Thread {
+        val shared = read(intent) ?: return@Thread
+        val now = synchronized(lock) { listening }
+        if (now) sendEvent("onShared", shared) else synchronized(lock) { pending = shared }
+      }.start()
+    }
   }
+
+  private val lock = Any()
+  private var listening = false
+  private var pending: Map<String, Any?>? = null
 
   @Suppress("DEPRECATION")
   private fun read(intent: Intent?): Map<String, Any?>? {
