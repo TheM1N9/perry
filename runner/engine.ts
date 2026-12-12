@@ -425,8 +425,11 @@ export interface Engine {
   login(method?: string): Promise<LoginFlow>;
   logout(): Promise<void>;
   runTurn(input: TurnInput, sink: TurnSink): Promise<TurnResult>;
-  /** For `steer` "native" and "concurrent-prompt". */
-  steer?(handle: TurnHandle, message: { prompt: string; attachments: EngineAttachment[]; skills?: NamedSkill[] }): Promise<void>;
+  /**
+   * For `steer` "native" and "concurrent-prompt". It resolves once the engine took the message; "late" when it only
+   * showed it read it after the reply the message was sent into (the dashboard then places it below that reply).
+   */
+  steer?(handle: TurnHandle, message: { prompt: string; attachments: EngineAttachment[]; skills?: NamedSkill[] }): Promise<void | "late">;
   /**
    * The chat's access changed while the turn runs: act on it from the turn's
    * next step. Without it, the access the turn started with holds, except

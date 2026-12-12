@@ -35,7 +35,9 @@ export function deliveryText(delivery: MessageDelivery, fallbackEngine?: EngineK
  * shows it), and a stopped or failed reply has a row of its own.
  */
 export function MessageDeliveryStatus({ delivery }: { delivery?: MessageDelivery }) {
-  if (!delivery || (delivery.stage === "sent" && !delivery.following) || delivery.stage === "stopped" || delivery.stage === "failed") return null;
+  // A message sent into a running reply says nothing: it sits in the chat where it was sent, as Claude Code shows it.
+  if (!delivery || (delivery.stage === "sent" && !delivery.following) || delivery.stage === "stopped" || delivery.stage === "failed"
+    || (delivery.following && (delivery.stage === "waiting" || delivery.stage === "sent"))) return null;
   const [label, detail] = deliveryText(delivery);
   const Icon = delivery.stage === "sent" ? CheckIcon : delivery.stage === "sending" || delivery.stage === "starting" || delivery.stage === "uploading" ? ArrowUpIcon : Clock3Icon;
   return <p role="status" aria-live="polite" aria-atomic="true" title={detail} data-message-delivery={delivery.stage}

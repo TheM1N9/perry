@@ -1125,12 +1125,13 @@ ${text}` } : asked;
       if (!turn?.engine || !turn.handle || stopRequested.has(steer.turnId) || stopping.has(steer.turnId) || steered.has(steer._id)) continue;
       const { engine, handle } = turn;
       const delivery = createSteerDelivery(async () => {
-        await steerRunningTurn(engine, handle, async () => {
+        const read = await steerRunningTurn(engine, handle, async () => {
           const files = await prepared(steer.attachments, turn.guest);
           if (stopRequested.has(steer.turnId) || stopping.has(steer.turnId)) throw new Error("The reply was stopped before this message could join it.");
           return { ...withText(withSkills(engine, steer.prompt, turn.guest), files.text), attachments: files.attachments };
         });
         console.log(dim(`  steered the ${engine.label} turn with a new message`));
+        return read;
       }, async (outcome) => {
         await client.mutation(api.codex.ackSteer, { token, id: steer._id, ...outcome });
       });

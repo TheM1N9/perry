@@ -82,7 +82,7 @@ export type ChatMessage = {
   delivery?: MessageDelivery;
   queued?: QueuedTurn;
   /** The active reply this message is being prepared for, awaiting, or has joined. */
-  steer?: { runId: Id<"runs">; status: "preparing" | "pending" | "applied" };
+  steer?: { runId: Id<"runs">; status: "preparing" | "pending" | "applied" | "late" };
   /** The memories a reply said it relied on (codex.finishTurn). */
   memories?: Array<{ id: string; text: string }>;
   reactions?: { owner?: string; perry?: string };
@@ -1217,7 +1217,7 @@ function inFlight(conversation: Doc<"conversations">, turns: Doc<"codexTurns">[]
       const target = byId.get(steer.turnId);
       return { ...entry(steer.prompt, steer.createdAt), runId: steer.runId,
         delivery: { stage: steer.status === "applied" ? "sent" as const : "waiting" as const, engine: steer.engine ?? target?.engine, following: true as const },
-        ...(target ? { steer: { runId: target.runId, status: steer.status === "applied" ? "applied" as const : "pending" as const } } : {}) };
+        ...(target ? { steer: { runId: target.runId, status: steer.status === "applied" ? steer.late ? "late" as const : "applied" as const : "pending" as const } } : {}) };
     }),
   ];
   return items.sort((a, b) => a.at - b.at);
