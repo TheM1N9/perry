@@ -987,13 +987,13 @@ ${text}` } : asked;
   /**
    * A long session compacted while its chat is idle (PERRY_IDLE_COMPACT_MIN
    * after the chat's last turn, under the engines' prompt caches' five
-   * minutes), so the owner's next message neither waits for a compaction nor
+   * minutes, and under the 3 a Claude `claude` waits before closing, which it needs to do this), so the owner's next message neither waits for a compaction nor
    * has the whole session read back in. Never while a turn of the chat runs or
    * waits, here or not yet here (idleCompaction "begin"); a turn that comes
    * meanwhile stops it (the engine's idleCompact). One timer per chat, replaced
    * by its next turn's.
    */
-  const IDLE_COMPACT_MS = (Number(process.env.PERRY_IDLE_COMPACT_MIN) || 4) * 60_000;
+  const IDLE_COMPACT_MS = (Number(process.env.PERRY_IDLE_COMPACT_MIN) || 2) * 60_000;
   const idleTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const notIdle = (chat: string) => {
     clearTimeout(idleTimers.get(chat));

@@ -188,6 +188,11 @@ function planName(plan?: string | null): string | undefined {
 type Spare = { app: CodexAppServer; id: Promise<string | null> };
 /** How many spare threads are kept: one per distinct way of starting a chat (a web chat, a job's, a phone's). */
 const SPARES = 2;
+/** How long the app-server runs with no turn, agent or look using it before it is ended (PERRY_CODEX_IDLE_MIN). */
+const IDLE_MS = (Number(process.env.PERRY_CODEX_IDLE_MIN) || 5) * 60_000;
+/** What a look at the status or the plan limits keeps it for, and how long its last status stands while it is stopped. */
+const LOOK_KEEP_MS = 45_000;
+const LOOK_EVERY_MS = 10 * 60_000;
 /** How many chats' threads the app-server keeps loaded between their turns (PERRY_CODEX_LOADED). */
 const LOADED_MAX = Math.max(1, Math.floor(Number(process.env.PERRY_CODEX_LOADED)) || 8);
 
@@ -255,10 +260,14 @@ export class CodexEngine implements Engine {
   /** `warn` says what the owner should know, such as skills that could not load. */
   constructor(private readonly warn: (line: string) => void = () => {}) {}
 
-  /** The app-server, started when first needed and again after it exits, at most every 30 seconds. */
-  private ensure(): Promise<CodexAppServer> {
-    if (this.app && !this.app.closed) return Promise.resolve(this.app);
-    if (this.starting) return this.starting;
+  /**
+   * The app-server, started when first needed and again after it exits, at most every 30 seconds.
+   * It is ended after IDLE_MS with nothing using it (keep). A `look` (the runner's 30-second probe of status and
+   * limits) is not a use: one that starts it keeps it only LOOK_KEEP_MS, and one that finds it running changes nothing.
+   */
+  private ensure(look = false): Promise<CodexAppServer> {
+    if (this.app && !this.app.closed) { if (!look) this.keep(IDLE_MS); return Promise.resolve(this.app); }
+    if (this.starting) { if (!look) this.keep(IDLE_MS); return this.starting; }
     if (Date.now() - this.lastAttempt < 30_000) return Promise.reject(new Error("Codex app-server is unavailable. Retrying shortly."));
     this.lastAttempt = Date.now();
     this.starting = (async () => {
@@ -311,6 +320,7 @@ export class CodexEngine implements Engine {
           if (this.app === app) this.app = null;
         });
         this.app = app;
+        this.keep(look ? LOOK_KEEP_MS : IDLE_MS);
         return app;
       } catch (error) {
         app.close();
@@ -320,9 +330,53 @@ export class CodexEngine implements Engine {
     return this.starting;
   }
 
+  /** When the app-server is ended if nothing has used it by then, and the timer that does it. */
+  private idleAt = 0;
+  private idle?: ReturnType<typeof setTimeout>;
+  /** Compactions running: each waits on the app-server without a turn of its own (turns). */
+  private compacting = 0;
+  /** The last status read, so a look at a stopped app-server does not start it to read the same again (status). */
+  private looked: { at: number; status: EngineStatus } | null = null;
+
+  private stopTimer() {
+    clearTimeout(this.idle);
+    this.idle = undefined;
+    this.idleAt = 0;
+  }
+
+  /** Keep the app-server for at least `ms` more: a later, longer wait is never cut short by a shorter one. */
+  private keep(ms: number) {
+    const due = Date.now() + ms;
+    if (this.idle && this.idleAt >= due) return;
+    clearTimeout(this.idle);
+    this.idleAt = due;
+    this.idle = setTimeout(() => this.stopIdle(), ms);
+    this.idle.unref?.();
+  }
+
+  /**
+   * End the app-server (72 MB or more) once nothing has used it for a while: the next turn or look starts it,
+   * and each chat's thread is resumed by its id, with the conversation kept. Codex itself unloads a thread
+   * with no subscriber after thread_unload_delay_secs; this ends the process once there is none left to serve.
+   */
+  private stopIdle() {
+    this.idle = undefined;
+    this.idleAt = 0;
+    const app = this.app;
+    if (!app || app.closed) return;
+    if (this.turns.size || this.agents.size || this.compacting || this.starting) { this.keep(IDLE_MS); return; }
+    this.app = null;
+    this.lastAttempt = 0;
+    this.loaded.clear();
+    for (const [key, spare] of this.spares) if (spare.app === app) this.spares.delete(key);
+    app.close();
+  }
+
   async status(): Promise<EngineStatus> {
+    // The runner looks every 30 seconds; a stopped app-server is not started again for each look.
+    if (!this.app && !this.starting && this.looked && Date.now() - this.looked.at < LOOK_EVERY_MS) return this.looked.status;
     try {
-      const app = await this.ensure();
+      const app = await this.ensure(true);
       const account = await app.account();
       const signedIn = account.authMode === "chatgpt";
       const status: EngineStatus = {
@@ -334,6 +388,7 @@ export class CodexEngine implements Engine {
         models: signedIn ? await app.models().catch(() => []) : [],
       };
       await this.followUpdates(app);
+      this.looked = { at: Date.now(), status };
       return status;
     } catch (error) {
       // An app-server that will not start still says its version, which may be why.
@@ -370,6 +425,7 @@ export class CodexEngine implements Engine {
 
   /** ChatGPT's device code: the owner opens a page, signs in and types the code. */
   async login(): Promise<LoginFlow> {
+    this.looked = null;
     const app = await this.ensure();
     if ((await app.account()).authMode === "chatgpt") return { interaction: null, done: Promise.resolve(), cancel: () => {} };
     const login = await app.request<{ type?: string; loginId?: string; verificationUrl?: string; userCode?: string }>("account/login/start", { type: "chatgptDeviceCode" });
@@ -385,6 +441,7 @@ export class CodexEngine implements Engine {
   }
 
   async logout(): Promise<void> {
+    this.looked = null;
     await (await this.ensure()).request("account/logout", {});
   }
 
@@ -394,7 +451,7 @@ export class CodexEngine implements Engine {
    * again. An API key has no plan limits.
    */
   async limits(fresh = false): Promise<PlanLimits | null> {
-    const app = await this.ensure();
+    const app = await this.ensure(true);
     if (fresh || Date.now() - app.rateLimitsAt > 60_000) {
       if ((await app.account()).authMode !== "chatgpt") return null;
       await app.readRateLimits();
@@ -694,6 +751,7 @@ export class CodexEngine implements Engine {
       }
     } finally {
       this.turns.delete(id);
+      this.keep(IDLE_MS);
       // A thread Codex still has loaded keeps the skills it was resumed with, so a skill added since would be
       // found in a chat with someone else: its thread is let go after each turn, and resumed afresh with the next.
       if (guest) void app.request("thread/unsubscribe", { threadId: id }).catch(() => {});
@@ -723,9 +781,12 @@ export class CodexEngine implements Engine {
 
   async compact(cursor: string, cwd: string): Promise<void> {
     const app = await this.ensure();
+    this.compacting += 1;
     try {
       await app.compact(cursor, cwd);
     } finally {
+      this.compacting -= 1;
+      this.keep(IDLE_MS);
       // Compacting loads the thread with none of its turn's settings; let go, the next turn resumes it with its own
       // (a chat with someone else keeps its lockdown and no skills, issue #163).
       await app.request("thread/unsubscribe", { threadId: cursor }).catch(() => {});
@@ -856,6 +917,7 @@ export class CodexEngine implements Engine {
   }
 
   kill(): void {
+    this.stopTimer();
     this.loaded.clear();
     this.app?.close("SIGKILL");
   }
@@ -868,6 +930,8 @@ export class CodexEngine implements Engine {
   /** The app-server holds the old Codex's files open: it is ended, and the next look starts the one installed then, at once. */
   reload(): void {
     const app = this.app;
+    this.stopTimer();
+    this.looked = null;
     this.app = null;
     this.loaded.clear();
     this.lastAttempt = 0;
