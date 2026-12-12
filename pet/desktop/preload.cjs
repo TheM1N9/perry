@@ -14,10 +14,23 @@ if (location.protocol === "file:") {
     retry: () => ipcRenderer.invoke("desktop:retry"),
     pairAgain: () => ipcRenderer.invoke("desktop:pair-again"),
     pair: (address, code) => ipcRenderer.invoke("desktop:pair", String(address), String(code)),
-    setUp: () => ipcRenderer.invoke("desktop:setup"),
+    // `route`: "/settings/devices" for Moving to a new computer? (the dashboard opens there once Perry is set up); else the first page.
+    setUp: (route) => ipcRenderer.invoke("desktop:setup", typeof route === "string" ? route : undefined),
     cancelSetup: () => ipcRenderer.invoke("desktop:setup-cancel"),
     leaveSetup: () => ipcRenderer.invoke("desktop:setup-back"),
     copy: (text) => ipcRenderer.invoke("desktop:copy", String(text)),
+    // Permissions (permissions.js): each row's status ({ platform, rows: [{ id, status, restart? }] }); asking for one, with
+    // `on` for the two switches (login, wake), answering { opened, rows }; and that one's page in the system's Settings.
+    permissions: () => ipcRenderer.invoke("desktop:permissions"),
+    askPermission: (id, on) => ipcRenderer.invoke("desktop:permission-ask", String(id), typeof on === "boolean" ? on : undefined),
+    openPermissionSettings: (id) => ipcRenderer.invoke("desktop:permission-open", String(id)),
+    // The Permissions step is showing while setup runs: the dashboard waits for the owner's Continue.
+    setupHold: (on) => ipcRenderer.invoke("desktop:setup-hold", on === true),
+    // An extra computer: about to pair (true) or not after all; its role; the devices of Perry's for the last step; and done.
+    joinBegin: (on) => ipcRenderer.invoke("desktop:join-begin", on !== false),
+    setRoles: (roles) => ipcRenderer.invoke("desktop:roles", { pet: roles?.pet === true }),
+    devices: () => ipcRenderer.invoke("desktop:devices"),
+    finish: () => ipcRenderer.invoke("desktop:finish"),
   });
 }
 
@@ -38,7 +51,9 @@ const frame = /^(https?|file):$/.test(location.protocol) ? ipcRenderer.sendSync(
 if (frame) {
   let zoom = 0;
   let dark = null;
-  const isDark = () => root().classList.contains("dark") || (!root().classList.contains("light") && matchMedia("(prefers-color-scheme: dark)").matches);
+  // The app's own screen is a sunlit scene, light in either theme, but for the skeleton of the dashboard it stands in for.
+  const scene = location.protocol === "file:";
+  const isDark = () => (!scene || root().dataset.scene === "skeleton") && (root().classList.contains("dark") || (!root().classList.contains("light") && matchMedia("(prefers-color-scheme: dark)").matches));
   const look = () => {
     const nowZoom = webFrame.getZoomFactor();
     const nowDark = isDark();
@@ -53,7 +68,7 @@ if (frame) {
     root().toggleAttribute("data-desktop-fullscreen", frame.fullscreen);
     look();
     // The dashboard's theme is a class on <html> (next-themes); the app's own screen follows the system's.
-    new MutationObserver(look).observe(root(), { attributes: true, attributeFilter: ["class"] });
+    new MutationObserver(look).observe(root(), { attributes: true, attributeFilter: ["class", "data-scene"] });
     matchMedia("(prefers-color-scheme: dark)").addEventListener("change", look);
     // A new zoom gives the page a new width.
     addEventListener("resize", look);

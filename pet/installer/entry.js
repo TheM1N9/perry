@@ -6,6 +6,10 @@
 
 import { spawn } from "node:child_process";
 import { app } from "electron";
+import { enableCompileCache } from "./compile-cache.js";
+
+// Before main.js and everything it loads: what Electron's Node compiles of them is kept for the next start.
+enableCompileCache();
 
 // Opened from the Start menu, Finder or an app launcher, which pass nothing: it is the desktop app, not only the pet.
 if (!process.argv.includes("--desktop")) process.argv.push("--desktop");

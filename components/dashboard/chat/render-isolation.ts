@@ -1,11 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-/** Stable event identity, with the handler from the latest committed render. */
+/**
+ * Stable event identity, with the handler from the latest committed render. Set in an insertion effect, which runs
+ * before any layout effect in the tree, so a child's layout effect that calls it already sees this render's handler.
+ */
 export function useChatEvent<Args extends unknown[], Result>(handler: (...args: Args) => Result) {
   const current = useRef(handler);
-  useLayoutEffect(() => { current.current = handler; });
+  useInsertionEffect(() => { current.current = handler; });
   return useCallback((...args: Args) => current.current(...args), []);
 }
 

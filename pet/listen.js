@@ -35,6 +35,7 @@ import { release as osRelease } from "node:os";
 import { join } from "node:path";
 import { accumulator } from "./diarize.js";
 import { readVoices, rememberOwner, saveMeeting } from "./voices.js";
+import { throttle } from "./throttle.js";
 
 /** With this much sound waiting to be written down, the others' chunks are not cut into turns until the worker has caught up. */
 const TURNS_WHILE_BEHIND_MS = 45_000;
@@ -570,12 +571,13 @@ export function listener({ here, models, voices = join(models, "..", "voices"), 
       show: false, title: "Perry is listening", skipTaskbar: true,
       webPreferences: {
         preload: join(here, "meeting-preload.cjs"), sandbox: true, contextIsolation: true, partition,
-        // Hidden, and heard all the same.
-        backgroundThrottling: false, autoplayPolicy: "no-user-gesture-required",
+        autoplayPolicy: "no-user-gesture-required",
         additionalArguments: [`--perry-loopback=${mode}`],
       },
     });
     session.window = win;
+    // Hidden, and heard all the same: its page runs at full speed while it listens, and goes with the window (closeWindow).
+    throttle(win).hold("listening");
     win.webContents.on("render-process-gone", () => {
       if (current === session && session.phase === "listening") void end(session, "Perry stopped hearing the call, because the page that listens crashed. What he wrote down so far is kept.");
     });

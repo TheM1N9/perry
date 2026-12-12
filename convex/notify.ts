@@ -7,7 +7,7 @@ import { APPROVAL_TTL_MS, asker, ASK, BRAIN_TTL_MS, ESCALATE_MS, isPendingForOwn
 import { DESK_ACTIVE_MS, deskUsedAt, recipientsFor, vPushKind, type PushKind, type Recipient } from "./push";
 import { questionWaiting } from "./questions";
 import { inCall, runningPets } from "./todos";
-import { noticeOn, NOTICE_TITLE, URGENT, vNoticeClass, type NoticeClass } from "./lib/notices";
+import { collapseOf, NOTICE, PUSH, noticeOn, NOTICE_TITLE, topicName, URGENT, vNoticeClass, type NoticeClass } from "./lib/notices";
 import { hide, savedValues } from "./vault";
 import type { PushMessage } from "../server/push";
 import { loadConversation } from "./brain";
@@ -137,10 +137,15 @@ export const reviewDecision = internalAction({
   },
 });
 
-/** A notice's place in `sent.fromId`: the server's own memory that this was said, whichever pet, phone or computer asked. */
-const NOTICE = "notice:";
 /** The phone push that carries each class of notice, where it has one. */
-const NOTICE_PUSH: Partial<Record<NoticeClass, PushKind>> = { health: "health" };
+const NOTICE_PUSH: Partial<Record<NoticeClass, PushKind>> = { health: "health", news: "news", headsUp: "headsup", brief: "brief" };
+/** The other way: which class of notice a push kind carries. */
+const NOTICE_OF: Partial<Record<PushKind, NoticeClass>> = { health: "health", news: "news", headsup: "headsUp", brief: "brief" };
+
+/** Whether a notice for this key was already raised, so a sweep need not ask again. */
+export async function noticeSaid(ctx: QueryCtx, key: string): Promise<boolean> {
+  return Boolean(await ctx.db.query("sent").withIndex("by_from", (q) => q.eq("fromId", `${NOTICE}${key}`)).first());
+}
 
 /**
  * The one way Perry raises something on his own that is not a heartbeat finding, a job's result or a reminder
@@ -167,7 +172,7 @@ export const notice = internalAction({
     const target: Target | null = await ctx.runQuery(internal.channels.target, {});
     if (!target) return true;
     const admitted: { id: Id<"sent">; held: boolean } = await ctx.runMutation(internal.notify.admit, {
-      from: "other", text: args.text, noticeClass: args.kind, channel: target.channel,
+      from: "other", text: args.text, noticeClass: args.kind, channel: target.channel, ...(args.topic ? { name: topicName(args.topic) } : {}),
       ...(target.channel !== "web" ? { recipient: target.externalId } : {}), keepsRules: target.channel !== "web",
     });
     if (!admitted.held) await send(ctx, target, args.text, undefined, [admitted.id]);
@@ -187,7 +192,7 @@ export const recordNotice = internalMutation({
     if (await ctx.db.query("sent").withIndex("by_from", (q) => q.eq("fromId", fromId)).first()) return null;
     const now = Date.now();
     // Not a message to anyone: the record of one, which a push reads its words from. Channel "web" is never held nor counted.
-    const id = await ctx.db.insert("sent", { from: "other", fromId, ...(args.topic ? { name: args.topic.slice(0, 40) } : {}), text: args.text, channel: "web", noticeClass: args.kind, createdAt: now, sentAt: now, seenAt: now, deliveryState: "delivered" });
+    const id = await ctx.db.insert("sent", { from: "other", fromId, ...(args.topic ? { name: topicName(args.topic) } : {}), text: args.text, channel: "web", noticeClass: args.kind, createdAt: now, sentAt: now, seenAt: now, deliveryState: "delivered" });
     await forgetOld(ctx);
     return id;
   },
@@ -645,8 +650,6 @@ export const releaseHeld = internalAction({
 
 /** The notification category the app registers for Approve and Deny on the notification itself, with actions "approve" and "deny". */
 const APPROVAL_CATEGORY = "perry_approval";
-/** Marks a push's row in `sent`: `push:<what it replaces>`. */
-const PUSH = "push:";
 /** A push that has waited this long is let go. */
 const WAIT_MOST_MS = 24 * 3_600_000;
 const PREVIEW_CHARS = 140;
@@ -750,17 +753,18 @@ async function pushItem(ctx: QueryCtx, kind: PushKind, id: string, askedAt: numb
       urgent: true, ttl: day,
     };
   }
-  if (kind === "health") {
+  const cls = NOTICE_OF[kind];
+  if (cls) {
     const rowId = ctx.db.normalizeId("sent", id);
     const row = rowId ? await ctx.db.get(rowId) : null;
-    if (row?.noticeClass !== "health" || row.cancelledAt !== undefined) return null;
-    // What a later push replaces: the topic the notice was raised for, else this notice alone.
-    const collapse = `health-${row.name ?? row._id}`.slice(0, 60);
+    if (row?.noticeClass !== cls || row.cancelledAt !== undefined) return null;
+    const title = NOTICE_TITLE[cls];
+    // What a later push replaces: the topic the notice was raised for (a problem and its good news share one), else this notice alone.
     return {
-      collapse, thread: "health", data: { kind, noticeId: row._id },
-      title: NOTICE_TITLE.health, hidden: "Open Perry to see what's wrong.",
-      shown: { title: NOTICE_TITLE.health, body: preview(row.text, secrets) },
-      urgent: true, notice: "health", ttl: day,
+      collapse: collapseOf(row.name ?? row._id), thread: "notices", data: { kind, noticeId: row._id },
+      title, hidden: cls === "health" ? "Open Perry to see what's wrong." : "Open Perry to see it.",
+      shown: { title, body: preview(row.text, secrets) },
+      ...(URGENT[cls] ? { urgent: true } : {}), notice: cls, ttl: day,
     };
   }
   const rowId = ctx.db.normalizeId("meetings", id);
@@ -812,7 +816,8 @@ export const app = internalMutation({
     const later = async (ms = 60_000) => { await ctx.scheduler.runAfter(Math.max(1_000, Math.min(ms, 60_000)), internal.notify.app, args); return null; };
     const [pet] = await runningPets(ctx, now);
     const escalating = args.kind === "approval" && now - args.askedAt >= ESCALATE_MS;
-    if (!escalating && now - Math.max(deskUsedAt(), pet?.activeAt ?? 0) < DESK_ACTIVE_MS) {
+    // The daily brief is for the morning, at the desk or not: it does not wait for the owner to leave it.
+    if (!escalating && args.kind !== "brief" && now - Math.max(deskUsedAt(), pet?.activeAt ?? 0) < DESK_ACTIVE_MS) {
       if (args.kind === "reply" || args.kind === "meeting") return null;
       return await later(args.kind === "approval" ? args.askedAt + ESCALATE_MS - now : undefined);
     }

@@ -30,7 +30,7 @@ const PICKS = "new-chat";
 let held: { serverId: string; picks: Picks } | null = null;
 const listeners = new Set<() => void>();
 
-function newPicks(serverId: string): Picks {
+export function newPicks(serverId: string): Picks {
   if (held?.serverId !== serverId) {
     const kept = readKeptNow<{ serverId: string; picks: Picks }>(PICKS);
     held = { serverId, picks: kept?.serverId === serverId ? { ...kept.picks, access: undefined } : {} };

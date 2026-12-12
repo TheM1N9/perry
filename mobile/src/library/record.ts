@@ -67,6 +67,9 @@ export function useMeetingRecording() {
   const [waiting, setWaiting] = useState(0);
   const [problem, setProblem] = useState<{ message: string; settings?: boolean } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [meetingId, setMeetingId] = useState<string | null>(null);
+  /** Sends the notes typed during the recording; set by the notes box while it shows (library/notes.ts), awaited before the meeting is closed. */
+  const sendNotes = useRef<(() => Promise<void>) | null>(null);
 
   /** Everything about the recording that is under way, read by timers and callbacks that outlive a render. */
   const run = useRef({
@@ -197,6 +200,7 @@ export function useMeetingRecording() {
       await openRecorder();
       if (!state.mounted) { void recorder.stop().catch(() => {}); void client.mutation(api.meetings.abandonPhone, { key, id: meeting.id }).catch(() => {}); return; }
       setSent(0); setWaiting(0); setElapsedMs(0);
+      setMeetingId(meeting.id);
       setPhaseNow("recording");
     } catch (error) {
       if (state.id) void client.mutation(api.meetings.abandonPhone, { key, id: state.id }).catch(() => {});
@@ -265,6 +269,8 @@ export function useMeetingRecording() {
         if (state.mounted) setProblem({ message: state.failed ? "The recording couldn't be sent to Perry. Check the connection and try again." : "Nothing was recorded." });
         return;
       }
+      // The notes typed meanwhile reach Perry before the write-up begins; if they can't, they are kept and sent next time.
+      await sendNotes.current?.().catch(() => {});
       await client.mutation(api.meetings.finishPhone, { key, id });
       state.id = null;
       finished = true;
@@ -361,7 +367,7 @@ export function useMeetingRecording() {
   }, [recorder, client, key]);
 
   return {
-    phase, elapsedMs, sent, waiting, problem, notice, doneId,
+    phase, elapsedMs, sent, waiting, problem, notice, doneId, meetingId, sendNotes,
     start, pause: pauseRecording, resume, stop, discard,
     dismissProblem: () => setProblem(null),
   };

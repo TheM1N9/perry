@@ -24,6 +24,7 @@ import { keepPerry } from "./keeper.js";
 import { registerLinks, routeOfLink } from "./links.js";
 import { reports } from "./report.js";
 import { bundledPerry } from "./release.js";
+import { granted, permissions as systemPermissions } from "./permissions.js";
 import { oldSetupInUse, releaseMoveDue, removeOldSetup, setupFlow } from "./setup.js";
 import { appUpdates } from "./updater.js";
 import { call, desktopState, healthy, launcherFile, locate, moveTo, pair, quitPerry, resolveConnection, runPerry, serverVersion, settingsFile, unencrypted, unpair } from "./server.js";
@@ -130,6 +131,19 @@ export function createDesktop(host) {
   let pairing = false;
   /** Setting Perry up on this computer (setup.js), once asked for: kept, as the window can close and open again meanwhile. */
   let setup = null;
+  /**
+   * The onboarding's Permissions step is on screen while setup still runs (screen.html): the dashboard waits for the
+   * owner's Continue (desktop:setup-hold) rather than opening over it as soon as Perry is up. `held` is that wait, and
+   * `heldDone` that setup finished meanwhile; `then` is the page to open after, if not the first.
+   */
+  let held = false;
+  let heldDone = false;
+  let then = "/";
+  /** This computer was asked to be an extra one (desktop:join-begin): once paired, the screen goes on to its role, permissions and the device list before the dashboard opens. */
+  let joining = false;
+  /** What the system lets the app do (permissions.js), made when first asked, and what Perry was last told of it. */
+  let systemAllowed = null;
+  let toldPermissions = "";
   /** Whether the move onto the carried release (setup.js: from the old setup, or onto a newer release) was started this launch (load). */
   let moveAsked = false;
   /** Whether what a move left behind was looked for this launch (load): once, and only with no move due. */
@@ -163,7 +177,7 @@ export function createDesktop(host) {
 
   const showScreen = (view, extra = {}) => {
     screenState = {
-      view, mode: connection.mode, address: connection.base,
+      view, mode: connection.mode, address: connection.base, platform: process.platform,
       // Nothing to talk to yet: Perry can be set up here instead of paired with (setup.js).
       canSetUp: connection.mode === "unpaired",
       busy: view === "pair" && pairing,
@@ -194,8 +208,11 @@ export function createDesktop(host) {
       if (setup && (screenState?.view === "setup" || setup.state().running)) return showScreen("setup", { setup: setup.state() });
       return showScreen("pair", screenState?.view === "pair" ? { notice: screenState.notice, address: screenState.address } : {});
     }
-    // Setup's settings, once written, make this Perry's own: its checklist stays up until it is done.
-    if (setup?.state().running) return showScreen("setup", { setup: setup.state() });
+    // Setup's settings, once written, make this Perry's own: its checklist stays up until it is done (and, with the
+    // owner on the Permissions step, until they go on).
+    if (setup?.state().running || (held && setup)) return showScreen("setup", { setup: setup.state() });
+    // An extra computer just paired: its role and permissions come before the dashboard.
+    if (joining && connection.mode === "paired") return showScreen("join");
     // What this app's setup left before it carried Perry (his source, on Bun), or an older release than the one it
     // carries now, moves onto that release, his data, settings and engines kept: on the first look of each launch,
     // rather than started as he was.
@@ -372,6 +389,10 @@ export function createDesktop(host) {
     pages?.closeAll();
     showDock(false);
     signedIn = false;
+    // Nobody is on the Permissions step any more: what waited for it goes on (a finished setup opens the dashboard when asked for).
+    held = false;
+    joining = false;
+    if (heldDone) finishSetup();
     // With no tray and no pet there would be nothing left to reach it by.
     // Perry himself goes on: closing the window is not quitting.
     if (hasTray === false && !host.pet.isOn()) host.leave();
@@ -1047,8 +1068,39 @@ export function createDesktop(host) {
       use(resolveConnection({ repo, home }));
       if (connection.mode === "unpaired") showScreen("pair", { address });
     },
-    "desktop:setup": () => setUp(),
+    // `route`: where the dashboard opens once set up; Moving to a new computer? lands on Settings → Devices, where Sync's
+    // "Join with a code" brings the other computer's chats and memory over (docs/multi-device-sync.md).
+    "desktop:setup": (route) => setUp(route === "/settings/devices" ? route : "/"),
     "desktop:setup-cancel": () => setup?.cancel(),
+    /** The Permissions step is on screen (true), or gone (false): the dashboard waits for it, or opens at once if setup is done. */
+    "desktop:setup-hold": (on) => {
+      held = on === true;
+      if (!held && heldDone) finishSetup();
+    },
+    "desktop:permissions": async () => ({ platform: process.platform, rows: await permissionRows() }),
+    "desktop:permission-ask": async (id, on) => {
+      const answer = await systemAccess().ask(String(id), on === undefined ? undefined : on === true);
+      return { opened: answer.opened, platform: process.platform, rows: await permissionRows(answer.rows) };
+    },
+    "desktop:permission-open": (id) => systemAccess().openSettings(String(id)),
+    /** An extra computer is about to pair (or isn't, on Back): once paired, its role and permissions come before the dashboard. */
+    "desktop:join-begin": (on) => { joining = on !== false; },
+    /** This computer's role among Perry's: the desktop pet and voice is a switch of this app's own; the rest is for the page to say. */
+    "desktop:roles": (roles) => { if (roles && typeof roles.pet === "boolean") host.pet.setOn(roles.pet); },
+    /** The extra computer is joined: the main computer and the devices paired, for the last step's list. */
+    "desktop:devices": async () => {
+      if (connection.mode !== "paired") return null;
+      const [list, main] = await Promise.all([
+        call(fetch, connection, "devices:list", {}).then((answer) => answer.value, () => null),
+        call(fetch, connection, "pet:status", {}).then((answer) => answer.value?.host ?? null, () => null),
+      ]);
+      return { main, devices: (list?.devices ?? []).map((device) => ({ name: String(device.name ?? ""), kind: device.kind ?? "pet", platform: device.platform ?? null, you: device.you === true })).slice(0, 12) };
+    },
+    /** The extra computer's last step is over: the dashboard opens. */
+    "desktop:finish": () => {
+      joining = false;
+      void load("/");
+    },
     /**
      * Back from a setup that is not running: to pairing, or, once its settings made this Perry the one connected to,
      * to him. What it got so far stays, for next time.
@@ -1097,7 +1149,7 @@ export function createDesktop(host) {
   }
 
   /** Set Perry up on this computer, or go on where it stopped. Once he runs, the launcher it wrote is how he is found. */
-  async function setUp() {
+  async function setUp(route = "/") {
     // An unfinished setup goes on (Try again) even once its settings made this Perry the one connected to; a Perry the
     // old setup left is moved onto the carried release.
     if ((connection.mode !== "unpaired" && !setup && !movable()) || pairing) return;
@@ -1114,17 +1166,60 @@ export function createDesktop(host) {
     });
     // It stops whatever runs, and starts Perry once he is in place.
     keeper.rest();
+    then = route;
     showScreen("setup", { setup: setup.state() });
     const ok = await setup.run();
     if (!ok || !enabled) return;
+    // The owner is on the Permissions step: the checklist, finished, waits for their Continue.
+    if (held) {
+      heldDone = true;
+      showScreen("setup", { setup: setup.state() });
+      return;
+    }
+    finishSetup();
+  }
+
+  /** Setup is over and nobody is waiting on it: Perry is found, and his dashboard opens (on `then`, for a move from another computer). */
+  function finishSetup() {
+    heldDone = false;
     setup?.dispose();
     setup = null;
-    wantedRoute = "/";
+    wantedRoute = then;
+    then = "/";
     readAgain();
     // Found mid-way (its settings written), this Perry is already the one connected to: its dashboard, now.
     if (connection.mode !== "unpaired") void load(wantedRoute);
     // Set up, but not found by the launcher (an unwritable home): said, rather than left on a finished checklist.
     if (connection.mode === "unpaired") showScreen("pair", { reason: "Perry was set up, but this app can't find him. Quit Perry and open it again." });
+  }
+
+  /** What the system lets the app do: asked of, and read from, the screen's Permissions step. */
+  function systemAccess() {
+    systemAllowed ??= systemPermissions({
+      state,
+      login: { get: () => atLogin, set: (on) => setLogin(on) },
+      // Windows' wake timer is Perry's own setting (convex/wake.ts); with no Perry to ask, it is as he starts: on.
+      wake: process.platform === "win32" ? {
+        get: async () => connection?.mode === "unpaired" ? true : (await call(fetch, connection, "wake:get", {})).value?.enabled !== false,
+        set: async (on) => { if (connection?.mode !== "unpaired") await call(fetch, connection, "wake:set", { enabled: on === true }); },
+      } : undefined,
+    });
+    return systemAllowed;
+  }
+
+  /** The rows as the screen reads them; and, when what is allowed changed, Perry is told, for the dashboard's Get started checklist. */
+  async function permissionRows(rows) {
+    const list = rows ?? await systemAccess().status();
+    const said = granted(list);
+    const text = JSON.stringify(said);
+    if (connection && connection.mode !== "unpaired" && text !== toldPermissions) {
+      toldPermissions = text;
+      call(fetch, connection, "pet:permissions", { permissions: said }).catch(() => {
+        // An older Perry, or none answering: told again at the next look.
+        if (toldPermissions === text) toldPermissions = "";
+      });
+    }
+    return list;
   }
 
   // --- On and off ---------------------------------------------------------------

@@ -91,6 +91,19 @@ async function streakOf(ctx: QueryCtx, timezone: string): Promise<number> {
   return streak;
 }
 
+/** What the day's brief says of the to-dos: those due before today, due today, with no date at all, and the streak. */
+export async function briefOf(ctx: QueryCtx, timezone: string): Promise<{ overdue: number; today: number; undated: number; streak: number }> {
+  const midnight = startOfDay(timezone);
+  const end = endOfToday(timezone);
+  const rows = await open(ctx);
+  return {
+    overdue: rows.filter((todo) => todo.dueAt !== undefined && todo.dueAt < midnight).length,
+    today: rows.filter((todo) => todo.dueAt !== undefined && todo.dueAt >= midnight && todo.dueAt < end).length,
+    undated: rows.filter((todo) => todo.dueAt === undefined).length,
+    streak: await streakOf(ctx, timezone),
+  };
+}
+
 function checkRepeat(repeat: string | undefined, timezone: string): string | undefined {
   if (!repeat?.trim()) return undefined;
   try {
