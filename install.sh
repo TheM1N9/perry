@@ -38,7 +38,7 @@
 # PERRY_NO_SETUP=1 stops after installing, with the perry command linked.
 #
 # Just the desktop pet, on another computer, for the Perry on your main one
-# (its Settings → Desktop pet → Add a computer shows this line, with its own
+# (its Settings → Perry → Add a computer shows this line, with its own
 # address and a pairing code):
 #
 #   curl -fsSL https://raw.githubusercontent.com/TheM1N9/perry/main/install.sh | PERRY_PET='http://192.168.1.20:7377 ABCD-EFGH' sh
@@ -295,7 +295,7 @@ if [ -n "$PET" ]; then
   printf "\n\033[1mInstalling Perry's desktop pet\033[0m\n"
   # Perry's address and the pairing code, split on spaces.
   set -- $PET
-  [ $# -eq 2 ] || fail "PERRY_PET is Perry's address and a pairing code, as its Settings → Desktop pet → Add a computer shows them."
+  [ $# -eq 2 ] || fail "PERRY_PET is Perry's address and a pairing code, as its Settings → Perry → Add a computer shows them."
   PET_SERVER=$1; PET_CODE=$2
 else
   printf '\n\033[1mInstalling Perry\033[0m\n'

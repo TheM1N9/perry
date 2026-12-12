@@ -10,7 +10,7 @@ import type { Id } from "@/convex/_generated/dataModel";
 import type { EngineUpdating, EngineView } from "@/convex/engines";
 import { ACCESS_HINTS, ACCESS_LABELS, ACCESSES, type Access } from "@/convex/lib/commands";
 import { SIGN_IN_LABELS, type EngineKind, type EngineUpdate, type LoginInteraction } from "@/convex/lib/engines";
-import type { PetPower, PetTheme } from "@/convex/pet";
+import type { PetCorner, PetPower, PetTheme } from "@/convex/pet";
 import type { SecretName } from "@/convex/secrets";
 import type { SettingsSection } from "@/lib/settings";
 import { ago, errorText, useNow } from "@/lib/format";
@@ -68,7 +68,7 @@ const SECTIONS: Record<Exclude<SettingsSection, "people">, () => ReactNode> = {
   notifications: () => <Manners />,
   telegram: () => <Telegram />,
   whatsapp: () => <WhatsApp />,
-  "desktop-pet": () => <><DesktopPet /><Shortcuts /><MeetingSettings groqKey={<KeyRow name="GROQ_API_KEY" className="mt-3 border-t" />} /></>,
+  "desktop-pet": () => <><YourAssistant /><DesktopPet /><PetVoice /><Shortcuts /><MeetingSettings groqKey={<KeyRow name="GROQ_API_KEY" className="mt-3 border-t" />} /></>,
   activity: () => <Activity />,
   internet: () => <Internet />,
   logins: () => <Logins />,
@@ -637,12 +637,45 @@ function Manners() {
   );
 }
 
-/** Perry on the desktop: the platypus, turned on or off here. */
+const CORNERS = [
+  { value: "top-left", label: "Top left" }, { value: "top-right", label: "Top right" },
+  { value: "bottom-left", label: "Bottom left" }, { value: "bottom-right", label: "Bottom right" },
+] as const;
+
+function CharacterChoice({ setting, label, description }: {
+  setting: "outfits" | "reactions" | "sounds" | "sendsAtOnce"; label: string; description?: string;
+}) {
+  const { dashboardKey: key } = useSession();
+  const character = useQuery(api.pet.character, { key });
+  const save = useMutation(api.pet.setCharacter);
+  const id = `pet-${setting}`;
+  return <SettingRow label={label} htmlFor={id} description={description}
+    control={<Switch id={id} checked={character?.[setting] ?? true} disabled={!character}
+      aria-describedby={description ? `${id}-description` : undefined}
+      onCheckedChange={(enabled) => void save({ key, setting, enabled }).catch((cause) => toast.error(errorText(cause)))} />} />;
+}
+
+function PetVoice() {
+  return (
+    <Section title="Voice" description="These choices apply on Perry’s computer. Choose a microphone from the menu under his name on each desktop.">
+      <SettingRows>
+        <CharacterChoice setting="sounds" label="Sounds when listening" />
+        <CharacterChoice setting="sendsAtOnce" label="Send what I say right away" description="Turn off to review dictation before sending." />
+      </SettingRows>
+    </Section>
+  );
+}
+
+/** The desktop pet on Perry's own computer. */
 function DesktopPet() {
   const { dashboardKey } = useSession();
   const pet = useQuery(api.pet.status, { key: dashboardKey });
   const setTheme = useAction(api.pet.setTheme);
   const setPower = useAction(api.pet.setPower);
+  const setCorner = useAction(api.pet.setCorner);
+  const [pickedCorner, setPickedCorner] = useState<PetCorner | null>(null);
+  const corner = pickedCorner ?? pet?.corner;
+  useEffect(() => { setPickedCorner(null); }, [pet?.corner]);
   const [pickedPower, setPickedPower] = useState<PetPower | null>(null);
   const power = pickedPower ?? pet?.power;
   const screenLook = useQuery(api.screen.getSetting, { key: dashboardKey });
@@ -654,6 +687,18 @@ function DesktopPet() {
     <Section title="Desktop pet">
       <SettingRows>
         <PetControl />
+        <SettingRow label="Screen position" description="Choose a corner on the main screen or drag Perry anywhere."
+          control={<Select modal={false} items={CORNERS} value={corner === "custom" ? null : corner ?? null} disabled={!pet}
+            onValueChange={(value) => {
+              if (!value) return;
+              setPickedCorner(value);
+              void setCorner({ key: dashboardKey, corner: value }).catch((cause) => { setPickedCorner(null); toast.error(errorText(cause)); });
+            }}>
+            <SelectTrigger aria-label="Screen position" className="min-h-11 w-40 sm:min-h-9"><SelectValue placeholder={corner === "custom" ? "Custom" : "Loading…"} /></SelectTrigger>
+            <SelectContent>{CORNERS.map(({ value, label }) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent>
+          </Select>} />
+        <CharacterChoice setting="outfits" label="Seasonal outfits" description="A December scarf and a gold star on December 31 and January 1." />
+        <CharacterChoice setting="reactions" label="Reactions" description="Perry cheers when you clear your list and tips his hat after a meeting with no open promises." />
         <SettingRow label="Pet theme" tip="This computer only. Others follow their system theme."
           control={<ThemeChoice<PetTheme> label="Pet theme" value={theme} onChange={(value) => {
             setPicked(value);

@@ -88,7 +88,7 @@ export type PetMeetings = {
   /** This pet's meeting, and whether Stop was pressed in the dashboard. */
   listening?: { id: Id<"meetings">; title: string; stopAsked: boolean };
   /** This pet's meeting whose notes were written last, lately: "Your notes are ready". */
-  written?: { id: Id<"meetings">; title: string };
+  written?: { id: Id<"meetings">; title: string; at: number; clear: boolean };
   /** Calendar meetings still to come or just started, soonest first. */
   upcoming: Array<{ eventId: string; title: string; startsAt: number; endsAt: number; joinUrl?: string; attendees?: string[] }>;
   headsUp: boolean;
@@ -430,9 +430,14 @@ export const pet = query({
     const [written] = (await ctx.db.query("meetings").withIndex("by_status", (q) => q.eq("status", "done").gt("startedAt", now - 12 * 60 * 60_000)).collect())
       .filter((row) => row.device === args.device && !row.phone && row.writtenAt !== undefined && now - row.writtenAt < ANNOUNCE_MS)
       .sort((a, b) => b.writtenAt! - a.writtenAt!);
+    // An untracked promise is still open. A rewrite can retain a to-do that is already done.
+    let clear = true;
+    for (const action of written?.actions ?? []) {
+      if (!action.todoId || (await ctx.db.get(action.todoId))?.doneAt === undefined) { clear = false; break; }
+    }
     return {
       ...(asked ? { asked: { id: asked._id, title: asked.title } } : {}),
-      ...(written ? { written: { id: written._id, title: written.title } } : {}),
+      ...(written ? { written: { id: written._id, title: written.title, at: written.writtenAt!, clear } } : {}),
       ...(listening ? { listening: { id: listening._id, title: listening.title, stopAsked: listening.stopAsked === true } } : {}),
       upcoming: rows.filter((row) => !row.dismissedAt && row.endsAt > now).sort((a, b) => a.startsAt - b.startsAt).slice(0, 5)
         .map((row) => ({ eventId: row.eventId, title: row.title, startsAt: row.startsAt, endsAt: row.endsAt, ...(row.joinUrl ? { joinUrl: row.joinUrl } : {}), ...(row.attendees ? { attendees: row.attendees.slice(0, 5) } : {}) })),

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useImperativeHandle, useRef, type Ref } from "react";
+import { useCallback, useEffect, useImperativeHandle, useRef, type CSSProperties, type Ref } from "react";
 import type { Rig, RigState } from "@/components/pet/perry-rig/rig";
 import { cn } from "@/lib/utils";
 
@@ -24,6 +24,7 @@ export function PerryStill({ pose = "idle", lazy, className }: { pose?: PerrySti
 
 /** What he is doing, in the animated rig's words: working on something, needs the owner's yes, a reply is ready, something failed, off duty. */
 export type PerryPose = RigState;
+export type PerryOutfit = "scarf" | "star";
 
 /** What the pet drives on the figure besides its state: a wave, the drag, the easter egg. */
 export type PerryFigureHandle = {
@@ -49,7 +50,7 @@ const CHEER_MS = 1300;
  * `ref` gives the pet the figure's own moves. Loaded when the pet first shows him, and taken down with the component,
  * even mid-animation. The rig pauses itself while the window is hidden or the system asks for less motion.
  */
-export function PerryFigure({ pose = "idle", dim, className, ref }: { pose?: PerryPose; dim?: boolean; className?: string; ref?: Ref<PerryFigureHandle> }) {
+export function PerryFigure({ pose = "idle", outfit, still, dim, className, ref }: { pose?: PerryPose; outfit?: PerryOutfit; still?: boolean; dim?: boolean; className?: string; ref?: Ref<PerryFigureHandle> }) {
   const host = useRef<HTMLSpanElement>(null);
   const rig = useRef<Rig | null>(null);
   const latest = useRef(pose);
@@ -121,7 +122,9 @@ export function PerryFigure({ pose = "idle", dim, className, ref }: { pose?: Per
   }), [settle]);
 
   // The drawing is a square; he is a tall, slim figure in it, so it is drawn a little larger, from his feet.
-  return <span ref={host} aria-hidden data-pose={pose} className={cn("block aspect-square select-none origin-[60%_95%] scale-[1.2]", dim && "opacity-75", className)} />;
+  return <span ref={host} aria-hidden data-pose={pose} data-outfit={outfit} data-reduced-motion={still || undefined}
+    style={outfit ? { [`--perry-${outfit}`]: "inline" } as CSSProperties : undefined}
+    className={cn("block aspect-square select-none origin-[60%_95%] scale-[1.2]", dim && "opacity-75", className)} />;
 }
 
 const HEAD = { xs: 32, sm: 72, md: 112 } as const;

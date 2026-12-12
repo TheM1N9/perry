@@ -7,7 +7,7 @@
  *
  * The installers run this in their pet-only mode (PERRY_PET, in install.ps1
  * and install.sh) once Electron is installed beside it. The code is made in
- * Perry's Settings → Desktop pet and works once, for a few minutes: it is
+ * Perry's Settings → Perry and works once, for a few minutes: it is
  * traded for this computer's own key, kept with the server's address in
  * pet.json in ~/.perry, which is all main.js needs. Removing this computer
  * in Settings takes the key away.
@@ -132,7 +132,7 @@ function launch(program, args = []) {
 
 async function pair(typed, code) {
   const server = serverOf(typed);
-  if (!server) fail(`That is not an address: ${typed}. It looks like http://192.168.1.20:7377, as Perry's Settings → Desktop pet shows it.`);
+  if (!server) fail(`That is not an address: ${typed}. It looks like http://192.168.1.20:7377, as Perry's Settings → Perry shows it.`);
   say(`\n  Pairing with Perry at ${server}…`);
   let answer;
   try {
@@ -152,7 +152,7 @@ async function pair(typed, code) {
   mkdirSync(HOME, { recursive: true, mode: 0o700 });
   keepHomePrivate(HOME);
   writeFileSync(STATE, `${JSON.stringify({ ...readState(), server, token: paired.key }, null, 2)}\n`, { mode: 0o600 });
-  say(`  Paired, as ${paired.name}. Perry lists this computer in Settings → Desktop pet, where it can be removed.`);
+  say(`  Paired, as ${paired.name}. Perry lists this computer in Settings → Perry, where it can be removed.`);
 
   const program = electron();
   if (!program) fail("Electron is not installed beside this script: run pnpm install in this folder, then this again.");
@@ -170,7 +170,7 @@ function off() {
   stopStartingAtLogin();
   const program = electron();
   if (program) launch(program, ["--quit"]);
-  say("\n  Stopped, and no longer starts at login. Remove this computer in Perry's Settings → Desktop pet to take its key away too.\n");
+  say("\n  Stopped, and no longer starts at login. Remove this computer in Perry's Settings → Perry to take its key away too.\n");
 }
 
 const [first, second] = process.argv.slice(2);
@@ -179,6 +179,6 @@ else if (first && second) await pair(first, second);
 else {
   say("\n  node connect.js <Perry's address> <pairing code>   pair this computer's pet with Perry, and start him");
   say("  node connect.js off                                stop him, and stop him starting at login\n");
-  say("  Perry's Settings → Desktop pet → Add a computer shows both.\n");
+  say("  Perry's Settings → Perry → Add a computer shows both.\n");
   process.exit(first === "help" || first === "--help" ? 0 : 1);
 }

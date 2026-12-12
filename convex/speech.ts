@@ -147,7 +147,7 @@ export const phonePiece = internalAction({
       };
       if (speech.provider === "groq") {
         const key = await ctx.runQuery(internal.secrets.get, { name: "GROQ_API_KEY" });
-        if (!key) throw new Error("Add a Groq speech key in Settings → Desktop pet, or select the local model.");
+        if (!key) throw new Error("Add a Groq speech key in Settings → Perry, or select the local model.");
         const form = new FormData();
         form.set("file", new Blob([new Uint8Array(audio)], { type: "audio/mp4" }), "meeting.m4a");
         form.set("model", "whisper-large-v3");
@@ -212,7 +212,7 @@ export const transcribe = action({
     const { settings, saved } = await ctx.runQuery(internal.speech.context, { id: args.id, device: args.device, seq: args.seq });
     if (saved) return saved;
     const key = await ctx.runQuery(internal.secrets.get, { name: "GROQ_API_KEY" });
-    if (!key) throw new Error("Add a Groq speech key in Settings → Desktop pet, or select the local model.");
+    if (!key) throw new Error("Add a Groq speech key in Settings → Perry, or select the local model.");
     const audio = Buffer.from(args.audio, "base64");
     const expectedBytes = Math.round((args.endMs - args.startMs) * 16) * 2;
     if (audio.length !== expectedBytes || audio.length < 2) throw new Error("Speech must be 16 kHz mono PCM16.");

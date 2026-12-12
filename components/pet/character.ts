@@ -1,0 +1,93 @@
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { toast } from "sonner";
+import { useMutation, useOptionalQuery } from "@/client/react";
+import { api } from "@/convex/_generated/api";
+import { errorText } from "@/lib/format";
+import type { PerryOutfit } from "@/components/dashboard/perry-image";
+import type { PetMeetings } from "@/convex/meetings";
+import { dayOf } from "@/convex/lib/jobUsage";
+
+/** How talking works on this computer: the microphone, the sounds, whether what is said goes at once. */
+const VOICE_STORAGE = "perry.pet.voice";
+export type LocalVoice = { microphone?: string; sounds: boolean; sendsAtOnce: boolean };
+const DEFAULT_VOICE: LocalVoice = { sounds: true, sendsAtOnce: true };
+
+/** Keep the device id local. On the home computer the two switches also live in Settings. */
+export function useCharacter(key: string, paired: boolean, preferences: Pick<Storage, "getItem" | "setItem">) {
+  const character = useOptionalQuery(api.pet.character, { key }, { missingOk: true }).value;
+  const saveCharacter = useMutation(api.pet.setCharacter);
+  const [storedVoice, setLocalVoice] = useState<LocalVoice>(DEFAULT_VOICE);
+  const localVoice = paired ? storedVoice : {
+    ...storedVoice, sounds: character?.sounds ?? storedVoice.sounds, sendsAtOnce: character?.sendsAtOnce ?? storedVoice.sendsAtOnce,
+  };
+  const localVoiceNow = useRef(localVoice);
+  localVoiceNow.current = localVoice;
+  useEffect(() => {
+    try { setLocalVoice({ ...DEFAULT_VOICE, ...JSON.parse(preferences.getItem(VOICE_STORAGE) ?? "{}") as Partial<LocalVoice> }); } catch { /* The defaults will do. */ }
+  }, [preferences]);
+  useEffect(() => {
+    if (!paired && character) {
+      for (const setting of ["sounds", "sendsAtOnce"] as const) {
+        if (character[setting] === undefined && storedVoice[setting] === false) {
+          void saveCharacter({ key, setting, enabled: false, ifUnset: true }).catch((cause) => toast.error(errorText(cause)));
+        }
+      }
+    }
+  }, [key, paired, character, storedVoice, saveCharacter]);
+  const changeVoice = useCallback((change: Partial<LocalVoice>) => {
+    if (!paired && character) {
+      for (const setting of ["sounds", "sendsAtOnce"] as const) {
+        const enabled = change[setting];
+        if (enabled !== undefined) void saveCharacter({ key, setting, enabled }).catch((cause) => toast.error(errorText(cause)));
+      }
+    }
+    const next = { ...localVoiceNow.current, ...change };
+    setLocalVoice(next);
+    preferences.setItem(VOICE_STORAGE, JSON.stringify(next));
+  }, [preferences, paired, character, saveCharacter, key]);
+  return { character, localVoice, localVoiceNow, changeVoice };
+}
+
+/** Motion's hook reads the initial preference. This window stays open when the OS setting changes. */
+export function usePetReducedMotion() {
+  const media = useMemo(() => window.matchMedia("(prefers-reduced-motion: reduce)"), []);
+  const subscribe = useCallback((change: () => void) => {
+    media.addEventListener("change", change);
+    return () => media.removeEventListener("change", change);
+  }, [media]);
+  return useSyncExternalStore(subscribe, () => media.matches);
+}
+
+/** The owner's calendar, including on paired computers. The pet's existing clock crosses midnight. */
+export function outfitFor(now: number, timezone: string): PerryOutfit | undefined {
+  const date = dayOf(now, timezone).slice(5);
+  if (date === "12-31" || date === "01-01") return "star";
+  if (date.startsWith("12-")) return "scarf";
+}
+
+export type Reaction = "done" | "tip";
+
+/** Treat the first snapshot as history. Changes to a promise, reconnects and older notes resurfacing
+ * after a deletion must never replay a write-up. Consume events even when the owner is off duty. */
+export function useReaction(open: number | undefined, written: PetMeetings["written"], ready: boolean, enabled: boolean) {
+  const previous = useRef<number | undefined>(undefined);
+  const latest = useRef<number | undefined>(undefined);
+  const [reaction, setReaction] = useState<{ pose: Reaction } | null>(null);
+  useEffect(() => {
+    const cleared = open === 0 && Boolean(previous.current);
+    if (open !== undefined) previous.current = open;
+    const at = written?.at ?? 0;
+    const fresh = latest.current !== undefined && at > latest.current;
+    if (ready) latest.current = Math.max(at, latest.current ?? 0);
+    if (!enabled || document.hidden) return;
+    if (cleared) setReaction({ pose: "done" });
+    else if (fresh && written?.clear) setReaction({ pose: "tip" });
+  }, [open, written, ready, enabled]);
+  useEffect(() => {
+    if (!reaction) return;
+    if (!enabled) { setReaction(null); return; }
+    const timer = window.setTimeout(() => setReaction(null), reaction.pose === "done" ? 1300 : 1250);
+    return () => window.clearTimeout(timer);
+  }, [reaction, enabled]);
+  return enabled ? reaction?.pose : undefined;
+}

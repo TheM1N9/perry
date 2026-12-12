@@ -12,6 +12,9 @@ const artwork = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 312 312" r
 .perry .brow{fill:none;stroke-width:1.8}
 </style>
 <defs>
+  <g id="new-year-star" fill="#ffd45c" stroke="#60361e" stroke-width="1.4">
+   <path d="M0 -10L3 -3L10 -3L5 2L6 9L0 5L-6 9L-5 2L-10 -3L-3 -3Z"/>
+  </g>
   <!-- Clip only the buried shoulder caps, in torso space, outside the moving limb. -->
   <clipPath id="knuckles"><path d="M127 127H147L156 138L148 141L148 151H127Z"/></clipPath>
   <clipPath id="file-grip"><path d="M60 111H93L98 138H100L101 145H121V180H60Z"/></clipPath>
@@ -149,6 +152,12 @@ const artwork = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 312 312" r
      </g>
      </g>
      </g>
+     <g fill="#bc3440" style="display:var(--perry-scarf,none)">
+      <path d="M117 111Q106 126 104 146L119 150Q120 132 129 117Z"/>
+      <path fill="none" stroke="#ffcf88" stroke-width="3" d="M106 139L118 142"/>
+      <path d="M111 103Q148 112 184 103L185 116Q151 126 111 117Q107 110 111 103Z"/>
+      <path fill="#d84949" d="M110 104Q117 100 124 108L120 120Q109 121 108 115Z"/>
+     </g>
      <g class="muzzle" style="--pivot:155px 99px;transform:translateX(-6px) scaleX(.96)">
      <g class="bill" style="--pivot:155px 99px" stroke="var(--rim)">
       <path class="lower-bill" style="--pivot:146px 97px" fill="var(--gold)" d="M141 96C133 105 149 111 167 106Q178 103 184 97L166 91Z"/>
@@ -164,6 +173,7 @@ const artwork = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 312 312" r
        <path fill="none" class="detail" d="M130 30L138 22"/>
       </g>
       <path class="band" fill="#100f10" d="M111 60Q143 47 185 58L180 38Q148 30 111 48Z"/>
+      <use href="#new-year-star" x="130" y="41" style="display:var(--perry-star,none)"/>
       <path class="brim" style="--pivot:111px 58px" fill="var(--felt)" d="M111 52Q142 42 181 48Q200 52 215 53Q193 64 163 60Q136 54 111 62Z"/>
       <path stroke="none" fill="#542d20" d="M94 55Q108 50 130 54L108 62L94 63Z"/>
       <path fill="none" d="M103 64Q121 56 143 58M111 52Q128 53 144 58"/>
@@ -268,6 +278,13 @@ const artwork = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 312 312" r
      </g>
      <path data-fur="" class="limb" d="M148 162Q146 180 151 212Q158 215 165 211L168 163"/>
     </g>
+    <g fill="#bc3440" style="display:var(--perry-scarf,none)">
+     <path d="M140 114Q132 151 142 185L155 185Q145 150 154 112Z"/>
+     <path d="M145 162L130 188L117 182L139 155Z"/>
+     <path fill="none" stroke="#ffcf88" stroke-width="3" d="M123 177L133 182"/>
+     <path fill="#d84949" d="M137 153Q151 150 151 160L147 169Q133 169 134 160Z"/>
+    </g>
+    <use href="#new-year-star" x="143" y="141" style="display:var(--perry-star,none)"/>
     <g class="pet-nod" style="--pivot:189px 153px">
      <path d="M195 112Q188 100 194 93M196 112Q199 99 212 95M198 112Q206 105 217 106" fill="none"/>
      <g clip-path="url(#pet-face)">
@@ -333,6 +350,7 @@ svg{display:block;width:100%;height:auto}
 [data-state="working"] .head{transform:rotate(3deg)}
 [data-state="needs-you"] :is(.hello,.hail,.alert){opacity:1}
 [data-state="needs-you"] .alert{transform:translate(-10px,-2px) scale(.9)}
+[data-state="tip"] :is(.salute,.relaxed){opacity:1}
 [data-state="done"] :is(.smile,.fist,.relaxed,.left-eye .closed){opacity:1}
 [data-state="done"] .left-eye .aperture{transform:scaleY(.05);opacity:0}
 [data-state="done"] .left-eye .closed{transform:scaleY(-1)}
@@ -369,7 +387,7 @@ svg{display:block;width:100%;height:auto}
 [data-state="asleep"] .far-fore .web{transform:scaleY(2.45714)}
 `
 
-const states = ['idle','working','needs-you','done','failed','asleep','waving','dragged','pet-perry']
+const states = ['idle','working','needs-you','done','tip','failed','asleep','waving','dragged','pet-perry']
 const sway = 'cubic-bezier(.45,0,.55,1)'
 
 function draw(host) {
@@ -560,6 +578,14 @@ export function mount(el) {
       loop('.lean',4850,[rest,bend(1.02,.97),turn(-2),turn(1),rest,rest,rest,rest],4910,repeat)
       loop('.hello',4850,[0,15,-3,16,-3,12,0,0].map(turn),4880,repeat)
       loop('.sway',3900,[rest,turn(-10),rest],1190)
+    }
+    if (state==='tip') {
+      // Hold the original salute at the brim. The head, band and back brim turn together.
+      const beats=[0,.18,.38,.68,.88,1]
+      enter('.salute',920,[36,20,0,-2,1,0].map(turn),beats)
+      enter('.nod',920,[0,-1,2,4,1,0].map(turn),beats)
+      enter('.lean',920,[rest,bend(1.01,.98),turn(-1),turn(1),turn(0),rest],beats)
+      cue('.hat-lag',520,[0,2,2,-1,0].map(turn),230)
     }
     if (state==='done') {
       enter('.lean',730,[rest,bend(1.025,.962,-2),bend(.99,1.018,1),rest])

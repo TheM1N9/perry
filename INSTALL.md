@@ -521,7 +521,7 @@ user's Applications folder if the system folder is unavailable). Open it
 from Finder to bring the pet back.
 
 `perry pet` puts him on the computer Perry runs on. For a laptop beside it,
-once Perry lets other computers in (above): Settings → Desktop pet → **Add a
+once Perry lets other computers in (above): Settings → Perry → **Add a
 computer** makes a pairing code, good once and
 for ten minutes, and shows a line to paste in a terminal there. It installs
 only the pet (Git, Node.js and pnpm if missing, the `pet/` folder of this repo
@@ -538,7 +538,7 @@ curl -fsSL https://raw.githubusercontent.com/TheM1N9/perry/main/install.sh | PER
 
 That key opens only what the pet shows (chats, to-dos, what needs you, his
 check-ins), not the rest of the dashboard; opened from him there, the dashboard
-asks for its own key. Each computer is listed in Settings → Desktop pet with when it was last
+asks for its own key. Each computer is listed in Settings → Perry with when it was last
 heard from; **Remove** takes its key away at once. Reminders go to your phone
 only when every pet has seen you gone, and Perry looks at the screen you were
 at last. `node ~/perry-pet/pet/connect.js off` stops him there; running the

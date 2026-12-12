@@ -239,11 +239,12 @@ const keepPanel = (panel) => ({
   height: Math.round(clamp(Number(panel?.height) || PANEL.start.height, PANEL.min.height, PANEL.max.height)),
 });
 
-function startingPlace() {
-  const saved = readState();
+function startingPlace(saved = readState()) {
   if (Number.isFinite(saved.x) && Number.isFinite(saved.y)) return keepOnScreen(saved.x, saved.y);
   const area = screen.getPrimaryDisplay().workArea;
-  return { x: area.x + area.width - SIZE.width, y: area.y + area.height - SIZE.height };
+  const left = saved.corner === "bottom-left" || saved.corner === "top-left";
+  const top = saved.corner === "top-right" || saved.corner === "top-left";
+  return { x: area.x + (left ? BODY.width : area.width) - SIZE.width, y: area.y + (top ? BODY.height : area.height) - SIZE.height };
 }
 
 if (process.platform === "linux") app.commandLine.appendSwitch("enable-transparent-visuals");
@@ -809,7 +810,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       { label: "Put him back in the corner", click: () => {
         const area = screen.getPrimaryDisplay().workArea;
         standAt({ x: area.x + area.width - SIZE.width, y: area.y + area.height - SIZE.height });
-        saveState({ x: undefined, y: undefined });
+        saveState({ x: undefined, y: undefined, corner: "bottom-right" });
       } },
       { type: "separator" },
       // Starting again is what a permission given on a Mac (Screen Recording, for looking at the screen) needs.
@@ -1020,7 +1021,12 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       },
     });
     const applyTheme = () => {
-      const theme = readState().theme;
+      const saved = readState();
+      const theme = saved.theme;
+      if (spot && saved.corner && saved.x === undefined && !dragging && !resizing && !saveTimer) {
+        const to = startingPlace(saved);
+        if (spot.x !== to.x || spot.y !== to.y) standAt(to);
+      }
       nativeTheme.themeSource = theme === "light" || theme === "dark" ? theme : "system";
       power?.refresh();
     };
@@ -1061,7 +1067,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       const place = keepOnScreen(x, y);
       standAt(place);
       clearTimeout(saveTimer);
-      saveTimer = setTimeout(() => saveState(place), 500);
+      saveTimer = setTimeout(() => { saveTimer = null; saveState(place); }, 500);
       if (dragging && body && dismiss && !dismiss.isDestroyed()) {
         const [cx, cy] = [place.x + body.x, place.y + body.y];
         const target = dismiss.getBounds();
@@ -1128,6 +1134,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
         hide();
         // Back to where he was, for when he is shown again.
         clearTimeout(saveTimer);
+        saveTimer = null;
         standAt(dragFrom);
         saveState(dragFrom);
         if (Notification.isSupported()) {

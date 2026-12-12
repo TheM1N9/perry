@@ -34,7 +34,7 @@ export type MeetingBridge = {
   /** A meeting's notes were written; the pet says so if it recorded that one. */
   meetingWritten?: (meeting: { id: string; title: string }) => void;
   onCallActive?: (listener: (active: boolean) => void) => () => void;
-  /** The Notetaker's pill (pet/meeting-notice.js) changed what it shows, so he can react: he looks up at a question and nods at notes ready. */
+  /** The Notetaker's pill (pet/meeting-notice.js) changed what it shows, so he can react: he looks up at a question. */
   onMeetingNotice?: (listener: (kind: "ask" | "recording" | "ready" | "other" | null) => void) => () => void;
   setListenHotkey?: (accelerator: string) => Promise<HotkeyState>;
   show?: () => void;
@@ -131,6 +131,7 @@ export function useMeetings(key: string, now: number, paused: boolean) {
     calendar: data?.upcoming,
     /** This pet's meeting whose notes were just written: "ready" in the bell. */
     written: data?.written,
+    loaded: data !== undefined,
     /** The language speech is written down in; "auto" only the cloud model can do, so talking falls back to the default. */
     language: data?.language && data.language !== "auto" ? data.language : undefined,
     dismiss: () => {

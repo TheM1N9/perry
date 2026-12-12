@@ -117,3 +117,19 @@ export async function noticeLive(ctx: QueryCtx, row: Doc<"sent">, now = Date.now
 export async function noticeSaid(ctx: QueryCtx, key: string): Promise<boolean> {
   return Boolean(await ctx.db.query("sent").withIndex("by_from", (q) => q.eq("fromId", `${NOTICE}${key}`)).first());
 }
+
+/** Minutes past midnight on the owner's clock. */
+function clockMinutes(timezone: string, at = Date.now()): number {
+  const [hour, minute] = new Date(at).toLocaleTimeString("en-GB", { timeZone: timezone, hour: "2-digit", minute: "2-digit", hour12: false }).split(":").map(Number);
+  return (hour % 24) * 60 + minute;
+}
+const minutesOf = (clock: string) => { const [hour, minute] = clock.split(":").map(Number); return hour * 60 + minute; };
+
+/** Whether it is quiet now: between start and end, across midnight when end comes first. */
+export function isQuiet(quiet: { start: string; end: string } | undefined, timezone: string, at = Date.now()): boolean {
+  if (!quiet || quiet.start === quiet.end) return false;
+  const now = clockMinutes(timezone, at);
+  const start = minutesOf(quiet.start);
+  const end = minutesOf(quiet.end);
+  return start < end ? now >= start && now < end : now >= start || now < end;
+}

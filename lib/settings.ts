@@ -12,7 +12,7 @@ export const SETTINGS_GROUPS = [
   { label: "Preferences", sections: [
     { slug: "chats", label: "Chats" },
     { slug: "notifications", label: "Notifications" },
-    { slug: "desktop-pet", label: "Desktop pet" },
+    { slug: "desktop-pet", label: "Perry" },
   ] },
   { label: "Connections", sections: [
     { slug: "telegram", label: "Telegram" },
@@ -44,7 +44,7 @@ export const ADVANCED_SECTIONS: ReadonlySet<SettingsSection> = new Set(["securit
  * something inside the block that people look for by a name of its own.
  */
 export const SETTINGS_ITEMS: ReadonlyArray<{ section: SettingsSection; find: string; label?: string; words: string }> = [
-  { section: "general", find: "Assistant", words: "name persona personality voice who perry is" },
+  { section: "desktop-pet", find: "Assistant", words: "name persona personality who perry is" },
   { section: "general", find: "Theme", words: "appearance theme dark light mode colours font text size" },
   { section: "general", find: "Share usage diagnostics", words: "privacy analytics usage data tracking" },
   { section: "general", find: "Archive unused memories", words: "memory archive forget old memories brain" },
@@ -66,7 +66,12 @@ export const SETTINGS_ITEMS: ReadonlyArray<{ section: SettingsSection; find: str
   { section: "telegram", find: "Bot", words: "telegram bot token pair" },
   { section: "whatsapp", find: "WhatsApp", words: "whatsapp link qr number" },
   { section: "people", find: "Contacts", words: "people guests block allow share" },
-  { section: "desktop-pet", find: "Desktop pet", words: "pet platypus theme on off" },
+  { section: "desktop-pet", find: "Desktop pet", words: "pet platypus theme power on off" },
+  { section: "desktop-pet", find: "Screen position", words: "corner place drag move where perry sits" },
+  { section: "desktop-pet", find: "Seasonal outfits", words: "look scarf hat accessories holidays new year" },
+  { section: "desktop-pet", find: "Reactions", words: "cheer tasks to-dos meetings hat tip sleep" },
+  { section: "desktop-pet", find: "Voice", words: "talk microphone sounds listening dictation send" },
+  { section: "desktop-pet", find: "Transcription", words: "voice speech language talk" },
   { section: "desktop-pet", find: "Keyboard shortcuts", words: "shortcuts hotkeys keys talk dictate search new chat" },
   { section: "logins", find: "Saved logins", words: "passwords secrets api keys logins credentials" },
   { section: "security", find: "Dashboard key", words: "key password unlock" },

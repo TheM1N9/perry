@@ -40,7 +40,7 @@ const PET_CALLS: Record<string, "which pet" | true> = {
   // Perry's own notices on his page, with the button each carries, and putting one away.
   "notices:open": true, "notices:dismiss": true,
   // That the owner has talked to him, for the welcome page. It says nothing of what was said.
-  "pet:heardVoice": true,
+  "pet:heardVoice": true, "pet:character": true,
   // Noting something down from him: "/note <words>" to the Inbox note, and a reply kept as a note. Nothing reads notes back.
   "notes:jot": true, "notes:fromChat": true,
   // How much of each engine's plan is used, so he warns before a reply fails for it.
@@ -213,7 +213,7 @@ export async function asDevice(path: string, args: unknown): Promise<unknown> {
   const device = await authorizeDeviceKey(key);
   if (device === undefined) return args;
   if (!device) {
-    if (key.startsWith(PET_KEY_PREFIX)) throw new Refused("This computer's desktop pet was removed from Perry. Pair it again from Settings → Desktop pet on Perry's computer.");
+    if (key.startsWith(PET_KEY_PREFIX)) throw new Refused("This computer's desktop pet was removed from Perry. Pair it again from Settings → Perry on Perry's computer.");
     // A 401, which the apps take as being unpaired (E6).
     throw new AuthenticationError(DEVICE_REMOVED);
   }
