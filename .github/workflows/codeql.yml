@@ -3,11 +3,9 @@
 name: CodeQL
 
 on:
-  # Each push to qa and main, and releases (a pull request into main); not every pull request into qa.
+  # Each push to qa (main only ever takes a qa commit already scanned here), weekly, and by hand.
   push:
-    branches: [main, qa]
-  pull_request:
-    branches: [main]
+    branches: [qa]
   schedule:
     - cron: '41 5 * * 1'
   workflow_dispatch:

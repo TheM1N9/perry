@@ -8,7 +8,8 @@ name: Security
 
 on:
   push:
-    branches: [main]
+    # qa, not main: main only ever takes a qa commit already checked here.
+    branches: [qa]
   pull_request:
   schedule:
     - cron: '17 5 * * 1'

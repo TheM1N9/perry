@@ -15,8 +15,10 @@ name: CI
 
 on:
   push:
-    # qa takes every pull request; main takes qa once qa passes, so main is what ships.
-    branches: [main, qa]
+    # qa takes every pull request. main is never tested again: a release fast-forwards it to a qa commit whose checks
+    # already passed (scripts/release.sh), and main's protection requires those checks on that same commit. A push to
+    # main runs only the installers (desktop.yml).
+    branches: [qa]
   pull_request:
 
 # Pushes to qa share one group: the run in progress finishes and only the newest waiting one follows, so a burst of
@@ -29,11 +31,11 @@ jobs:
   # Two tiers. A pull request into qa gets the fast one: one Linux check (lint, typechecks, build, unit tests, smoke),
   # plus the site's and the phone app's typechecks when they change; about 3 minutes. Everything slow (the end-to-end
   # replays, real service, desktop history, Windows and macOS, the phone app's export) runs on each push to qa, one run
-  # at a time, and on a release (a pull request into main), which must pass before anything ships.
+  # at a time, and a release only fast-forwards main to a qa commit that passed (scripts/release.sh).
   #
   # What this run needs, from the files it changes (as T3 Code's CI does). A pull request into qa that touches nothing
   # platform-specific runs on Linux only, so it never waits for the owner's Mac; one that touches only docs, the site,
-  # the phone app or film skips the app's checks. A push (qa or main), a pull request into main (a release) and a
+  # the phone app or film skips the app's checks. A push to qa, a pull request into main and a
   # manual run run everything, on every system, before anything ships. Fails open: if the changed files can't be read,
   # everything runs.
   changes:

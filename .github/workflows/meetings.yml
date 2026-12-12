@@ -1,9 +1,9 @@
 name: Meeting capture
 
 on:
-  # Releases (a pull request into main) and each push to qa and main; not every pull request into qa.
+  # Not on every push: the Windows runner's audio makes native capture flaky, so it is not a release gate. It runs on
+  # pull requests that touch meeting code, weekly, and by hand.
   pull_request:
-    branches: [main]
     paths:
       - 'pet/**'
       - 'components/pet/meetings.tsx'
@@ -21,25 +21,8 @@ on:
       - 'artifacts/meetings/**'
       - '.github/workflows/meetings.yml'
       - 'pnpm-lock.yaml'
-  push:
-    branches: [main, qa]
-    paths:
-      - 'pet/**'
-      - 'components/pet/meetings.tsx'
-      - 'components/pet/pet.tsx'
-      - 'components/dashboard/screens/meetings.tsx'
-      - 'convex/composio.ts'
-      - 'convex/meetings.ts'
-      - 'convex/speech.ts'
-      - 'convex/secrets.ts'
-      - 'server/devices.ts'
-      - 'components/dashboard/screens/settings.tsx'
-      - 'convex/lib/meetings.ts'
-      - 'convex/schema.ts'
-      - 'runner/meeting-notes.ts'
-      - 'artifacts/meetings/**'
-      - '.github/workflows/meetings.yml'
-      - 'pnpm-lock.yaml'
+  schedule:
+    - cron: '23 6 * * 1'
   workflow_dispatch:
 
 permissions:
