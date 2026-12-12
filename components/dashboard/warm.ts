@@ -51,10 +51,10 @@ export function warmNavigation(href: string) {
   if (!dashboard) return;
   const url = new URL(href, window.location.href);
   if (url.origin !== window.location.origin || url.search) return;
-  warmScreen(dashboard.client, dashboard.key, url.pathname);
+  warmScreen(dashboard.client, dashboard.key, url.pathname, true);
 }
 
-export function warmScreen(client: BackendClient, key: string, href: string) {
+export function warmScreen(client: BackendClient, key: string, href: string, navigating = false) {
   const path = href.split(/[?#]/)[0];
   if (held?.path === path) {
     // A click after a long hover still needs the hold through the route transition.
@@ -71,6 +71,8 @@ export function warmScreen(client: BackendClient, key: string, href: string) {
     return;
   }
   const queries: Array<[string, Record<string, unknown>]> = (SCREENS[path] ?? []).map((name) => [name, { key }]);
+  // Wait for actual navigation before asking for login metadata. Hover alone is insufficient.
+  if (navigating && path === "/settings/logins") queries.push(["dashboard:getVault", { key }]);
   if (path === "/brain") queries.push(["dashboard:listMemories", { key, query: "" }]);
   if (DETAILS[parent]) queries.push([DETAILS[parent], { key, id }]);
   if (parent === "/projects") queries.push(["notes:list", { key, projectId: id }], ["pages:memoryPages", { key }]);

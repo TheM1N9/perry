@@ -839,13 +839,12 @@ export class BackendClient {
           // The server unreachable (restarting, say) is not the query's error: what is shown stays,
           // and the change stream fetches everything again once it reconnects.
           if (!(error instanceof BackendError)) { sub.missed = true; break; }
-          // A stream opening during this request queued a catch-up read. A terminal
-          // error (e.g. an unknown function) must wait for a real change or user retry.
-          sub.again = false;
+          // A catch-up read queued while the stream opened cannot make an unknown
+          // function exist. Preserve queued changes for errors a concurrent write can fix.
+          if (error.status === 404) sub.again = false;
           sub.error = error;
           sub.loaded = true;
           this.notify(sub);
-          break;
         } finally { release?.(); waiting.release(); if (sub.controller === controller) sub.controller = undefined; }
       } while (sub.again);
       sub.inFlight = null;
