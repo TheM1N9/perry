@@ -21,6 +21,7 @@ export const SETTINGS_GROUPS = [
   ] },
   { label: "Security", sections: [
     { slug: "access", label: "Access & approvals" },
+    { slug: "approval-rules", label: "Approval rules" },
     { slug: "logins", label: "Logins & secrets" },
     { slug: "security", label: "Dashboard key" },
   ] },
@@ -57,7 +58,7 @@ export const SETTINGS_ITEMS: ReadonlyArray<{ section: SettingsSection; find: str
   { section: "devices", find: "Connected computers", words: "computers runner machine connect revoke" },
   { section: "devices", find: "Sync", words: "sync computers copy main computer" },
   { section: "access", find: "Access for new chats", words: "permissions full access ask approve" },
-  { section: "access", find: "Always allowed", words: "rules approvals always allow telegram" },
+  { section: "approval-rules", find: "Always allowed", words: "rules approvals learned manual revoke always allow telegram" },
   { section: "access", find: "Recent requests", words: "approvals history answered declined" },
   { section: "chats", find: "Settled chats", words: "settle auto-settle archive done tidy delete old chats retention keep clean up" },
   { section: "notifications", find: "Quiet hours", words: "notifications proactive reminders messages do not disturb" },

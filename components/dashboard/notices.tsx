@@ -17,13 +17,29 @@ import { ActionButton } from "./common";
 export function Notices({ className }: { className?: string }) {
   const { dashboardKey } = useSession();
   const found = useOptionalQuery(api.notices.open, { key: dashboardKey }, { missingOk: true }).value;
+  const offer = useOptionalQuery(api.approvals.suggestion, { key: dashboardKey }, { missingOk: true }).value;
+  const answer = useMutation(api.approvals.answerSuggestion);
   const dismiss = useMutation(api.notices.dismiss);
   const setDone = useMutation(api.todos.setDone);
   const pushBack = useMutation(api.todos.pushBack);
-  if (!found?.length) return null;
+  if (!found?.length && !offer) return null;
   return (
     <div className={className}>
-      {found.map((notice) => (
+      {offer && (
+        <Alert key={offer.id} role="region" aria-label="Approval suggestion" className="[overflow-wrap:anywhere]">
+          <AlertTitle>Always allow this here?</AlertTitle>
+          <AlertDescription>
+            You’ve approved <code>{offer.action}</code> {offer.approvals} times on {offer.runner}.
+            <div className="mt-1 font-mono text-xs">{offer.where}</div>
+          </AlertDescription>
+          <AlertAction>
+            <ActionButton size="sm" variant="ghost" action={() => answer({ key: dashboardKey, id: offer.id, allow: false })}>No, keep asking</ActionButton>
+            <ActionButton size="sm" action={() => answer({ key: dashboardKey, id: offer.id, allow: true })}
+              success="Rule saved. Revoke it in Settings → Approval rules.">Always allow</ActionButton>
+          </AlertAction>
+        </Alert>
+      )}
+      {found?.map((notice) => (
         <Alert key={notice.id} variant="quiet" role="region" aria-label={NOTICE_HEADING[notice.kind]} data-notice={notice.kind}>
           <AlertTitle>{NOTICE_HEADING[notice.kind]}</AlertTitle>
           <AlertDescription className="whitespace-pre-line">{notice.text}</AlertDescription>
