@@ -22,8 +22,6 @@ import { Spinner } from "@/components/ui/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ActionButton, EmptyState, List, ListSkeleton, Page, Section, StatusBadge, type Tone } from "../common";
 
-type FoundAction = { slug: string; description?: string; toolkit?: string };
-
 /** The ones people reach for first, in this order; the rest are under All apps. */
 const POPULAR = ["gmail", "googlecalendar", "slack", "notion", "googledrive", "googlesheets", "github", "outlook", "linear", "googledocs"];
 /** Toolkits with a working "paste a token" option (mirrors UNCATALOGUED_TOKEN_OPTIONS in convex/composio.ts). Everything else only offers signing in. */
@@ -377,9 +375,9 @@ export function Connectors({ composioKey = "" }: { composioKey?: string } = {}) 
         <Section title="Connect through Composio" description="Composio holds the sign-ins, so Perry never sees a password or token.">
           <ol className="list-decimal space-y-2 pl-5 text-sm">
             <li>Create a Composio account and copy an API key from <a href="https://composio.dev" target="_blank" rel="noopener noreferrer" className="link">composio.dev</a>.</li>
-            <li>Paste your Composio key <Link href="#key-COMPOSIO_API_KEY" className="link">below</Link>.</li>
+            <li>Paste your Composio key in <Link href="/settings/composio" className="link">Settings › Connected apps</Link>.</li>
           </ol>
-          {/* No key yet is not a failure (the key field is below); this is only for a load that failed. */}
+          {/* No key yet is not a failure (the key goes in Settings); this is only for a load that failed. */}
           {state.error && <Alert variant="destructive" className="mt-4"><TriangleAlertIcon /><AlertTitle>Couldn&apos;t reach Composio</AlertTitle><AlertDescription>{state.error}</AlertDescription></Alert>}
           <div className="mt-5">{refreshButton}</div>
         </Section>
@@ -442,7 +440,6 @@ export function Connectors({ composioKey = "" }: { composioKey?: string } = {}) 
         </>
       )}
 
-      <ActionLookup />
       {tokenApp && <TokenConnectDialog
         key={tokenApp.slug}
         app={tokenApp}
@@ -542,59 +539,5 @@ function TokenConnectDialog({ app, onClose, onConnected }: {
         {options?.length === 0 && error && <p className="text-sm text-destructive" role="alert">{error}</p>}
       </DialogContent>
     </Dialog>
-  );
-}
-
-/** The lookup Perry runs before acting, to check a connection really works. */
-function ActionLookup() {
-  const { dashboardKey } = useSession();
-  const searchActions = useAction(api.dashboard.searchActions, READS);
-  const [query, setQuery] = useState("");
-  const [looking, setLooking] = useState(false);
-  const [actions, setActions] = useState<FoundAction[] | null>(null);
-  const [error, setError] = useState("");
-
-  const look = async (event: FormEvent) => {
-    event.preventDefault();
-    if (query.trim().length < 2 || looking) return;
-    setLooking(true);
-    setError("");
-    try {
-      const result = await searchActions({ key: dashboardKey, query: query.trim() });
-      setActions(result.actions);
-      if (result.error) setError(result.error);
-    } catch (cause) {
-      setActions(null);
-      setError(errorText(cause));
-    } finally {
-      setLooking(false);
-    }
-  };
-
-  return (
-    <Section title="Test what Perry can do" tip="Describe an action to see which of your accounts' operations Perry would find for it.">
-      <form className="flex gap-2" onSubmit={(event) => void look(event)}>
-        <InputGroup>
-          <InputGroupAddon><SearchIcon /></InputGroupAddon>
-          <InputGroupInput aria-label="Describe an action" value={query} placeholder="Create a calendar event" autoComplete="off" onChange={(event) => setQuery(event.target.value)} />
-        </InputGroup>
-        <Button type="submit" variant="outline" disabled={query.trim().length < 2 || looking}>{looking && <Spinner />}Look up</Button>
-      </form>
-      {error && <p className="mt-3 text-sm text-destructive" role="alert">{error}</p>}
-      {actions?.length === 0 && !error && <p className="mt-3 text-sm text-muted-foreground" role="status">No actions match.</p>}
-      {actions && actions.length > 0 && (
-        <div className="mt-3" role="status">
-          <p className="mb-2 text-sm text-muted-foreground">{actions.length} {actions.length === 1 ? "action" : "actions"} found</p>
-          <List label="Actions found">
-            {actions.map((action) => (
-              <li key={action.slug} className="px-4 py-3">
-                <p className="flex flex-wrap items-center gap-2"><code className="font-mono text-[13px] font-medium">{action.slug}</code>{action.toolkit && <StatusBadge>{action.toolkit}</StatusBadge>}</p>
-                {action.description && <p className="mt-1 text-sm text-pretty text-muted-foreground">{action.description}</p>}
-              </li>
-            ))}
-          </List>
-        </div>
-      )}
-    </Section>
   );
 }
