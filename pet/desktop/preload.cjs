@@ -142,6 +142,17 @@ if (/^https?:$/.test(location.protocol)) {
   ipcRenderer.on("desktop:history", (_event, direction) => {
     if (direction === "back" || direction === "forward") fromMouse("window", direction);
   });
+  // The unlocked dashboard handles deep links in place. Older dashboards
+  // can follow a sidebar link, or load the page in this signed-in window.
+  ipcRenderer.on("desktop:navigate", (_event, route) => {
+    if (typeof route !== "string" || !/^\/(?![/\\])/.test(route)) return;
+    const target = new URL(route, location.href);
+    if (target.origin !== location.origin) return;
+    if (!window.dispatchEvent(new CustomEvent("perry:navigate", { detail: route, cancelable: true }))) return;
+    const link = [...document.querySelectorAll("a[href]")].find((a) => a.getAttribute("href") === route);
+    if (link) link.click();
+    else location.assign(target.href);
+  });
   // `data-desktop-links`: this app opens perry:// links (links.js), so a sign-in in the browser can come back to it
   // (components/dashboard/screens/connectors.tsx). An older app has the first mark and not this one.
   // `data-desktop-version`: which version of the app this is, for Settings ("development" from a checkout).

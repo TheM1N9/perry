@@ -385,16 +385,9 @@ export function createDesktop(host) {
     const existing = win?.window();
     const window = open(existing ? undefined : route);
     if (!window || !existing) return;
-    if (onDashboard() && signedIn) {
-      const followed = await window.webContents.executeJavaScript(`(() => {
-        const route = ${JSON.stringify(route)};
-        if (!window.dispatchEvent(new CustomEvent("perry:navigate", { detail: route, cancelable: true }))) return true;
-        const link = [...document.querySelectorAll("a[href]")].find((a) => a.getAttribute("href") === route);
-        if (!link) return false;
-        link.click();
-        return true;
-      })()`).catch(() => false);
-      if (followed) return;
+    if (onDashboard() && signedIn && !window.webContents.isLoadingMainFrame()) {
+      window.webContents.send("desktop:navigate", route);
+      return;
     }
     void load(route);
   }
