@@ -66,7 +66,7 @@ function timing(asks: Ask[], ends: number[], clock: Intl.DateTimeFormat, zone: s
 }
 
 // Split explicit transitions only. “The second report” is still one request.
-const BREAK = /\n+|[.;,]\s+(?=(?:second|third|next)\b)|[.;,]?\s+(?:and\s+)?(?=(?:then|finally|lastly|after that)\b|(?:step\s*)?[2-8][.):]\s)/i;
+const BREAK = /\n+|[.;,]\s+(?=(?:second|third|next)\b)|[.;,]?\s+(?:and\s+)?(?=(?:then|finally|lastly|after that)\b)/i;
 const STEP = /^(?:(?:step\s*)?\d+[.):]|first|second|third|then|next|finally|lastly|after that)[:,.-]?\s+/i;
 
 /** Only consecutive, explicitly connected instructions in the same conversation.
@@ -112,20 +112,27 @@ function workflow(asks: Ask[]) {
   return { offer: { kind: "skill" as const, name, inputs, steps: walk }, sources: completed.sources };
 }
 
+// A forwarded message can have role "user" too. Only a turn that started
+// with the owner's own words gets ownerTasks at claim time (#351). Look up
+// candidates only. A connector read later does not taint the initial ask.
+async function ownerRequests(ctx: MutationCtx, sources: Ask[]) {
+  const verified: Ask[] = [];
+  for (const source of sources) {
+    const run = source.runId;
+    if (!run) continue;
+    const turn = await ctx.db.query("codexTurns").withIndex("by_run", q => q.eq("runId", run)).order("desc").first();
+    if (turn?.ownerTasks && turn.conversationId === source.chatId && turn.status === "done" && !turn.stopped && turn.prompt.trim() === source.text) {
+      verified.push(source);
+    }
+  }
+  return verified;
+}
+
 // Notices expire. Remember only the digest after that, even for a dismissal,
 // a removed skill or a job the owner later deletes.
-async function propose(ctx: MutationCtx, identity: string, offer: Offer, sources: Ask[], timing?: { when: string; start: string }) {
+async function propose(ctx: MutationCtx, identity: string, offer: Offer, timing?: { when: string; start: string }) {
   const digest = createHash("sha256").update(identity).digest("hex");
   if (await ctx.db.query("routineOffers").withIndex("by_digest", q => q.eq("digest", digest)).first()) return false;
-  // A forwarded message can have role "user" too. Only a turn that started
-  // with the owner's own words gets ownerTasks at claim time (#351). Check
-  // candidates only. Reading a connector later does not taint the initial ask.
-  for (const source of sources) {
-    if (!source.runId) return false;
-    const run = source.runId;
-    const turn = await ctx.db.query("codexTurns").withIndex("by_run", q => q.eq("runId", run)).order("desc").first();
-    if (!turn?.ownerTasks || turn.conversationId !== source.chatId || turn.status !== "done" || turn.stopped || turn.prompt.trim() !== source.text) return false;
-  }
   if (await secretIn(ctx, offer.kind === "job" ? offer.prompt : offer.steps.join("\n"))) return false;
   if (offer.kind === "skill") offer.name = availableSkillName(offer.name);
   const text = offer.kind === "skill" ? `Save this as a skill?\n$${offer.name} · ${offer.steps.length} steps`
@@ -161,9 +168,9 @@ export const sweep = internalMutation({
         .map(row => ({ chatId: chat._id, at: row._creationTime, text: row.message.content.trim(), runId: row.runId }));
       if (!skillOffered && asks.length && asks[asks.length - 1].at >= now - 2 * DAY && !chat.pendingTurns) {
         const walk = workflow(asks.filter(ask => ask.at >= now - 2 * DAY));
-        if (walk) {
+        if (walk && (await ownerRequests(ctx, walk.sources)).length === walk.sources.length) {
           const { steps } = walk.offer;
-          skillOffered = await propose(ctx, `skill:${steps.map(intent).join("|")}`, walk.offer, walk.sources);
+          skillOffered = await propose(ctx, `skill:${steps.map(intent).join("|")}`, walk.offer);
         }
       }
       for (const ask of asks) {
@@ -183,10 +190,14 @@ export const sweep = internalMutation({
     for (const [key, asks] of repeated) {
       asks.sort((a, b) => b.at - a.at);
       if (asks[0].at < now - 7 * DAY || !asks.every(ask => suitable(ask.text)) || scheduled.has(key)) continue;
-      const at = timing(asks, ends, clock, zone);
+      // A failed attempt before a successful retry should not veto a whole
+      // month of requests. Count only verified messages toward the cadence.
+      const verified = await ownerRequests(ctx, asks);
+      if (verified.length < 3 || verified[0].at < now - 7 * DAY) continue;
+      const at = timing(verified, ends, clock, zone);
       if (!at) continue;
-      const prompt = asks[0].text;
-      if (await propose(ctx, `job:${key}`, { kind: "job", prompt, schedule: at.schedule }, asks, at)) break;
+      const prompt = verified[0].text;
+      if (await propose(ctx, `job:${key}`, { kind: "job", prompt, schedule: at.schedule }, at)) break;
     }
   },
 });
