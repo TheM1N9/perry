@@ -25,8 +25,21 @@ export async function keepForIntents(stored: string): Promise<void> {
   } catch { /* the intents then say Perry is not set up here */ }
 }
 
+/**
+ * Unpairing takes the key out of the intents' reach. A delete the Keychain refuses is tried again, then the item is
+ * overwritten with one the intents cannot read as a pairing (PerryClient.session); if even that fails the caller hears of it,
+ * and the next launch tries again for an app that is not paired (store.ts).
+ */
 export async function forgetForIntents(): Promise<void> {
   written = null;
   if (Platform.OS !== "ios") return;
-  await SecureStore.deleteItemAsync(NAME, OPTIONS).catch(() => {});
+  try {
+    await SecureStore.deleteItemAsync(NAME, OPTIONS);
+  } catch {
+    try {
+      await SecureStore.deleteItemAsync(NAME, OPTIONS);
+    } catch (error) {
+      await SecureStore.setItemAsync(NAME, "{}", OPTIONS).catch(() => { throw error; });
+    }
+  }
 }

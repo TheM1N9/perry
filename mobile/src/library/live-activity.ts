@@ -19,13 +19,18 @@ const native = Platform.OS === "ios" ? requireOptionalNativeModule<Native>("Perr
 /** How long "Writing notes…" stays after the recording ends. */
 const WRITING_SECONDS = 6;
 
-type Recording = { phase: string; elapsedMs: number; pause: () => unknown; resume: () => unknown; stop: () => unknown };
+type Recording = { phase: string; elapsedMs: number; rotations: number; elapsedNow: () => number; pause: () => unknown; resume: () => unknown; stop: () => unknown };
 
 export function useRecordingActivity(recording: Recording) {
   const now = useRef(recording);
   useEffect(() => { now.current = recording; });
   const shown = useRef(false);
-  const { phase } = recording;
+  /** "Writing notes…" was shown: a recording that ended without it has nothing to leave on the lock screen. */
+  const wrote = useRef(false);
+  /** The native calls one after another: they are Swift tasks that start in no set order, and an end must not pass the show before it. */
+  const chain = useRef<Promise<unknown>>(Promise.resolve());
+  const { phase, rotations } = recording;
+  const queue = (job: () => Promise<unknown>) => { chain.current = chain.current.then(job).catch(() => {}); };
 
   // The buttons on the activity.
   useEffect(() => {
@@ -41,20 +46,27 @@ export function useRecordingActivity(recording: Recording) {
   useEffect(() => {
     if (!native) return;
     const at = Date.now();
-    const since = at - now.current.elapsedMs;
+    // The time recorded by now, not as of the last tick: a Pause 400 ms after one must not show 400 ms less.
+    const since = at - now.current.elapsedNow();
     if (phase === "recording" || phase === "paused") {
       shown.current = true;
-      void native.show(phase, since, phase === "paused" ? at : null).catch(() => {});
-    } else if (phase === "finishing") void native.show("writing", since, at).catch(() => {});
-    else if (shown.current) {
-      // Sent, or given up: what it last said stays a moment when the notes are being written, and goes at once otherwise.
+      queue(() => native.show(phase, since, phase === "paused" ? at : null));
+    } else if (phase === "finishing") {
+      wrote.current = true;
+      queue(() => native.show("writing", since, at));
+    } else if (shown.current) {
+      // Sent, or given up: what it last said stays a moment when the notes are being written, and goes at once otherwise
+      // (Perry closing the meeting itself skips the writing, and the activity would still show a running clock).
+      const seconds = phase === "done" && wrote.current ? WRITING_SECONDS : 0;
       shown.current = false;
-      void native.end(phase === "done" ? WRITING_SECONDS : 0).catch(() => {});
+      wrote.current = false;
+      queue(() => native.end(seconds));
     }
-  }, [phase]);
+    // `rotations`: the clock is set again at each piece rotation (record.ts), which leaves its gap out of the time.
+  }, [phase, rotations]);
 
-  // Closing the screen mid-recording ends the recording (record.ts), so the activity goes too.
+  // Closing the screen mid-recording ends the recording (record.ts), so the activity goes too: after a show still under way.
   useEffect(() => () => {
-    if (shown.current) void native?.end(0).catch(() => {});
+    if (shown.current && native) queue(() => native.end(0));
   }, []);
 }

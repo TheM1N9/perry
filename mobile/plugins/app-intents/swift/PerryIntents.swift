@@ -46,10 +46,17 @@ struct AddTodoIntent: AppIntent {
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
         let words = title.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        guard !words.isEmpty else { throw PerryIntentError.failed("there was nothing to add.") }
+        // What Perry keeps is the first 200 UTF-16 units (convex/todos.ts cleanTitle), cut at a character; this says that, not what was spoken.
+        var saved = ""
+        for character in words {
+            if saved.utf16.count + String(character).utf16.count > 200 { break }
+            saved.append(character)
+        }
+        saved = saved.trimmingCharacters(in: .whitespaces)
+        guard !saved.isEmpty else { throw PerryIntentError.failed("there was nothing to add.") }
         let reached = try await PerryClient.reach()
-        _ = try await PerryClient.call("todos:add", ["title": String(words.prefix(200))], on: reached)
-        return .result(dialog: IntentDialog(stringLiteral: "Added “\(words)” to your list."))
+        _ = try await PerryClient.call("todos:add", ["title": saved], on: reached)
+        return .result(dialog: IntentDialog(stringLiteral: "Added “\(saved)” to your list."))
     }
 }
 

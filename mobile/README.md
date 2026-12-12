@@ -334,7 +334,7 @@ second or two with the app still closed. "Ask", "Start" and "Stop" open the app 
 (`src/app/(paired)/intent/ask.tsx`, `src/intents/notes.ts`, which hands the word to the recording screen).
 
 They reach Perry by a Keychain item of their own (`src/intents/session.ts`), kept in step with the pairing: the addresses,
-key and server id, nothing else. Not by "Reach Perry from anywhere" (its port lives in the app's JavaScript side). Offline, not paired,
+key, server id and name, nothing else. Not by "Reach Perry from anywhere" (its port lives in the app's JavaScript side). Offline, not paired,
 or a Perry too old (a missing function, or no `phoneRecording` for notes) are said in words, spoken by Siri.
 
 To check on a phone: say "Hey Siri, add a to-do in Perry"; the same with the computer off (it says it can't reach Perry); "What's on

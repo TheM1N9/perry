@@ -63,6 +63,8 @@ export function useMeetingRecording() {
   const [phase, setPhase] = useState<Recording["phase"]>("idle");
   const [doneId, setDoneId] = useState<string | null>(null);
   const [elapsedMs, setElapsedMs] = useState(0);
+  /** Pieces rotated so far: the Live Activity's clock is set again at each, for the gap the rotation leaves out of the time (library/live-activity.ts). */
+  const [rotations, setRotations] = useState(0);
   const [sent, setSent] = useState(0);
   const [waiting, setWaiting] = useState(0);
   const [problem, setProblem] = useState<{ message: string; settings?: boolean } | null>(null);
@@ -214,6 +216,8 @@ export function useMeetingRecording() {
 
   const pauseRecording = useCallback(async () => {
     const state = run.current;
+    // A piece being rotated (or the microphone being taken) finishes first: a Pause pressed then still pauses, as Stop does.
+    while (state.work) await state.work.catch(() => {});
     if (state.phase !== "recording" || state.busy) return;
     haptic.medium();
     state.pieceBase = pieceMs();
@@ -332,7 +336,7 @@ export function useMeetingRecording() {
       if (state.phase === "recording" && !state.busy && pieceMs() >= PIECE_MS) {
         state.busy = true;
         state.work = (async () => {
-          try { await closePiece(); await openRecorder(); }
+          try { await closePiece(); await openRecorder(); if (state.mounted) setRotations((count) => count + 1); }
           catch (error) { haptic.error(); setPhaseNow("paused"); setNotice(`Recording stopped: ${error instanceof Error ? error.message : String(error)}`); }
           finally { state.busy = false; state.work = null; }
         })();
@@ -367,7 +371,7 @@ export function useMeetingRecording() {
   }, [recorder, client, key]);
 
   return {
-    phase, elapsedMs, sent, waiting, problem, notice, doneId, meetingId, sendNotes,
+    phase, elapsedMs, rotations, elapsedNow: totalMs, sent, waiting, problem, notice, doneId, meetingId, sendNotes,
     start, pause: pauseRecording, resume, stop, discard,
     dismissProblem: () => setProblem(null),
   };

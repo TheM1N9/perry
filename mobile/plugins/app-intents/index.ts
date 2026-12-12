@@ -8,7 +8,8 @@ import { IOSConfig, withXcodeProject, type ConfigPlugin } from "expo/config-plug
 import fs from "node:fs";
 import path from "node:path";
 
-const FILES = ["PerryClient.swift", "PerryIntents.swift"];
+// PerryIntentsPackage.swift hands the app the Live Activity's buttons (modules/perry-live-activity), which are in a library, not in this target.
+const FILES = ["PerryClient.swift", "PerryIntents.swift", "PerryIntentsPackage.swift"];
 
 const withAppIntents: ConfigPlugin = (config) => withXcodeProject(config, (config) => {
   const { platformProjectRoot, projectName } = config.modRequest;

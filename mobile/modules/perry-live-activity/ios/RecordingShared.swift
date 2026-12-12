@@ -63,3 +63,7 @@ public struct StopRecordingIntent: LiveActivityIntent {
   public init() {}
   public func perform() async throws -> some IntentResult { await RecordingBridge.send("stop"); return .result() }
 }
+
+/// Named by the app's own AppIntentsPackage (plugins/app-intents/swift/PerryIntentsPackage.swift), so that the intents above,
+/// which live in this library, are in the app's App Intents metadata and not only in the widget extension's.
+public struct PerryLiveActivityPackage: AppIntentsPackage {}
