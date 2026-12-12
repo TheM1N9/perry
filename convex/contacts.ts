@@ -40,7 +40,19 @@ import { avatarView, type AvatarView } from "./avatars";
  */
 
 type Messenger = "telegram" | "whatsapp";
-type Contact = Doc<"contacts">;
+type Contact = Doc<"contacts"> & { channel: Messenger };
+const messaging = (row: Doc<"contacts"> | null): row is Contact => !!row && row.channel !== "people";
+async function messengerContact(ctx: QueryCtx, id: Id<"contacts">) {
+  const row = await ctx.db.get(id);
+  return messaging(row) ? row : null;
+}
+
+/** Keep the potentially large People graph out of address book and permission reads. */
+export async function messagingContacts(ctx: Pick<QueryCtx, "db">) {
+  const rows = await Promise.all((["telegram", "whatsapp"] as const).map(channel =>
+    ctx.db.query("contacts").withIndex("by_channel_external", q => q.eq("channel", channel)).collect()));
+  return rows.flat().filter(messaging);
+}
 type StoredFile = typeof vStoredFile.type;
 type Line = NonNullable<Contact["recent"]>[number];
 const vMessenger = v.union(v.literal("telegram"), v.literal("whatsapp"));
@@ -81,7 +93,8 @@ const wroteIn = (contact: Contact, from: string, text: string) =>
   `${from} wrote to Perry ${contact.kind === "group" ? `in ${contact.name} (a ${APP[contact.channel]} group)` : `on ${APP[contact.channel]}`}: "${text.slice(0, 300)}"`;
 
 async function find(ctx: QueryCtx, channel: Messenger, externalId: string): Promise<Contact | null> {
-  return await ctx.db.query("contacts").withIndex("by_channel_external", (q) => q.eq("channel", channel).eq("externalId", externalId)).unique();
+  const row = await ctx.db.query("contacts").withIndex("by_channel_external", (q) => q.eq("channel", channel).eq("externalId", externalId)).unique();
+  return messaging(row) ? row : null;
 }
 
 async function upsert(ctx: MutationCtx, item: { channel: Messenger; externalId: string; kind: "person" | "group"; name?: string; handle?: string }): Promise<Contact> {
@@ -101,7 +114,7 @@ async function upsert(ctx: MutationCtx, item: { channel: Messenger; externalId: 
     ...(item.handle ? { handle: item.handle } : {}),
     status: "known", createdAt: now, updatedAt: now,
   });
-  return (await ctx.db.get(id))!;
+  return (await messengerContact(ctx, id))!;
 }
 
 /** Files no turn will take: on lines dropped off a group's recent messages, or of a group now blocked. */
@@ -307,7 +320,7 @@ export const decided = internalMutation({
   args: { contactId: v.id("contacts"), kind: v.union(v.literal("contact"), v.literal("message")), approved: v.boolean(), expired: v.optional(v.boolean()) },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const contact = await ctx.db.get(args.contactId);
+    const contact = await messengerContact(ctx, args.contactId);
     if (!contact) return null;
     if (args.approved) {
       await ctx.db.patch(contact._id, { status: "allowed", waiting: undefined, updatedAt: Date.now() });
@@ -342,7 +355,7 @@ export const answerWaiting = internalAction({
 
 export const get = internalQuery({
   args: { id: v.id("contacts") },
-  handler: async (ctx, args): Promise<Contact | null> => await ctx.db.get(args.id),
+  handler: async (ctx, args): Promise<Contact | null> => await messengerContact(ctx, args.id),
 });
 
 /** Whether a chat is one Perry has with someone other than the owner. */
@@ -366,7 +379,7 @@ export const byChat = internalQuery({
 async function resolve(ctx: MutationCtx, args: { contactId?: string; phone?: string; name?: string }): Promise<Contact | { error: string }> {
   if (args.contactId) {
     const id = ctx.db.normalizeId("contacts", args.contactId);
-    const contact = id ? await ctx.db.get(id) : null;
+    const contact = id ? await messengerContact(ctx, id) : null;
     return contact ?? { error: "No contact has that id; find_contact lists them." };
   }
   const digits = (args.phone ?? "").replace(/[^\d]/g, "");
@@ -460,7 +473,7 @@ export const noteTold = internalMutation({
   args: { contactId: v.id("contacts") },
   returns: v.boolean(),
   handler: async (ctx, args) => {
-    const contact = await ctx.db.get(args.contactId);
+    const contact = await messengerContact(ctx, args.contactId);
     if (!contact) return false;
     const recent = (contact.told ?? []).filter((at) => at > Date.now() - 3_600_000);
     if (recent.length >= TELLS_PER_HOUR) return false;
@@ -480,7 +493,7 @@ export const guestPrompt = internalQuery({
   args: { contactId: v.id("contacts"), conversationId: v.id("conversations"), reactable: v.optional(v.boolean()) },
   returns: v.object({ instructions: v.string(), brief: v.string(), memory: v.string(), now: v.string(), reminder: v.string(), reacting: v.string() }),
   handler: async (ctx, args) => {
-    const contact = await ctx.db.get(args.contactId);
+    const contact = await messengerContact(ctx, args.contactId);
     const persona = await readPersona(ctx);
     const install = await ctx.db.query("installation").first();
     const name = persona.name;
@@ -539,7 +552,7 @@ export const search = internalQuery({
   handler: async (ctx, args): Promise<ContactView[]> => {
     const words = args.query.toLowerCase().split(/\s+/).filter(Boolean);
     const digits = args.query.replace(/[^\d]/g, "");
-    const all = await ctx.db.query("contacts").collect();
+    const all = await messagingContacts(ctx);
     const matches = all.filter((contact) => {
       const hay = `${contact.name} ${contact.handle ?? ""} ${contact.externalId}`.toLowerCase();
       return words.every((word) => hay.includes(word)) || (digits.length >= 6 && hay.replace(/[^\d]/g, "").includes(digits));
@@ -555,7 +568,7 @@ export const update = internalMutation({
   returns: v.union(v.object({ updated: v.boolean() }), v.object({ error: v.string() })),
   handler: async (ctx, args) => {
     const id = ctx.db.normalizeId("contacts", args.contactId);
-    const contact = id ? await ctx.db.get(id) : null;
+    const contact = id ? await messengerContact(ctx, id) : null;
     if (!contact) return { error: "No contact has that id; find_contact lists them." };
     await ctx.db.patch(contact._id, {
       ...(args.brief !== undefined ? { brief: args.brief.trim().slice(0, 4000) || undefined } : {}),
@@ -579,7 +592,7 @@ export const listForDashboard = query({
   args: { key: v.string() },
   handler: async (ctx, args): Promise<PersonRow[]> => {
     assertDashboardKey(args.key);
-    const rows = (await ctx.db.query("contacts").collect()).filter((contact) => contact.status !== "known");
+    const rows = (await messagingContacts(ctx)).filter((contact) => contact.status !== "known");
     return await Promise.all(rows.sort((a, b) => b.updatedAt - a.updatedAt).map(async (contact) => {
       const chat = await chatOfContact(ctx, contact);
       return { ...viewOf(contact), ...(chat ? { chatId: chat._id } : {}), updatedAt: contact.updatedAt, avatar: avatarView(contact) };
@@ -596,7 +609,7 @@ export const listForDashboard = query({
 export const theySaid = internalQuery({
   args: { query: v.string() },
   handler: async (ctx, args): Promise<Array<{ who: string; text: string }>> => {
-    const contacts = (await ctx.db.query("contacts").collect()).filter((contact) => contact.status === "allowed" && callsBy(contact.name, args.query));
+    const contacts = (await messagingContacts(ctx)).filter((contact) => contact.status === "allowed" && callsBy(contact.name, args.query));
     const said: Array<{ who: string; text: string }> = [];
     for (const contact of contacts) {
       const chat = await ctx.db.query("conversations").withIndex("by_channel_external", (q) => q.eq("channel", contact.channel).eq("externalId", contact.externalId)).unique();
@@ -651,7 +664,7 @@ export const personForDashboard = query({
   handler: async (ctx, args): Promise<PersonView | null> => {
     assertDashboardKey(args.key);
     const id = ctx.db.normalizeId("contacts", args.id);
-    const contact = id ? await ctx.db.get(id) : null;
+    const contact = id ? await messengerContact(ctx, id) : null;
     if (!contact) return null;
     const chat = await chatOfContact(ctx, contact);
     const memories: PersonMemory[] = [];
@@ -680,7 +693,7 @@ export const othersForDashboard = query({
   args: { key: v.string() },
   handler: async (ctx, args): Promise<Array<{ name: string; pageId: Id<"notes">; remembered: number }>> => {
     assertDashboardKey(args.key);
-    const shown = new Set<string>((await ctx.db.query("contacts").collect()).filter((contact) => contact.status !== "known").map((contact) => contact._id));
+    const shown = new Set<string>((await messagingContacts(ctx)).filter((contact) => contact.status !== "known").map((contact) => contact._id));
     const pages = (await ctx.db.query("notes").withIndex("by_kind", (q) => q.eq("kind", "person")).collect())
       .filter((page) => !page.contactId || !shown.has(page.contactId)).sort((a, b) => a.title.localeCompare(b.title));
     return await Promise.all(pages.map(async (page) => ({ name: page.title, pageId: page._id, remembered: (await pageMemories(ctx, page)).length })));
@@ -697,7 +710,7 @@ export const answerForDashboard = mutation({
   returns: v.boolean(),
   handler: async (ctx, args) => {
     assertDashboardKey(args.key);
-    const contact = await ctx.db.get(args.id);
+    const contact = await messengerContact(ctx, args.id);
     if (contact?.status !== "pending") return contact?.status === (args.approved ? "allowed" : "blocked");
     await answerAboutContact(ctx, { contactId: contact._id, title: await wroteOf(ctx, contact) ?? `Talk with ${describe(contact)}`, approved: args.approved, device: args.device });
     return true;
@@ -709,7 +722,7 @@ export const setForDashboard = mutation({
   returns: v.null(),
   handler: async (ctx, args) => {
     assertDashboardKey(args.key);
-    const contact = await ctx.db.get(args.id);
+    const contact = await messengerContact(ctx, args.id);
     if (!contact) return null;
     await ctx.db.patch(contact._id, {
       ...(args.status ? { status: args.status, waiting: undefined, ...(args.status === "blocked" ? await blockedRecent(ctx, contact) : {}) } : {}),

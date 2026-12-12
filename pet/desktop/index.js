@@ -12,7 +12,7 @@
  * Everything made here is taken down by dispose().
  */
 
-import { app, clipboard, dialog, ipcMain, Menu, nativeImage, net, Notification, powerMonitor, shell, Tray } from "electron";
+import { app, clipboard, dialog, ipcMain, Menu, net, Notification, powerMonitor, shell, Tray } from "electron";
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join, sep } from "node:path";
@@ -31,6 +31,7 @@ import { call, desktopState, healthy, launcherFile, locate, moveTo, pair, quitPe
 import { createTalk } from "./talk.js";
 import { watchPath } from "./watch.js";
 import { coverWhileLoading } from "./cover.js";
+import { trayImage } from "../tray-icon.js";
 import { frameOptions, mainWindow, SCREEN_FILE, windowBackground } from "./window.js";
 
 /** The most notifications kept clickable; the oldest is taken down for a newer one. */
@@ -1315,7 +1316,7 @@ export function createDesktop(host) {
     if (!enabled) return;
     hasTray = available;
     if (available) {
-      tray = new Tray(nativeImage.createFromPath(join(petDir, "icon.png")));
+      tray = new Tray(host.trayIcon ? host.trayIcon() : trayImage(false));
       tray.on("click", () => open());
       // The pointer on the icon (macOS, Windows) is often a click on its way: Perry is looked for now, so the
       // window that opens skips that wait. Only a look, and only with no window up.

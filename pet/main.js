@@ -28,7 +28,7 @@
  * can see the app is running and start nothing more (scripts/pet.ts).
  */
 
-import { app, autoUpdater, BrowserWindow, Menu, Notification, Tray, ipcMain, nativeImage, nativeTheme, net, powerMonitor, screen, shell } from "electron";
+import { app, autoUpdater, BrowserWindow, Menu, Notification, Tray, ipcMain, nativeTheme, net, powerMonitor, screen, shell } from "electron";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -41,7 +41,8 @@ import { watchPower } from "./power.js";
 import { diagnostics } from "./diagnostics.js";
 import { listener, settingsPage } from "./listen.js";
 import { noticeCalls } from "./notice-calls.js";
-import { meetingNotice, recordingTrayIcon } from "./meeting-notice.js";
+import { meetingNotice } from "./meeting-notice.js";
+import { trayImage } from "./tray-icon.js";
 import { createDesktop } from "./desktop/index.js";
 import { linkIn } from "./desktop/links.js";
 import { appDuties } from "./duties.js";
@@ -824,7 +825,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
   function trayIcon(path) {
     const recording = meetings?.state().phase === "listening";
     const key = `${path}:${recording}`;
-    if (!trayIcons.has(key)) trayIcons.set(key, recording ? recordingTrayIcon(path) : nativeImage.createFromPath(path));
+    if (!trayIcons.has(key)) trayIcons.set(key, trayImage(recording));
     return trayIcons.get(key);
   }
 
@@ -1282,7 +1283,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     // The circle that hides him, made now and always there, see-through, until he is dragged.
     if (!petAway) dismiss = dismissWindow();
     if (!asDesktop) {
-      tray = new Tray(nativeImage.createFromPath(join(HERE, "icon.png")));
+      tray = new Tray(trayIcon(join(HERE, "icon.png")));
       tray.setToolTip("Perry Pet");
       tray.on("click", () => (wanted ? hide() : show()));
       refreshMenu();

@@ -358,6 +358,8 @@ export default defineSchema({
     meetingEngine: v.optional(vEngine),
     /** False once the owner turned off remembering voices (Settings → Meetings); unset: on. The voices themselves stay in ~/.perry/voices on this computer (pet/voices.js), never here. */
     meetingVoiceMemory: v.optional(v.boolean()),
+    /** False while the owner has paused learning in People. */
+    learnPeople: v.optional(v.boolean()),
     /** Note templates the owner wrote, beside the built-in ones (convex/lib/meetings.ts). */
     meetingTemplates: v.optional(v.array(v.object({ id: v.string(), label: v.string(), guidance: v.string() }))),
     meetingCalendar: v.optional(v.object({ at: v.number(), sources: v.array(v.string()), error: v.optional(v.string()) })),
@@ -1003,7 +1005,21 @@ export default defineSchema({
    * Nobody is talked to until the owner allows them, once.
    */
   contacts: defineTable({
-    channel: v.union(v.literal("telegram"), v.literal("whatsapp")),
+    // A People identity is never a messaging address or permission. A merge links
+    // identities instead of destroying which meetings and mail belonged to each.
+    channel: v.union(v.literal("telegram"), v.literal("whatsapp"), v.literal("people")),
+    person: v.optional(v.object({
+      email: v.optional(v.string()), aliases: v.array(v.string()),
+      role: v.optional(v.string()), company: v.optional(v.string()), birthday: v.optional(v.string()),
+      edited: v.optional(v.boolean()), sourceName: v.optional(v.string()),
+      meetings: v.array(v.object({ id: v.id("meetings"), at: v.number() })),
+      mail: v.array(v.object({ id: v.string(), thread: v.string(), subject: v.string(), at: v.number(), sent: v.boolean() })),
+    })),
+    /** Root for indexed reads, immediate parent for undoing a merge as a group. */
+    mergedInto: v.optional(v.id("contacts")),
+    linkedTo: v.optional(v.id("contacts")),
+    personName: v.optional(v.string()),
+    personSearch: v.optional(v.string()),
     /** The chat: a WhatsApp jid (person or group) or a Telegram chat id. */
     externalId: v.string(),
     kind: v.union(v.literal("person"), v.literal("group")),
@@ -1043,7 +1059,14 @@ export default defineSchema({
     updatedAt: v.number(),
   })
     .index("by_channel_external", ["channel", "externalId"])
-    .index("by_status", ["status", "updatedAt"]),
+    .index("by_status", ["status", "updatedAt"])
+    .index("by_person", ["personName"])
+    .index("by_parent", ["mergedInto"])
+    .index("by_people", ["channel", "mergedInto", "updatedAt"])
+    .searchIndex("search_people", { searchField: "personSearch" }),
+
+  /** Suppression keys only. No profile is retained after Forget. */
+  forgottenPeople: defineTable({ digest: v.string() }).index("by_digest", ["digest"]),
 
   /**
    * A project: a folder of the owner's chats about one thing (a channel's
@@ -1236,6 +1259,8 @@ export default defineSchema({
     eventId: v.optional(v.string()),
     joinUrl: v.optional(v.string()),
     attendees: v.optional(v.array(v.string())),
+    attendeeEmails: v.optional(v.array(v.string())),
+    peopleIds: v.optional(v.array(v.id("contacts"))),
     /** Who spoke, by the ids on its segments ("s1"), and what each is called; see convex/lib/meetings.ts SpeakerInfo. Rows without it are older, or had one voice. */
     speakers: v.optional(v.record(v.string(), vSpeaker)),
     template: v.optional(v.string()),
@@ -1296,6 +1321,7 @@ export default defineSchema({
     endsAt: v.number(),
     joinUrl: v.optional(v.string()),
     attendees: v.optional(v.array(v.string())),
+    attendeeEmails: v.optional(v.array(v.string())),
     /** What the event says it is about (its description), cut short: the agenda in the brief before it (lib/brief.ts). */
     description: v.optional(v.string()),
     /** The owner said not now, or already started it: no more heads-ups for this one. */

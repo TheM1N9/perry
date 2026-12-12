@@ -15,7 +15,7 @@ import { DEADLINE_MS, InternetError, publicUrl, type ConnectedRead, type Interne
 import { createHash } from "node:crypto";
 import type { Id } from "./_generated/dataModel";
 import { encryptCredential, decryptCredential } from "./lib/credential-encryption";
-import { AHEAD_MS, checked, eventItems, failed, fresh, mailItems, MAX_ITEMS, MAX_PAGES, nextPage, sinceOf, type Collected, type Item } from "./lib/mailwatch";
+import { AHEAD_MS, checked, eventItems, failed, fresh, mailEnvelopes, mailItems, MAX_ITEMS, MAX_PAGES, nextPage, sinceOf, type Collected, type Item } from "./lib/mailwatch";
 
 /**
  * Assistant's hands on your accounts, through Composio.
@@ -624,7 +624,7 @@ export const search = internalAction({
 
 /** Bounded preparation calls fail closed unless provider metadata identifies the exact operation as read-only. */
 export const execute = internalAction({
-  args: { slug: v.string(), args: v.optional(v.any()), accountId: v.optional(v.string()), readOnly: v.optional(v.boolean()), firstOutside: v.optional(v.boolean()), conversationId: v.optional(v.id("conversations")), turnId: v.optional(v.id("codexTurns")), requestId: v.optional(v.string()) },
+  args: { slug: v.string(), calendarRefresh: v.optional(v.boolean()), args: v.optional(v.any()), accountId: v.optional(v.string()), readOnly: v.optional(v.boolean()), firstOutside: v.optional(v.boolean()), conversationId: v.optional(v.id("conversations")), turnId: v.optional(v.id("codexTurns")), requestId: v.optional(v.string()) },
   handler: async (
     ctx,
     input,
@@ -644,7 +644,11 @@ export const execute = internalAction({
       return { ok: false, error: `${diagnostic.reason} ${diagnostic.repair}`, diagnostic };
     };
     try {
-      if (!input.turnId || !await ctx.runQuery(internal.codex.internetMayRead, { turnId: input.turnId })) return { ok: false, error: "This operation requires an active turn." };
+      // Scheduled calendar refresh has no chat turn. Only the four fixed
+      // operations in meetings.syncCalendar, with verified read-only metadata.
+      const calendar = input.calendarRefresh && !input.turnId && input.readOnly &&
+        ["GOOGLECALENDAR_LIST_CALENDARS", "GOOGLECALENDAR_EVENTS_LIST", "OUTLOOK_LIST_CALENDARS", "OUTLOOK_LIST_USER_CALENDAR_VIEW"].includes(input.slug);
+      if (!calendar && (!input.turnId || !await ctx.runQuery(internal.codex.internetMayRead, { turnId: input.turnId }))) return { ok: false, error: "This operation requires an active turn." };
       const apiKey: string | null = await ctx.runQuery(internal.secrets.get, { name: "COMPOSIO_API_KEY" });
       // A lost acknowledgement must never cause the SDK to repeat an account write.
       const composio = await client(apiKey);
@@ -696,7 +700,7 @@ export const execute = internalAction({
         if (claim.state !== "claimed") return { ok: false, state: claim.state, requestId, ...(claim.state === "pending" ? { approvalId: id } : {}), error: claim.state === "pending" ? "Waiting for the owner to review this exact operation." : ["executing", "unknown"].includes(claim.state) ? "This operation entered execution and will not be repeated. Check the destination account before preparing a new operation; its outcome may be unknown." : "The operation was declined, expired or stopped. Tell the owner where things stand." };
         claimed = id;
       }
-      if (!await ctx.runQuery(internal.codex.internetMayRead, { turnId: input.turnId })) {
+      if (input.turnId && !await ctx.runQuery(internal.codex.internetMayRead, { turnId: input.turnId })) {
         if (claimed) await ctx.runMutation(internal.approvals.finishConnected, { id: claimed });
         return { ok: false, error: "This operation was stopped before execution." };
       }
@@ -719,6 +723,10 @@ export const execute = internalAction({
         return { ...failure, ...(claimed ? { state: "unknown", requestId } : {}) };
       }
       if (selected) await ctx.runMutation(internal.connectorHealth.observe, { ...selected, startedAt, expired: false }).catch(() => null);
+      if (verifiedRead && selected && ["gmail", "outlook"].includes(selected.toolkit) && /_(EMAILS?|MESSAGES?|THREADS?)(_|$)/.test(input.slug)) {
+        const messages = mailEnvelopes(result.data);
+        if (messages.length) await ctx.runMutation(internal.people.mail, { account: selected.accountId, messages }).catch(() => console.warn("People could not index mail metadata."));
+      }
       const output = { ok: true, data: result.data };
       if (claimed) {
         const serialized = JSON.stringify(output);
@@ -795,6 +803,10 @@ export const recentActivity = internalAction({
           let token: string | undefined;
           for (let page = 0; page < MAX_PAGES; page++) {
             const data = await read(slug, { ...input, ...(token ? { [param]: token } : {}) });
+            if (slug === MAIL_READ) {
+              const messages = mailEnvelopes(data).filter(m => !prior?.seen.includes(m.id));
+              if (messages.length) await ctx.runMutation(internal.people.mail, { account: item.id, messages }).catch(() => console.warn("People could not index mail metadata."));
+            }
             items.push(...parse(data));
             token = nextPage(data);
             if (!token) break;
