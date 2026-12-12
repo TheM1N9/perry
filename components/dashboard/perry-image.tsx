@@ -22,7 +22,6 @@ export function PerryStill({ pose = "idle", lazy, className }: { pose?: PerrySti
   );
 }
 
-/** What he is doing, in the animated rig's words: working on something, needs the owner's yes, a reply is ready, something failed, off duty. */
 /** A cleared list has its own lifetime, independent of a reply still marked "done". */
 export type PerryPose = RigState | "cheer";
 export type PerryOutfit = "scarf" | "star";

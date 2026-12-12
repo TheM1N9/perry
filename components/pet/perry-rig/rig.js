@@ -284,7 +284,7 @@ const artwork = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 312 312" r
      <path fill="none" stroke="#ffcf88" stroke-width="3" d="M123 177L133 182"/>
      <path fill="#d84949" d="M137 153Q151 150 151 160L147 169Q133 169 134 160Z"/>
     </g>
-    <use class="walking" href="#new-year-star" x="143" y="141" style="display:var(--perry-star,none)"/>
+    <g class="walking"><use href="#new-year-star" x="143" y="141" style="display:var(--perry-star,none)"/></g>
     <g class="pet-nod" style="--pivot:189px 153px">
      <g class="night-hat" transform="translate(46 62) scale(.97)">
       <path fill="#542d20" d="M119 66C90 71 74 62 85 55C95 48 129 49 154 49L184 52L176 61Z"/>
@@ -326,7 +326,7 @@ const artwork = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 312 312" r
  <path d="M105 79L85 42L115 47L127 20L153 38L177 14L185 33L222 14L214 42L240 48L215 65L223 82L192 76L182 98L162 79L133 94L132 77Z" fill="#ffe483" stroke-width="2.6"/>
  <text x="162" y="68" text-anchor="middle" font-family="Helvetica Neue,Arial,sans-serif" font-size="42" font-style="italic" font-weight="900" letter-spacing="1" fill="#302027" stroke-width="1">krrr</text>
 </g>
-<g transform="translate(93 6)">
+<g transform="translate(72 0)">
 <g class="sleep hidden" fill="none" stroke="var(--perry-z,#4287a3)" stroke-width="5">
  <g class="z1" style="--pivot:76px 106px"><path d="M69 99H83L69 113H83"/></g>
  <g class="z2" style="--pivot:51px 78px"><path d="M42 69H60L42 87H60"/></g>
@@ -378,7 +378,7 @@ svg{display:block;width:100%;height:auto}
 .pet-tail{transform:rotate(-80deg)}
 [data-state="asleep"] :is(.sleep,.snoozing){opacity:1}
 [data-state="asleep"] .blank{opacity:0}
-[data-state="asleep"] .walking,[data-state]:not([data-state="asleep"]) .night-hat{visibility:hidden}
+[data-state="asleep"] .walking,[data-state]:not([data-state="asleep"]) .night-hat{opacity:0}
 [data-state="asleep"] .pet-body{transform:translateY(30px)}
 [data-state="asleep"] .pet-nod{transform:rotate(7deg)}
 [data-state="asleep"] .pet-tail{transform:rotate(-58deg)}
