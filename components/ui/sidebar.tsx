@@ -338,6 +338,13 @@ function SidebarRail({ className, ...props }: React.ComponentProps<"div">) {
   const dragged = React.useRef(false)
   const folded = state === "collapsed"
 
+  // Unmounted mid-drag (the pointer capture goes with the element): leave the wrapper as it was.
+  React.useEffect(() => () => {
+    const d = drag.current
+    drag.current = null
+    d?.wrapper.removeAttribute("data-resizing")
+  }, [])
+
   const settle = (wrapper: HTMLElement) => {
     wrapper.removeAttribute("data-resizing")
     wrapper.style.setProperty("--sidebar-width", `${width}px`)
