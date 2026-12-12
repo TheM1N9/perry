@@ -12,11 +12,14 @@ import { BlurView } from "expo-blur";
 import { StatusBar, type StatusBarStyle } from "expo-status-bar";
 import { useIsFocused } from "expo-router";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Text, View, type StyleProp, type TextStyle, type ViewStyle } from "react-native";
+import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View, type StyleProp, type TextStyle, type ViewStyle } from "react-native";
 import Animated, { cubicBezier, useReducedMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import Svg, { Path } from "react-native-svg";
+import Svg, { Defs, Ellipse, Path, RadialGradient, Stop } from "react-native-svg";
 import { font } from "~/theme";
+
+const SKY = require("../../assets/onboarding/sky.jpg");
+const APP_ICON = require("../../assets/icon.png");
 
 export const paper = {
   paper: "#f6f3ec", paper2: "#efebe2", ink: "#1b1a17", ink2: "#4a4740", ink3: "#85817a", hair: "rgba(27,26,23,0.1)",
@@ -34,11 +37,36 @@ export function Bar({ style }: { style: StatusBarStyle }) {
   return useIsFocused() ? <StatusBar style={style} /> : null;
 }
 
-/** A screen on paper: the safe areas kept, content padded at the sides. */
-export function Page({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
+/**
+ * Paper's alpha steps from clear to solid: eased (slow at both ends) so the photo melts into the paper with no edge, and
+ * ends on exactly the paper's colour so whatever is under the sky continues it.
+ */
+const FADE = [[0, 0], [38, 0], [52, 0.12], [66, 0.4], [80, 0.78], [92, 0.96], [100, 1]] as const;
+const FADE_IMAGE = `linear-gradient(to bottom, ${FADE.map(([at, alpha]) => `rgba(246,243,236,${alpha}) ${at}%`).join(", ")})`;
+
+/**
+ * The sky behind a screen: the photo covers the top `height` points (any phone's width, cropped from the middle) and
+ * fades into paper at its bottom edge. It is one image and one gradient, painted once; nothing in it moves.
+ */
+export function Sky({ height }: { height: number }) {
+  return (
+    // Clipped: a cover-fitted image paints past its own frame on iOS, which was the band under the old photo.
+    <View pointerEvents="none" style={{ position: "absolute", top: 0, left: 0, right: 0, height, overflow: "hidden" }}>
+      <Image source={SKY} resizeMode="cover" style={StyleSheet.absoluteFill} accessibilityIgnoresInvertColors />
+      <View style={[StyleSheet.absoluteFill, { experimental_backgroundImage: FADE_IMAGE }]} />
+    </View>
+  );
+}
+
+/**
+ * A screen on paper: the safe areas kept, content padded at the sides, and a wash of the sky across the top so the
+ * screens of the flow share one background. `sky` is how many points of it show below the status bar (0 for none).
+ */
+export function Page({ children, style, sky = 110 }: { children: ReactNode; style?: StyleProp<ViewStyle>; sky?: number }) {
   const insets = useSafeAreaInsets();
   return (
     <View style={[styles.page, { paddingTop: insets.top + 8, paddingBottom: Math.max(insets.bottom, 16) + 8 }, style]}>
+      {sky > 0 ? <Sky height={insets.top + sky} /> : null}
       {children}
     </View>
   );
@@ -65,6 +93,43 @@ export function Bob({ children, style, lift = 6 }: { children: ReactNode; style?
     <Animated.View style={[style, still ? null : { animationName: keyframes, animationDuration: 2800, animationDelay: 900, animationIterationCount: "infinite", animationDirection: "alternate", animationTimingFunction: "ease-in-out" }]}>
       {children}
     </Animated.View>
+  );
+}
+
+/**
+ * Perry waving once: after he has risen into place, a few shrinking tilts about his feet. It runs on the UI thread, holds
+ * no timer, and plays once. Reduced motion keeps him still.
+ */
+export function Wave({ children, style, delay = 900 }: { children: ReactNode; style?: StyleProp<ViewStyle>; delay?: number }) {
+  const reduced = useReducedMotion();
+  const keyframes = useMemo(() => ({
+    "0%": { transform: [{ rotate: "0deg" }] },
+    "18%": { transform: [{ rotate: "-5deg" }] },
+    "38%": { transform: [{ rotate: "4deg" }] },
+    "58%": { transform: [{ rotate: "-3deg" }] },
+    "78%": { transform: [{ rotate: "1.5deg" }] },
+    "100%": { transform: [{ rotate: "0deg" }] },
+  }), []);
+  return (
+    <Animated.View style={[style, reduced ? null : { transformOrigin: "50% 100%", animationName: keyframes, animationDuration: 1300, animationDelay: delay, animationTimingFunction: "ease-in-out", animationFillMode: "both" }]}>
+      {children}
+    </Animated.View>
+  );
+}
+
+/** A soft shadow under Perry's feet, so he stands on the page and doesn't float over it. */
+export function Ground({ width = 150, height = 22 }: { width?: number; height?: number }) {
+  return (
+    <Svg width={width} height={height} viewBox="0 0 100 14" preserveAspectRatio="none" pointerEvents="none">
+      <Defs>
+        <RadialGradient id="ground" cx="50" cy="7" rx="50" ry="7" gradientUnits="userSpaceOnUse">
+          <Stop offset="0" stopColor={paper.ink} stopOpacity={0.2} />
+          <Stop offset="0.6" stopColor={paper.ink} stopOpacity={0.07} />
+          <Stop offset="1" stopColor={paper.ink} stopOpacity={0} />
+        </RadialGradient>
+      </Defs>
+      <Ellipse cx="50" cy="7" rx="50" ry="7" fill="url(#ground)" />
+    </Svg>
   );
 }
 
@@ -153,7 +218,7 @@ export function Notification({ title, body, extra, delay = 0, tilt = 0, inset = 
       <Animated.View style={{ animationName: keyframes, animationDuration: reduced ? 260 : 700, animationDelay: delay, animationTimingFunction: reduced ? EASE_OUT : SPRING_OUT, animationFillMode: "both" }}>
         <Glass>
           <View style={styles.notice}>
-            <View style={styles.noticeIcon}><Text style={[font("bold"), { color: paper.white, fontSize: 13 }]}>P</Text></View>
+            <Image source={APP_ICON} accessibilityIgnoresInvertColors style={styles.noticeIcon} />
             <View style={{ flex: 1 }}>
               <View style={styles.noticeHead}>
                 <Text style={[font("semibold"), { fontSize: 13, color: paper.ink }]}>{title}</Text>
@@ -185,7 +250,7 @@ const styles = StyleSheet.create({
   glass: { borderRadius: 18, overflow: "hidden", borderWidth: StyleSheet.hairlineWidth, borderColor: paper.hair, backgroundColor: "rgba(255,255,255,0.5)", shadowColor: "#46320f", shadowOpacity: 0.12, shadowRadius: 14, shadowOffset: { width: 0, height: 6 } },
   glassBody: { backgroundColor: "rgba(255,255,255,0.55)" },
   notice: { flexDirection: "row", gap: 10, padding: 11 },
-  noticeIcon: { width: 30, height: 30, borderRadius: 8, backgroundColor: paper.ink, alignItems: "center", justifyContent: "center" },
+  noticeIcon: { width: 30, height: 30, borderRadius: 7, borderCurve: "continuous" },
   noticeHead: { flexDirection: "row", justifyContent: "space-between", alignItems: "baseline" },
   problem: { borderRadius: 14, paddingHorizontal: 14, paddingVertical: 11 },
 });

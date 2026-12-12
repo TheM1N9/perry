@@ -1,15 +1,13 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useEffect, useRef } from "react";
-import { Image, StyleSheet, Text, View } from "react-native";
-import { useReducedMotion } from "react-native-reanimated";
+import { useEffect, useRef, useState } from "react";
+import { Image, Text, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { HEADINGS, usePairing } from "~/onboarding/flow";
-import { Accent, Bar, Bob, Notification, Page, paper, Primary, Problem, Quiet, Reveal, Sub, Title, WAVE } from "~/onboarding/kit";
+import { Accent, Bar, Ground, Notification, Page, paper, Primary, Problem, Quiet, Reveal, Sub, Title, Wave, WAVE } from "~/onboarding/kit";
 import { pairPayload } from "~/perry/pairing";
 import { usePerry } from "~/perry/provider";
 import { font } from "~/theme";
 
-const SKY = require("../../../assets/onboarding/sky.jpg");
 const WAVING = require("../../../assets/onboarding/perry-wave.png");
 
 const teal = (text: string) => <Text style={[font("semibold"), { fontSize: 12.5, color: paper.teal, marginTop: 5 }]}>{text}</Text>;
@@ -22,8 +20,10 @@ export default function Welcome() {
   const router = useRouter();
   const params = useLocalSearchParams();
   const { start, problem } = usePairing();
-  const reduced = useReducedMotion();
+  const { height: screen } = useWindowDimensions();
   const insets = useSafeAreaInsets();
+  // Where the words start: the sky fades into paper by there, so Perry stands where the photo ends.
+  const [words, setWords] = useState(0);
   const { notice } = usePerry();
 
   // perry://pair?… opened from the camera app or another app lands here with its fields as parameters.
@@ -38,25 +38,25 @@ export default function Welcome() {
   }, [params, start]);
 
   return (
-    <Page style={{ paddingHorizontal: 0 }}>
+    <Page sky={(words > 0 ? words : Math.round(screen * 0.66)) - insets.top} style={{ paddingHorizontal: 0 }}>
       <Bar style="dark" />
-      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { bottom: undefined, height: 360 + insets.top }]}>
-        <Image source={SKY} resizeMode="cover" style={StyleSheet.absoluteFill} accessibilityIgnoresInvertColors />
-        <View style={[StyleSheet.absoluteFill, { experimental_backgroundImage: `linear-gradient(to bottom, ${paper.paper}00 45%, ${paper.paper})` }]} />
-      </View>
       <View style={{ paddingHorizontal: 22, gap: 8, marginTop: 6 }}>
         <Notification title="Perry needs you" body="Send the invoice to Sam?" extra={teal("Approve · Not yet")} delay={500} tilt={-1.5} />
         <Notification title="Meeting notes ready" body="Design review · 4 decisions, 3 to-dos" delay={640} tilt={1.5} inset={24} />
         <Notification title="Reminder" body="Call the dentist before 11" extra={teal("Done · Later")} delay={760} tilt={-1} side="right" inset={14} />
       </View>
-      <View style={{ flex: 1, alignItems: "flex-end", justifyContent: "flex-end", paddingHorizontal: 40 }}>
-        <Reveal delay={200} rise={reduced ? 0 : 24}>
-          <Bob>
-            <Image source={WAVING} accessibilityLabel="Perry waving" style={{ width: 118, height: 118 }} />
-          </Bob>
-        </Reveal>
+      {/* What is left of the screen goes above Perry, so he stands on the words and the actions stay low, near the thumb. */}
+      <View style={{ flex: 1, minHeight: 90, marginTop: 10, marginBottom: 22, alignItems: "center", justifyContent: "flex-end" }}>
+        <View style={{ height: 262, maxHeight: "100%", alignItems: "center", justifyContent: "flex-end" }}>
+          <View pointerEvents="none" style={{ position: "absolute", bottom: -9 }}><Ground width={170} /></View>
+          <Reveal delay={200} rise={24} style={{ flex: 1, aspectRatio: 1 }}>
+            <Wave style={{ flex: 1 }}>
+              <Image source={WAVING} resizeMode="contain" accessibilityLabel="Perry waving" style={{ flex: 1, width: "100%" }} />
+            </Wave>
+          </Reveal>
+        </View>
       </View>
-      <View style={{ paddingHorizontal: 22 }}>
+      <View onLayout={(event) => setWords(Math.round(event.nativeEvent.layout.y))} style={{ paddingHorizontal: 22 }}>
         <Reveal delay={WAVE.sub + 10} rise={16}><Title>Perry, in your <Accent>pocket</Accent></Title></Reveal>
         <Reveal delay={WAVE.body + 20}><Sub>Chat with your Perry, answer what he needs, and get reminders wherever you are.</Sub></Reveal>
         {notice ? <View style={{ marginTop: 14 }}><Problem message={notice.message} /></View> : null}

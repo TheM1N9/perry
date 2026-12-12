@@ -3,7 +3,7 @@ import { useState } from "react";
 import { ScrollView, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { HEADINGS, usePairing } from "~/onboarding/flow";
-import { Accent, Bar, paper, Press, Primary, Problem, Reveal, Sub, Title, WAVE } from "~/onboarding/kit";
+import { Accent, Bar, paper, Press, Primary, Problem, Reveal, Sky, Sub, Title, WAVE } from "~/onboarding/kit";
 import { parsePairLink, plainCode, shownCode } from "~/perry/pairing";
 import { usePerry } from "~/perry/provider";
 import { serverUrl, unencrypted, UNENCRYPTED_WARNING } from "~/perry/server";
@@ -44,6 +44,7 @@ export default function Code() {
   return (
     <View style={{ flex: 1, backgroundColor: paper.paper, paddingTop: insets.top + 8 }}>
       <Bar style="dark" />
+      <Sky height={insets.top + 110} />
       <View style={{ paddingHorizontal: 22 }}>
         <Press label="Back" onPress={() => router.back()} hitSlop={12} style={{ height: 44, justifyContent: "center", alignSelf: "flex-start" }}>
           <Text style={[font("medium"), { fontSize: 15.5, color: paper.ink3 }]}>‹ Back</Text>
