@@ -61,7 +61,7 @@ export function BrowserImportDialog({ open, onOpenChange, state, call, apply }: 
       <DialogHeader><DialogTitle>Import from your browser</DialogTitle><DialogDescription>Perry copies what you choose into its own browser. Your browser stays as it is.</DialogDescription></DialogHeader>
       {loading && <p className="text-sm text-muted-foreground">Looking for your browsers…</p>}
       {error && <p role="alert" className="break-words text-sm text-destructive">{error}</p>}
-      {found && !found.profiles.length && !error && <p className="text-sm text-muted-foreground">Perry found no Chrome, Arc, Edge, Brave or Chromium profile {where[found.platform]}.</p>}
+      {found && !found.profiles.length && !error && <p className="text-sm text-muted-foreground">Perry found no browser profile to import from {where[found.platform]}.</p>}
       {found && found.profiles.length > 0 && <>
         <RadioGroup aria-label="Profile to import from" value={profile} onValueChange={value => setProfile(String(value))} className="gap-1.5">
           {found.profiles.map(item => <RadioGroupCard key={item.id} value={item.id} disabled={busy} className="items-center p-3">
@@ -79,7 +79,7 @@ export function BrowserImportDialog({ open, onOpenChange, state, call, apply }: 
             </label>;
           })}</div>
         </div>
-        {canImport && source && <p className="text-xs leading-relaxed text-muted-foreground">Quit {source.browser} first. This replaces the same kind of data already in Perry’s browser.{found.platform === "mac" ? ` macOS will ask you to allow access to ${source.browser}’s saved key.` : ""}</p>}
+        {canImport && source && <p className="text-xs leading-relaxed text-muted-foreground">Quit {source.browser} first. This replaces the same kind of data already in Perry’s browser.{found.platform === "mac" ? ` macOS will ask you to allow access to ${source.browser}’s saved key.` : found.platform === "windows" ? " Windows may ask you to approve access to protected data." : ""}</p>}
         {found.platform === "linux" && <p className="text-xs leading-relaxed text-muted-foreground">Importing isn’t available on Linux yet. Sign in once in Perry’s browser and it stays signed in.</p>}
       </>}
       <DialogFooter><Button variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>Cancel</Button><Button disabled={busy || loading || !source || !chosen.length || !canImport} onClick={() => void importData()}>{busy ? "Importing…" : chosen.length ? `Import ${plural(chosen.length, "item")}` : "Import"}</Button></DialogFooter>
