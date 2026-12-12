@@ -45,7 +45,7 @@ export function Notices({ className }: { className?: string }) {
         </Alert>
       )}
       {visible?.map((notice) => (
-        <Alert key={notice.id} variant="quiet" role="region" aria-label={NOTICE_HEADING[notice.kind]} data-notice={notice.kind}>
+        <Alert key={notice.id} variant="quiet" className={notice.recap ? "rounded-xl bg-muted/50 px-4" : undefined} role="region" aria-label={NOTICE_HEADING[notice.kind]} data-notice={notice.kind}>
           <AlertTitle>{NOTICE_HEADING[notice.kind]}{notice.recap && <Link href="/year" className="ml-3 text-xs text-muted-foreground">See your year</Link>}</AlertTitle>
           <AlertDescription className="whitespace-pre-line">{notice.text}</AlertDescription>
           <AlertAction>

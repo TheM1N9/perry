@@ -141,12 +141,12 @@ export async function weekly(ctx: MutationCtx, install: Doc<"installation">, now
     if (row.fromId?.startsWith(NOTICE)) alerts++;
   }
   const date = new Intl.DateTimeFormat("en-US", { timeZone: zone, month: "short", day: "numeric" });
-  const saved = counts.minutes < 1 ? "30 seconds" : plural(Math.floor(counts.minutes), "minute");
+  const saved = counts.minutes === 0.5 ? "30 seconds" : plural(Math.floor(counts.minutes), "minute");
   const lines = [
     `${date.format(from)} – ${date.format(until - 1)} · ${plural(counts.replies, "reply", "replies")}, ${plural(counts.jobs, "job run")}${alerts ? `, ${plural(alerts, "heads-up", "heads-ups")}` : ""}.`,
     ...(handled.length ? [`I helped with ${handled.slice(0, 2).join(" and ")}.`] : []),
     `${plural(counts.meetings, "meeting")} written up. You cleared ${plural(counts.todos, "to-do")} and kept ${plural(counts.promises, "meeting promise")}.`,
-    ...(counts.minutes ? [`About ${saved} saved · 30 seconds per reply and 2 minutes per job on days it produced a result.`] : []),
+    counts.minutes ? `About ${saved} saved · 30 seconds per reply and 2 minutes per job on days it produced a result.` : "No time estimate this week. Only replies and jobs with results count.",
   ];
   await ctx.scheduler.runAfter(0, internal.notify.notice, {
     kind: "recap", key: `recap:${week}`, topic: "recap", recap: counts, text: lines.join("\n"),
