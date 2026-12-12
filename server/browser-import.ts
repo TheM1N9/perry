@@ -54,9 +54,11 @@ async function sourceClosed(source: SourceProfile) {
   if (process.env.PERRY_IMPORT_CHROME_ROOT) return; // Trusted disposable E2E configuration, never dashboard input.
   const closed = `Quit ${source.browser.name} completely before importing.`;
   if (process.platform === "darwin") {
-    // pgrep -x matches the app's own process name, so Perry's own "Google Chrome for Testing" never counts.
-    try { await exec("pgrep", ["-x", source.browser.process ?? source.browser.name]); } catch { return; }
-    throw new Error(closed);
+    // The app's main process, never its helpers and never Perry's own browser (which may be the same app with a profile under Perry's home).
+    const own = join(HOME, "browser"), main = `.app/Contents/MacOS/${source.browser.process ?? source.browser.name}`;
+    const { stdout } = await exec("ps", ["-axo", "command="], { maxBuffer: 64 * 1024 * 1024 });
+    if (stdout.split("\n").some(line => line.includes(main) && !line.includes("Helper") && !line.includes(own))) throw new Error(closed);
+    return;
   }
   const ownRoot = join(HOME, "browser").toLowerCase().replaceAll("'", "''");
   const script = `$p = @(Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" | Where-Object { !$_.CommandLine -or !$_.CommandLine.ToLowerInvariant().Contains('${ownRoot}') }); if ($p.Count) { exit 1 }`;
@@ -137,7 +139,8 @@ async function stopOwnBrowser(scope: string) {
 export async function nativeImport(scope: string, identity: BrowserIdentity, profileId: string, choices: NativeImportChoices) {
   browser.checkIdentity(identity, scope);
   const state = browser.browserControl(scope);
-  if (state.source !== "perry" || state.controller !== "owner" || state.ownerBusy || state.busy) throw new Error("Open Perry's own browser before importing.");
+  if (state.source !== "perry" || state.controller !== "owner") throw new Error("Open Perry's own browser before importing.");
+  if (state.ownerBusy || state.busy) throw new Error("Another browser action is still running. Wait for it to finish.");
   const copies = importCapabilities().copies;
   if (!Object.values(copies).some(Boolean)) throw new Error("Importing from browsers isn't available on this computer yet.");
   if ((Object.keys(choices) as Array<keyof NativeImportChoices>).some(key => choices[key] && !copies[key])) throw new Error("Perry can't copy one of the chosen items on this computer. Choose again.");

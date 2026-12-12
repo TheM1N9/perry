@@ -55,7 +55,8 @@ export function sourceProfiles(): SourceProfile[] {
     let text: string;
     try { text = readFileSync(join(browser.root, "Local State"), "utf8"); }
     catch (cause) { if ((cause as NodeJS.ErrnoException).code === "EPERM" || (cause as NodeJS.ErrnoException).code === "EACCES") blocked = true; continue; }
-    const parsed = infoCache.safeParse(JSON.parse(text)); if (!parsed.success) continue;
+    let json: unknown; try { json = JSON.parse(text); } catch { continue; }
+    const parsed = infoCache.safeParse(json); if (!parsed.success) continue;
     for (const [name, info] of Object.entries(parsed.data.profile.info_cache)) {
       if (!profileName.test(name) || !existsSync(join(browser.root, name))) continue;
       found.push({ browser, root: browser.root, name, path: join(browser.root, name), id: createHash("sha256").update(`${browser.root}:${name}`).digest("hex"), label: info.name || name, account: info.user_name || null });
