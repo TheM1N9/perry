@@ -1444,7 +1444,7 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
               options={options} typing={!!voiceSession.typing}
               onTyping={() => setVoiceSession(current => current && { ...current, typing: !current.typing })}
               onStop={selectedId ? stop : undefined}
-              chatId={selectedId} messages={messages} waiting={waiting} access={access}
+              chatId={selectedId} messages={messages} waiting={waiting || replying} approvalId={here[0]?.id} access={access}
               busy={busy || changingComputer || Boolean(uploading) || Boolean(selectedId ? !chat : voiceSession.created || defaultAccess === undefined)}
               engine={engine ?? defaultEngine ?? undefined} model={modelInfo} models={models} onModel={applyModel}
               onSend={sendSpeech} onEnd={() => setVoiceSession(null)} /> : undefined}
