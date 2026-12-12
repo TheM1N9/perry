@@ -316,8 +316,6 @@ export async function startBackend() {
 async function startParts(runtime: Runtime): Promise<SyncEngine> {
   // Also brings an install from before the default engine was asked for forward: Codex, as it was, written down.
   await runtime.runMutation("installation:ensure", {}, { internal: true });
-  // No pet's change stream is open yet: any a stopped server left marked running are not (convex/todos.ts, link).
-  await runtime.runMutation("todos:unlinkAll", {}, { internal: true });
   await engineFromSetup(runtime);
   await engineFromEnvironment(runtime);
   await pairThisMachine(runtime).catch((error) => console.error(`[perry] could not connect this computer: ${String(error)}`));
@@ -328,6 +326,9 @@ async function startParts(runtime: Runtime): Promise<SyncEngine> {
   try { await engine.start(); }
   catch (error) { await engine.stop(); throw error; }
   box.__perry!.sync = engine;
+  // No pet's change stream is open yet: any a stopped server left marked running are not (convex/todos.ts, link). After the
+  // engine started, so synced it lets go of this computer's own pet alone.
+  await runtime.runMutation("todos:unlinkAll", {}, { internal: true });
   // This computer's own files folder, on every computer (library.ts drops only what came from here).
   await runtime.runAction("library:sync", {}, { internal: true }).catch((error) => console.error(`[perry] could not bring the Library up to date: ${String(error)}`));
   // Held handoffs of the chats that run on this computer, after a restart (all of them, unsynced).

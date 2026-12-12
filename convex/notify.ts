@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 import { readFile, stat } from "node:fs/promises";
 import { internal } from "./_generated/api";
+import { petActiveAt } from "./lib/petLiveness";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalAction, internalMutation, internalQuery, type ActionCtx, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { APPROVAL_TTL_MS, asker, ASK, BRAIN_TTL_MS, ESCALATE_MS, isPendingForOwner } from "./approvals";
@@ -837,7 +838,7 @@ export const app = internalMutation({
     const [pet] = await runningPets(ctx, now);
     const escalating = args.kind === "approval" && now - args.askedAt >= ESCALATE_MS;
     // The daily brief is for the morning, at the desk or not: it does not wait for the owner to leave it.
-    if (!escalating && args.kind !== "brief" && now - Math.max(deskUsedAt(), pet?.activeAt ?? 0) < DESK_ACTIVE_MS) {
+    if (!escalating && args.kind !== "brief" && now - Math.max(deskUsedAt(), pet ? petActiveAt(pet, now) : 0) < DESK_ACTIVE_MS) {
       if (args.kind === "reply" || args.kind === "meeting") return null;
       return await later(args.kind === "approval" ? args.askedAt + ESCALATE_MS - now : undefined);
     }

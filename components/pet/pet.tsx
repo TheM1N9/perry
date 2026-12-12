@@ -608,7 +608,7 @@ function Pet() {
   const wasActive = useRef<boolean | null>(null);
   /** Locked or asleep: the owner is away whatever the keyboard last said, and no poll runs to find it out. */
   const awayNow = useRef(false);
-  awayNow.current = deviceAway;
+  useEffect(() => { awayNow.current = deviceAway; }, [deviceAway]);
   useEffect(() => {
     const bridge = window.perryPet;
     if (!bridge) return;
@@ -625,6 +625,8 @@ function Pet() {
         wasActive.current = idle < PET_ACTIVE_SECONDS;
         return presence({ key, idleSeconds: idle, talking: busy.current, ...reported(hotkeyNow.current, lookKeyNow.current, listenKeyNow.current, pasteKeyNow.current) });
       }).catch((error: unknown) => {
+        // Not said: the next look at the owner's idle time says it.
+        wasActive.current = null;
         if (/dashboard key|removed from Perry/i.test(errorText(error))) setRefused(errorText(error));
       });
     };
