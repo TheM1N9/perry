@@ -7,6 +7,4 @@ package app.perry.liveactivity
 internal object ActionBridge {
   /** "pause", "resume" or "stop" of the recording. */
   @Volatile var recording: ((String) -> Unit)? = null
-  /** The chat whose Stop was pressed. */
-  @Volatile var chat: ((String) -> Unit)? = null
 }

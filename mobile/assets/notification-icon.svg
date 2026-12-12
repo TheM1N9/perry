@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96">
+  <defs>
+    <mask id="cut" maskUnits="userSpaceOnUse" x="0" y="0" width="96" height="96">
+      <rect width="96" height="96" fill="#fff"/>
+      <!-- a thin gap where the brim meets the crown and where the bill meets the head, and the eye -->
+      <path d="M30 34.5 L66 34.5" stroke="#000" stroke-width="2.4" fill="none"/>
+      <path d="M12 69 C20 73 44 73 62 71 C72 70 78 67 78 62" stroke="#000" stroke-width="2.2" fill="none"/>
+      <ellipse cx="58" cy="52" rx="5" ry="3.6" fill="#000"/>
+    </mask>
+  </defs>
+  <g fill="#fff" mask="url(#cut)">
+    <path d="M30 35 C30 22 36 13 47 13 C51 13 53 15 57 15 C63 15 66 22 66 35 Z"/>
+    <path d="M13 41 C13 37 22 34 36 34 L72 34 C85 34 91 38 91 41 C91 45 82 46 70 46 L34 46 C22 46 13 45 13 41 Z"/>
+    <path d="M32 47 L69 47 C71 59 71 73 74 89 L37 89 C37 75 34 60 32 47 Z"/>
+    <path d="M9 62 C9 56 18 53 35 54 L64 54 C74 54 78 58 78 62 C78 68 71 72 60 71 L27 71 C15 71 9 67 9 62 Z"/>
+  </g>
+</svg>

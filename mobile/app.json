@@ -16,14 +16,15 @@
       }
     },
     "android": {
-      "package": "app.perry.mobile"
+      "package": "app.perry.mobile",
+      "predictiveBackGestureEnabled": true
     },
     "web": { "output": "single" },
     "plugins": [
       "expo-router",
       "expo-font",
       ["expo-secure-store", { "faceIDPermission": false }],
-      "expo-notifications",
+      ["expo-notifications", { "icon": "./assets/notification-icon.png", "color": "#0c7a70" }],
       ["expo-splash-screen", { "image": "./assets/splash.png", "imageWidth": 180, "resizeMode": "contain", "backgroundColor": "#ffffff", "dark": { "image": "./assets/splash.png", "backgroundColor": "#0c0c0e" } }],
       "./plugins/live-activity",
       "./plugins/app-intents",

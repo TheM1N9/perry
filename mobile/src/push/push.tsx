@@ -120,6 +120,9 @@ export function PushProvider({ children }: { children: ReactNode }) {
     return () => { subscription.remove(); stop(); };
   }, []);
 
+  // A push that arrives with the app in front is shown, as on the iPhone (device.ts).
+  useEffect(() => device.showInForeground(), []);
+
   // Registered again on each connection: the token can change, and the server keeps one a phone (E41).
   useEffect(() => {
     let current = true;

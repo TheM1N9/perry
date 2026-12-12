@@ -8,29 +8,15 @@
  */
 package app.perry.liveactivity
 
-import android.os.Handler
-import android.os.Looper
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
 class ChatActivityModule : Module() {
-  private val main = Handler(Looper.getMainLooper())
-
   override fun definition() = ModuleDefinition {
     Name("PerryChatActivity")
     Events("onStop", "onToken", "onStartToken")
 
-    OnStartObserving {
-      ActionBridge.chat = { chatId -> sendEvent("onStop", mapOf("chatId" to chatId)) }
-      // A Stop pressed while the app was ended started it: said once JavaScript listens (after the call that added the listener returns).
-      val context = appContext.reactContext
-      if (context != null) ChatNotifier.takeStop(context)?.let { chatId -> main.post { ActionBridge.chat?.invoke(chatId) } }
-    }
-    OnStopObserving { ActionBridge.chat = null }
-    OnDestroy {
-      ActionBridge.chat = null
-      main.removeCallbacksAndMessages(null)
-    }
+    // `onStop` is the iPhone's. On Android a Stop on the notification never reaches JavaScript: it is carried out natively whatever the app is doing (perry-intents StopChatReceiver).
 
     /**
      * Starts the chat's notification, or changes the one up (one chat at a time: the same id). Times in seconds since 1970. `staleSeconds`:

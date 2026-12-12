@@ -6,7 +6,7 @@ import { assertDashboardKey } from "./lib/auth";
 import { calendarItems, calendarPage, checkTemplate, chatRequestId, guidanceOf, joinable, meetingsIn, nameSegments, onlyAttendee, snippetAround, speakerName, templateChoices, templateOf, transcriptText, withSpeakers, wordsOf, writtenUp, TEMPLATES_MAX, TYPED_HEADING, type CustomTemplate, type MeetingTemplate, type Speakers, type TemplateChoice, type TypedMark, type Upcoming } from "./lib/meetings";
 import { decisionsIn, sameMeetings } from "./lib/brief";
 import { noteHref } from "./lib/notes";
-import { timezoneOf } from "./jobs";
+import { timezoneOf, zoneOf } from "./jobs";
 import { noticeOn, noticeSaid } from "./lib/notices";
 import { clip } from "./lib/plain";
 import { insertPage, removePage, scrubbed, writePage } from "./pages";
@@ -1332,7 +1332,7 @@ export const replaceUpcoming = internalMutation({
     const rows = await ctx.db.query("upcomingMeetings").collect();
     const seen = new Set(args.events.map((event) => event.eventId));
     const byEvent = new Map(rows.map((row) => [row.eventId, row]));
-    const timezone = install?.timezone ?? "UTC";
+    const timezone = zoneOf(install);
     const now = Date.now();
     // Told of only while the calendar is read from the same places as before: one disconnected takes its events away, and they were not cancelled.
     const before = install?.meetingCalendar;

@@ -23,6 +23,8 @@ const phone = () => (globalThis as { __perryPhone?: Phone }).__perryPhone;
 
 export const setup = async () => {};
 
+export const showInForeground = (): (() => void) => () => {};
+
 export const permission = async (): Promise<Permission> => phone()?.permission ?? "denied";
 
 export async function requestPermission(): Promise<Permission> {
