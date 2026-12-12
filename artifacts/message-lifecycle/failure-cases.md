@@ -7,7 +7,10 @@ Recorded before implementation and the E2E harness.
 - Local send/upload/preparation looks delivered before the server or engine
   accepts it; optimistic words vanish while a new chat or files are created.
 - A preparation, durable queue, claimed turn and pending steer all display the
-  same state, or a pending follow-up has no status beneath its bubble.
+  same state, or a pending follow-up has no status beneath its bubble. A
+  message sent into a running reply is the exception (#650): it says nothing,
+  sits where it was sent, and goes below the reply only when the engine read
+  it after that reply (`late`); a refused one is its own queued turn.
 - Claude's pending native inbox is reported as read; Codex acceptance or ACP
   dispatch is incorrectly advertised as a universal read receipt.
 - Running engine output arrives without a start marker and the label remains
