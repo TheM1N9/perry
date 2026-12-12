@@ -622,8 +622,7 @@ function ChatPanel({ meeting, onMoment, onClose }: { meeting: MeetingView; onMom
   // The header changes only with the chat id and its close.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chatId, meetingId, brief, shape, created, follow, onClose]);
-  return <aside aria-label="Chat" onKeyDown={(event) => { if (event.key === "Escape" && !event.defaultPrevented) onClose(); }}
-    className="fixed inset-0 z-30 flex flex-col bg-background lg:sticky lg:inset-auto lg:top-12 lg:z-0 lg:h-[calc(100dvh-3rem)] lg:w-[400px] lg:shrink-0 lg:border-l">
+  return <aside aria-label="Chat" className="fixed inset-0 z-30 flex flex-col bg-background lg:sticky lg:inset-auto lg:top-12 lg:z-0 lg:h-[calc(100dvh-3rem)] lg:w-[400px] lg:shrink-0 lg:border-l">
     {embed ? <div className="min-h-0 flex-1"><ChatScreen embed={embed} /></div> : header}
   </aside>;
 }

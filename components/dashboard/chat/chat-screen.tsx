@@ -780,7 +780,7 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
     if ((!message && files.length === 0) || busy || changingComputer || uploading || submitting.current) return;
     const fresh = !selectedId;
     // An embedded chat's first message carries its brief; one made but never answered carries it again.
-    const opening = embed && (fresh || (messageStatus !== "LoadingFirstPage" && !messages.some((item) => item.role === "user" && !item.pending)));
+    const opening = embed && (fresh || (messageStatus !== "LoadingFirstPage" && !messages.some((item) => item.role === "user") && !shownPending.length));
     if (fresh && !newChatRequest.current.has(draftScope)) newChatRequest.current.set(draftScope, embed?.requestId ?? randomUUID());
     if (newChatRequest.current.size > 8) newChatRequest.current.delete(newChatRequest.current.keys().next().value!);
     const job: OutboxJob = {
@@ -832,7 +832,7 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
         id = await createChat({ key: dashboardKey, requestId: job.createRequestId, ...(job.projectId ? { projectId: job.projectId as Id<"projects"> } : {}) });
         job.chatId = id;
         submission.id = id;
-        embed?.onCreated(id);
+        if (embed && job.createRequestId === embed.requestId) embed.onCreated(id);
         void saveOutboxJob(job);
       }
       setPending(items => items.map(item => item.requestId === requestId ? { ...item, id } : item));
