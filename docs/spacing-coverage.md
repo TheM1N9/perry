@@ -1,6 +1,6 @@
 # Spacing source coverage
 
-Updated 11 November 2026. 186 files; 28,862 source lines. Groups: app 29, client 1, components 124, docs 2, film 1, lib 3, pet 3, site 23.
+Updated 11 November 2026. 183 files; 28,424 source lines. Groups: app 29, client 1, components 123, docs 2, film 1, lib 3, pet 3, site 21.
 
 This ledger records source review, not a claim that every conditional branch was rendered. The audit lists execution and limits. Counts inventory spacing/dimension utility tokens and CSS margin/padding/gap declarations; they are not violations. Hashes identify the current reviewed source. The added CSS file preserves upstream MIT control utilities after removing the CLI package.
 
@@ -79,7 +79,6 @@ This ledger records source review, not a claim that every conditional branch was
 | [components/dashboard/pause.tsx](../components/dashboard/pause.tsx) | 113 | 23 | `f18f2a18b2e3` | Reviewed; see shared rules and findings. |
 | [components/dashboard/pet-control.tsx](../components/dashboard/pet-control.tsx) | 64 | 13 | `54d9956d26ee` | Reviewed; see shared rules and findings. |
 | [components/dashboard/pet-devices.tsx](../components/dashboard/pet-devices.tsx) | 196 | 35 | `95b626edd532` | Reviewed; see shared rules and findings. |
-| [components/dashboard/platypus.tsx](../components/dashboard/platypus.tsx) | 225 | 14 | `0e93c850a215` | Reviewed; drawing geometry retained. |
 | [components/dashboard/projects.tsx](../components/dashboard/projects.tsx) | 301 | 12 | `4ed7bfdc68a3` | Reviewed; see shared rules and findings. |
 | [components/dashboard/provider-icon.tsx](../components/dashboard/provider-icon.tsx) | 56 | 1 | `3871d415fe04` | No local spacing; delegate/context or drawing geometry. |
 | [components/dashboard/screens/activity.tsx](../components/dashboard/screens/activity.tsx) | 250 | 56 | `0364c91d54f0` | Reviewed; see shared rules and findings. |
@@ -179,8 +178,6 @@ This ledger records source review, not a claim that every conditional branch was
 | [site/components/fx/Motion.tsx](../site/components/fx/Motion.tsx) | 9 | 0 | `7b0e5ed62ab6` | No local spacing; delegate/context or drawing geometry. |
 | [site/components/fx/Reveal.tsx](../site/components/fx/Reveal.tsx) | 22 | 1 | `e5d507dbc451` | Reviewed; see shared rules and findings. |
 | [site/components/fx/TrackLink.tsx](../site/components/fx/TrackLink.tsx) | 17 | 0 | `b8f25979ca5c` | No local spacing; delegate/context or drawing geometry. |
-| [site/components/mascot/Platypus.tsx](../site/components/mascot/Platypus.tsx) | 203 | 14 | `a331f095e028` | Reviewed; drawing geometry retained. |
-| [site/components/mascot/PlatypusHead.tsx](../site/components/mascot/PlatypusHead.tsx) | 10 | 1 | `98ab4394f4a4` | No local spacing; delegate/context or drawing geometry. |
 | [site/components/mock/Chat.tsx](../site/components/mock/Chat.tsx) | 118 | 23 | `2000596d0481` | Reviewed; Telegram/device geometry retained. |
 | [site/components/mock/PerryAvatar.tsx](../site/components/mock/PerryAvatar.tsx) | 6 | 0 | `630a0bd5b946` | No local spacing; delegate/context or drawing geometry. |
 | [site/components/mock/Phone.tsx](../site/components/mock/Phone.tsx) | 59 | 30 | `d03bfffae69b` | Reviewed; Telegram/device geometry retained. |

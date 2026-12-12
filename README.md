@@ -188,3 +188,5 @@ Start with `perry doctor`, then check `perry logs`.
 Issues and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers development and checks. Perry is [MIT licensed](LICENSE).
 
 Inspired by [OpenClaw](https://github.com/openclaw/openclaw). Parts are adapted from Vercel's [eve](https://github.com/vercel/eve) under Apache 2.0; see [NOTICE](NOTICE). Voice input follows [OpenWhispr](https://github.com/OpenWhispr/openwhispr), and the desktop companion draws on [Petodo](https://www.petodoapp.com/petodo/).
+
+Perry the Platypus © Disney. Used with permission.

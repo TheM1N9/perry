@@ -7,7 +7,7 @@ import { siClaude, siGithub, siYcombinator, siReddit, siTelegram, siWhatsapp } f
 import { Seen } from "@/components/fx/Seen";
 import { TrackLink } from "@/components/fx/TrackLink";
 import { trackEvent } from "@/lib/analytics";
-import { INSTALL_GUIDE, REPO } from "@/lib/site";
+import { INSTALL_GUIDE, MASCOT_CREDIT, REPO } from "@/lib/site";
 import { Downloads } from "./Download";
 import { AppLogo, PerryPic, d, Logo, Obj, Sticker } from "./bits";
 
@@ -115,6 +115,7 @@ export function Footer() {
           <TrackLink href={REPO} event="GitHub click" data={{ link: "repo" }} className="flex items-center gap-1.5 hover:text-ink"><Logo icon={siGithub} size={14} color="currentColor" />GitHub</TrackLink>
         </nav>
       </div>
+      <p className="mx-auto max-w-[1320px] px-5 pb-8 text-[13px] text-ink-3 md:px-10">{MASCOT_CREDIT}</p>
     </footer>
   );
 }
