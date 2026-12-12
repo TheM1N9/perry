@@ -49,6 +49,7 @@ function StoryBody({ story }: { story: Story }) {
         <h2 className="mt-2 font-serif text-3xl text-balance sm:text-4xl">{days ? `${number(days, "day")} together` : "In good company"}</h2>
         <p className="mt-2 text-sm text-pretty">{counts.promises ? `You kept ${number(counts.promises, "promise")} from your meetings.` : "Thanks for letting me lend a hand."}</p>
       </div>
+      {/* eslint-disable-next-line @next/next/no-img-element -- the same local still as the welcome page */}
       <img src="/onboarding/perry-cheer.webp" alt="" width={180} height={180} className="size-28 shrink-0 sm:size-44" />
     </div>
     {!!days && <dl className="mt-6 grid grid-cols-2 gap-5 sm:flex sm:flex-wrap sm:justify-between">
@@ -100,12 +101,14 @@ export function Year() {
     return () => { current = false; };
   }, [client, key, year]);
   if (error) throw error;
-  return <Page title="A year with Perry" actions={story && <>
-    <Button variant="ghost" size="icon" aria-label="Previous year" disabled={story.year <= 2000} onClick={() => select(story.year - 1)}><ChevronLeftIcon /></Button>
-    <span className="text-sm tabular-nums">{story.year}</span>
-    <Button variant="ghost" size="icon" aria-label="Next year" disabled={story.year >= story.current} onClick={() => select(story.year + 1)}><ChevronRightIcon /></Button>
-    {story.days > 0 && <ShareRecap key={story.year} counts={story.counts} year={story.year} />}
+  const selected = year ?? story?.year;
+  const ready = story?.year === selected;
+  return <Page title="A year with Perry" actions={story && selected !== undefined && <>
+    <Button variant="ghost" size="icon" aria-label="Previous year" disabled={selected <= 2000} onClick={() => select(selected - 1)}><ChevronLeftIcon /></Button>
+    <span className="text-sm tabular-nums">{selected}</span>
+    <Button variant="ghost" size="icon" aria-label="Next year" disabled={selected >= story.current} onClick={() => select(selected + 1)}><ChevronRightIcon /></Button>
+    {story.days > 0 && <div className={ready ? undefined : "invisible"}><ShareRecap key={story.year} counts={story.counts} year={story.year} /></div>}
   </>}>
-    {story ? <StoryBody story={story} /> : <ListSkeleton />}
+    {ready && story ? <StoryBody story={story} /> : <ListSkeleton />}
   </Page>;
 }
