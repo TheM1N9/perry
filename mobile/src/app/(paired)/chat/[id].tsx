@@ -38,7 +38,6 @@ import type { Outcome } from "~/needs-you/decide";
 import type { Connection } from "~/perry/connection";
 import { usePerry } from "~/perry/provider";
 import { useComposerBottomInset } from "~/t3/components/ComposerSurface";
-import { ComposerInlineControl } from "~/t3/components/ComposerToolbar";
 import { SymbolView } from "~/t3/components/ui/AppSymbol";
 import { AppText } from "~/t3/components/ui/AppText";
 import { ComposerErrorNotice } from "~/t3/features/threads/ComposerErrorNotice";
@@ -343,9 +342,8 @@ export default function Thread() {
   const [moveTo, moved] = useMoving(session!.server, id, project);
   const settings = useChatPicks(session!.server, id, chat, sent, id || made ? undefined : newIn?.id);
   // While a new chat is being made its settings are on their way with its message.
-  const making = fresh && made !== null;
   const openSettings = useCallback(() => router.push({ pathname: "/chat-settings", params: { chat: id ?? "new" } }), [router, id]);
-  const { engine, model, level, access, picks } = settings;
+  const { engine, model, level, picks } = settings;
   const shownModel = model ? modelName(model) : undefined;
   const shownLevel = level ? levelName(level) : undefined;
   const offersModels = settings.models.length > 0 && (fresh || Boolean(chat));
@@ -410,7 +408,6 @@ export default function Thread() {
   const [noticePx, setNoticePx] = useState(0);
   const questionArea = screenAreaHeight - noticePx;
   const tight = asking && questionPx > 0 && questionArea - composerPx - Math.max(0, keyboardHeight - composerBottomInset) - questionPx < 2 * QUESTION_GAP;
-  const full = access === "full" && (fresh || Boolean(chat));
   const above = (
     <>
       {tight && (settings.computers.length || projects) ? (
@@ -427,7 +424,6 @@ export default function Thread() {
           </View>
         </ComposerLine>
       ) : null}
-      {full ? <ComposerLine><ComposerInlineControl icon="exclamationmark.triangle" tone="warning" label="Full access" static={making} {...(making ? {} : { accessibilityHint: "Opens Chat settings." })} chevronDirection="right" onPress={openSettings} /></ComposerLine> : null}
     </>
   );
 
