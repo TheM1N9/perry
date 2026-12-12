@@ -308,6 +308,23 @@ To check on a phone: share a link from Safari, a photo from Photos and a PDF fro
 to-do, with and without a note; with the computer off (the share is kept and goes when it is back), with the app closed and
 open; and from an Android share menu.
 
+## Siri, Shortcuts and the Action button
+
+iPhone only. App Intents for "Ask Perry", "Add a to-do", "What's on my list today?", "Start taking notes" and "Stop taking
+notes" (`plugins/app-intents/`), found in Siri, Shortcuts, Spotlight and the Action button. The plugin copies two Swift files into
+the app's own target at prebuild: no extension, no App Group, no entitlement, and no React Native in them. "Add a to-do" and
+"Today" call Perry straight from Swift (`PerryClient.swift`: every address asked at once, then one call) and answer in a
+second or two with the app still closed. "Ask", "Start" and "Stop" open the app on `perry://intent/…`
+(`src/app/(paired)/intent/ask.tsx`, `src/intents/notes.ts`, which hands the word to the recording screen).
+
+They reach Perry by a Keychain item of their own (`src/intents/session.ts`), kept in step with the pairing: the addresses,
+key and server id, nothing else. Not by "Reach Perry from anywhere" (its port lives in the app's JavaScript side). Offline, not paired,
+or a Perry too old (a missing function, or no `phoneRecording` for notes) are said in words, spoken by Siri.
+
+To check on a phone: say "Hey Siri, add a to-do in Perry"; the same with the computer off (it says it can't reach Perry); "What's on
+my list today in Perry"; "Ask Perry"; "Start taking notes in Perry" then "Stop taking notes in Perry"; and each as an Action button or
+Shortcuts action, and from Spotlight.
+
 ## Notifications
 
 Push needs a phone paired with a key of its own (not the dashboard key) and a

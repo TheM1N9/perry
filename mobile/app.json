@@ -24,6 +24,7 @@
       "expo-font",
       ["expo-secure-store", { "faceIDPermission": false }],
       "expo-notifications",
+      "./plugins/app-intents",
       "./plugins/share",
       ["expo-camera", { "cameraPermission": "Perry uses the camera to scan the pairing code and to send photos you take.", "microphonePermission": "Perry uses the microphone to record the voice notes you send." }],
       ["expo-audio", { "microphonePermission": "Perry uses the microphone to record the voice notes and meetings you send.", "enableBackgroundPlayback": false, "enableBackgroundRecording": true }],
