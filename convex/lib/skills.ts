@@ -52,7 +52,8 @@ function frontmatter(skill: string): { name?: string; description?: string } {
   const block = skill.replace(/^﻿/, "").match(/^---\r?\n([\s\S]*?)\r?\n---/);
   if (!block) return {};
   const field = (key: string) => {
-    const value = block[1].match(new RegExp(`^${key}:[ \\t]*(.+)$`, "m"))?.[1].trim();
+    // Allow a plain value on the next indented line, without consuming the next key.
+    const value = block[1].match(new RegExp(`^${key}:[ \\t]*(?:\\r?\\n[ \\t]+)?(.+)$`, "m"))?.[1].trim();
     // Personal descriptions use a JSON string, also a YAML double-quoted scalar.
     if (value?.startsWith('"') && value.endsWith('"')) {
       try { return JSON.parse(value) as string; } catch { /* Other skills can use YAML-only escapes. */ }
@@ -306,7 +307,8 @@ export function availableSkillName(name: string) {
 /** Claim a new folder without replacing anything the owner already has. */
 export function createPersonalSkill({ name, inputs, steps }: { name: string; inputs: string; steps: string[] }): string {
   if (!NAME.test(name)) throw new Error("Choose a valid skill name.");
-  if (availableSkillName(name) !== name) throw new Error("A skill with this name already exists. It hasn't been replaced.");
+  // Another skill may have claimed the proposed name while the notice was open.
+  name = availableSkillName(name);
   const folder = join(PATHS.skills, name);
   const text = [
     "---", `name: ${name}`, `description: ${JSON.stringify(`${steps[0]} → ${steps[steps.length - 1]}`)}`, "---", "",
