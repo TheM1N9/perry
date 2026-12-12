@@ -771,7 +771,7 @@ async function noteFailing(ctx: MutationCtx, job: Doc<"jobs">, error: string | u
   if (failing.count !== FAILING_AFTER) return;
   const why = clip(error.split("\n").find((line) => line.trim())?.trim() ?? "no reason given", 140);
   await ctx.scheduler.runAfter(0, internal.notify.notice, {
-    kind: "health", key: `job:${job._id}:failing:${failing.since}`, topic: `job-${job._id}`,
+    kind: "health", key: `job:${job._id}:failing:${failing.since}`, topic: `job-${job._id}`, actions: [{ kind: "open", label: "See schedule", to: "job", id: job._id }],
     text: `“${job.name}” failed twice: ${why.replace(/[.\s]+$/, "")}.${job.builtin ? " It runs again at its next time." : " Want me to pause it? Just say so."}`,
   });
 }

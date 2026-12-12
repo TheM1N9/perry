@@ -23,6 +23,9 @@ crons.interval("check the engines", { minutes: 5 }, internal.engineHealth.sweep,
 // Tell the owner when no computer of theirs has been seen for a while, and when one is back (computerHealth.ts).
 crons.interval("check the computers", { minutes: 5 }, internal.computerHealth.sweep, {});
 
+// A meeting's brief, once, shortly before it starts (meetings.ts, briefSweep).
+crons.interval("brief the next meeting", { minutes: 5 }, internal.meetings.briefSweep, {});
+
 // A day after a call, what the owner said they would do and has not put on their to-dos (followUps.ts).
 crons.interval("follow up on calls", { hours: 1 }, internal.followUps.sweep, {});
 

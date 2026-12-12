@@ -17,6 +17,7 @@ import { useConvex, useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import { whyNotSettle } from "@/lib/settled";
 import { HealthNotice } from "~/chats/health-notice";
+import { Notices } from "~/chats/notices";
 import { NoEngineNotice } from "~/chats/no-engine";
 import { WhileAway } from "~/chats/while-away";
 import { VersionSkewNotice } from "~/updates/skew-notice";
@@ -383,6 +384,7 @@ export default function Chats() {
         <VersionSkewNotice />
         {offline ? null : <HealthNotice serverKey={key} />}
         {offline ? null : <WhileAway serverKey={key} serverId={serverId} />}
+        {offline ? null : <Notices serverKey={key} />}
         {offline ? null : <NoEngineNotice serverKey={key} />}
         {projects && projectsKnown && (!search || project) ? (
           <View className="-mt-1 flex-row gap-2">

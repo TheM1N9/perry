@@ -94,7 +94,7 @@ export const sweep = internalMutation({
       const instead = ENGINES.filter((engine) => engine !== kind && ready(engine) && roomOf(engine, usage[engine], now, BACKGROUND_CAP).state === "room")
         .sort((a, b) => Number(reliedOn.has(b)) - Number(reliedOn.has(a)))[0];
       const suggestion = instead && !found.key.includes(":signed-out:") ? ` ${ENGINE_LABELS[instead]} is signed in and has room: say so if you want to use it until then (Settings → Engines).` : "";
-      await ctx.scheduler.runAfter(0, internal.notify.notice, { kind: "health", key: found.key, text: `${found.text}${suggestion}`, topic: `engine-${kind}` });
+      await ctx.scheduler.runAfter(0, internal.notify.notice, { kind: "health", key: found.key, text: `${found.text}${suggestion}`, topic: `engine-${kind}`, actions: [{ kind: "open", label: "Open Engines", to: "engines" }] });
     }
     return null;
   },

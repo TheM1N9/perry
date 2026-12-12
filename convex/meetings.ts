@@ -7,6 +7,8 @@ import { calendarItems, calendarPage, checkTemplate, chatRequestId, guidanceOf, 
 import { decisionsIn, sameMeetings } from "./lib/brief";
 import { noteHref } from "./lib/notes";
 import { timezoneOf } from "./jobs";
+import { noticeOn, noticeSaid } from "./lib/notices";
+import { clip } from "./lib/plain";
 import { insertPage, removePage, scrubbed, writePage } from "./pages";
 import { pausedAt } from "./pause";
 import { authenticate } from "./runner";
@@ -856,8 +858,8 @@ const COMMITMENT_MEETINGS = 300;
 /**
  * Every action item taken on in the owner's meetings, newest meeting first, in one list: the Commitments view. An item has
  * what its write-up gave it (an owner only when the call named one, the words it came from, the moment), never more: a
- * due date is not made up, and an owner is not guessed. One with a to-do is done when that to-do is ticked.
- * TODO(#602): nudge the owner about theirs as they come due, once the proactive notices exist.
+ * due date is not made up, and an owner is not guessed. One with a to-do is done when that to-do is ticked. When such a
+ * to-do's time has passed and it is still open, the owner is told once (followUps.ts, `sweep`).
  */
 export const commitments = query({
   args: { key: vKey, limit: v.optional(v.number()) },
@@ -1284,7 +1286,7 @@ const calendarTime = (at: number, timezone: string) => new Date(at).toLocaleStri
 /** A change to a meeting that has not started and is within the week: a heads-up, once for that change. */
 async function calendarChanged(ctx: MutationCtx, key: string, before: Doc<"upcomingMeetings">, text: string, now: number) {
   if (before.startsAt <= now || before.startsAt > now + CHANGE_WITHIN_MS) return;
-  await ctx.scheduler.runAfter(0, internal.notify.notice, { kind: "headsUp", key, text, topic: `cal-${before._id}` });
+  await ctx.scheduler.runAfter(0, internal.notify.notice, { kind: "headsUp", key, text, topic: `cal-${before._id}`, actions: [{ kind: "open", label: "Open meetings", to: "meeting" }] });
 }
 
 /** What the calendar says now, over what it said: a dismissal stays with its event, and an event no longer there goes. */
@@ -1347,15 +1349,18 @@ export type Brief = {
 /**
  * The brief for a calendar meeting: the last meetings with the same title or someone in common, what was decided there,
  * and the action items from them that are still undone (one with a to-do is undone until that to-do is ticked). Read when
- * opened on the Meetings page, from what is stored: no engine turn.
- * TODO(#602): say it once, shortly before the meeting, in the pet and as a phone notice, once the proactive notices exist.
+ * opened on the Meetings page, and said once shortly before the meeting (`briefSweep`), from what is stored: no engine turn.
  */
 export const brief = query({
   args: { key: vKey, eventId: v.string() },
   handler: async (ctx, args): Promise<Brief | null> => {
     assertDashboardKey(args.key);
     const event = await ctx.db.query("upcomingMeetings").withIndex("by_event", (q) => q.eq("eventId", args.eventId)).first();
-    if (!event) return null;
+    return event ? await briefOf(ctx, event) : null;
+  },
+});
+
+async function briefOf(ctx: QueryCtx, event: Doc<"upcomingMeetings">): Promise<Brief> {
     const past = (await ctx.db.query("meetings").withIndex("by_started").order("desc").take(300)).filter((meeting) => meeting.status === "done" && meeting.startedAt < event.startsAt && meeting.eventId !== event.eventId);
     const same = sameMeetings(event, past);
     const before: Brief["before"] = [];
@@ -1371,6 +1376,46 @@ export const brief = query({
       }
     }
     return { ...(event.description ? { agenda: event.description } : {}), before, open };
+}
+
+/** The brief is said this long before the meeting starts (a sweep every 5 minutes sees every meeting once in it). */
+const BRIEF_BEFORE_MS = 10 * 60_000;
+
+/** "Tue 12 Dec", on the owner's clock, for the day a meeting was held. */
+const dayOf = (at: number, timezone: string) => new Date(at).toLocaleDateString("en-GB", { timeZone: timezone, weekday: "short", day: "numeric", month: "short" });
+
+/**
+ * Every 5 minutes (crons.ts): a calendar meeting about to start gets its brief once, as a heads-up (notify.notice) that
+ * the phone and the pet show, if there is anything to say: an agenda, what was decided at the last ones like it, what is
+ * still open from them. It is dropped once the meeting has begun, so a call hold never brings it late. One indexed read
+ * of the installation row when nothing is near; the brief itself reads only what the Meetings page does.
+ */
+export const briefSweep = internalMutation({
+  args: {},
+  returns: v.null(),
+  handler: async (ctx) => {
+    const install = await ctx.db.query("installation").first();
+    if (!install || install.paused?.at || !noticeOn(install.notices, "headsUp")) return null;
+    const now = Date.now();
+    const near = (await ctx.db.query("upcomingMeetings").collect()).filter((event) => !event.dismissedAt && event.startsAt > now && event.startsAt - now <= BRIEF_BEFORE_MS);
+    if (!near.length) return null;
+    const timezone = await timezoneOf(ctx);
+    for (const event of near) {
+      const key = `meeting-brief:${event.eventId.slice(0, 120)}:${event.startsAt}`;
+      if (await noticeSaid(ctx, key)) continue;
+      const brief = await briefOf(ctx, event);
+      if (!brief.agenda && !brief.before[0]?.decisions.length && !brief.open.length) continue;
+      const lines = [`“${clip(event.title, 80)}” starts in ${Math.max(1, Math.round((event.startsAt - now) / 60_000))} minutes.`];
+      if (brief.agenda) lines.push(`Agenda: ${clip(brief.agenda.replace(/\s+/g, " ").trim(), 200)}`);
+      const last = brief.before[0];
+      if (last?.decisions.length) lines.push(`Decided last time (${dayOf(last.startedAt, timezone)}):\n${last.decisions.slice(0, 3).map((line) => `• ${clip(line, 120)}`).join("\n")}`);
+      if (brief.open.length) lines.push(`Still open:\n${brief.open.slice(0, 3).map((item) => `• ${clip(item.text, 120)}${item.owner ? ` (${clip(item.owner, 40)})` : ""}`).join("\n")}${brief.open.length > 3 ? `\n…and ${brief.open.length - 3} more.` : ""}`);
+      await ctx.scheduler.runAfter(0, internal.notify.notice, {
+        kind: "headsUp", key, topic: `meeting-brief-${event._id}`, text: lines.join("\n\n"),
+        actions: [{ kind: "open", label: "Open meeting", to: "meeting" }], expiresAt: event.startsAt,
+      });
+    }
+    return null;
   },
 });
 

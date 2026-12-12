@@ -9,17 +9,18 @@
  */
 import { router } from "expo-router";
 import { createContext, use, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AppState, Platform } from "react-native";
+import { Alert, AppState, Platform } from "react-native";
 import { BackendClient, BackendError } from "@/client/backend";
 import { useConvex } from "@/client/react";
 import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
 import { errorText } from "@/lib/format";
 import { answerFromNotification, type Outcome } from "~/needs-you/decide";
 import { usePerry, type Server } from "~/perry/provider";
 import { sentSomewhere } from "~/perry/sent";
 import { perryFetch } from "~/perry/server";
 import * as device from "./device";
-import { hrefFor, payloadOf } from "./payload";
+import { hrefFor, payloadOf, SNOOZE_MINUTES } from "./payload";
 import { PushUnavailable } from "./types";
 
 export type PushStatus =
@@ -78,6 +79,18 @@ function forgetToken(server: Server) {
   void call(client, "push:unregister", { key: server.key }).catch(() => {}).finally(() => client.close());
 }
 
+/** Done or Snoozed pressed on a to-do's notification: the same calls the To-dos tab makes (convex/todos.ts). */
+async function answerTodo(client: BackendClient, key: string, todoId: string, done: boolean): Promise<Outcome> {
+  try {
+    const id = todoId as Id<"todos">;
+    if (done) await client.mutation(api.todos.setDone, { key, id, done: true });
+    else await client.mutation(api.todos.pushBack, { key, id, minutes: SNOOZE_MINUTES });
+    return { tone: "quiet", text: done ? "Marked done." : "Snoozed for an hour." };
+  } catch (error) {
+    return { tone: "warning", text: `Couldn't ${done ? "mark it done" : "snooze it"}: ${errorText(error)}` };
+  }
+}
+
 export function PushProvider({ children }: { children: ReactNode }) {
   const { session, connection } = usePerry();
   const client = useConvex();
@@ -92,7 +105,8 @@ export function PushProvider({ children }: { children: ReactNode }) {
   const reachable = useCallback(() => connection.status === "online" && gate.calls, [connection, gate]);
   const [status, setStatus] = useState<PushStatus>({ kind: "checking" });
   const [outcome, say] = useState<Outcome | null>(null);
-  const [actions, setActions] = useState<{ approvalId: string; approved: boolean }[]>([]);
+  /** What a notification's button asked of Perry, in the order pressed: an approval answered, a to-do ticked off or snoozed. */
+  const [actions, setActions] = useState<({ kind: "approval"; approvalId: string; approved: boolean } | { kind: "todo"; todoId: string; done: boolean })[]>([]);
   /** Bumped to check permission and register again. */
   const [round, setRound] = useState(0);
 
@@ -164,9 +178,11 @@ export function PushProvider({ children }: { children: ReactNode }) {
     say(null);
     sentSomewhere();
     router.navigate(hrefFor(payload, tap.action !== "open"));
-    const { approvalId } = payload;
-    if (tap.action !== "open" && payload.kind === "approval" && approvalId) {
-      setActions((queue) => [...queue, { approvalId, approved: tap.action === "approve" }]);
+    const { approvalId, todoId } = payload;
+    if ((tap.action === "approve" || tap.action === "deny") && payload.kind === "approval" && approvalId) {
+      setActions((queue) => [...queue, { kind: "approval", approvalId, approved: tap.action === "approve" }]);
+    } else if ((tap.action === "done" || tap.action === "snooze") && todoId) {
+      setActions((queue) => [...queue, { kind: "todo", todoId, done: tap.action === "done" }]);
     }
   }), []);
 
@@ -175,14 +191,18 @@ export function PushProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const next = actions[0];
     if (!next || sending.current) return;
+    // An approval's answer is told on the Board, where its tap leads; a to-do's tap leads to To-dos, which shows it done or not,
+    // so only a failure is said, as an alert, wherever the owner is.
+    const todo = next.kind === "todo";
     if (!reachable()) {
-      say({ tone: "quiet", text: "Your answer is sent when Perry is connected.", pending: true });
+      if (!todo) say({ tone: "quiet", text: "Your answer is sent when Perry is connected.", pending: true });
       return;
     }
     sending.current = true;
-    say({ tone: "quiet", text: "Sending your answer…", pending: true });
-    void answerFromNotification(client, key, next.approvalId, next.approved)
-      .then(say)
+    if (!todo) say({ tone: "quiet", text: "Sending your answer…", pending: true });
+    const answer = next.kind === "approval" ? answerFromNotification(client, key, next.approvalId, next.approved) : answerTodo(client, key, next.todoId, next.done);
+    void answer
+      .then((outcome) => { if (!todo) say(outcome); else if (outcome.tone === "warning") Alert.alert("Perry", outcome.text); })
       .finally(() => {
         sending.current = false;
         setActions((queue) => queue.slice(1));

@@ -1,11 +1,12 @@
-import { v } from "convex/values";
-import type { MutationCtx } from "../_generated/server";
+import { v, type Infer } from "convex/values";
+import type { Doc } from "../_generated/dataModel";
+import type { MutationCtx, QueryCtx } from "../_generated/server";
 
 /**
  * The classes of notice Perry raises on his own (issue #595, #602), beside the
  * heartbeat's findings and a job's results, which have none.
  *
- * Each class has its own switch in Settings → Messages from Perry. None is
+ * Each class has its own switch in Settings → Messages from Perry (on the phone too: Settings → Notifications). None is
  * counted against the daily limit, nor held by it, so a notice never crowds out
  * a heartbeat finding and the other way round. Quiet hours and a call hold
  * every class except an urgent one, which talks through a call, and through
@@ -75,4 +76,44 @@ export async function settleNotices(ctx: MutationCtx, topics: Set<string>, closi
     if (text && row.createdAt >= (newest.get(row.name)?.at ?? 0)) newest.set(row.name, { key: `${key}:closed`, topic: row.name, text, at: row.createdAt });
   }
   return [...newest.values()].map(({ at: _at, ...closure }) => closure);
+}
+
+/** Where an "open" action goes. Each screen knows its own route for these (lib/notice-actions.ts, the phone's chats/notices.tsx). */
+export const NOTICE_TARGETS = ["engines", "apps", "devices", "meeting", "todos", "job"] as const;
+export type NoticeTarget = (typeof NOTICE_TARGETS)[number];
+
+/**
+ * The next step a notice carries, shown as a button on the notice itself: go to the screen that fixes it, or tick off or
+ * snooze the to-do it is about. Nothing here is a new server action: each is what the notice already pointed to, and the
+ * to-do ones are `todos.setDone` and `todos.pushBack`.
+ */
+export const vNoticeAction = v.union(
+  v.object({ kind: v.literal("open"), label: v.string(), to: v.union(v.literal("engines"), v.literal("apps"), v.literal("devices"), v.literal("meeting"), v.literal("todos"), v.literal("job")), id: v.optional(v.string()) }),
+  v.object({ kind: v.literal("done"), label: v.string(), todoId: v.id("todos") }),
+  v.object({ kind: v.literal("snooze"), label: v.string(), todoId: v.id("todos"), minutes: v.number() }),
+);
+export type NoticeAction = Infer<typeof vNoticeAction>;
+export const vNoticeActions = v.array(vNoticeAction);
+
+/** How long a notice stays on the screens unless it says otherwise; a problem stays until it is over. */
+export const SHOWN_FOR_MS: Record<NoticeClass, number> = { health: 3 * 86_400_000, brief: 86_400_000, headsUp: 86_400_000, news: 86_400_000 };
+
+/**
+ * Whether a notice is still worth showing or pushing: not settled, not put away, not past its time, and a to-do it asks
+ * about still open and still due (ticked off or snoozed elsewhere, it is over).
+ */
+export async function noticeLive(ctx: QueryCtx, row: Doc<"sent">, now = Date.now()): Promise<boolean> {
+  if (row.cancelledAt !== undefined || row.dismissedAt !== undefined) return false;
+  if ((row.expiresAt ?? row.createdAt + SHOWN_FOR_MS[row.noticeClass ?? "news"]) <= now) return false;
+  for (const action of row.actions ?? []) {
+    if (action.kind === "open") continue;
+    const todo = await ctx.db.get(action.todoId);
+    if (!todo || todo.doneAt !== undefined || (todo.dueAt ?? 0) > now) return false;
+  }
+  return true;
+}
+
+/** Whether a notice for this key was already raised, so a sweep need not ask again. */
+export async function noticeSaid(ctx: QueryCtx, key: string): Promise<boolean> {
+  return Boolean(await ctx.db.query("sent").withIndex("by_from", (q) => q.eq("fromId", `${NOTICE}${key}`)).first());
 }

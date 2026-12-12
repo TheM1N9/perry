@@ -48,7 +48,7 @@ export const sweep = internalMutation({
     if (await noticeSaid(ctx, key)) return null;
     await ctx.db.patch(install._id, { offlineSince: seen });
     await ctx.scheduler.runAfter(0, internal.notify.notice, {
-      kind: "health", key, topic: "computer-offline",
+      kind: "health", key, topic: "computer-offline", actions: [{ kind: "open", label: "Open Devices", to: "devices" }],
       text: `Your ${newest.name} has been offline since ${ownerClock(install.timezone ?? "UTC", seen)}, so scheduled jobs and the heartbeat haven't run. They carry on when it is back.`,
     });
     return null;

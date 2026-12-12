@@ -8,13 +8,14 @@ import { AnimatePresence, motion, useAnimationControls, useReducedMotion } from 
 import { catchError, type ErrorInfo } from "next/error";
 import { toast } from "sonner";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { useConnection, useConvex, useMutation, usePaginatedQuery, useQuery } from "@/client/react";
+import { useConnection, useConvex, useMutation, useOptionalQuery, usePaginatedQuery, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { shownStep, type Pose } from "@/convex/lib/activity";
 import { limitWarning } from "@/convex/lib/usage";
 import type { Board, TodoView } from "@/convex/todos";
 import { errorText, plural, tickText } from "@/lib/format";
+import { NOTICE_HEADING, noticePath } from "@/lib/notice-actions";
 import { KEY_STORAGE, SessionContext, useDashboardKey } from "@/lib/session";
 import { cn } from "@/lib/utils";
 import { countdown, dueLabel } from "@/lib/when";
@@ -103,6 +104,9 @@ const UPDATE_SHOWS_MS = 20_000;
 const UPDATE_STORAGE = "perry.pet.update";
 /** An engine near or at its plan's limit is mentioned once per limit and level, for this long; it stays under his name while it lasts. */
 const LIMIT_SHOWS_MS = 20_000;
+/** A notice from the server (convex/notices.ts) is said once, if it is this new when he sees it, and for this long. Older ones wait on the dashboard and the phone. */
+const NOTICE_FRESH_MS = 10 * 60_000;
+const NOTICE_SHOWS_MS = 60_000;
 /** The limits he last mentioned, so each is mentioned once. */
 const LIMIT_STORAGE = "perry.pet.limits";
 /** How long a dashboard tab already open has to take a page he opens, before he opens a new tab. */
@@ -513,6 +517,15 @@ function Pet() {
     preferences.setItem(LIMIT_STORAGE, JSON.stringify([...seen, limit.mark].slice(-20)));
     setLimitNews({ mark: limit.mark, until: Date.now() + LIMIT_SHOWS_MS });
   }, [limit?.mark, preferences]);
+  // What Perry raised on his own and is still open, with the button each carries. The server keeps what is open (and said it to the phone
+  // once); here only the id of the one bubble is kept, so a pet started again within minutes of a notice says it once more.
+  const notices = useOptionalQuery(api.notices.open, { key }, { missingOk: true }).value;
+  const dismissNotice = useMutation(api.notices.dismiss);
+  const [noticeUp, setNoticeUp] = useState<{ id: Id<"sent">; until: number } | null>(null);
+  const freshNotice = notices?.find((notice) => now - notice.at < NOTICE_FRESH_MS)?.id;
+  useEffect(() => {
+    if (freshNotice) setNoticeUp((before) => before?.id === freshNotice ? before : { id: freshNotice, until: Date.now() + NOTICE_SHOWS_MS });
+  }, [freshNotice]);
   const resume = useCallback(() => {
     void setPaused(false).then(() => say("I'm back on", undefined, 2500), (cause) => say("I couldn't resume", errorText(cause), 6000));
   }, [setPaused, say]);
@@ -987,6 +1000,23 @@ function Pet() {
     );
   }
 
+  const noticeShown = !bubble && noticeUp && noticeUp.until > now ? notices?.find((notice) => notice.id === noticeUp.id) : undefined;
+  if (noticeShown) {
+    ambient = true;
+    urgent = noticeShown.kind === "health";
+    bubble = (
+      <Bubble id="notice" title={NOTICE_HEADING[noticeShown.kind]} detail={excerpt(noticeShown.text)} onClose={() => setNoticeUp(null)}>
+        {noticeShown.actions.map((action, index) => (
+          <BubbleButton key={action.label} primary={index === 0} onClick={() => {
+            if (action.kind === "open") { setNoticeUp(null); openPath(noticePath(action)); }
+            else attempt(action.kind === "done" ? setDone({ key, id: action.todoId, done: true }) : pushBack({ key, id: action.todoId, minutes: action.minutes }));
+          }}>{action.label}</BubbleButton>
+        ))}
+        <BubbleButton onClick={() => { setNoticeUp(null); void dismissNotice({ key, id: noticeShown.id }).catch(() => {}); }}>Dismiss</BubbleButton>
+      </Bubble>
+    );
+  }
+
   // Nothing else to say, and talking has not been tried: he shows how, in the keys it is really on.
   if (!bubble && offering && hotkey.hotkey && meeting.state.phase === "off") {
     ambient = true;
@@ -1018,7 +1048,7 @@ function Pet() {
   const asleep = meeting.state.phase !== "off" ? false : pausedAt ? !urgent && !open : !onDuty && now - lastBusy.current >= NAP_AFTER_MS;
   // The next moment what he shows changes: an approval expiring, a to-do coming up, late or worth a heads-up, a
   // bubble's time ending, his nap. Steps and the panel's own times are looked at more often while they show.
-  const moments: number[] = [lastBusy.current + NAP_AFTER_MS, quietUntil, updateNews ?? 0, limitNews?.until ?? 0, said?.until ?? 0];
+  const moments: number[] = [lastBusy.current + NAP_AFTER_MS, quietUntil, updateNews ?? 0, limitNews?.until ?? 0, noticeUp?.until ?? 0, said?.until ?? 0];
   for (const item of approvals ?? []) moments.push(item.expiresAt);
   for (const todo of timed) {
     const due = todo.dueAt!;
