@@ -73,8 +73,10 @@ export function warmScreen(client: BackendClient, key: string, href: string, nav
     return;
   }
   const queries: Array<[string, Record<string, unknown>]> = (SCREENS[path] ?? []).map((name) => [name, { key }]);
-  // Wait for actual navigation before asking for login metadata. Hover alone is insufficient.
+  // Wait for actual navigation before asking for login metadata or contacts.
   if (navigating && path === "/settings/logins") queries.push(["dashboard:getVault", { key }]);
+  if (navigating && path === "/people") queries.push(["people:list", { key, search: "", limit: 50 }]);
+  if (navigating && parent === "/people" && id) queries.push(["people:get", { key, id }]);
   if (path === "/brain") queries.push(["dashboard:listMemories", { key, query: "" }]);
   if (DETAILS[parent]) queries.push([DETAILS[parent], { key, id }]);
   if (parent === "/projects") queries.push(["notes:list", { key, projectId: id }], ["pages:memoryPages", { key }]);

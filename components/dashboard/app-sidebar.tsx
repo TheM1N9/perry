@@ -138,7 +138,7 @@ export function AppSidebar() {
                 </SidebarMenuButton>
               </SidebarMenuItem>
               <SidebarMenuItem>
-                <SidebarMenuButton render={<Link href="/people" />} isActive={pathname.startsWith("/people")} tooltip="People">
+                <SidebarMenuButton render={<WarmLink href="/people" />} isActive={pathname.startsWith("/people")} tooltip="People">
                   <UsersIcon />
                   <span>People</span>
                 </SidebarMenuButton>
