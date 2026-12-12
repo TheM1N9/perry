@@ -1,0 +1,15 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application>
+    <!-- "Add a to-do" and "Today's list" from the launcher's shortcuts and from voice: a small dialog over whatever is open, no Perry screen.
+         No intent filter: Android ignores a filter's priority for an app that is not the system's, so perry://intent/todo would ask which of
+         Perry's two activities to open. The shortcuts name this activity; a link from anywhere else reaches it through the app (src/intents/shortcuts.ts). -->
+    <activity
+      android:name="app.perry.intents.QuickActivity"
+      android:exported="true"
+      android:excludeFromRecents="true"
+      android:launchMode="singleTask"
+      android:taskAffinity="app.perry.intents.quick"
+      android:theme="@style/PerryQuick">
+    </activity>
+  </application>
+</manifest>

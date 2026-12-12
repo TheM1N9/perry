@@ -1,6 +1,9 @@
 {
-  "platforms": ["apple"],
+  "platforms": ["apple", "android"],
   "apple": {
     "modules": ["RecordingActivityModule", "ChatActivityModule"]
+  },
+  "android": {
+    "modules": ["app.perry.liveactivity.RecordingActivityModule", "app.perry.liveactivity.ChatActivityModule"]
   }
 }

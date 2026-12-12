@@ -1,0 +1,6 @@
+{
+  "platforms": ["android"],
+  "android": {
+    "modules": ["app.perry.intents.IntentsModule"]
+  }
+}
