@@ -7,34 +7,31 @@ import { promisify } from "node:util";
 import { z } from "zod";
 import * as browser from "../convex/lib/browser";
 import { HOME } from "../runner/home";
-import { clearImportKeys, importKeys, type ImportKeys } from "./browser-import-native";
+import { clearImportKeys, importKeys, macKeys, type ImportKeys } from "./browser-import-native";
+import { cookieFile, countRows, importCapabilities, SourceBlocked, sourceProfiles, type SourceProfile } from "./browser-import-sources";
 import type { BrowserIdentity, NativeImportChoices } from "../lib/browser-protocol";
 
 const exec = promisify(execFile);
-const profileName = /^(Default|Profile \d+)$/;
-const cookieFile = join("Network", "Cookies");
-function sourceRoot() { return process.env.PERRY_IMPORT_CHROME_ROOT ?? join(process.env.LOCALAPPDATA ?? "", "Google", "Chrome", "User Data"); }
 function noLinks(path: string) {
   for (let current = resolve(path); current; current = dirname(current) === current ? "" : dirname(current)) {
     if (lstatSync(current).isSymbolicLink()) throw new Error("The import source contains a filesystem link.");
   }
 }
-function sourceProfiles() {
-  if (process.platform !== "win32") return [];
-  const root = sourceRoot(), file = join(root, "Local State");
-  if (!existsSync(file)) return [];
-  noLinks(file);
-  const state = z.object({ profile: z.object({ info_cache: z.record(z.string(), z.object({ name: z.string().optional() }).passthrough()) }) }).parse(JSON.parse(readFileSync(file, "utf8")));
-  return Object.entries(state.profile.info_cache).filter(([name]) => profileName.test(name) && existsSync(join(root, name))).map(([name, info]) => ({ root, name, path: join(root, name), id: createHash("sha256").update(`${root}:${name}`).digest("hex"), label: info.name ?? name }));
-}
 const db = (file: string) => { noLinks(file); const value = new DatabaseSync(file, { readOnly: true }); value.exec("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF;"); return value; };
-function count(file: string, table: string) {
-  if (!existsSync(file)) return 0;
-    const source = db(file); try { return Number(source.prepare(`SELECT count(*) AS n FROM ${table}${table === "logins" ? " WHERE length(password_value)>0 AND blacklisted_by_user=0" : ""}`).get()?.n ?? 0); } finally { source.close(); }
-}
 export function nativeProfiles() {
-  try { return sourceProfiles().map(profile => ({ id: profile.id, browser: "Google Chrome", label: profile.label, cookies: count(join(profile.path, cookieFile), "cookies"), passwords: ["Login Data", "Login Data For Account"].reduce((n, file) => n + count(join(profile.path, file), "logins"), 0), history: count(join(profile.path, "History"), "urls"), extensions: extensions(profile.path).length })); }
-  catch { throw new Error("Close Google Chrome and reopen this dialog. If it still fails, the profile format may be unsupported."); }
+  try { return listProfiles(); }
+  catch (cause) { if (cause instanceof SourceBlocked) throw cause; throw new Error("Perry couldn't read your browsers' profile list. Quit the browser and reopen this."); }
+}
+function listProfiles() {
+  const logins = (profile: SourceProfile) => ["Login Data", "Login Data For Account"].map(file => countRows(join(profile.path, file), "SELECT count(*) AS n FROM logins WHERE length(password_value)>0 AND blacklisted_by_user=0"));
+  const add = (values: Array<number | null>) => values.some(value => value === null) ? null : values.reduce<number>((total, value) => total + (value ?? 0), 0);
+  const list = sourceProfiles().map(profile => ({
+    id: profile.id, browser: profile.browser.name, label: profile.label, account: profile.account,
+    cookies: countRows(join(profile.path, cookieFile), "SELECT count(*) AS n FROM cookies"), sites: countRows(join(profile.path, cookieFile), "SELECT count(DISTINCT host_key) AS n FROM cookies"),
+    passwords: add(logins(profile)), history: countRows(join(profile.path, "History"), "SELECT count(*) AS n FROM urls"),
+    extensions: (() => { try { return extensions(profile.path).length; } catch { return null; } })(),
+  }));
+  return { ...importCapabilities(), profiles: list };
 }
 function extensions(profile: string) {
   const folder = join(profile, "Extensions"); if (!existsSync(folder)) return [];
@@ -53,22 +50,37 @@ function extensions(profile: string) {
 function fingerprint(profile: { root: string; path: string }) {
   return [join(profile.root, "Local State"), ...[cookieFile, "Login Data", "Login Data For Account", "History"].map(file => join(/*turbopackIgnore: true*/ profile.path, file))].map(file => { if (!existsSync(/*turbopackIgnore: true*/ file)) return "missing"; noLinks(file); const info = statSync(/*turbopackIgnore: true*/ file); return `${info.size}:${info.mtimeMs}`; }).join("|");
 }
-async function sourceClosed() {
+async function sourceClosed(source: SourceProfile) {
   if (process.env.PERRY_IMPORT_CHROME_ROOT) return; // Trusted disposable E2E configuration, never dashboard input.
+  const closed = `Quit ${source.browser.name} completely before importing.`;
+  if (process.platform === "darwin") {
+    // pgrep -x matches the app's own process name, so Perry's own "Google Chrome for Testing" never counts.
+    try { await exec("pgrep", ["-x", source.browser.process ?? source.browser.name]); } catch { return; }
+    throw new Error(closed);
+  }
   const ownRoot = join(HOME, "browser").toLowerCase().replaceAll("'", "''");
   const script = `$p = @(Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" | Where-Object { !$_.CommandLine -or !$_.CommandLine.ToLowerInvariant().Contains('${ownRoot}') }); if ($p.Count) { exit 1 }`;
   try { await exec("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { windowsHide: true, timeout: 15_000 }); }
-  catch { throw new Error("Close Google Chrome completely before importing."); }
+  catch { throw new Error(closed); }
 }
 function decrypt(bytes: Uint8Array, keys: ImportKeys) {
   const value = Buffer.from(bytes), version = value.subarray(0, 3).toString();
+  if (keys.mac) {
+    // macOS: AES-128-CBC with a fixed IV, key derived from the browser's Keychain password.
+    if (!/^v1[01]$/.test(version) || value.length < 19 || (value.length - 3) % 16) throw new Error("The import contains an unsupported encrypted record.");
+    const cipher = createDecipheriv("aes-128-cbc", keys.legacy!, Buffer.alloc(16, 32));
+    try { return Buffer.concat([cipher.update(value.subarray(3)), cipher.final()]); }
+    catch { throw new Error("The import couldn't verify a protected record. No data was imported."); }
+  }
   const key = version === "v20" ? keys.bound : version === "v10" || version === "v11" ? keys.legacy : undefined;
   if (!key || value.length < 31) throw new Error("The import contains an unsupported encrypted record.");
   const cipher = createDecipheriv("aes-256-gcm", key, value.subarray(3, 15)); cipher.setAuthTag(value.subarray(-16));
   try { return Buffer.concat([cipher.update(value.subarray(15, -16)), cipher.final()]); }
   catch { throw new Error("The import couldn't verify a protected record. No data was imported."); }
 }
-function encrypt(value: Buffer, key: Buffer) {
+function encrypt(value: Buffer, keys: ImportKeys) {
+  const key = keys.target;
+  if (keys.mac) { const cipher = createCipheriv("aes-128-cbc", key, Buffer.alloc(16, 32)); return Buffer.concat([Buffer.from("v10"), cipher.update(value), cipher.final()]); }
   const iv = randomBytes(12), cipher = createCipheriv("aes-256-gcm", key, iv);
   return Buffer.concat([Buffer.from("v10"), iv, cipher.update(value), cipher.final(), cipher.getAuthTag()]);
 }
@@ -125,10 +137,13 @@ async function stopOwnBrowser(scope: string) {
 export async function nativeImport(scope: string, identity: BrowserIdentity, profileId: string, choices: NativeImportChoices) {
   browser.checkIdentity(identity, scope);
   const state = browser.browserControl(scope);
-  if (process.platform !== "win32" || state.source !== "perry" || state.controller !== "owner" || state.ownerBusy || state.busy) throw new Error("Take over Perry's own browser on Windows before importing.");
+  if (state.source !== "perry" || state.controller !== "owner" || state.ownerBusy || state.busy) throw new Error("Open Perry's own browser before importing.");
+  const copies = importCapabilities().copies;
+  if (!Object.values(copies).some(Boolean)) throw new Error("Importing from browsers isn't available on this computer yet.");
+  if ((Object.keys(choices) as Array<keyof NativeImportChoices>).some(key => choices[key] && !copies[key])) throw new Error("Perry can't copy one of the chosen items on this computer. Choose again.");
   const source = sourceProfiles().find(profile => profile.id === profileId);
   if (!source) throw new Error("That profile is unavailable. Choose it again.");
-  await sourceClosed();
+  await sourceClosed(source);
   browser.checkIdentity(identity, scope);
   if (state.controller !== "owner" || state.ownerBusy || state.busy) throw new Error("Another browser action is still running. Wait for it to finish.");
   const profile = browser.profileDirectory(scope), stage = mkdtempSync(join(dirname(profile), "native-import-")); checkStage(stage, profile);
@@ -144,8 +159,11 @@ export async function nativeImport(scope: string, identity: BrowserIdentity, pro
     const before = fingerprint(source);
     await stopOwnBrowser(scope);
     if (choices.cookies || choices.passwords) {
-      const local = z.object({ os_crypt: z.object({ encrypted_key: z.string() }) }).parse(JSON.parse(readFileSync(join(profile, "Local State"), "utf8")));
-      keys = await importKeys(source.root, local.os_crypt.encrypted_key, needsBound(source.path, choices));
+      if (process.platform === "darwin") keys = await macKeys(source.browser.keychain!);
+      else {
+        const local = z.object({ os_crypt: z.object({ encrypted_key: z.string() }) }).parse(JSON.parse(readFileSync(join(profile, "Local State"), "utf8")));
+        keys = await importKeys(source.root, local.os_crypt.encrypted_key, needsBound(source.path, choices));
+      }
     }
     const domains = new Set<string>();
     if (choices.cookies && existsSync(join(source.path, cookieFile))) {
@@ -160,7 +178,7 @@ export async function nativeImport(scope: string, identity: BrowserIdentity, pro
         for (const row of rows) {
           const host = String(row.host_key), hash = createHash("sha256").update(host).digest();
           const plain = row.encrypted_value instanceof Uint8Array && row.encrypted_value.length ? decrypt(row.encrypted_value, keys!) : Buffer.concat([hash, Buffer.from(String(row.value))]);
-          try { if (plain.length < 32 || !timingSafeEqual(hash, plain.subarray(0, 32))) throw new Error("The import cookie domain couldn't be verified."); update.run(encrypt(plain, keys!.target), row.id); domains.add(host.replace(/^\./, "")); imported.cookies++; }
+          try { if (plain.length < 32 || !timingSafeEqual(hash, plain.subarray(0, 32))) throw new Error("The import cookie domain couldn't be verified."); update.run(encrypt(plain, keys!), row.id); domains.add(host.replace(/^\./, "")); imported.cookies++; }
           finally { plain.fill(0); }
         }
         targetDb.exec("COMMIT");
@@ -190,7 +208,7 @@ export async function nativeImport(scope: string, identity: BrowserIdentity, pro
               const encrypted = row.password_value;
               if (!(encrypted instanceof Uint8Array) || !encrypted.length || Number(row.blacklisted_by_user) === 1) continue;
               const plain = decrypt(encrypted, keys!);
-              try { row.password_value = encrypt(plain, keys!.target); insert.run(...shared.map(name => row[name] as SQLInputValue)); imported.passwords++; const url = new URL(String(row.origin_url)); if (["http:", "https:"].includes(url.protocol)) domains.add(url.hostname); }
+              try { row.password_value = encrypt(plain, keys!); insert.run(...shared.map(name => row[name] as SQLInputValue)); imported.passwords++; const url = new URL(String(row.origin_url)); if (["http:", "https:"].includes(url.protocol)) domains.add(url.hostname); }
               finally { plain.fill(0); }
             }
           } finally { input.close(); }
@@ -221,10 +239,10 @@ export async function nativeImport(scope: string, identity: BrowserIdentity, pro
       // Only domain metadata reaches the approval gate; credential values and usernames never do.
       let previous: Record<string, unknown> = {};
       try { previous = JSON.parse(readFileSync(join(profile, "perry-imports.json"), "utf8")); } catch { /* first import: nothing before */ }
-      const manifest = { ...previous, ...Object.fromEntries([...domains].map(domain => [domain, { importedAt: Date.now(), source: `Chrome · ${source.label}`, inspected: false }])) };
+      const manifest = { ...previous, ...Object.fromEntries([...domains].map(domain => [domain, { importedAt: Date.now(), source: `${source.browser.name} · ${source.label}`, inspected: false }])) };
       writeFileSync(join(staged, "perry-imports.json"), JSON.stringify(manifest), { mode: 0o600 }); replacements.push("perry-imports.json");
     }
-    await sourceClosed();
+    await sourceClosed(source);
     if (fingerprint(source) !== before) throw new Error("The source profile changed. Close Chrome and retry.");
     for (const file of replacements) {
       const destination = join(profile, file), old = join(saved, file), next = join(staged, file);
@@ -241,7 +259,7 @@ export async function nativeImport(scope: string, identity: BrowserIdentity, pro
         const input = db(join(staged, "Default", cookieFile));
         const select = input.prepare("SELECT * FROM cookies"); select.setReadBigInts(true);
         const cookies = select.all().map(row => {
-          const plain = decrypt(row.encrypted_value as Uint8Array, { target: keys!.target, legacy: keys!.target });
+          const plain = decrypt(row.encrypted_value as Uint8Array, { mac: keys!.mac, target: keys!.target, legacy: keys!.target });
           try {
             const expiry = Number(row.expires_utc) / 1e6 - 11644473600;
             return { name: String(row.name), value: plain.subarray(32).toString("utf8"), domain: String(row.host_key), path: String(row.path), secure: !!Number(row.is_secure), httpOnly: !!Number(row.is_httponly), ...(Number(row.has_expires) ? { expires: expiry } : {}), ...(Number(row.samesite) >= 0 ? { sameSite: ["None", "Lax", "Strict"][Number(row.samesite)] } : {}), priority: ["Low", "Medium", "High"][Number(row.priority)], ...(row.top_frame_site_key ? { partitionKey: { topLevelSite: String(row.top_frame_site_key), hasCrossSiteAncestor: !!Number(row.has_cross_site_ancestor) } } : {}) };
