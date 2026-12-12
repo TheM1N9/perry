@@ -60,7 +60,7 @@ import { ChatRetention } from "../chat-retention";
  * with the connectors, in Apps & skills. People has pages of its own (people.tsx).
  */
 const SECTIONS: Record<Exclude<SettingsSection, "people">, () => ReactNode> = {
-  general: () => <><YourAssistant /><Preferences /><Updates /></>,
+  general: () => <><Preferences /><Updates /></>,
   engines: () => <EnginesSection />,
   devices: () => <DevicesSection />,
   access: () => <><NewChatAccess /><ApprovalRules /><RecentRequests /></>,
@@ -657,7 +657,7 @@ function CharacterChoice({ setting, label, description }: {
 
 function PetVoice() {
   return (
-    <Section title="Voice" description="These choices apply on Perry’s computer. Choose a microphone from the menu under his name on each desktop.">
+    <Section title="Voice" description="On Perry’s computer. Choose a microphone from the menu under his name.">
       <SettingRows>
         <CharacterChoice setting="sounds" label="Sounds when listening" />
         <CharacterChoice setting="sendsAtOnce" label="Send what I say right away" description="Turn off to review dictation before sending." />
@@ -698,7 +698,7 @@ function DesktopPet() {
             <SelectContent>{CORNERS.map(({ value, label }) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent>
           </Select>} />
         <CharacterChoice setting="outfits" label="Seasonal outfits" description="A December scarf and a gold star on December 31 and January 1." />
-        <CharacterChoice setting="reactions" label="Reactions" description="Perry cheers when you clear your list and tips his hat after a meeting with no open promises." />
+        <CharacterChoice setting="reactions" label="Reactions" description="Perry cheers when you clear your list, tips his hat after meetings with no open promises and naps during quiet hours." />
         <SettingRow label="Pet theme" tip="This computer only. Others follow their system theme."
           control={<ThemeChoice<PetTheme> label="Pet theme" value={theme} onChange={(value) => {
             setPicked(value);

@@ -37,7 +37,7 @@ export function useChecklist(): { items: ChecklistItem[]; begun: boolean; dismis
     const missing = permissions ? Object.entries(permissions).filter(([, value]) => !granted(value)).length : 0;
     const items: ChecklistItem[] = [
       { id: "engine", label: status.defaultEngine ? "Chose a brain" : "Choose a brain", done: Boolean(status.defaultEngine), href: "/settings/engines" },
-      { id: "persona", label: "Make Perry yours", done: hasUserMd(persona.user) || persona.name !== persona.defaultName, href: "/settings/general" },
+      { id: "persona", label: "Make Perry yours", done: hasUserMd(persona.user) || persona.name !== persona.defaultName || Boolean(persona.personality), href: "/settings/desktop-pet" },
       { id: "app", label: "Connect an app", done: whatsapp.paired || status.telegramPaired || Boolean(status.getStarted?.appConnected), href: "/apps/connectors" },
       { id: "phone", label: "Pair your phone", done: devices.devices.some((device) => device.kind === "phone"), href: "/settings/devices" },
       // Saying hello needs the pet: without one on this computer there is nothing to ask for.

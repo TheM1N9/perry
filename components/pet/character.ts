@@ -20,20 +20,25 @@ export function useCharacter(key: string, paired: boolean, preferences: Pick<Sto
     try { return { ...DEFAULT_VOICE, ...JSON.parse(preferences.getItem(VOICE_STORAGE) ?? "{}") as Partial<LocalVoice> }; }
     catch { return DEFAULT_VOICE; }
   });
-  const localVoice = paired ? storedVoice : {
+  const localVoice = useMemo(() => paired ? storedVoice : {
     ...storedVoice, sounds: character?.sounds ?? storedVoice.sounds, sendsAtOnce: character?.sendsAtOnce ?? storedVoice.sendsAtOnce,
-  };
+  }, [paired, storedVoice, character?.sounds, character?.sendsAtOnce]);
   const localVoiceNow = useRef(localVoice);
   useLayoutEffect(() => { localVoiceNow.current = localVoice; }, [localVoice]);
   useEffect(() => {
     if (!paired && character) {
+      // Keep dashboard opt-outs in the local fallback for the next launch, before the first query returns.
+      if (storedVoice.sounds !== localVoice.sounds || storedVoice.sendsAtOnce !== localVoice.sendsAtOnce) {
+        setLocalVoice(localVoice);
+        preferences.setItem(VOICE_STORAGE, JSON.stringify(localVoice));
+      }
       for (const setting of ["sounds", "sendsAtOnce"] as const) {
         if (character[setting] === undefined && storedVoice[setting] === false) {
           void saveCharacter({ key, setting, enabled: false, ifUnset: true }).catch((cause) => toast.error(errorText(cause)));
         }
       }
     }
-  }, [key, paired, character, storedVoice, saveCharacter]);
+  }, [key, paired, character, storedVoice, localVoice, preferences, saveCharacter]);
   const changeVoice = useCallback((change: Partial<LocalVoice>) => {
     if (!paired && character) {
       for (const setting of ["sounds", "sendsAtOnce"] as const) {
@@ -41,6 +46,7 @@ export function useCharacter(key: string, paired: boolean, preferences: Pick<Sto
         if (enabled !== undefined) void saveCharacter({ key, setting, enabled }).catch((cause) => toast.error(errorText(cause)));
       }
     }
+    if (!paired && character && !("microphone" in change)) return;
     const next = { ...localVoiceNow.current, ...change };
     setLocalVoice(next);
     preferences.setItem(VOICE_STORAGE, JSON.stringify(next));
@@ -65,7 +71,7 @@ export function outfitFor(now: number, timezone: string): PerryOutfit | undefine
   if (date.startsWith("12-")) return "scarf";
 }
 
-export type Reaction = "done" | "tip";
+export type Reaction = "cheer" | "tip";
 
 /** Treat the first snapshot as history. Changes to a promise, reconnects and older notes resurfacing
  * after a deletion must never replay a write-up. Consume events even when the owner is off duty. */
@@ -80,13 +86,14 @@ export function useReaction(open: number | undefined, written: PetMeetings["writ
     const fresh = latest.current !== undefined && at > latest.current;
     if (ready) latest.current = Math.max(at, latest.current ?? 0);
     if (!enabled || document.hidden) return;
-    if (cleared) setReaction({ pose: "done" });
+    if (cleared) setReaction({ pose: "cheer" });
     else if (fresh && written?.clear) setReaction({ pose: "tip" });
   }, [open, written, ready, enabled]);
   useEffect(() => {
     if (!reaction) return;
     if (!enabled) { setReaction(null); return; }
-    const timer = window.setTimeout(() => setReaction(null), reaction.pose === "done" ? 1300 : 1250);
+    // Allow the turn from a sleeping pose (510 ms) plus the full fist pump or salute.
+    const timer = window.setTimeout(() => setReaction(null), reaction.pose === "cheer" ? 1750 : 1500);
     return () => window.clearTimeout(timer);
   }, [reaction, enabled]);
   return enabled ? reaction?.pose : undefined;

@@ -10,13 +10,13 @@ import { action, internalMutation, mutation, query, type ActionCtx, type QueryCt
 import { forgetDevice, takePairingCode } from "./devices";
 import { assertDashboardKey } from "./lib/auth";
 import { hashOf, listensOnNetwork, newCode, newKey, PAIRING_MISSES, PAIRING_MS, perryPort, PET_KEY_PREFIX, reachableAddresses } from "./lib/devices";
+import { readIdentity } from "./persona";
 import { presenceOf } from "./todos";
 import { sync } from "./lib/sync";
 import { ArgumentError } from "../server/validate";
 
 /**
- * The desktop pet, turned on and off from the dashboard (Settings → Desktop
- * pet): `perry pet` and `perry pet off`, run by this server on the computer it
+ * The desktop pet, turned on and off from the dashboard (Settings → Perry): `perry pet` and `perry pet off`, run by this server on the computer it
  * runs on, as they would be in a terminal there. What each is doing is kept
  * in petSetup, a step at a time, for the page to show; whether he is on
  * screen is his own check-ins (petPresence, todos.presence).
@@ -74,6 +74,7 @@ export const character = query({
     assertDashboardKey(args.key);
     const install = await ctx.db.query("installation").first();
     return {
+      name: (await readIdentity(ctx)).name,
       outfits: install?.petOutfits !== false, reactions: install?.petReactions !== false,
       quietHours: install?.quietHours, sounds: install?.petSounds, sendsAtOnce: install?.petSend,
     };

@@ -118,7 +118,7 @@ const artwork = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 312 312" r
    </g>
    <g class="head" style="--pivot:148px 114px">
     <g class="nod" style="--pivot:148px 105px">
-     <path class="back-brim" fill="#542d20" d="M119 78C90 74 74 62 85 55C95 48 129 49 154 49L184 52L176 65Z"/>
+     <path class="back-brim" style="--pivot:148px 55px" fill="#542d20" d="M119 78C90 74 74 62 85 55C95 48 129 49 154 49L184 52L176 65Z"/>
      <path data-fur="" class="skull" d="M111 60Q143 47 185 58L183 108H112.5L111 60Z" stroke="none"/>
      <path fill="none" d="M112.5 108L111 60M185 58L183 108"/>
 
@@ -167,7 +167,7 @@ const artwork = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 312 312" r
       <path class="smile hidden" fill="none" d="M145 98Q147 95 150 96M148 96Q155 105 179 97"/>
      </g>
      </g>
-     <g class="fedora" style="--pivot:148px 55px">
+     <g id="fedora" class="fedora" style="--pivot:148px 55px">
       <g class="hat-lag" style="--pivot:148px 48px">
        <path fill="var(--felt)" d="M112 49C115 20 117 23 133 26C146 16 160 6 165 9Q174 14 181 44L155 48Z"/>
        <path fill="none" class="detail" d="M130 30L138 22"/>
@@ -284,9 +284,13 @@ const artwork = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 312 312" r
      <path fill="none" stroke="#ffcf88" stroke-width="3" d="M123 177L133 182"/>
      <path fill="#d84949" d="M137 153Q151 150 151 160L147 169Q133 169 134 160Z"/>
     </g>
-    <use href="#new-year-star" x="143" y="141" style="display:var(--perry-star,none)"/>
+    <use class="walking" href="#new-year-star" x="143" y="141" style="display:var(--perry-star,none)"/>
     <g class="pet-nod" style="--pivot:189px 153px">
-     <path d="M195 112Q188 100 194 93M196 112Q199 99 212 95M198 112Q206 105 217 106" fill="none"/>
+     <g class="night-hat" transform="translate(46 62) scale(.97)">
+      <path fill="#542d20" d="M119 66C90 71 74 62 85 55C95 48 129 49 154 49L184 52L176 61Z"/>
+      <use href="#fedora"/>
+     </g>
+     <path class="walking" d="M195 112Q188 100 194 93M196 112Q199 99 212 95M198 112Q206 105 217 106" fill="none"/>
      <g clip-path="url(#pet-face)">
       <g class="snoozing hidden" fill="none" stroke-width="2.8">
        <path d="M163 138Q174 148 185 138M198 136Q207 146 217 136"/>
@@ -374,6 +378,7 @@ svg{display:block;width:100%;height:auto}
 .pet-tail{transform:rotate(-80deg)}
 [data-state="asleep"] :is(.sleep,.snoozing){opacity:1}
 [data-state="asleep"] .blank{opacity:0}
+[data-state="asleep"] .walking,[data-state]:not([data-state="asleep"]) .night-hat{visibility:hidden}
 [data-state="asleep"] .pet-body{transform:translateY(30px)}
 [data-state="asleep"] .pet-nod{transform:rotate(7deg)}
 [data-state="asleep"] .pet-tail{transform:rotate(-58deg)}
@@ -582,10 +587,10 @@ export function mount(el) {
     if (state==='tip') {
       // Hold the original salute at the brim. The head, band and back brim turn together.
       const beats=[0,.18,.38,.68,.88,1]
-      enter('.salute',920,[36,20,0,-2,1,0].map(turn),beats)
+      enter('.salute',920,[36,20,0,1,1,0].map(turn),beats)
       enter('.nod',920,[0,-1,2,4,1,0].map(turn),beats)
       enter('.lean',920,[rest,bend(1.01,.98),turn(-1),turn(1),turn(0),rest],beats)
-      cue('.hat-lag',520,[0,2,2,-1,0].map(turn),230)
+      cue('.fedora,.back-brim',520,[0,3,3,-1,0].map(turn),230)
     }
     if (state==='done') {
       enter('.lean',730,[rest,bend(1.025,.962,-2),bend(.99,1.018,1),rest])
@@ -593,7 +598,6 @@ export function mount(el) {
       enter('.sway',1050,[0,-10,5,-3,0].map(turn))
       cue('.nod',570,[rest,turn(-2),turn(6),turn(-1),rest],600)
       cue('.hat-lag',530,[rest,turn(-1),turn(2),turn(-1),rest],660)
-      after(delay+1240,()=>setState('idle'))
     }
     if (state==='failed') {
       const beats=[0,.22,.51,.74,1]
@@ -755,7 +759,7 @@ export function mount(el) {
   }
   // Still pose: cancel every endless loop and the fidget timer. Whatever the state's own drawing is (data-state) stays on
   // screen; cues that are already playing finish. Safe to call twice.
-  function rest() {
+  function pauseLoops() {
     if (disposed || resting) return
     resting = true
     cancel(cueTimer)
@@ -796,5 +800,5 @@ export function mount(el) {
     }
   },{signal:events.signal})
   render()
-  return {setState,wave:()=>setState('waving'),dragStart,dragMove,dragEnd:()=>setState('idle'),rest,wake,destroy}
+  return {setState,wave:()=>setState('waving'),dragStart,dragMove,dragEnd:()=>setState('idle'),rest:pauseLoops,wake,destroy}
 }

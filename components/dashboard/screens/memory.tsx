@@ -298,7 +298,7 @@ export function MemoryPages({ filter = "", projectId }: { filter?: string; proje
 const BY = { owner: "You", assistant: "Your assistant", job: "A schedule" } as const;
 
 /**
- * Settings → General: the assistant's name and personality, each saved as you
+ * Settings → Perry: the assistant's name and personality, each saved as you
  * type. Their earlier versions are under Brain → About me, with its own.
  */
 export function YourAssistant() {
