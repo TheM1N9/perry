@@ -53,7 +53,7 @@ async function client(apiKey: string | null): Promise<Composio> {
   if (!apiKey) {
     throw new Error(
       "COMPOSIO_API_KEY is not set, so no accounts are connected. Get a key " +
-        "at composio.dev, then save it under Apps & skills → Connectors.",
+        "at composio.dev, then save it under Settings → Connected apps.",
     );
   }
   const { Composio } = await sdk();
@@ -111,7 +111,7 @@ export const connectors = internalAction({
       return {
         configured: false,
         connectors: [],
-        error: "No Composio key yet. Add one in Apps & skills → Connectors.",
+        error: "No Composio key yet. Add one in Settings → Connected apps.",
       };
     }
 
@@ -174,7 +174,7 @@ export const catalog = internalAction({
   args: {},
   handler: async (ctx): Promise<{ apps: CatalogApp[]; error?: string }> => {
     const apiKey: string | null = await ctx.runQuery(internal.secrets.get, { name: "COMPOSIO_API_KEY" });
-    if (!apiKey) return { apps: [], error: "No Composio key yet. Add one in Apps & skills → Connectors." };
+    if (!apiKey) return { apps: [], error: "No Composio key yet. Add one in Settings → Connected apps." };
     try {
       return { apps: await catalogOf(apiKey) };
     } catch (error) {

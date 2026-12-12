@@ -889,10 +889,6 @@ function Pet() {
       })();
     }
   }, [lookRequests, key, fulfilLook, say, mayRemark]);
-  const lookNow = useCallback(async () => {
-    const taken = await window.perryPet?.look?.(true).catch((error: unknown) => ({ error: String(error) }));
-    if (taken) showShot(taken);
-  }, [showShot]);
 
   // The notes page. Listening starting anywhere (its round button, the Listen keys, the dashboard) brings him to it, so
   // the stop is where he looks; the header's Notes button only opens it.
@@ -1227,7 +1223,7 @@ function Pet() {
           onTalk={() => talk(false)} onTalkSend={() => void heard()} onTalkCancel={() => stopTalking()} onRetry={retryHeard} onSent={sentText} teachKeys={teachKeys}
           notice={firstWords ? "Well done! That's all it takes. Talk to me from anywhere." : undefined}
           learned={learned ? { text: learned.words.map(([, to]) => to).join(", "), undo: unlearn, dismiss: () => setLearned(null) } : null}
-          shot={shot} onShot={setShot} onLook={window.perryPet?.look ? () => void lookNow() : undefined} lookKeys={lookKey.hotkey} />
+          shot={shot} onShot={setShot} />
       )
         : <PetTodos board={board} now={now} onDone={celebrateDone} onAdded={(title, dueAt) => say(`Got it: ${title}`, dueAt ? dueLabel(dueAt) : undefined, 2500)} />}
     </Panel>

@@ -25,7 +25,7 @@ export const SETTINGS_GROUPS = [
     { slug: "logins", label: "Logins & secrets" },
     { slug: "security", label: "Dashboard key" },
   ] },
-  { label: "System", sections: [{ slug: "internet", label: "Internet" }, { slug: "activity", label: "Activity log" }] },
+  { label: "System", sections: [{ slug: "composio", label: "Connected apps" }, { slug: "internet", label: "Internet" }, { slug: "activity", label: "Activity log" }] },
 ] as const;
 
 export type SettingsSection = (typeof SETTINGS_GROUPS)[number]["sections"][number]["slug"];
@@ -37,7 +37,7 @@ export const SETTINGS_SECTIONS: ReadonlyArray<{ slug: SettingsSection; label: st
  * The sections the nav folds under Advanced (Hick's law: the everyday ones first). Search, the palette and a
  * link still reach them, and the fold opens by itself on one of them.
  */
-export const ADVANCED_SECTIONS: ReadonlySet<SettingsSection> = new Set(["security", "internet", "activity"]);
+export const ADVANCED_SECTIONS: ReadonlySet<SettingsSection> = new Set(["security", "composio", "internet", "activity"]);
 
 /**
  * What each section holds, by the title its block shows (a section's, or one setting's name), with the words someone might look for it by, for
@@ -78,6 +78,7 @@ export const SETTINGS_ITEMS: ReadonlyArray<{ section: SettingsSection; find: str
   { section: "security", find: "Dashboard key", words: "key password unlock" },
   { section: "security", find: "Rotate key", words: "rotate change key sign out everywhere" },
   { section: "security", find: "This browser", words: "browser session sign out lock" },
+  { section: "composio", find: "Composio", words: "composio api key connectors connected apps accounts gmail slack calendar" },
   { section: "internet", find: "Sources", words: "internet web search browse proxy" },
   { section: "activity", find: "Activity log", words: "log history audit events" },
 ];
@@ -114,7 +115,7 @@ export const isSettingsSection = (value: string): value is SettingsSection => SE
 /** Where each service key is entered now: beside the thing it unlocks. */
 export const KEY_HOMES: Record<string, string> = {
   TELEGRAM_BOT_TOKEN: "/settings/telegram",
-  COMPOSIO_API_KEY: "/apps/connectors",
+  COMPOSIO_API_KEY: "/settings/composio",
   GEMINI_API_KEY: "/settings/engines",
 };
 
