@@ -603,7 +603,7 @@ function Pet() {
   if (refused) throw new Error(refused);
   const power = usePower();
   const deviceAway = power.locked || power.suspended;
-  const report = useRef<() => void>(() => {});
+  const report = useRef<(force?: boolean) => void>(() => {});
   /** Whether the owner was active (idle under PET_ACTIVE_SECONDS) at the last report. */
   const wasActive = useRef<boolean | null>(null);
   /** Locked or asleep: the owner is away whatever the keyboard last said, and no poll runs to find it out. */
@@ -614,9 +614,9 @@ function Pet() {
     if (!bridge) return;
     let gone = false;
     let lastReport = 0;
-    report.current = () => {
-      // Events can come in bunches (focus and visibility together): one report serves them.
-      if (Date.now() - lastReport < 5_000) return;
+    report.current = (force) => {
+      // Events can come in bunches (focus and visibility together): one report serves them, unless it is forced (the screen locking must not be dropped for a blur just before it).
+      if (!force && Date.now() - lastReport < 5_000) return;
       lastReport = Date.now();
       void bridge.idleSeconds().catch(() => 0).then((seconds) => {
         if (gone) return;
@@ -653,7 +653,7 @@ function Pet() {
   }, [key, presence]);
   // Locking, unlocking, sleeping and waking are said the moment they happen; so is the connection coming back (the one catch-up).
   const online = connection === "connected";
-  useEffect(() => { report.current(); }, [deviceAway, online]);
+  useEffect(() => { report.current(true); }, [deviceAway, online]);
   useEffect(() => {
     if (!power.heartbeatMs || connection !== "connected") return;
     let gone = false;

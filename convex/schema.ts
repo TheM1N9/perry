@@ -613,6 +613,8 @@ export default defineSchema({
     activeAt: v.number(),
     /** The pet's change stream is open (app/api/backend/events): it is running for as long as that holds, with no check-ins (convex/lib/petLiveness.ts). */
     linked: v.optional(v.boolean()),
+    /** When its last stream closed: a report from before that is not a pet still running (convex/lib/petLiveness.ts). */
+    stoppedAt: v.optional(v.number()),
     /** At its last report the owner had touched the computer within PET_ACTIVE_MS; a linked pet says so again only when that changes. */
     active: v.optional(v.boolean()),
     /** The Talk hotkey the pet holds, or why it could not take the one asked for (another app has it). */

@@ -479,8 +479,8 @@ export const link = internalMutation({
     const rows = await ctx.db.query("petPresence").collect();
     const existing = rows.find((pet) => pet.device === args.device) ?? (args.device === undefined && local ? rows.find((pet) => pet.device === local) : undefined);
     if (existing) {
-      if (existing.linked !== args.linked) await ctx.db.patch(existing._id, args.linked ? { linked: true } : { linked: false, seenAt: 0 });
-    } else if (args.linked) await ctx.db.insert("petPresence", { device: args.device, seenAt: 0, activeAt: 0, linked: true });
+      if (existing.linked !== args.linked) await ctx.db.patch(existing._id, args.linked ? { linked: true, seenAt: Date.now(), stoppedAt: undefined } : { linked: false, stoppedAt: Date.now() });
+    } else if (args.linked) await ctx.db.insert("petPresence", { device: args.device, seenAt: Date.now(), activeAt: 0, linked: true });
     return null;
   },
 });
@@ -497,7 +497,7 @@ export const unlinkAll = internalMutation({
     const handle = sync();
     const local = handle?.enabled() ? handle.localPet() : null;
     for (const pet of await ctx.db.query("petPresence").collect()) {
-      if (pet.linked && (!handle?.enabled() || !pet.device || pet.device === local)) await ctx.db.patch(pet._id, { linked: false, seenAt: 0 });
+      if (pet.linked && (!handle?.enabled() || !pet.device || pet.device === local)) await ctx.db.patch(pet._id, { linked: false, stoppedAt: Date.now() });
     }
     return null;
   },
