@@ -338,6 +338,8 @@ export abstract class AcpEngine implements Engine {
   private starting: Promise<Connection> | null = null;
   /** Ends the agent process once it has had no turn for ACP_CLOSE_MS (rest). */
   private closing?: ReturnType<typeof setTimeout>;
+  /** Turns that have the agent process but no session.turn yet: their session is being resumed and set up. */
+  private preparing = 0;
   /**
    * Every agent process this engine started and has not seen exit. One still
    * starting, or being closed, is not `conn`, and must not outlive the runner
@@ -431,7 +433,7 @@ export abstract class AcpEngine implements Engine {
     this.closing = setTimeout(() => {
       if (this.conn !== conn || conn.closed) return;
       // A turn, a quick turn or a start still going is using it: look again after another wait.
-      if (this.starting || this.quickTurns || [...conn.sessions.values()].some((session) => session.turn)) return this.rest();
+      if (this.starting || this.quickTurns || this.preparing || [...conn.sessions.values()].some((session) => session.turn)) return this.rest();
       this.close(conn);
     }, ACP_CLOSE_MS);
     this.closing.unref?.();
@@ -847,11 +849,14 @@ ${line}`.slice(-4000); this.onText(line); });
     // A full wait from now, so it is never ended between getting here and the turn starting.
     this.rest();
     let session: Session;
+    this.preparing += 1;
     try {
       session = await this.session(conn, input, sink);
       await this.configure(conn, session, input);
     } catch (error) {
       throw this.explain(error);
+    } finally {
+      this.preparing -= 1;
     }
     if (session.turn) throw new Error(`${this.label} is still working on this chat's last message.`);
     const turn: Turn = {

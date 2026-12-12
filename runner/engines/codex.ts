@@ -333,8 +333,16 @@ export class CodexEngine implements Engine {
   /** When the app-server is ended if nothing has used it by then, and the timer that does it. */
   private idleAt = 0;
   private idle?: ReturnType<typeof setTimeout>;
+  /** Compactions running: each waits on the app-server without a turn of its own (turns). */
+  private compacting = 0;
   /** The last status read, so a look at a stopped app-server does not start it to read the same again (status). */
   private looked: { at: number; status: EngineStatus } | null = null;
+
+  private stopTimer() {
+    clearTimeout(this.idle);
+    this.idle = undefined;
+    this.idleAt = 0;
+  }
 
   /** Keep the app-server for at least `ms` more: a later, longer wait is never cut short by a shorter one. */
   private keep(ms: number) {
@@ -356,7 +364,7 @@ export class CodexEngine implements Engine {
     this.idleAt = 0;
     const app = this.app;
     if (!app || app.closed) return;
-    if (this.turns.size || this.agents.size || this.starting) { this.keep(IDLE_MS); return; }
+    if (this.turns.size || this.agents.size || this.compacting || this.starting) { this.keep(IDLE_MS); return; }
     this.app = null;
     this.lastAttempt = 0;
     this.loaded.clear();
@@ -773,9 +781,12 @@ export class CodexEngine implements Engine {
 
   async compact(cursor: string, cwd: string): Promise<void> {
     const app = await this.ensure();
+    this.compacting += 1;
     try {
       await app.compact(cursor, cwd);
     } finally {
+      this.compacting -= 1;
+      this.keep(IDLE_MS);
       // Compacting loads the thread with none of its turn's settings; let go, the next turn resumes it with its own
       // (a chat with someone else keeps its lockdown and no skills, issue #163).
       await app.request("thread/unsubscribe", { threadId: cursor }).catch(() => {});
@@ -906,7 +917,7 @@ export class CodexEngine implements Engine {
   }
 
   kill(): void {
-    clearTimeout(this.idle);
+    this.stopTimer();
     this.loaded.clear();
     this.app?.close("SIGKILL");
   }
@@ -919,7 +930,7 @@ export class CodexEngine implements Engine {
   /** The app-server holds the old Codex's files open: it is ended, and the next look starts the one installed then, at once. */
   reload(): void {
     const app = this.app;
-    clearTimeout(this.idle);
+    this.stopTimer();
     this.looked = null;
     this.app = null;
     this.loaded.clear();
