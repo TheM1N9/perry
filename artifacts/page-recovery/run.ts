@@ -22,6 +22,10 @@ const retries: Array<{ name: string; before: number; after: number; elapsedMs: n
 const count = (path: string) => requests.filter(request => request.path === path).length;
 const boundary = () => page.getByRole("heading", { name: "This page couldn't load", exact: true });
 const noteLink = () => page.getByRole("link", { name: title, exact: true });
+// The boundary's own buttons. The sidebar's update control is also a button named "Try again" while the update check
+// has failed (components/dashboard/updates.tsx), and that comes and goes on its own, so a page-wide query matches it.
+const retry = () => page.locator("main[role=alert]").getByRole("button", { name: "Try again", exact: true });
+const reload = () => page.locator("main[role=alert]").getByRole("button", { name: "Reload", exact: true });
 const library = () => page.getByRole("link", { name: "Library: files", exact: true });
 // Each page load opens the change stream, and 250 ms after it opens the page asks every query again (client/backend.ts
 // connect). An injected failure is answered once THAT load's stream is open, so the refresh meets the failed read
@@ -39,7 +43,7 @@ const recover = async (path: string, name: string) => {
   fault = undefined;
   const before = count(path), started = Date.now();
   const response = page.waitForResponse((reply: any) => reply.url().endsWith("/api/backend/call") && reply.request().postDataJSON()?.path === path, { timeout: 2_000 });
-  await page.getByRole("button", { name: "Try again", exact: true }).click();
+  await retry().click();
   const reply = await response, elapsedMs = Date.now() - started, after = count(path);
   retries.push({ name, before, after, elapsedMs, status: reply.status() });
   assert.equal(reply.status(), 200);
@@ -186,9 +190,9 @@ try {
       fault = { path: "notes:list", status: 404, error: "No public query named notes:list", version: "newer-dashboard-fixture" };
       await gotoBrain();
       await page.getByRole("heading", { name: "Reload Perry", exact: true }).waitFor();
-      assert.equal(await page.getByRole("button", { name: "Try again", exact: true }).count(), 0);
+      assert.equal(await retry().count(), 0);
       fault = undefined;
-      await page.getByRole("button", { name: "Reload", exact: true }).click();
+      await reload().click();
       await noteLink().waitFor();
       check("changedDashboardBuildOffersReloadAndRecovers", true);
 
@@ -264,8 +268,8 @@ try {
 
       fault = { path: "dashboard:listChats", status: 500, error: "Synthetic shared-shell query failure" };
       await gotoBrain(); await boundary().waitFor();
-      assert.ok(await page.getByRole("button", { name: "Try again", exact: true }).isVisible());
-      assert.ok(await page.getByRole("button", { name: "Reload", exact: true }).isVisible());
+      assert.ok(await retry().isVisible());
+      assert.ok(await reload().isVisible());
       assert.equal(await library().count(), 0);
       assert.ok(await page.getByText("Perry's server returned an error. Try again, or reload the dashboard.", { exact: true }).isVisible());
       check("sharedShellFailureHasPerryRecoveryControls", true);
