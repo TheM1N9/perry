@@ -20,7 +20,7 @@ import { useConvex } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { readCachedChatsNow } from "~/chats/cache";
-import { addToDraft } from "~/chats/drafts";
+import { addToDraft, readDraft } from "~/chats/drafts";
 import { compatible, sizeOf, type LocalFile } from "~/chats/files";
 import { outboxFor } from "~/chats/outbox";
 import { newPicks, openNewChat } from "~/chats/picks";
@@ -92,8 +92,9 @@ async function drain(container: Directory, send: (item: Item, files: LocalFile[]
 export function ShareInbox() {
   const client = useConvex();
   const router = useRouter();
-  const pathRef = useRef("");
-  pathRef.current = usePathname();
+  const pathname = usePathname();
+  const pathRef = useRef(pathname);
+  useEffect(() => { pathRef.current = pathname; }, [pathname]);
   const { server } = usePerry().session!;
   const outbox = outboxFor(server, client);
   const { key, serverId } = server;
@@ -105,6 +106,8 @@ export function ShareInbox() {
     if (Platform.OS === "android") {
       const take = (shared: Shared | null | undefined) => {
         if (!shared || !alive) return;
+        // The drafts are loaded first (reading loads them): the app can have opened on the Board, Library or Settings.
+        readDraft(serverId, "new");
         // Into the box if New chat is open (the app opens on it), else into its draft.
         addToDraft(serverId, "new", shared.files, MOST_FILES, shared.text);
         openNewChat(serverId);
