@@ -443,11 +443,22 @@ export const forget = mutation({
 export async function peopleOfYear(ctx: QueryCtx, from: number, until: number) {
   const top: Array<{ id: ContactId; name: string; meetings: number; messages: number }> = [];
   const within = ({ at }: { at: number }) => at >= from && at < until;
-  for await (const row of ctx.db.query("contacts").withIndex("by_channel_external", q => q.eq("channel", "people"))) {
-    if (!isPerson(row) || row.mergedInto) continue;
-    const person = describe(await family(ctx, row));
-    const meetings = person.meetings.filter(within).length;
-    const messages = person.mail.filter(within).length;
+  // Descending by parent puts all merged identities before roots (no parent). Hold only the
+  // matching edge ids of those aliases until their root arrives, never mail subjects or whole profiles.
+  const aliases = new Map<ContactId, { meetings: Set<Id<"meetings">>; mail: Set<string> }>();
+  for await (const row of ctx.db.query("contacts").withIndex("by_parent").order("desc")) {
+    if (!isPerson(row)) continue;
+    const id = row.mergedInto ?? row._id;
+    const edges = aliases.get(id) ?? { meetings: new Set<Id<"meetings">>(), mail: new Set<string>() };
+    for (const m of row.person.meetings) if (within(m)) edges.meetings.add(m.id);
+    for (const m of row.person.mail) if (within(m)) edges.mail.add(m.id);
+    if (row.mergedInto) {
+      aliases.set(id, edges);
+      continue;
+    }
+    aliases.delete(id);
+    const meetings = edges.meetings.size;
+    const messages = edges.mail.size;
     if (!meetings && !messages) continue;
     top.push({ id: row._id, name: row.name, meetings, messages });
     top.sort((a, b) => b.meetings + b.messages - a.meetings - a.messages || a.name.localeCompare(b.name));

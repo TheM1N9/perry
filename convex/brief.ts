@@ -37,7 +37,8 @@ export const sweep = internalMutation({
     if (install.briefDay === today && !recap) return null;
     const late = minutes(ownerClock(timezone, now)) - minutes(install.briefAt ?? "08:00");
     if (late < 0) return null;
-    if (recap && late * 60_000 <= LATE_MS) await weekly(ctx, install, now);
+    // Last week is still useful after lunch, even when today's brief would be stale.
+    if (recap) await weekly(ctx, install, now);
     if (!daily || install.briefDay === today) return null;
     // One a day: this day is spoken for, whether or not there is anything to say, and a brief more than a few hours late (the computer was off) is let go.
     await ctx.db.patch(install._id, { briefDay: today });
