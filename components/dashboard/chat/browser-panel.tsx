@@ -159,6 +159,13 @@ export function BrowserPanel({ conversationId, onClose }: { conversationId: stri
     if (state?.importEnabled) await run(async () => setProfiles(z.array(importProfile).parse(await call({ action: "profiles" })).filter(item => item.browser === "Firefox")));
     if (paused && activeIdentity && state?.source !== "chrome") await run(async () => setSessions(sessionsSchema.parse(await call({ action: "sessions", identity: activeIdentity }))));
   }
+  // A pinch on the page makes the browser's window that much smaller (in) or larger (out): the page lays out as it does when a browser zooms.
+  function zoomPage(factor: number) {
+    if (!paused || !activeIdentity || !state || !Number.isFinite(factor)) return;
+    const width = Math.max(320, Math.min(2560, Math.round(state.viewport.width / factor)));
+    const height = Math.max(240, Math.min(1600, Math.round(state.viewport.height / factor)));
+    if (width !== state.viewport.width || height !== state.viewport.height) void act({ action: "viewport", identity: activeIdentity, width, height });
+  }
   const visibleFrame = frame && state?.identity && JSON.stringify(frame.identity) === JSON.stringify(state.identity) && connection === "Connected" ? frame : null;
 
   const open = Boolean(state?.identity);
@@ -222,7 +229,7 @@ export function BrowserPanel({ conversationId, onClose }: { conversationId: stri
         <Button size="sm" className="mt-4" disabled={busy} onClick={() => void run(() => act({ action: "start" }))}>{busy ? "Opening…" : "Open browser"}</Button>
         {state.importEnabled && <Button size="sm" variant="ghost" className="mt-2" disabled={busy} onClick={() => void run(() => act({ action: "start", nativeWindow: false }))}>Open in panel only</Button>}
         {state.importEnabled && <Button size="sm" variant="ghost" className="mt-1 min-h-11 sm:min-h-10" disabled={busy} onClick={() => { setError(""); setChromeOpen(true); }}>Use running Chrome</Button>}
-      </div> : visibleFrame && state ? <BrowserPage key={JSON.stringify(state.identity)} image={visibleFrame.image} imageRef={imageRef} title={currentTab?.title || "Browser"} paused={paused} viewport={state.viewport} onInput={manual} />
+      </div> : visibleFrame && state ? <BrowserPage key={JSON.stringify(state.identity)} image={visibleFrame.image} imageRef={imageRef} title={currentTab?.title || "Browser"} paused={paused} viewport={state.viewport} onInput={manual} onZoom={zoomPage} />
         : <div className="grid w-full place-items-center bg-muted/40 text-xs text-muted-foreground" style={{ aspectRatio: `${state?.viewport.width ?? 1280}/${state?.viewport.height ?? 900}` }}><p className="flex items-center gap-2"><Spinner />{connection !== "Connected" ? `${connection}...` : "Loading page..."}</p></div>}
       {paused && <Collapsible className="px-3 py-1">
         <CollapsibleTrigger render={<Button size="xs" variant="ghost" className="group -ml-2 text-muted-foreground" />}><ChevronRightIcon className="transition-transform group-data-panel-open:rotate-90" />Type into page</CollapsibleTrigger>

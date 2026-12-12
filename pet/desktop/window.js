@@ -58,7 +58,8 @@ export function frameOptions(platform, dark) {
 /**
  * Back and forward from the mouse, in a window showing Perry's pages: its side buttons on Windows and Linux, which
  * come as `app-command`, and on a Mac the swipe a trackpad (set to swipe between pages with three fingers) or some
- * mice send, as T3 Code's app hears it. The page goes as far as its own history lets it (preload.cjs). The
+ * mice send, as T3 Code's app hears it (the two-finger swipe has no event: preload.cjs reads it from the page's wheel). The
+ * page goes as far as its own history lets it (preload.cjs). The
  * listeners are the window's, and go with it.
  */
 export function historyGestures(window) {
