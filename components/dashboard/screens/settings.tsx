@@ -675,9 +675,10 @@ function DesktopPet() {
   const setTheme = useAction(api.pet.setTheme);
   const setPower = useAction(api.pet.setPower);
   const setCorner = useAction(api.pet.setCorner);
-  const [pickedCorner, setPickedCorner] = useState<PetCorner | null>(null);
-  const corner = pickedCorner ?? pet?.corner;
-  useEffect(() => { setPickedCorner(null); }, [pet?.corner]);
+  const [pickedCorner, setPickedCorner] = useState<{ from: PetCorner | "custom"; to: PetCorner } | null>(null);
+  // A subsequent drag or a change from another dashboard supersedes the local choice.
+  if (pickedCorner && pet?.corner !== pickedCorner.from) setPickedCorner(null);
+  const corner = pickedCorner?.to ?? pet?.corner;
   const [pickedPower, setPickedPower] = useState<PetPower | null>(null);
   const power = pickedPower ?? pet?.power;
   const screenLook = useQuery(api.screen.getSetting, { key: dashboardKey });
@@ -692,8 +693,8 @@ function DesktopPet() {
         <SettingRow label="Screen position" description="Choose a corner on the main screen or drag Perry anywhere."
           control={<Select modal={false} items={CORNERS} value={corner === "custom" ? null : corner ?? null} disabled={!pet}
             onValueChange={(value) => {
-              if (!value) return;
-              setPickedCorner(value);
+              if (!value || !pet) return;
+              setPickedCorner({ from: pet.corner, to: value });
               void setCorner({ key: dashboardKey, corner: value }).catch((cause) => { setPickedCorner(null); toast.error(errorText(cause)); });
             }}>
             <SelectTrigger aria-label="Screen position" className="min-h-11 w-40 sm:min-h-9"><SelectValue placeholder={corner === "custom" ? "Custom" : "Loading…"} /></SelectTrigger>

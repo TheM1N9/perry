@@ -74,7 +74,8 @@ export function PerryFigure({ pose = "idle", outfit, still, dim, className, ref 
 
   useEffect(() => {
     // Returning from a one-shot to an unread reply must not play the reply's cheer again.
-    cheered.current = latest.current === "cheer" || latest.current === "tip";
+    if (pose === "cheer" || pose === "tip") cheered.current ||= latest.current === "done";
+    else if (pose !== "done") cheered.current = false;
     latest.current = pose;
     window.clearTimeout(cheer.current);
     if (pose === "done" && !cheered.current) {
@@ -113,8 +114,8 @@ export function PerryFigure({ pose = "idle", outfit, still, dim, className, ref 
     },
     dragStart: () => { window.clearTimeout(hold.current); hold.current = undefined; dragging.current = true; rig.current?.dragStart(); },
     dragMove: (dx, dy) => rig.current?.dragMove(dx, dy),
-    dragEnd: () => { dragging.current = false; settle(); },
-    rest: () => { resting.current = true; rig.current?.rest(); },
+    dragEnd: () => { dragging.current = false; if (resting.current) rig.current?.rest(); settle(); },
+    rest: () => { resting.current = true; if (!dragging.current) rig.current?.rest(); },
     wake: () => { resting.current = false; rig.current?.wake(); },
     pet: () => {
       if (dragging.current) return;

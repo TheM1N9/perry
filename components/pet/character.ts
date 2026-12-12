@@ -4,6 +4,7 @@ import { useMutation, useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import { errorText } from "@/lib/format";
 import type { PerryOutfit } from "@/components/dashboard/perry-image";
+import type { Board } from "@/convex/todos";
 import type { PetMeetings } from "@/convex/meetings";
 import { dayOf } from "@/convex/lib/jobUsage";
 
@@ -75,20 +76,21 @@ export type Reaction = "cheer" | "tip";
 
 /** Treat the first snapshot as history. Changes to a promise, reconnects and older notes resurfacing
  * after a deletion must never replay a write-up. Consume events even when the owner is off duty. */
-export function useReaction(open: number | undefined, written: PetMeetings["written"], ready: boolean, enabled: boolean) {
-  const previous = useRef<number | undefined>(undefined);
+export function useReaction(board: Board | undefined, written: PetMeetings["written"], ready: boolean, enabled: boolean) {
+  const previous = useRef<Board["open"] | undefined>(undefined);
   const latest = useRef<number | undefined>(undefined);
   const [reaction, setReaction] = useState<{ pose: Reaction } | null>(null);
   useEffect(() => {
-    const cleared = open === 0 && Boolean(previous.current);
-    if (open !== undefined) previous.current = open;
+    // Removing the last item is not a completion. The board lists the newest completion first.
+    const cleared = board?.open.length === 0 && previous.current?.some((todo) => todo.id === board.doneToday[0]?.id);
+    if (board) previous.current = board.open;
     const at = written?.at ?? 0;
     const fresh = latest.current !== undefined && at > latest.current;
     if (ready) latest.current = Math.max(at, latest.current ?? 0);
     if (!enabled || document.hidden) return;
     if (cleared) setReaction({ pose: "cheer" });
     else if (fresh && written?.clear) setReaction({ pose: "tip" });
-  }, [open, written, ready, enabled]);
+  }, [board, written, ready, enabled]);
   useEffect(() => {
     if (!reaction) return;
     if (!enabled) { setReaction(null); return; }

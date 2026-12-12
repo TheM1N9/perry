@@ -1127,6 +1127,12 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
         return;
       }
       dragging = false;
+      // Commit the final spot on release. A delayed write must not undo a later corner choice.
+      if (saveTimer && !armed) {
+        clearTimeout(saveTimer);
+        saveTimer = null;
+        saveState(spot);
+      }
       void dismiss?.webContents.executeJavaScript("shown(false)").catch(() => {});
       restDismiss();
       if (armed && dragFrom) {

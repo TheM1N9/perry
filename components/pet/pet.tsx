@@ -405,10 +405,10 @@ function Pet() {
   const lastBusy = useRef(Date.now());
   const cheerSeen = useRef(0);
   // Touched (a click, a drag), he wakes, and stays up a while after.
-  const [, setTouched] = useState(0);
+  const [awakeUntil, setAwakeUntil] = useState(0);
   const wake = useCallback(() => {
     lastBusy.current = Date.now();
-    setTouched((count) => count + 1);
+    setAwakeUntil(lastBusy.current + NAP_AFTER_MS);
   }, []);
   const headsUp = useRef(new Map<string, { dueAt: number; steps: Map<number, number> }>());
   const notified = useRef(new Map<string, number>());
@@ -1135,8 +1135,8 @@ function Pet() {
   const timezone = board?.timezone;
   const minute = Math.floor(now / 60_000) * 60_000;
   const quietHours = useMemo(() => timezone !== undefined && isQuiet(character?.quietHours, timezone, minute), [timezone, character?.quietHours, minute]);
-  const offDuty = quiet || (character?.reactions && quietHours);
-  const reaction = useReaction(board?.open.length, meeting.written, meeting.loaded,
+  const offDuty = character?.reactions && (quiet || quietHours);
+  const reaction = useReaction(board, meeting.written, meeting.loaded,
     Boolean(character?.reactions && online && !pausedAt && !offDuty && power.restMs && !urgent && !failed
       && !needs && !glance && !petChat?.isRunning && voice.state === "idle" && meeting.state.phase === "off"));
   const outfit = useMemo(() => character?.outfits && timezone ? outfitFor(minute, timezone) : undefined, [character?.outfits, timezone, minute]);
@@ -1147,10 +1147,10 @@ function Pet() {
     cheerSeen.current = cheer;
   }
   // Paused, he is off duty whatever else goes on, unless something needs the owner now.
-  const asleep = meeting.state.phase !== "off" ? false : pausedAt ? !urgent && !open : !onDuty && (offDuty || now - lastBusy.current >= NAP_AFTER_MS);
+  const asleep = meeting.state.phase !== "off" ? false : pausedAt ? !urgent && !open : !onDuty && now >= awakeUntil && (offDuty || now - lastBusy.current >= NAP_AFTER_MS);
   // The next moment what he shows changes: an approval expiring, a to-do coming up, late or worth a heads-up, a
   // bubble's time ending, his nap. Steps and the panel's own times are looked at more often while they show.
-  const moments: number[] = [lastBusy.current + NAP_AFTER_MS, quietUntil, updateNews ?? 0, limitNews?.until ?? 0, noticeUp?.until ?? 0, said?.until ?? 0];
+  const moments: number[] = [lastBusy.current + NAP_AFTER_MS, awakeUntil, quietUntil, updateNews ?? 0, limitNews?.until ?? 0, noticeUp?.until ?? 0, said?.until ?? 0];
   for (const item of approvals ?? []) moments.push(item.expiresAt);
   for (const todo of timed) {
     const due = todo.dueAt!;

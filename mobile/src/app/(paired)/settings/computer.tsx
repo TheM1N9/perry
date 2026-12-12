@@ -25,7 +25,7 @@ const DESKTOP_AREAS: ReadonlyArray<{ title?: string; areas: readonly Area[] }> =
     { label: "Meeting recording", line: "Taking notes of a call, and note templates", icon: "headphones" },
   ] },
   { title: "Workspace", areas: [
-    { label: "General", line: "Perry's name and personality, and the theme", icon: "gearshape" },
+    { label: "General", line: "Theme, diagnostics and memory archiving", icon: "gearshape" },
     { label: "Engines", line: "Signing in to the AI that does the work, and how much of each plan is left", icon: "cube" },
     { label: "Devices", line: "Your computers and sync, and pairing a phone or computer", icon: "desktopcomputer" },
     { label: "Updates", line: "Installing a new Perry overnight", icon: "arrow.down.circle" },
