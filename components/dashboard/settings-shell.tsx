@@ -4,7 +4,7 @@ import Link from "next/link";
 import { Autocomplete } from "@base-ui/react/autocomplete";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Fragment, Suspense, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { ChevronRightIcon, SearchIcon, ActivityIcon, ClockIcon, BellIcon, BlocksIcon, BrainIcon, CpuIcon, GlobeIcon, KeyRoundIcon, LockKeyholeIcon, MessageCircleIcon, MessagesSquareIcon, MonitorSmartphoneIcon, PawPrintIcon, SendIcon, Settings2Icon, ShieldCheckIcon, UsersIcon } from "lucide-react";
+import { ListChecksIcon, ChevronRightIcon, SearchIcon, ActivityIcon, ClockIcon, BellIcon, BlocksIcon, BrainIcon, CpuIcon, GlobeIcon, KeyRoundIcon, LockKeyholeIcon, MessageCircleIcon, MessagesSquareIcon, MonitorSmartphoneIcon, PawPrintIcon, SendIcon, Settings2Icon, ShieldCheckIcon, UsersIcon } from "lucide-react";
 import { ADVANCED_SECTIONS, SETTINGS_GROUPS, SETTINGS_SECTIONS, searchSettings, settingsHref, type SettingsSection } from "@/lib/settings";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
@@ -13,9 +13,9 @@ import { Page, PageInPage } from "./common";
 
 const SECTION_ICONS = {
   general: Settings2Icon, engines: CpuIcon, devices: MonitorSmartphoneIcon,
-  access: ShieldCheckIcon, chats: MessagesSquareIcon, notifications: BellIcon, rhythm: ClockIcon, telegram: SendIcon, whatsapp: MessageCircleIcon,
+  access: ShieldCheckIcon, "approval-rules": ListChecksIcon, chats: MessagesSquareIcon, notifications: BellIcon, rhythm: ClockIcon, telegram: SendIcon, whatsapp: MessageCircleIcon,
   "desktop-pet": PawPrintIcon, people: UsersIcon, logins: KeyRoundIcon, security: LockKeyholeIcon,
-  internet: GlobeIcon, activity: ActivityIcon,
+  composio: BlocksIcon, internet: GlobeIcon, activity: ActivityIcon,
 } satisfies Record<SettingsSection, typeof Settings2Icon>;
 
 /** Pages of their own that Settings also lists, so Brain and Apps & skills are found here as well as in the You menu. */

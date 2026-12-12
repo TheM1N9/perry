@@ -1295,7 +1295,7 @@ export async function open(url: string): Promise<Snapshot> {
   return await snapshot();
 }
 
-type Description = { kind: string; label: string; url: string; origin: string; frameId: string; submitLabel?: string; search: boolean; password: boolean; submits: boolean };
+type Description = { kind: string; label: string; url: string; origin: string; frameId: string; submitLabel?: string; nativeSearch: boolean; search: boolean; password: boolean; submits: boolean };
 
 export async function describe(ref: number): Promise<Description> {
   const current = await tab(), controller = await frameController(current);
@@ -1310,6 +1310,7 @@ export async function describe(ref: number): Promise<Description> {
       kind: el.tagName.toLowerCase(), url: el.ownerDocument.location.href, origin: el.ownerDocument.location.origin,
       label: (el.getAttribute("aria-label") || el.labels?.[0]?.innerText || el.innerText || (type === "password" ? "" : el.value) || el.getAttribute("title") || el.getAttribute("name") || "").slice(0, ${80 + lookahead}),
       submitLabel: button ? (button.innerText || button.value || button.getAttribute("aria-label") || "").slice(0, ${80 + lookahead}) : undefined,
+      nativeSearch: el.tagName === "INPUT" && type === "search",
       search: type === "search" || Boolean(el.closest("[role=search]")) || /^(q|query|search|s)$/i.test(el.getAttribute("name") || ""),
       password: type === "password",
       submits: Boolean(form && ((el.tagName === "BUTTON" && el.type === "submit") || (el.tagName === "INPUT" && ["submit", "image"].includes(el.type)))),
@@ -1383,12 +1384,25 @@ async function enter(current: Session) {
   }
 }
 
-export async function type(ref: number, text: string, submit: boolean): Promise<Snapshot> {
+export async function type(ref: number, text: string, submit: boolean, searchOrigin?: string): Promise<Snapshot> {
   beginAction();
   const current = await tab();
   await settle(current, async () => {
     const target = await frameAction(current, ref);
     await focus(current, ref);
+    if (searchOrigin && !submit) {
+      // A focus handler can move focus between CDP calls. Check and fill the
+      // pinned input together, using the native setter as saved logins do.
+      await frameMutation(current, target, issued => frameElement(current, ref, `
+        if (el.ownerDocument.location.origin !== args[0] || !(el instanceof HTMLInputElement) ||
+            el.type !== "search" || el.getRootNode().activeElement !== el ||
+            el.disabled || el.readOnly) throw new Error('The search field changed');
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, args[1]);
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        return true;
+      `, [searchOrigin, text], issued));
+      return;
+    }
     await frameElement(current, ref, "return true;");
     await frameMutation(current, target, async issued => {
       await frameCommand(target.frame.session, "Input.insertText", { text }, issued);

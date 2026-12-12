@@ -43,6 +43,7 @@ import type * as jobs from "../jobs.js";
 import type * as lib_activity from "../lib/activity.js";
 import type * as lib_agent from "../lib/agent.js";
 import type * as lib_anywhere from "../lib/anywhere.js";
+import type * as lib_approvalLearning from "../lib/approvalLearning.js";
 import type * as lib_auth from "../lib/auth.js";
 import type * as lib_avatar from "../lib/avatar.js";
 import type * as lib_brief from "../lib/brief.js";
@@ -207,6 +208,7 @@ declare const fullApi: ApiFromModules<{
   "lib/activity": typeof lib_activity;
   "lib/agent": typeof lib_agent;
   "lib/anywhere": typeof lib_anywhere;
+  "lib/approvalLearning": typeof lib_approvalLearning;
   "lib/auth": typeof lib_auth;
   "lib/avatar": typeof lib_avatar;
   "lib/brief": typeof lib_brief;
