@@ -13,7 +13,7 @@ import {
   ActivityIcon, ArrowDownIcon, ArrowUpLeftIcon, BotIcon, CopyIcon, FilePlusIcon, FolderIcon, GitBranchIcon, MoreHorizontalIcon, PencilIcon, PinIcon, PinOffIcon,
   SquarePenIcon, Trash2Icon,
 } from "lucide-react";
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { toast } from "sonner";
 import { useAction, useConnection, useMutation, useOptionalQuery, usePaginatedQuery, useQuery, useConvex } from "@/client/react";
 import { BackendError, WriteOutcomeUnknownError } from "@/client/backend";
@@ -139,16 +139,38 @@ async function store(file: File, uploadId?: string, signal?: AbortSignal): Promi
   throw new BackendError((await local.json().catch(() => null) as { error?: string } | null)?.error ?? `Could not save ${file.name}.`, local.status);
 }
 
-export function ChatScreen() {
+/**
+ * The chat shown somewhere other than its own page, beside what it is about (a meeting's side panel): the same screen
+ * and composer, with the page's top bar, address and side panel left to the page. The chat is the one named by
+ * `requestId` (made with the first message, the first of which `brief` may wrap) and `shape` is what a message says
+ * when shown, so the wrapping and any links the page adds are not the owner's to read.
+ */
+export type ChatEmbed = {
+  chatId: ChatId | null;
+  requestId: string;
+  /** What the first message of the chat is sent as. */
+  brief: (text: string) => string;
+  /** A message as shown. */
+  shape: (role: "user" | "assistant", text: string) => string;
+  onCreated: (id: ChatId) => void;
+  onClickCapture?: (event: MouseEvent) => void;
+  header: ReactNode;
+  /** What the empty chat says. */
+  empty: ReactNode;
+};
+const NO_PARAMS = new URLSearchParams();
+
+export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
   const { dashboardKey } = useSession();
   const router = useRouter();
   const params = useParams<{ id?: string }>()!;
-  const paramId = (params.id ?? null) as ChatId | null;
-  const search = useSearchParams()!;
+  const paramId = (embed ? embed.chatId : (params.id ?? null)) as ChatId | null;
+  const routeSearch = useSearchParams()!;
+  const search = embed ? NO_PARAMS : routeSearch;
   // The welcome page ends here with ?first=1: the first dashboard, whose starters arrive in a wave. The address is left clean.
   const [first] = useState(() => search.get("first") === "1");
   useEffect(() => { if (first) window.history.replaceState(window.history.state, "", window.location.pathname); }, [first]);
-  const draftScope = paramId ?? `new:${search.get("project") ?? ""}`;
+  const draftScope = paramId ?? (embed ? `new:${embed.requestId}` : `new:${search.get("project") ?? ""}`);
   // Which chat's composer is showing, for a send that settles after the owner moved on.
   const draftScopeNow = useRef(draftScope);
   useLayoutEffect(() => { draftScopeNow.current = draftScope; }, [draftScope]);
@@ -194,7 +216,8 @@ export function ChatScreen() {
   const stableMessages = useStableRecords(newest, messageKey);
   // What is saved comes first: a turn's messages are saved as it ends, so a message queued while it ran is older than
   // them by the clock and would otherwise sit above the very reply it waited for.
-  const messages = useMemo(() => [...stableMessages].sort((a, b) => Number(Boolean(a.pending)) - Number(Boolean(b.pending)) || a.createdAt - b.createdAt), [stableMessages]);
+  const shapedMessages = useMemo(() => embed ? stableMessages.map((message) => message.role === "user" || message.role === "assistant" ? { ...message, text: embed.shape(message.role, message.text) } : message) : stableMessages, [stableMessages, embed?.shape]);
+  const messages = useMemo(() => [...shapedMessages].sort((a, b) => Number(Boolean(a.pending)) - Number(Boolean(b.pending)) || a.createdAt - b.createdAt), [shapedMessages]);
   const approvals = useQuery(api.approvals.pending, { key: dashboardKey });
   const limitQuery = useOptionalQuery(api.usage.limits, selectedId && !ownerChatReady ? "skip" : {
     key: dashboardKey, ...(selectedId ? { conversationId: selectedId } : newIn ? { projectId: newIn.id } : {}),
@@ -260,11 +283,11 @@ export function ChatScreen() {
   // Perry's suggestions follow the owner's data live; this clock only moves on, so one whose time has passed goes too.
   const [suggestClock, setSuggestClock] = useState(() => Math.floor(Date.now() / SUGGESTION_REFRESH_MS));
   useEffect(() => {
-    if (selectedId) return;
+    if (selectedId || embed) return;
     const timer = setInterval(() => setSuggestClock(Math.floor(Date.now() / SUGGESTION_REFRESH_MS)), SUGGESTION_REFRESH_MS);
     return () => clearInterval(timer);
-  }, [selectedId]);
-  const suggestedNow = useQuery(api.suggestions.forNewChat, selectedId ? "skip" : { key: dashboardKey, at: suggestClock });
+  }, [selectedId, embed]);
+  const suggestedNow = useQuery(api.suggestions.forNewChat, selectedId || embed ? "skip" : { key: dashboardKey, at: suggestClock });
   // The clock's tick is a new query that answers a moment later; the last answer stays up until it does, so the chips do not blink.
   const lastSuggested = useRef<string[] | undefined>(undefined);
   if (suggestedNow !== undefined) lastSuggested.current = suggestedNow;
@@ -329,10 +352,10 @@ export function ChatScreen() {
 
   // Remember the open chat, for the next visit to the root.
   useEffect(() => {
-    try { if (paramId) window.localStorage.setItem(ACTIVE_CHAT, paramId); }
+    try { if (paramId && !embed) window.localStorage.setItem(ACTIVE_CHAT, paramId); }
     catch { /* Chat navigation still works without a remembered last chat. */ }
   }, [paramId]);
-  useEffect(() => { document.title = summary?.title ? `${summary.title} · Perry` : selectedId ? "Perry" : "New chat · Perry"; }, [summary?.title, selectedId]);
+  useEffect(() => { if (!embed) document.title = summary?.title ? `${summary.title} · Perry` : selectedId ? "Perry" : "New chat · Perry"; }, [summary?.title, selectedId, embed]);
   // A new chat, or another one, starts with a clean composer state.
   useEffect(() => {
     setError(""); setNotice("");
@@ -769,10 +792,12 @@ export function ChatScreen() {
     // Sent while a reply is running, the message joins that reply (it steers it).
     if ((!message && files.length === 0) || busy || changingComputer || uploading || submitting.current) return;
     const fresh = !selectedId;
-    if (fresh && !newChatRequest.current.has(draftScope)) newChatRequest.current.set(draftScope, randomUUID());
+    // An embedded chat's first message carries its brief; one made but never answered carries it again.
+    const opening = embed && (fresh || (messageStatus !== "LoadingFirstPage" && !messages.some((item) => item.role === "user") && !shownPending.length));
+    if (fresh && !newChatRequest.current.has(draftScope)) newChatRequest.current.set(draftScope, embed?.requestId ?? randomUUID());
     if (newChatRequest.current.size > 8) newChatRequest.current.delete(newChatRequest.current.keys().next().value!);
     const job: OutboxJob = {
-      requestId: randomUUID(), scope: draftScope, chatId: selectedId, text: message, draftText: text, citations, mode, files,
+      requestId: randomUUID(), scope: draftScope, chatId: selectedId, text: opening ? embed.brief(message) : message, draftText: text, citations, mode, files,
       duringReply: !fresh && replying, createdAt: Date.now(),
       ...(fresh ? {
         createRequestId: newChatRequest.current.get(draftScope), ...(newIn ? { projectId: newIn.id } : {}),
@@ -800,7 +825,7 @@ export function ChatScreen() {
     const { requestId } = job;
     const optimisticFiles = job.files.map(file => ({ url: URL.createObjectURL(file), fileName: file.name, contentType: file.type || "application/octet-stream" }));
     const row: Pending = {
-      id: job.chatId as ChatId | null, scope: job.scope, requestId, correlated: true, text: job.text, attachments: optimisticFiles, baselineCount: 0, createdAt: job.createdAt,
+      id: job.chatId as ChatId | null, scope: job.scope, requestId, correlated: true, text: embed ? embed.shape("user", job.text) : job.text, attachments: optimisticFiles, baselineCount: 0, createdAt: job.createdAt,
       duringReply: job.duringReply, ...(job.mode === "queue" ? { queued: true } : {}),
       delivery: !job.args && job.files.length ? { stage: "uploading", upload: { index: 1, total: job.files.length } } : { stage: "sending" },
     };
@@ -820,6 +845,7 @@ export function ChatScreen() {
         id = await createChat({ key: dashboardKey, requestId: job.createRequestId, ...(job.projectId ? { projectId: job.projectId as Id<"projects"> } : {}) });
         job.chatId = id;
         submission.id = id;
+        if (embed && job.createRequestId === embed.requestId) embed.onCreated(id);
         void saveOutboxJob(job);
       }
       setPending(items => items.map(item => item.requestId === requestId ? { ...item, id } : item));
@@ -936,7 +962,7 @@ export function ChatScreen() {
     outbox.current.set(job.requestId, job);
     void saveOutboxJob(job);
     setPending(items => items.some(item => item.requestId === job.requestId) ? items : [...items, {
-      id: job.chatId as ChatId | null, scope: job.scope, requestId: job.requestId, correlated: true, text: job.text, baselineCount: 0, createdAt: job.createdAt,
+      id: job.chatId as ChatId | null, scope: job.scope, requestId: job.requestId, correlated: true, text: embed ? embed.shape("user", job.text) : job.text, baselineCount: 0, createdAt: job.createdAt,
       attachments: job.files.map(file => ({ url: URL.createObjectURL(file), fileName: file.name, contentType: file.type || "application/octet-stream" })),
       duringReply: false, ...(job.mode === "queue" ? { queued: true } : {}), delivery: { stage: "failed" },
       failed: { error: job.error ?? "Not sent: the page closed before Perry confirmed it.", retryable: job.retryable ?? true },
@@ -1122,7 +1148,7 @@ export function ChatScreen() {
   const project = selectedId ? chat?.project : newIn ? { id: newIn.id, name: newIn.name } : undefined;
 
   if (selectedId && chat === null) return <>
-    <TopBar />
+    {embed ? embed.header : <TopBar />}
     <EmptyState mascot title="This chat isn't here" action={<Button size="sm" nativeButton={false} render={<Link href="/chat" />}>New chat</Button>}>
       It may have been deleted or may still be syncing to this computer.
     </EmptyState>
@@ -1131,7 +1157,7 @@ export function ChatScreen() {
   return (
     // An agent clicked anywhere in the chat opens in its panel; someone else's chat has no panel, and its agents stay links.
     <OpenAgent.Provider value={ownerChatReady ? openAgent : null}>
-    <div className="relative flex h-dvh min-h-0 overflow-hidden">
+    <div className={cn("relative flex min-h-0 overflow-hidden", embed ? "h-full" : "h-dvh")}>
     {!summary?.isAgent && !chat?.contact && !queueEdit && <SelectionCite key={selectedId ?? "new"} container={scroller} onCite={(text) => { draftControl.current?.cite(text); composer.current?.focus(); }} />}
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
       {editing && selectedId && <MessageEditor key={editing.id} message={editing} assistant={assistant} waiting={waiting}
@@ -1145,7 +1171,7 @@ export function ChatScreen() {
           return { id, url: `/api/media/${id}`, fileName: file.name, contentType };
         }} />}
 
-      <TopBar actions={<>
+      {embed ? embed.header : <TopBar actions={<>
         {(!selectedId || ownerChatReady) && <ChatPanelToggle panel={panel} />}
         {selectedId && summary && !summary.isAgent && <SettleButton chat={summary} />}
         {selectedId && summary ? (
@@ -1179,11 +1205,11 @@ export function ChatScreen() {
             <GitBranchIcon className="size-3 shrink-0" />from {parent.title}
           </Link>
         )}
-      </TopBar>
+      </TopBar>}
 
       <div className={cn("flex min-h-0 flex-1 flex-col", !selectedId && "justify-center-safe overflow-y-auto")}>
       <div className={cn("relative flex min-h-0 flex-col", selectedId ? "flex-1" : "shrink-0")}>
-      <div ref={scroller} onScroll={onScroll} className={cn("relative min-h-0 [scrollbar-gutter:stable]", selectedId ? "flex-1 overflow-y-auto" : "shrink-0")} id="content" tabIndex={-1}>
+      <div ref={scroller} onScroll={onScroll} className={cn("relative min-h-0 [scrollbar-gutter:stable]", selectedId ? "flex-1 overflow-y-auto" : "shrink-0")} id={embed ? undefined : "content"} tabIndex={-1} onClickCapture={embed?.onClickCapture}>
         <div className={cn("mx-auto flex w-full max-w-3xl flex-col px-4 sm:px-6", selectedId && "min-h-full")}>
           {detailsUnavailable && <p className="mt-4 text-sm text-muted-foreground" role="status">Some chat details are temporarily unavailable.</p>}
           {selectedId && summary && <SettledNotice chat={summary} />}
@@ -1192,7 +1218,7 @@ export function ChatScreen() {
             <AlertDescription>Check the requested changes before allowing them.</AlertDescription>
             <AlertAction><Button size="sm" variant="outline" nativeButton={false} render={<a href={`#approval-${here[0].id}`} />}>Review</Button></AlertAction>
           </Alert>}
-          <HealthNotice className="mt-4" />
+          {!embed && <HealthNotice className="mt-4" />}
           {noEngine && (
             <Alert variant="quiet" className="mt-4" role="alert">
               <AlertTitle>Choose the engine {assistant} thinks with</AlertTitle>
@@ -1210,7 +1236,7 @@ export function ChatScreen() {
               {/* No chat yet, so nothing streams: the reply's working row until the chat is made and opens. */}
               {replyHead && <ReplyInProgress since={replySince} stage={replyHead.delivery} engine={engine} />}
             </div>
-          ) : (
+          ) : embed ? <p className="py-6 text-center text-sm text-muted-foreground text-balance">{embed.empty}</p> : (
             <div className="flex flex-col items-center gap-2 py-6 text-center">
               <p className="text-sm text-muted-foreground">{greeting(status?.displayName)}</p>
               <h2 className="text-2xl font-semibold tracking-tight text-balance">{project ? `What should we work on in ${project.name}?` : first ? "What’s first?" : "What would you like to get done?"}</h2>
@@ -1252,7 +1278,7 @@ export function ChatScreen() {
                   agents={rowAgents.get(message.id)}
                   assistant={assistant}
                   latest={message.id === lastMessage?.id}
-                  canEdit={!app && !summary?.isAgent}
+                  canEdit={!app && !summary?.isAgent && !embed}
                   canRegenerate={message.id === lastMessage?.id && !waiting && !app && !summary?.isAgent}
                   canBranch={!app && !summary?.isAgent}
                   replyingTo={replyHead?.row === message.id}
@@ -1392,7 +1418,7 @@ export function ChatScreen() {
             onQueue={() => void submit(draft, "queue")}
             editingQueued={queueEdit ? { onCancel: endQueueEdit } : undefined}
             onStop={selectedId ? stop : undefined}
-            onEditLast={selectedId && lastUser && !app && !summary?.isAgent && !waiting && !busy ? () => setEditing(lastUser) : undefined}
+            onEditLast={selectedId && !embed && lastUser && !app && !summary?.isAgent && !waiting && !busy ? () => setEditing(lastUser) : undefined}
             waiting={waiting || Boolean(uploading)}
             busy={busy || changingComputer || Boolean(selectedId && chat === undefined)}
             uploading={uploading}
@@ -1440,7 +1466,7 @@ export function ChatScreen() {
               ? <>Your {app} chat. What you write here, and {assistant}&apos;s reply, also go to {app}.</>
               : <>Type <Kbd className="font-mono">/</Kbd> for commands, <Kbd className="font-mono">$</Kbd> for skills.</>}
           </p>
-          {!selectedId && suggested !== undefined && (
+          {!selectedId && !embed && suggested !== undefined && (
             <div className={cn("mt-3 flex flex-wrap justify-center gap-1.5", (Boolean(draft) || files.length > 0) && "invisible")} aria-hidden={Boolean(draft) || files.length > 0}>
               {(suggested.length ? suggested : STARTERS).map((text, index) => (
                 // Straight after the welcome page the chips arrive in an uneven wave, once; each delay is its own.
@@ -1457,7 +1483,7 @@ export function ChatScreen() {
       </div>
 
     </div>
-      {(!selectedId || ownerChatReady) && <ChatPanel panel={panel} conversationId={selectedId} project={project}
+      {!embed && (!selectedId || ownerChatReady) && <ChatPanel panel={panel} conversationId={selectedId} project={project}
         details={{ engine, model, effort, access, status: summary?.status, project, context: chat?.context, usage: engineUsage }} />}
       {summary && <RenameDialog chat={renaming ? summary : null} onClose={() => setRenaming(false)} />}
       {summary && <DeleteDialog chat={removing ? summary : null} onClose={() => setRemoving(false)} />}
