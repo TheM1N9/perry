@@ -114,6 +114,9 @@ export function createDesktop(host) {
   let menuShown = "";
   let screenState = null;
   let wantedRoute = "/";
+  // The latest link offered to the renderer. Unlike the saved page this
+  // survives replaceState while the dashboard strips its key.
+  let offeredRoute = null;
   let signedIn = false;
   let loads = 0;
   /** How often in a row Perry's page didn't load. */
@@ -210,6 +213,7 @@ export function createDesktop(host) {
    * by itself, not the owner opening it: a Perry stopped in a terminal meanwhile stays so.
    */
   async function load(route, { again = false } = {}) {
+    offeredRoute = null;
     wantedRoute = route;
     const ask = ++loads;
     let window = win?.window();
@@ -360,7 +364,7 @@ export function createDesktop(host) {
     // the key for its session. Only retry the destination we actually sent.
     const ipc = window.webContents.ipc;
     const fallback = (_event, route) => {
-      if (win?.window() === window && onDashboard() && route === wantedRoute) void load(wantedRoute);
+      if (offeredRoute && route === offeredRoute && win?.window() === window && onDashboard()) void load(offeredRoute);
     };
     ipc.on("desktop:load-route", fallback);
     window.once("closed", () => ipc.off("desktop:load-route", fallback));
@@ -394,7 +398,7 @@ export function createDesktop(host) {
     const window = open(existing ? undefined : route);
     if (!window || !existing) return;
     if (onDashboard() && signedIn && !window.webContents.isLoadingMainFrame()) {
-      wantedRoute = route;
+      offeredRoute = route;
       window.webContents.send("desktop:navigate", route);
       return;
     }
@@ -402,6 +406,7 @@ export function createDesktop(host) {
   }
 
   const onClosed = () => {
+    offeredRoute = null;
     pages?.closeAll();
     showDock(false);
     signedIn = false;
