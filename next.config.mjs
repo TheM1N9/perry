@@ -22,6 +22,9 @@ const config = {
   // person's dashboard opens a few of its pages, and the server keeps running for days.
   experimental: {
     preloadEntriesOnStart: false,
+    // Local HTTP has six connections per origin. Merge small scripts so opening a chat
+    // doesn't take five rounds of requests before its transcript can start loading.
+    turbopackChunking: { minChunkSize: 180_000, maxChunkCountPerGroup: 10, maxMergeChunkSize: 350_000 },
     // The nonce makes every route dynamic. Reuse recently visited page shells for a minute (like the
     // client's idle queries). The screens still subscribe to live data and recheck it on every visit.
     staleTimes: { dynamic: 60 },

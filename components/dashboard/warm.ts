@@ -19,6 +19,7 @@ const SCREENS: Record<string, string[]> = {
   "/settings/people": ["contacts:listForDashboard", "contacts:othersForDashboard"],
   "/settings/chats": ["settle:getRetention"],
   "/settings/notifications": ["dashboard:getManners"],
+  "/settings/activity": ["dashboard:listActivitySessions", "dashboard:listRuns"],
   "/settings/access": ["dashboard:getDefaultAccess", "approvals:rules", "approvals:recent"],
   "/settings/desktop-pet": ["screen:getSetting", "meetings:settings", "meetings:templates"],
 };
@@ -32,9 +33,29 @@ const DETAILS: Record<string, string> = {
 
 /** One intended destination per dashboard. A different target, lock or unmount releases it immediately. */
 let held: { path: string; stops: Array<() => void>; timer: ReturnType<typeof setTimeout> } | undefined;
+let dashboard: { client: BackendClient; key: string } | undefined;
+
+/** Only an unlocked dashboard can start reads from the router hook. */
+export function startNavigation(client: BackendClient, key: string) {
+  dashboard = { client, key };
+  // A direct chat already subscribes to its transcript. A speculative copy started
+  // before the first event stream connects would be discarded as soon as it opens.
+  if (!location.search && !location.pathname.startsWith("/chat/")) warmScreen(client, key, location.pathname);
+  return () => {
+    dashboard = undefined;
+    releaseScreen();
+  };
+}
+
+export function warmNavigation(href: string) {
+  if (!dashboard) return;
+  const url = new URL(href, window.location.href);
+  if (url.origin !== window.location.origin || url.search) return;
+  warmScreen(dashboard.client, dashboard.key, url.pathname);
+}
 
 export function warmScreen(client: BackendClient, key: string, href: string) {
-  const path = href.split("?")[0];
+  const path = href.split(/[?#]/)[0];
   if (held?.path === path) {
     // A click after a long hover still needs the hold through the route transition.
     clearTimeout(held.timer);

@@ -717,15 +717,20 @@ export class BackendClient {
     for (const listener of [...sub.listeners]) listener();
   }
 
-  /** Pick at dispatch time: a prefetched query may now have a screen waiting for it. FIFO within each class. */
+  /** Pick at dispatch time. Give the open transcript and chat details the first available slots
+   * before sidebar badges. A speculative chat still waits behind anything visible. */
   private nextQuery() {
+    let firstRead: (() => void) | undefined;
     let visible: (() => void) | undefined;
     for (const [sub, grant] of this.queryWaiters) {
       if (this.inBackground(sub)) continue;
-      if (!sub.loaded) return grant;
+      if (!sub.loaded) {
+        if (isChatHistory(sub.name) || sub.name === "dashboard:getChat") return grant;
+        firstRead ??= grant;
+      }
       visible ??= grant;
     }
-    return visible ?? this.queryWaiters.values().next().value;
+    return firstRead ?? visible ?? this.queryWaiters.values().next().value;
   }
 
   /** Bound reconnect/refresh bursts while leaving admission for writes and the other clients. */
@@ -834,9 +839,13 @@ export class BackendClient {
           // The server unreachable (restarting, say) is not the query's error: what is shown stays,
           // and the change stream fetches everything again once it reconnects.
           if (!(error instanceof BackendError)) { sub.missed = true; break; }
+          // A stream opening during this request queued a catch-up read. A terminal
+          // error (e.g. an unknown function) must wait for a real change or user retry.
+          sub.again = false;
           sub.error = error;
           sub.loaded = true;
           this.notify(sub);
+          break;
         } finally { release?.(); waiting.release(); if (sub.controller === controller) sub.controller = undefined; }
       } while (sub.again);
       sub.inFlight = null;

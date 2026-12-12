@@ -3,7 +3,7 @@
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
-import { useConnection, useConvex, useMutation, useQuery } from "@/client/react";
+import { useConvex, useMutation, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import { matches } from "@/convex/lib/shortcuts";
 import { useShortcuts } from "@/hooks/use-shortcuts";
@@ -16,7 +16,7 @@ import { OfflineNotice } from "./offline-notice";
 import { Notices } from "./notices";
 import { WhileAway } from "./while-away";
 import { noteVisit } from "./recent";
-import { releaseScreen, warmScreen } from "./warm";
+import { releaseScreen, startNavigation } from "./warm";
 import { navigationKey } from "./shortcuts-nav";
 import { Gate } from "./gate";
 import { PageErrorBoundary } from "./page-error";
@@ -45,13 +45,8 @@ export function DashboardShell({ children }: { children: ReactNode }) {
   const [state, setState] = useState<{ unlocked: boolean; device?: SessionDevice; ended?: "removed" | "signed-out" } | null>(null);
 
   const open = useCallback((now: Awaited<ReturnType<typeof sessionState>>, removed = false) => {
-    // Only a verified cookie can start reads. Give the requested page the first slots before
-    // mounting the sidebar and its badges. Filtered pages choose their own arguments on mount.
-    if (now.unlocked && !window.location.search && !window.location.pathname.startsWith("/chat/")) {
-      warmScreen(client, SESSION_KEY, window.location.pathname);
-    }
     setState({ unlocked: now.unlocked, ...(now.device ? { device: now.device } : {}), ...(!now.unlocked && (removed || now.removed) ? { ended: "removed" as const } : {}) });
-  }, [client]);
+  }, []);
 
   useEffect(() => {
     client.clearChatCache();
@@ -83,15 +78,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
           if (result === "ok" || result === "wrong" || result === "removed") { try { window.localStorage.removeItem(KEY_STORAGE); } catch { /* storage blocked: nothing was kept there to remove */ } }
         }
         // Asked even after a key was taken: a device's session says which device it is.
-        const validation = sessionState();
-        // A remembered chat makes its editor bundle likely. Overlap just the public code with
-        // cookie validation. Home will check the chat against this session's list before opening it.
-        if (live && window.location.pathname === "/") {
-          try {
-            if (window.localStorage.getItem(ACTIVE_CHAT)) void import("./chat/chat-screen").catch(() => {});
-          } catch { /* Storage is blocked. The destination still loads normally. */ }
-        }
-        const now = await validation;
+        const now = await sessionState();
         if (!live) return;
         if (now.unlocked && fromLink) trackDashboardEvent("Dashboard unlocked");
         open(now, removed);
@@ -100,6 +87,13 @@ export function DashboardShell({ children }: { children: ReactNode }) {
       }
     };
     void check();
+    // Both a new chat and a restored one need the editor. Load public code during
+    // the key exchange, leaving all private reads until the cookie is verified.
+    if (window.location.pathname === "/") {
+      try {
+        if (fromLink || stored || window.localStorage.getItem(ACTIVE_CHAT)) void import("./chat/chat-screen").catch(() => {});
+      } catch { /* Storage is blocked. The destination still loads normally. */ }
+    }
     return () => { live = false; window.clearTimeout(retry); releaseScreen(); client.clearChatCache(); };
   }, [client, open]);
 
@@ -165,6 +159,15 @@ function DeviceEnded({ why }: { why: "removed" | "signed-out" }) {
   );
 }
 
+// Subscribe in the same effect pass as the destination, before the sidebar. Starting
+// before React commits lets the event stream invalidate an unmounted page's reads.
+function NavigationReads() {
+  const client = useConvex();
+  const { dashboardKey } = useSession();
+  useEffect(() => startNavigation(client, dashboardKey), [client, dashboardKey]);
+  return null;
+}
+
 function Unlocked({ children }: { children: ReactNode }) {
   const pathname = usePathname()!;
   const router = useRouter();
@@ -173,16 +176,6 @@ function Unlocked({ children }: { children: ReactNode }) {
   // Scheduled jobs run in the owner's timezone, which only the browser knows.
   const setTimezone = useMutation(api.jobs.setTimezone);
   const { dashboardKey, lock } = useSession();
-  const client = useConvex();
-  const connection = useConnection();
-  // A direct chat link can still be waiting for its editor bundle. The initial event stream
-  // discards any unseen history read before it connected, so start this read once connected.
-  useEffect(() => {
-    const id = pathname.match(/^\/chat\/([^/]+)$/)?.[1];
-    if (id && connection === "connected" && !client.snapshot("dashboard:getChat", { key: dashboardKey, id }).loaded) {
-      client.prefetchChat(dashboardKey, id);
-    }
-  }, [client, connection, dashboardKey, pathname]);
   useEffect(() => {
     void setTimezone({ key: dashboardKey, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }).catch(() => {});
   }, [dashboardKey, setTimezone]);
@@ -255,6 +248,7 @@ function Unlocked({ children }: { children: ReactNode }) {
         <a href="#content" className="sr-only z-50 rounded-md bg-background px-3 py-2 text-sm focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:ring-2 focus:ring-ring">
           Skip to content
         </a>
+        <NavigationReads />
         <AppSidebar />
         <SidebarInset className="min-w-0">
           <OfflineNotice banner={!pathname.startsWith("/chat")} />
