@@ -164,7 +164,7 @@ export const editForDashboard = mutation({
   handler: async (ctx, args) => {
     assertDashboardKey(args.key);
     const contact = await ctx.db.get(args.id);
-    if (!contact) { await drop(ctx, args.storageId); return { error: "That person is no longer here." }; }
+    if (!contact || contact.channel === "people") { await drop(ctx, args.storageId); return { error: "That person is no longer here." }; }
     const avatar = contact.avatar ?? {};
     if (args.change === "upload") {
       const stored = args.storageId ? await ctx.storage.getMetadata(args.storageId) : null;

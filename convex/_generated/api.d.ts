@@ -121,6 +121,7 @@ import type * as notices from "../notices.js";
 import type * as notify from "../notify.js";
 import type * as pages from "../pages.js";
 import type * as pause from "../pause.js";
+import type * as people from "../people.js";
 import type * as persona from "../persona.js";
 import type * as pet from "../pet.js";
 import type * as phoneApp from "../phoneApp.js";
@@ -283,6 +284,7 @@ declare const fullApi: ApiFromModules<{
   notify: typeof notify;
   pages: typeof pages;
   pause: typeof pause;
+  people: typeof people;
   persona: typeof persona;
   pet: typeof pet;
   phoneApp: typeof phoneApp;

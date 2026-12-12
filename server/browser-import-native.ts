@@ -1,4 +1,4 @@
-import { createHash, randomBytes, createDecipheriv } from "node:crypto";
+import { createHash, randomBytes, createDecipheriv, pbkdf2Sync } from "node:crypto";
 import { execFile, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { connect } from "node:net";
@@ -27,8 +27,17 @@ export async function nativeImportHelper() {
 }
 const keySchema = z.string().max(4096).regex(/^[A-Za-z0-9+/]+=*$/);
 const keysSchema = z.object({ target: keySchema, legacy: keySchema.optional(), bound: keySchema.optional(), cng: keySchema.optional() });
-export type ImportKeys = { target: Buffer; legacy?: Buffer; bound?: Buffer };
-export function clearImportKeys(keys: ImportKeys) { Object.values(keys).forEach(value => value?.fill(0)); }
+export type ImportKeys = { target: Buffer; legacy?: Buffer; bound?: Buffer; mac?: boolean };
+export function clearImportKeys(keys: ImportKeys) { Object.values(keys).forEach(value => { if (Buffer.isBuffer(value)) value.fill(0); }); }
+
+/** macOS: the source browser's key comes from the login Keychain, which asks the owner to allow it. The destination key is a throwaway used only to stage cookies; Chromium encrypts them itself when they are set. */
+export async function macKeys(keychain: { service: string; account: string }): Promise<ImportKeys> {
+  let password: string;
+  try { password = (await exec("security", ["find-generic-password", "-w", "-s", keychain.service, "-a", keychain.account], { timeout: 120_000 })).stdout.trim(); }
+  catch { throw new Error("Perry needs your approval to read the browser\u2019s saved key. No data was imported."); }
+  const legacy = pbkdf2Sync(password, "saltysalt", 1003, 16, "sha1");
+  return { mac: true, legacy, target: randomBytes(16) };
+}
 
 /** Read only Perry's imported native credentials for redaction, including after a server restart. */
 export async function ownPasswordValues(profile: string): Promise<string[]> {
