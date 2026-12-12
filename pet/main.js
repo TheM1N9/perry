@@ -39,7 +39,6 @@ import { DEFAULT_HOTKEY, hotkeys, transcribe, warmUp } from "./voice.js";
 import { listener, settingsPage } from "./listen.js";
 import { noticeCalls } from "./notice-calls.js";
 import { meetingNotice, recordingTrayIcon } from "./meeting-notice.js";
-import { MASCOT_CREDIT } from "./credits.js";
 import { createDesktop } from "./desktop/index.js";
 import { linkIn } from "./desktop/links.js";
 import { appDuties } from "./duties.js";
@@ -931,8 +930,6 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     catch (error) { reportPetError("Could not note that the app is running", error); }
     // One name for the system's notifications.
     if (process.platform === "win32") app.setAppUserModelId("Perry");
-    // The About panel (the app menu's, and the system's on Linux): who made Perry, and whose Perry the Platypus is.
-    app.setAboutPanelOptions({ applicationName: "Perry", copyright: "© 2026 The Perry contributors, MIT licensed.", credits: MASCOT_CREDIT, website: "https://github.com/TheM1N9/perry" });
     // On a Mac, no Dock icon or app switcher entry: he is a helper on the screen, not an app you switch to.
     if (process.platform === "darwin") app.setActivationPolicy("accessory");
     app.dock?.hide();

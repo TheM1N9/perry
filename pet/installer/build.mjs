@@ -36,7 +36,6 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Arch, Platform, build } from "electron-builder";
 import sharp from "sharp";
-import { MASCOT_CREDIT } from "../credits.js";
 import { channelBase, channelOf, isVersion } from "../desktop/version.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -179,8 +178,6 @@ function stage(arch, version) {
 const config = {
   appId: "app.perry.desktop",
   productName: "Perry",
-  // The Mac's Info.plist (NSHumanReadableCopyright) and the Windows file properties.
-  copyright: `© 2026 The Perry contributors. ${MASCOT_CREDIT}`,
   electronVersion: pet.dependencies.electron,
   directories: { output: join(DIST, "out"), buildResources: RESOURCES },
   artifactName: "Perry-${os}-${arch}.${ext}",

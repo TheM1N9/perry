@@ -3,7 +3,6 @@
 /** Settings → About: this app's version, with the build an update brought, and the version and build of Perry on the computer once it has answered. */
 import Constants from "expo-constants";
 import * as Updates from "expo-updates";
-import { MASCOT_CREDIT } from "~/credits";
 import { usePerry } from "~/perry/provider";
 import { SettingsPage } from "~/settings/page";
 import { ListRowLayout } from "~/t3/components/ui/ListRowLayout";
@@ -18,7 +17,7 @@ export default function About() {
   const version = connection.status === "online" ? connection.version : null;
   return (
     <SettingsPage testID="settings-about-page">
-      <ListSection title="This phone" footer={MASCOT_CREDIT}>
+      <ListSection title="This phone">
         <ListRowLayout icon="iphone" label="Perry app" detail={Constants.expoConfig?.version ?? ""} />
         {build ? <ListRowLayout icon="git.commit" label="Build" detail={build.slice(0, 7)} /> : null}
       </ListSection>

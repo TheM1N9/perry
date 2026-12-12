@@ -22,6 +22,3 @@ export const DOWNLOADS = {
 } as const;
 export type DownloadKey = keyof typeof DOWNLOADS;
 export const RELEASES = `${REPO}/releases/tag/nightly`;
-
-/** The mascot's credit, for the footer. The same words as pet/credits.js and mobile/src/credits.ts: change them together. */
-export const MASCOT_CREDIT = "Perry the Platypus © Disney. Used with permission.";
