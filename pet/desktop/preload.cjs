@@ -156,6 +156,7 @@ if (/^https?:$/.test(location.protocol)) {
     const RUN_GAP_MS = 250;
     const SETTLE_MS = 600;
     const scrollsSideways = (target) => {
+      if (target instanceof Element && target.closest("input, textarea")) return true;
       for (let node = target instanceof Element ? target : null; node && node !== document.documentElement; node = node.parentElement) {
         if (node.scrollWidth > node.clientWidth && /^(auto|scroll)$/.test(getComputedStyle(node).overflowX)) return true;
       }

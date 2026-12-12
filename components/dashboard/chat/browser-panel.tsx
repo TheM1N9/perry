@@ -162,8 +162,10 @@ export function BrowserPanel({ conversationId, onClose }: { conversationId: stri
   // A pinch on the page makes the browser's window that much smaller (in) or larger (out): the page lays out as it does when a browser zooms.
   function zoomPage(factor: number) {
     if (!paused || !activeIdentity || !state || !Number.isFinite(factor)) return;
-    const width = Math.max(320, Math.min(2560, Math.round(state.viewport.width / factor)));
-    const height = Math.max(240, Math.min(1600, Math.round(state.viewport.height / factor)));
+    // One factor for both sides, held so neither leaves what the browser takes: the page keeps its shape.
+    const { width: w, height: h } = state.viewport;
+    const by = Math.min(Math.max(factor, w / 2560, h / 1600), w / 320, h / 240);
+    const width = Math.round(w / by), height = Math.round(h / by);
     if (width !== state.viewport.width || height !== state.viewport.height) void act({ action: "viewport", identity: activeIdentity, width, height });
   }
   const visibleFrame = frame && state?.identity && JSON.stringify(frame.identity) === JSON.stringify(state.identity) && connection === "Connected" ? frame : null;
