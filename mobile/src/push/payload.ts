@@ -46,6 +46,7 @@ export type Payload = {
   questionId?: string;
   todoId?: string;
   meetingId?: string;
+  noticeId?: string;
 };
 
 /** The `data` of a notification, or null for one that is not Perry's. */
@@ -55,7 +56,7 @@ export function payloadOf(data: unknown): Payload | null {
   const kind = KINDS.find((known) => known === raw.kind);
   if (!kind) return null;
   const payload: Payload = { kind };
-  for (const name of ["chatId", "approvalId", "questionId", "todoId", "meetingId"] as const) {
+  for (const name of ["chatId", "approvalId", "questionId", "todoId", "meetingId", "noticeId"] as const) {
     // Ids go into a route: nothing that could name another one.
     const value = raw[name];
     if (typeof value === "string" && /^[\w-]{1,100}$/.test(value)) payload[name] = value;

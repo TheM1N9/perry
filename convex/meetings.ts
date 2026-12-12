@@ -1,3 +1,4 @@
+import { observe } from "./rhythm";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -1427,7 +1428,9 @@ export const briefSweep = internalMutation({
     const install = await ctx.db.query("installation").first();
     if (!install || install.paused?.at || !noticeOn(install.notices, "headsUp")) return null;
     const now = Date.now();
-    const near = (await ctx.db.query("upcomingMeetings").collect()).filter((event) => !event.dismissedAt && event.startsAt > now && event.startsAt - now <= BRIEF_BEFORE_MS);
+    const calendar = await ctx.db.query("upcomingMeetings").collect();
+    if (calendar.some(event => event.startsAt <= now && now < event.endsAt)) await observe(ctx, "busy");
+    const near = calendar.filter((event) => !event.dismissedAt && event.startsAt > now && event.startsAt - now <= BRIEF_BEFORE_MS);
     if (!near.length) return null;
     const timezone = await timezoneOf(ctx);
     for (const event of near) {

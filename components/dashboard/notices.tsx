@@ -17,6 +17,7 @@ import { ActionButton } from "./common";
 export function Notices({ className }: { className?: string }) {
   const { dashboardKey } = useSession();
   const found = useOptionalQuery(api.notices.open, { key: dashboardKey }, { missingOk: true }).value;
+  const respond = useMutation(api.notices.respond);
   const dismiss = useMutation(api.notices.dismiss);
   const setDone = useMutation(api.todos.setDone);
   const pushBack = useMutation(api.todos.pushBack);
@@ -24,15 +25,16 @@ export function Notices({ className }: { className?: string }) {
   return (
     <div className={className}>
       {found.map((notice) => (
-        <Alert key={notice.id} variant="quiet" role="region" aria-label={NOTICE_HEADING[notice.kind]} data-notice={notice.kind}>
-          <AlertTitle>{NOTICE_HEADING[notice.kind]}</AlertTitle>
+        <Alert key={notice.id} variant="quiet" role="region" aria-label={notice.choice ? "Your rhythm" : NOTICE_HEADING[notice.kind]} data-notice={notice.kind}>
+          <AlertTitle>{notice.choice ? "Your rhythm" : NOTICE_HEADING[notice.kind]}</AlertTitle>
           <AlertDescription className="whitespace-pre-line">{notice.text}</AlertDescription>
           <AlertAction>
+            {notice.choice && <ActionButton size="sm" action={() => respond({ key: dashboardKey, id: notice.id, choice: true })}>{notice.choice}</ActionButton>}
             {notice.actions.map((action) => action.kind === "open"
-              ? <Button key={action.label} size="sm" nativeButton={false} render={<Link href={noticePath(action)} />}>{action.label}</Button>
+              ? <Button key={action.label} size="sm" nativeButton={false} render={<Link href={noticePath(action)} onClick={() => void respond({ key: dashboardKey, id: notice.id }).catch(() => {})} />}>{action.label}</Button>
               : <ActionButton key={action.label} size="sm" variant="outline"
                 action={() => action.kind === "done" ? setDone({ key: dashboardKey, id: action.todoId, done: true }) : pushBack({ key: dashboardKey, id: action.todoId, minutes: action.minutes })}>{action.label}</ActionButton>)}
-            <Button size="sm" variant="ghost" onClick={() => void dismiss({ key: dashboardKey, id: notice.id }).catch(() => {})}>Dismiss</Button>
+            <Button size="sm" variant="ghost" onClick={() => void dismiss({ key: dashboardKey, id: notice.id }).catch(() => {})}>{notice.choice === "Use quiet hours" ? "No thanks" : "Dismiss"}</Button>
           </AlertAction>
         </Alert>
       ))}

@@ -52,6 +52,7 @@ import { DefaultEngine, GuestEngine, isConnected } from "./engine-default";
 import { dashboardAnalyticsAllowed, setDashboardAnalyticsConsent } from "@/lib/analytics";
 import { ActionButton, attempt, CodeDisplay, CommandLine, EmptyState, InfoTip, List, ListSkeleton, SecretInput, Section, SettingRow, SettingRows, StatusBadge } from "../common";
 import { Internet } from "./internet";
+import { YourRhythm } from "./rhythm";
 import { ChatRetention } from "../chat-retention";
 
 /**
@@ -66,6 +67,7 @@ const SECTIONS: Record<Exclude<SettingsSection, "people">, () => ReactNode> = {
   access: () => <><NewChatAccess /><ApprovalRules /><RecentRequests /></>,
   chats: () => <ChatRetention />,
   notifications: () => <Manners />,
+  rhythm: () => <YourRhythm />,
   telegram: () => <Telegram />,
   whatsapp: () => <WhatsApp />,
   "desktop-pet": () => <><DesktopPet /><Shortcuts /><MeetingSettings groqKey={<KeyRow name="GROQ_API_KEY" className="mt-3 border-t" />} /></>,
@@ -625,9 +627,10 @@ function Manners() {
             control={<Switch id={`notice-${item.kind}`} checked={manners?.notices[item.kind] !== false} disabled={!manners} aria-label={item.label}
               onCheckedChange={(on) => notices({ notices: { [item.kind]: on } }, `${item.label} ${on ? "on" : "off"}.`)} />}>
             {item.kind === "brief" && manners && manners.notices.brief !== false && <div className="mt-3 flex flex-wrap items-center gap-3">
-              <span className="text-sm text-muted-foreground">Sent at</span>
+              <span className="text-sm text-muted-foreground">{manners.rhythm?.enabled && !manners.rhythm.fixedBrief ? "Automatic" : "Sent at"}</span>
               <TimePicker aria-label="Daily brief time" value={briefAt} onValueChange={(next) => { briefLatest.current = next; setBriefAt(next); }}
                 onBlur={() => { if (briefLatest.current !== manners?.briefAt) notices({ briefAt: briefLatest.current }, `Daily brief at ${briefLatest.current}.`); }} />
+              <Link href="/settings/rhythm" className="text-xs text-muted-foreground underline underline-offset-4">Your rhythm</Link>
             </div>}
           </SettingRow>
         ))}

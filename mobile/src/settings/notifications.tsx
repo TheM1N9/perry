@@ -143,15 +143,27 @@ function MessagesFromPerry({ send }: { send: (notify: Prefs) => Promise<Prefs> }
       .catch((error: unknown) => setProblem(error instanceof Error && /^Saved on Perry/.test(error.message) ? error.message : `Couldn't save that: ${errorText(error)}`))
       .finally(() => setSaving(false));
   };
+  const rhythm = manners.rhythm;
+  const quiet = manners.quietHours ?? rhythm?.offer;
   return (
-    <ListSection title="Messages from Perry" footer={problem ?? "For all your devices, the same as on your computer."}>
-      {NOTICES.map((item) => (
-        <ListToggleRow key={item.kind} label={item.label} description={item.detail} value={manners.notices[item.kind] !== false}
-          disabled={!online || saving} onValueChange={(on) => change({ notices: { [item.kind]: on } }, on ? { [item.pref]: true } : undefined)} />
-      ))}
-      <ListToggleRow label="Problems come through quiet hours" description="With quiet hours on, everything waits except problems, approvals and questions."
-        value={manners.quietImportant} disabled={!online || saving || !manners.quietHours} onValueChange={(on) => change({ quietImportant: on })} />
-    </ListSection>
+    <>
+      <ListSection title="Messages from Perry" footer={problem ?? "For all your devices, the same as on your computer."}>
+        {NOTICES.map((item) => (
+          <ListToggleRow key={item.kind} label={item.label} description={item.detail} value={manners.notices[item.kind] !== false}
+            disabled={!online || saving} onValueChange={(on) => change({ notices: { [item.kind]: on } }, on ? { [item.pref]: true } : undefined)} />
+        ))}
+        <ListToggleRow label="Problems come through quiet hours" description="With quiet hours on, everything waits except problems, approvals and questions."
+          value={manners.quietImportant} disabled={!online || saving || !manners.quietHours} onValueChange={(on) => change({ quietImportant: on })} />
+      </ListSection>
+      {rhythm && <ListSection title="Your rhythm" footer="Edit or reset on your computer in Settings → Your rhythm.">
+        {rhythm.enabled ? <>
+          <ListRowLayout label="Work hours" detail={rhythm.start ? `${rhythm.start} – ${rhythm.stop ?? "—"}` : "Learning"} />
+          <ListRowLayout label="Daily brief" description={rhythm.briefRead ? `Usually opened around ${rhythm.briefRead}` : undefined} detail={manners.notices.brief ? manners.briefAt : "Off"} />
+          <ListRowLayout label={rhythm.offer ? "Suggested quiet hours" : "Quiet hours"} detail={quiet ? `${quiet.start} – ${quiet.end}` : "Off"} />
+          {rhythm.changes.map(change => <ListRowLayout key={change.id} label={change.label} detail={change.less ? "Cards only" : "Shown first"} />)}
+        </> : <ListRowLayout label="Learning" detail="Off" />}
+      </ListSection>}
+    </>
   );
 }
 

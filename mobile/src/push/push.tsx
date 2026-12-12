@@ -109,7 +109,7 @@ export function PushProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<PushStatus>({ kind: "checking" });
   const [outcome, say] = useState<Outcome | null>(null);
   /** What a notification's button asked of Perry, in the order pressed: an approval answered, a to-do ticked off or snoozed. */
-  const [actions, setActions] = useState<({ kind: "approval"; approvalId: string; approved: boolean } | { kind: "todo"; todoId: string; done: boolean })[]>([]);
+  const [actions, setActions] = useState<({ kind: "approval"; approvalId: string; approved: boolean } | { kind: "todo"; todoId: string; done: boolean } | { kind: "open"; noticeId: string })[]>([]);
   /** Bumped to check permission and register again. */
   const [round, setRound] = useState(0);
 
@@ -185,7 +185,8 @@ export function PushProvider({ children }: { children: ReactNode }) {
     say(null);
     sentSomewhere();
     router.navigate(hrefFor(payload, tap.action !== "open"));
-    const { approvalId, todoId } = payload;
+    const { approvalId, todoId, noticeId } = payload;
+    if (noticeId && tap.action === "open") setActions(queue => [...queue, { kind: "open", noticeId }]);
     if ((tap.action === "approve" || tap.action === "deny") && payload.kind === "approval" && approvalId) {
       setActions((queue) => [...queue, { kind: "approval", approvalId, approved: tap.action === "approve" }]);
     } else if ((tap.action === "done" || tap.action === "snooze") && todoId) {
@@ -200,6 +201,15 @@ export function PushProvider({ children }: { children: ReactNode }) {
     if (!next || sending.current) return;
     // An approval's answer is told on the Board, where its tap leads; a to-do's tap leads to To-dos, which shows it done or not,
     // so only a failure is said, as an alert, wherever the owner is.
+    if (next.kind === "open") {
+      if (!reachable()) return;
+      sending.current = true;
+      void client.mutation(api.notices.respond, { key, id: next.noticeId as Id<"sent"> }).catch(() => {}).finally(() => {
+        sending.current = false;
+        setActions(queue => queue.slice(1));
+      });
+      return;
+    }
     const todo = next.kind === "todo";
     if (!reachable()) {
       if (!todo) say({ tone: "quiet", text: "Your answer is sent when Perry is connected.", pending: true });

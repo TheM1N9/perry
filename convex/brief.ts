@@ -1,3 +1,4 @@
+import { briefTime } from "./rhythm";
 import { internal } from "./_generated/api";
 import { internalMutation } from "./_generated/server";
 import { v } from "convex/values";
@@ -9,12 +10,12 @@ import { pendingOwnerQuestions } from "./questions";
 import { briefOf } from "./todos";
 
 /**
- * The daily brief (issue #598, #595): once a day, at the time the owner picked (08:00 unless they said), a short
+ * The daily brief (issue #598, #595): once a day, at the chosen time or the usual start, a short
  * plain message of what is on today, built from what Perry already keeps and with no engine turn: the meetings
  * still to come, the to-dos that are overdue, due today, or have no date (which never remind, so this is the only
  * place they speak), what waits on the owner, and the streak. A day with nothing to say sends nothing.
  *
- * Cheap: every five minutes it reads the installation row and stops there; only when the time has come, once a day,
+ * Cheap: every five minutes it reads at most the installation and rhythm rows; only when the time has come, once a day,
  * does it read the day's meetings, the open to-dos and what waits.
  */
 const LATE_MS = 4 * 3_600_000;
@@ -31,7 +32,7 @@ export const sweep = internalMutation({
     const now = Date.now();
     const today = new Date(now).toLocaleDateString("en-CA", { timeZone: timezone });
     if (install.briefDay === today) return null;
-    const late = minutes(ownerClock(timezone, now)) - minutes(install.briefAt ?? "08:00");
+    const late = minutes(ownerClock(timezone, now)) - minutes(briefTime(install, await ctx.db.query("rhythm").first()));
     if (late < 0) return null;
     // One a day: this day is spoken for, whether or not there is anything to say, and a brief more than a few hours late (the computer was off) is let go.
     await ctx.db.patch(install._id, { briefDay: today });
