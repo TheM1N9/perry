@@ -26,7 +26,7 @@ import { Kbd } from "@/components/ui/kbd";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { PlatypusArt } from "@/components/dashboard/platypus";
+import { PerryFigure, PerryHead, type PerryPose } from "@/components/dashboard/perry-image";
 import { useUpdates } from "@/components/dashboard/updates";
 import { useUpdateFailure } from "@/components/dashboard/update-run";
 import { updateWords } from "@/lib/update-text";
@@ -1331,13 +1331,15 @@ function BubbleButton({ primary, onClick, children }: { primary?: boolean; onCli
 }
 
 /**
- * The platypus. Eyes on the pointer, a blink now and then, a bob; he fidgets
- * when something needs you, looks up while he works on something, jumps and
- * tips his hat when a thing is done. With nothing going on he is off duty, as
- * in the show: hat off, eyes shut, dozing; needed, the fedora drops back on. A
- * number on him is what is waiting in Needs you. A click opens his panel; a
- * drag moves him, and dropped on the circle that shows at the bottom middle
- * of the screen while he is dragged, he hides.
+ * The platypus, in his clay artwork: what he is doing is the pose he stands in
+ * (waving, a hand to his ear while he listens, the lightbulb while he thinks,
+ * the laptop while he works on the computer, the magnifier while he looks, the
+ * key when something needs your yes, a hop when a thing is done). He bobs, and
+ * fidgets when something needs you. With nothing going on he is off duty,
+ * dimmed, and dozing. A number on him is what is waiting in the bell; a red
+ * dot and the time are notes being taken. A click opens his panel; a drag
+ * moves him, and dropped on the circle that shows at the bottom middle of the
+ * screen while he is dragged, he hides.
  */
 function Body({ mood, pose, level = 0, asleep, cheer = 0, glance = false, nod = 0, badge = 0, recording, onClick, onTouch }: {
   mood: "idle" | "urgent" | "thinking" | "listening";
@@ -1357,8 +1359,6 @@ function Body({ mood, pose, level = 0, asleep, cheer = 0, glance = false, nod = 
   const ref = useRef<HTMLButtonElement>(null);
   const reduced = useReducedMotion();
   const controls = useAnimationControls();
-  const [look, setLook] = useState({ x: 0, y: 0 });
-  const [blink, setBlink] = useState(false);
   const [tip, setTip] = useState(false);
   const drag = useRef<{ x: number; y: number; left: number; top: number; moved: boolean } | null>(null);
   const dragEvents = useRef<AbortController | null>(null);
@@ -1374,37 +1374,8 @@ function Body({ mood, pose, level = 0, asleep, cheer = 0, glance = false, nod = 
   // Dragged, he goes from his spot, which is where the window is only while he stands in its corner.
   const place = useContext(PlaceContext);
 
-  useEffect(() => {
-    const move = (event: PointerEvent) => {
-      const box = ref.current?.getBoundingClientRect();
-      if (!box) return;
-      const dx = event.clientX - (box.left + box.width / 2);
-      const dy = event.clientY - (box.top + box.height * 0.45);
-      const d = Math.max(1, Math.hypot(dx, dy));
-      const reach = Math.min(1, d / 200);
-      setLook({ x: (dx / d) * reach, y: (dy / d) * reach });
-    };
-    window.addEventListener("pointermove", move);
-    return () => window.removeEventListener("pointermove", move);
-  }, []);
-
-  useEffect(() => {
-    if (asleep) return;
-    let timer: ReturnType<typeof setTimeout>;
-    let blinkTimer: ReturnType<typeof setTimeout> | undefined;
-    const next = () => {
-      timer = setTimeout(() => {
-        setBlink(true);
-        blinkTimer = setTimeout(() => setBlink(false), 140);
-        next();
-      }, 2600 + Math.random() * 3200);
-    };
-    next();
-    return () => { clearTimeout(timer); clearTimeout(blinkTimer); };
-  }, [asleep]);
-
-  // Woken: the fedora drops back on, and he hops as it lands, a little squashed, then up. His own
-  // moves (this, the cheer, the hat) play even where the system asks for less motion; only the endless bob stops.
+  // Woken, he hops, a little squashed, then up. His own
+  // moves (this, the cheer) play even where the system asks for less motion; only the endless bob stops.
   const wasAsleep = useRef(asleep);
   useEffect(() => {
     const woke = wasAsleep.current && !asleep;
@@ -1418,11 +1389,11 @@ function Body({ mood, pose, level = 0, asleep, cheer = 0, glance = false, nod = 
     });
   }, [asleep, controls]);
 
-  // Done: a hop and a hat tip.
+  // Done: a hop, in the cheering pose.
   useEffect(() => {
     if (!cheer) return;
     setTip(true);
-    const timer = setTimeout(() => setTip(false), 700);
+    const timer = setTimeout(() => setTip(false), 1100);
     void controls.start({ y: [0, -26, 0, -8, 0], transition: { duration: 0.7, ease: "easeOut" } });
     return () => clearTimeout(timer);
   }, [cheer, controls]);
@@ -1474,6 +1445,11 @@ function Body({ mood, pose, level = 0, asleep, cheer = 0, glance = false, nod = 
     drag.current = null;
   };
 
+  // What he is doing, as the pose he stands in.
+  const working = pose === "running" || pose === "typing" || pose === "drawing";
+  const figure: PerryPose = asleep ? "wave" : tip ? "cheer" : armed ? "think" : glance ? "detective"
+    : mood === "listening" ? "listen" : mood === "urgent" ? "key"
+      : mood === "thinking" ? (working ? "laptop" : pose === "searching" || pose === "reading" ? "detective" : "think") : "wave";
   // Asleep, he breathes, even with less motion asked for; awake, the bob and fidgets stop then.
   const bob = asleep ? { y: [0, 2, 0], scaleY: [1, 0.97, 1], transition: { duration: 4.5, repeat: Infinity, ease: "easeInOut" as const } }
     : reduced ? undefined
@@ -1505,19 +1481,13 @@ function Body({ mood, pose, level = 0, asleep, cheer = 0, glance = false, nod = 
         animate={bob}
         style={{ transformOrigin: "50% 100%" }}
       >
-        <PlatypusArt
-          look={armed ? { x: 0, y: 1 } : glance ? { x: 0, y: -1 } : mood === "urgent" ? { x: -0.4, y: place.below ? 0.8 : -0.8 } : mood === "thinking" ? { x: 0.5, y: -0.9 } : mood === "listening" ? { x: -0.2, y: 0.1 } : look}
-          lid={blink ? 1 : armed || mood === "urgent" || mood === "listening" ? 0.05 : 0.32}
-          hatLift={tip ? 16 : mood === "listening" ? 6 + level * 12 : 0}
-          asleep={asleep}
-          hat={!asleep}
-          className="pointer-events-none h-auto w-full drop-shadow-mascot"
-        />
+        <PerryFigure pose={figure} dim={asleep} className="pointer-events-none h-auto w-full drop-shadow-mascot" />
       </motion.button>
       </motion.div>
       <AnimatePresence>
         {pose && !asleep && <Prop key={pose} pose={pose} reduced={Boolean(reduced)} />}
       </AnimatePresence>
+      {asleep && <span aria-hidden className="pointer-events-none absolute top-3 right-2 text-xs font-bold tracking-widest text-muted-foreground motion-safe:animate-pulse">z z</span>}
       {recording && (
         <>
           <span aria-hidden className="pointer-events-none absolute top-3 left-3 grid size-5 place-items-center rounded-full border-2 border-background bg-destructive shadow">
@@ -1605,7 +1575,7 @@ function Panel({ tab, onTab, status, notes, bell, mode, menu, page, onClose, chi
       <ResizeGrips size={panel} />
       <header className="@container/head flex items-center gap-1.5 py-3 pr-3 pl-4">
         <span className="relative mr-0.5 shrink-0">
-          <PlatypusArt head className="size-9 rounded-full bg-brand-soft" />
+          <PerryHead size="sm" className="size-9 rounded-full bg-brand-soft" />
           <span className={cn("absolute right-0 bottom-0 size-2.5 rounded-full border-2 border-background", mode === "call" ? "bg-destructive" : mode === "you" ? "animate-status-pulse bg-primary" : mode === "busy" ? "animate-status-pulse bg-muted-foreground" : "bg-success")} aria-hidden />
         </span>
         <div className="min-w-0 flex-1">

@@ -9,7 +9,7 @@ import { useSession } from "@/lib/session";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
-import { PlatypusArt } from "./platypus-art";
+import { PerryHead } from "./perry-image";
 
 /**
  * The desktop pet, from the dashboard: whether he is on the screen of the
@@ -31,7 +31,7 @@ export function PetControl() {
 
   return (
     <div data-slot="setting-row" className="flex flex-col gap-3 py-3 sm:flex-row sm:items-center sm:gap-4">
-      <PlatypusArt head asleep={!pet.running && !working} hat={pet.running || working} className="size-11 shrink-0 rounded-full bg-brand-soft" />
+      <PerryHead size="md" dim={!pet.running && !working} className="size-11 shrink-0 rounded-full bg-brand-soft" />
       <div className="min-w-0 flex-1" aria-live="polite">
         {working ? (
           <p className="flex items-center gap-2 text-sm font-medium">

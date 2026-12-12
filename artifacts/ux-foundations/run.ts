@@ -29,7 +29,6 @@ const SOURCE_ALLOW: Array<{ file: RegExp; line?: RegExp; why: string }> = [
   { file: /app\/control-utilities\.css$/, why: "vendored shadcn utilities (scroll fades use #000 as a mask, not a colour)" },
   { file: /app\/layout\.tsx$/, line: /color: "#/, why: "the browser's theme-color, which takes a literal" },
   { file: /lib\/motion\.ts$/, why: "the motion tokens for the motion library" },
-  { file: /components\/dashboard\/platypus-art\.tsx$/, why: "the mascot's own drawing" },
   { file: /components\/dashboard\/provider-icon\.tsx$/, why: "other companies' logo colours" },
   { file: /components\/ui\/code-block\.tsx$/, line: /#/, why: "Shiki's theme colours" },
   { file: /app\/ux-gallery\//, why: "the gallery" },

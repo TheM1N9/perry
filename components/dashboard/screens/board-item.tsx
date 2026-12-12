@@ -211,7 +211,7 @@ function Heading({ children, count }: { children: ReactNode; count?: ReactNode }
 /** Who said it, when, and what. */
 function Message({ name, at, engine, mark, children }: { name: string; at?: number; engine?: BoardHolder["engine"]; mark?: ReactNode; children: ReactNode }) {
   return <div className="grid grid-cols-[1.5rem_minmax(0,1fr)] gap-2.5 py-2">
-    <span aria-hidden className="grid size-6 place-items-center overflow-hidden rounded-full bg-accent">{engine ? <ProviderIcon engine={engine} className="size-3.25" /> : mark ?? <PerryMark className="size-5.5" />}</span>
+    <span aria-hidden className="grid size-6 place-items-center overflow-hidden rounded-full bg-accent">{engine ? <ProviderIcon engine={engine} className="size-3.25" /> : mark ?? <PerryMark art="sm" className="size-5.5" />}</span>
     <div className="min-w-0">
       <p className="text-[0.8125rem]"><span className="font-semibold">{name}</span>{at !== undefined && <time dateTime={new Date(at).toISOString()} className="ml-1.5 text-xs text-muted-foreground" ref={tickText((now) => now - at < 60_000 ? "now" : `${longAge(now - at)} ago`)} />}</p>
       {children}
@@ -319,7 +319,7 @@ function Properties({ view, waiting, projects, solo, rows, place, page = false }
         <span className="text-muted-foreground tabular-nums">{agent.finishedAt !== undefined ? took(agent.startedAt, agent.finishedAt) : <span ref={tickText((now) => short(now - agent.startedAt))} />}</span>
       </Link></li>)}</ul></>}
     {runs.length > 0 && <><h3 className={H3}>Latest runs</h3><ul data-runs>{runs.map((run) => <li key={run.id} className="flex min-h-7.5 items-center gap-2 px-2">
-      {run.holder?.engine ? <ProviderIcon engine={run.holder.engine} className="size-3.25" /> : <PerryMark className="size-4" />}
+      {run.holder?.engine ? <ProviderIcon engine={run.holder.engine} className="size-3.25" /> : <PerryMark art="xs" className="size-4" />}
       <span className="min-w-0 flex-1 truncate">{nameOf(run.holder)}<span className="text-muted-foreground"> · <span ref={tickText((now) => now - run.at < 60_000 ? "now" : `${longAge(now - run.at)} ago`)} /></span></span>
       <span className="text-muted-foreground tabular-nums">{run.endedAt !== undefined ? took(run.at, run.endedAt) : <span ref={tickText((now) => short(now - run.at))} />}</span><StatusRing status={run.status} className="size-3.25" />
     </li>)}</ul></>}
