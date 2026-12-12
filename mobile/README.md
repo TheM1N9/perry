@@ -293,6 +293,22 @@ it needs Perry. The notes and transcripts of the last 20 meetings opened (once
 written up) are kept too, so their pages paint at once and read offline, with
 Rename, Delete, Add to to-dos and Ask off until Perry is back.
 
+### Recording on the lock screen and in the Dynamic Island
+
+While a meeting records, iPhone shows a Live Activity: the clock, "Recording" or "Paused", and Pause (Continue) and Stop
+buttons; when Stop is pressed it says "Writing notes…" for a few seconds and goes. It is a widget extension
+(`plugins/live-activity/`, plain SwiftUI, added to the Xcode project at prebuild by `plugins/ios-extension.js`; bundle id
+`app.perry.mobile.recording`) and the app's module `modules/perry-live-activity`, driven from `src/library/live-activity.ts`.
+The clock is the system's own timer view, so nothing updates it while it runs: the activity is changed only when the recording
+starts, pauses, continues and ends. The buttons are App Intents that run in the app's process (which a recording keeps alive)
+and reach the recording screen as an event. Needs no App Group or entitlement. Signing: Xcode signs the extension with the same
+team as the app (set it for both targets, `Perry` and `PerryRecordingActivity`, under Signing & Capabilities). Android has no
+equivalent: expo-audio's microphone service already shows the ongoing notification, without Pause and Stop buttons.
+
+To check on a phone: start a recording and lock the phone (lock screen and Dynamic Island show the clock), press Pause and Continue
+there, then Stop (the notes open when the app is next shown); also with Live Activities switched off in Settings → Perry (recording
+still works), and after force-quitting the app mid-recording (the activity goes when a button is pressed or the app next opens).
+
 ### The share sheet
 
 Share a link, photo, PDF, file or text from any app to **Perry**: a small sheet asks where it goes (New chat, Add as to-do, or one
@@ -324,7 +340,7 @@ second or two with the app still closed. "Ask", "Start" and "Stop" open the app 
 (`src/app/(paired)/intent/ask.tsx`, `src/intents/notes.ts`, which hands the word to the recording screen).
 
 They reach Perry by a Keychain item of their own (`src/intents/session.ts`), kept in step with the pairing: the addresses,
-key and server id, nothing else. Not by "Reach Perry from anywhere" (its port lives in the app's JavaScript side). Offline, not paired,
+key, server id and name, nothing else. Not by "Reach Perry from anywhere" (its port lives in the app's JavaScript side). Offline, not paired,
 or a Perry too old (a missing function, or no `phoneRecording` for notes) are said in words, spoken by Siri.
 
 To check on a phone: say "Hey Siri, add a to-do in Perry"; the same with the computer off (it says it can't reach Perry); "What's on

@@ -8,6 +8,7 @@ import { memo, useEffect, type MutableRefObject, useState } from "react";
 import { Alert, BackHandler, Linking, ScrollView, View } from "react-native";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 import { useNotesCommands } from "~/intents/notes";
+import { useRecordingActivity } from "~/library/live-activity";
 import { NOTES_MAX_CHARS, useRecordingNotes, useSendKeptNotes } from "~/library/notes";
 import { useMeetingRecording } from "~/library/record";
 import { usePerry } from "~/perry/provider";
@@ -63,6 +64,7 @@ export default function RecordMeeting() {
   const unsupported = connection.status === "online" && !connection.version.phoneRecording;
   const [title, setTitle] = useState("");
   const { phase, doneId } = recording;
+  useRecordingActivity(recording);
   const live = phase === "recording" || phase === "paused" || phase === "finishing";
   // Notes a recording left unsent (the app was closed meanwhile) go now, once, and are forgotten.
   useSendKeptNotes(serverId, key, phase === "idle");
