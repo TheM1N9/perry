@@ -66,7 +66,7 @@ export function GetStarted() {
     <SidebarGroup className="p-0" data-get-started>
       <section aria-label="Get started" className="rounded-xl border bg-background p-3 shadow-xs">
         <div className="flex items-center gap-2">
-          <PerryMark className="size-6" />
+          <PerryMark art="sm" className="size-6" />
           <h2 className="flex-1 text-sm font-semibold">Get started</h2>
           <span className="nums text-xs text-muted-foreground">{done} of {list.items.length}</span>
           <button type="button" aria-label="Dismiss Get started" className="-mr-1 grid size-6 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
