@@ -3,12 +3,13 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { ArrowUpIcon, CheckIcon, ChevronDownIcon, CopyIcon, FileTextIcon, MailIcon, MessageSquareIcon, MicIcon, MoreHorizontalIcon, PencilIcon, PlusIcon, RefreshCwIcon, SearchIcon, SquareIcon, TextQuoteIcon, Trash2Icon, TriangleAlertIcon, VideoIcon, XIcon } from "lucide-react";
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { FormEvent, MouseEvent } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { MouseEvent } from "react";
 import type { ReactNode } from "react";
 import { toast } from "sonner";
 import { useAction, useConvex, useMutation, usePaginatedQuery, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
 import { chatRequestId, clockOf, emailsOf, heardLines, linkTimes, mailtoHref, templateChoices, transcriptText, withMeetingBrief, withoutMeetingBrief } from "@/convex/lib/meetings";
 import type { MeetingSummary, MeetingView, SpeakerView } from "@/convex/meetings";
 import type { NoteView } from "@/convex/notes";
@@ -18,6 +19,7 @@ import { copyText, errorText, tickText, useNow } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Markdown } from "../chat/markdown";
+import { ChatScreen, type ChatEmbed } from "../chat/chat-screen";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Spinner } from "@/components/ui/spinner";
@@ -342,7 +344,9 @@ function MeetingDetail({ meeting }: { meeting: MeetingView }) {
   const createChat = useMutation(api.dashboard.createChat);
   const sendChat = useMutation(api.dashboard.sendChat);
   const [title, setTitle] = useState(meeting.title);
-  const [transcript, setTranscript] = useState(false);
+  // The panel beside the notes: one at a time, since two would leave the notes no room.
+  const [panel, setPanel] = useState<"transcript" | "chat" | null>(null);
+  const transcript = panel === "transcript";
   // Where in the transcript to send the reader: an action item's time, a search result's link (?t=) or a time cited in the chat; `n` makes the same time again a new request.
   const [jump, setJump] = useState<{ at: number; n: number }>();
   const [rewriting, setRewriting] = useState(false);
@@ -364,7 +368,7 @@ function MeetingDetail({ meeting }: { meeting: MeetingView }) {
   useEffect(() => {
     const at = new URLSearchParams(window.location.search).get("t");
     const ms = at === null ? NaN : Number(at);
-    if (Number.isFinite(ms) && ms >= 0) { setTranscript(true); setJump({ at: ms, n: 1 }); }
+    if (Number.isFinite(ms) && ms >= 0) { setPanel("transcript"); setJump({ at: ms, n: 1 }); }
   }, []);
   useChatDeadline([writing && meeting.writingSince !== undefined ? meeting.writingSince + 5 * 60_000 + 1 : undefined]);
   // Five minutes on is longer than a write-up takes: then it is waiting for an engine, and says so.
@@ -392,7 +396,7 @@ function MeetingDetail({ meeting }: { meeting: MeetingView }) {
     } else await copyText(await text);
     toast.success("Transcript copied.");
   };
-  const showAt = (at: number) => { setJump((last) => ({ at, n: (last?.n ?? 0) + 1 })); setTranscript(true); };
+  const showAt = (at: number) => { setJump((last) => ({ at, n: (last?.n ?? 0) + 1 })); setPanel("transcript"); };
   const requestDraft = async () => {
     setAskFailed(false);
     if (!await attempt(() => draft({ key, id: meeting.id }))) setAskFailed(true);
@@ -409,7 +413,8 @@ function MeetingDetail({ meeting }: { meeting: MeetingView }) {
 
   return <>
     <TopBar actions={<>
-      <Button size="sm" variant="ghost" aria-pressed={transcript} className={cn(transcript && "bg-muted")} onClick={() => { setTranscript(!transcript); setJump(undefined); }}><TextQuoteIcon />Transcript</Button>
+      <Button size="sm" variant="ghost" aria-pressed={transcript} className={cn(transcript && "bg-muted")} onClick={() => { setPanel(transcript ? null : "transcript"); setJump(undefined); }}><TextQuoteIcon />Transcript</Button>
+      {!live && <Button size="sm" variant="ghost" aria-pressed={panel === "chat"} className={cn(panel === "chat" && "bg-muted")} onClick={() => setPanel(panel === "chat" ? null : "chat")}><MessageSquareIcon />Chat</Button>}
       <DropdownMenu>
         <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label="Meeting options" />}><MoreHorizontalIcon /></DropdownMenuTrigger>
         {/* Rename hands the focus to the title once the menu has closed, so the menu doesn't take it back. */}
@@ -441,7 +446,7 @@ function MeetingDetail({ meeting }: { meeting: MeetingView }) {
     <div className="flex flex-1 items-start">
       <main id="content" tabIndex={-1} className="min-w-0 flex-1 outline-none">
         {live && <LiveBar meeting={meeting} onStop={() => stop({ key, id: meeting.id })} />}
-        <div className="mx-auto w-full max-w-3xl px-4 pb-24 pt-4 sm:px-8 sm:pt-8">
+        <div className="mx-auto w-full max-w-3xl px-4 pb-16 pt-4 sm:px-8 sm:pt-8">
           {/* The page's heading for screen readers: the title is edited in the box below. */}
           <h1 className="sr-only">{meeting.title}</h1>
           <input ref={titleBox} aria-label="Meeting title" value={title} maxLength={160}
@@ -487,9 +492,9 @@ function MeetingDetail({ meeting }: { meeting: MeetingView }) {
             </section>}
           </>}
         </div>
-        {!live && <MeetingChat meeting={meeting} onMoment={showAt} />}
-      </main>
-      {transcript && <TranscriptPanel meeting={meeting} jump={jump} onClose={() => { setTranscript(false); setJump(undefined); }} onRewrite={() => setRewriting(true)} />}
+              </main>
+      {panel === "transcript" && <TranscriptPanel meeting={meeting} jump={jump} onClose={() => { setPanel(null); setJump(undefined); }} onRewrite={() => setRewriting(true)} />}
+      {panel === "chat" && !live && <ChatPanel meeting={meeting} onMoment={showAt} onClose={() => setPanel(null)} />}
     </div>
     <RewriteDialog meeting={meeting} open={rewriting} onOpenChange={setRewriting} />
     <FollowUpDialog meeting={meeting} open={following} failed={askFailed} onDraft={requestDraft} onOpenChange={setFollowing} />
@@ -578,91 +583,49 @@ function RewriteDialog({ meeting, open, onOpenChange }: { meeting: MeetingView; 
   </Dialog>;
 }
 
-/** The most of a meeting's chat a page reads at once. */
-const CHAT_PAGE = 30;
-
 /**
- * "Ask about this meeting": an ordinary Perry chat, one for each meeting (its request id says which, so it is found
- * again, and by other tabs), asked with a brief that names the meeting and asks for the times things were said, like
- * [12:03]. Those times are links: they open the transcript at that moment. Perry reads the transcript with the tool
- * every chat has, so nothing about the meeting is copied into the chat. "Open in Chats" goes to the whole thing.
+ * "Chat about this meeting": an ordinary Perry chat, one for each meeting (its request id says which, so it is found
+ * again, and by other tabs), shown in a panel beside the notes with the chat page's own screen and composer. Its first
+ * question carries a brief that names the meeting and asks for the times things were said, like [12:03]. Those times
+ * are links: they open the transcript at that moment. Perry reads the transcript with the tool every chat has, so
+ * nothing about the meeting is copied into the chat. "Open in Chats" goes to the whole thing.
  */
-function MeetingChat({ meeting, onMoment }: { meeting: MeetingView; onMoment: (ms: number) => void }) {
+function ChatPanel({ meeting, onMoment, onClose }: { meeting: MeetingView; onMoment: (ms: number) => void; onClose: () => void }) {
   const { dashboardKey: key } = useSession();
   const chatId = useQuery(api.meetings.chat, { key, id: meeting.id });
-  const createChat = useMutation(api.dashboard.createChat);
   const renameChat = useMutation(api.dashboard.renameChat);
-  const sendChat = useMutation(api.dashboard.sendChat);
-  const chat = useQuery(api.dashboard.getChat, chatId ? { key, id: chatId } : "skip");
-  const { results, status } = usePaginatedQuery(api.dashboard.getChatMessages, chatId ? { key, id: chatId } : "skip", { initialNumItems: CHAT_PAGE });
-  const [open, setOpen] = useState(false);
-  const [text, setText] = useState("");
-  const [sending, setSending] = useState(false);
-  const thread = useRef<HTMLDivElement>(null);
-  const messages = useMemo(() => results.filter((message) => (message.role === "user" || message.role === "assistant") && message.text.trim())
-    .sort((a, b) => Number(Boolean(a.pending)) - Number(Boolean(b.pending)) || a.createdAt - b.createdAt), [results]);
-  const last = messages.at(-1);
-  const working = chat?.isRunning === true || sending || (last?.role === "user" && !chat?.lastError);
-  const failed = chat && !chat.isRunning && last?.role === "user" ? chat.lastError : undefined;
-  useLayoutEffect(() => {
-    if (open && thread.current) thread.current.scrollTop = thread.current.scrollHeight;
-  }, [open, messages.length, working]);
-  const ask = async (event: FormEvent) => {
-    event.preventDefault();
-    const question = text.trim();
-    if (!question || sending) return;
-    setSending(true);
-    try {
-      const id = chatId ?? await createChat({ key, requestId: chatRequestId(meeting.id) });
-      if (!chatId) await renameChat({ key, id, title: `About “${meeting.title}”`.slice(0, 100) });
-      // The brief goes with the first question only; a chat started but never answered gets it again.
-      const fresh = !chatId || (status !== "LoadingFirstPage" && !results.length);
-      await sendChat({ key, id, text: fresh ? withMeetingBrief(meeting, question) : question });
-      setText("");
-      setOpen(true);
-    } catch (error) {
-      toast.error(errorText(error));
-    } finally {
-      setSending(false);
-    }
-  };
+  const { id: meetingId, title } = meeting;
+  const brief = useCallback((question: string) => withMeetingBrief({ id: meetingId, title }, question), [meetingId, title]);
+  const shape = useCallback((role: "user" | "assistant", text: string) => role === "user" ? withoutMeetingBrief(text)
+    : linkTimes(text, (ms) => `/meetings/${meetingId}?t=${ms}`), [meetingId]);
+  const created = useCallback((id: Id<"conversations">) => void renameChat({ key, id, title: `About “${title}”`.slice(0, 100) }).catch((error) => toast.error(errorText(error))), [renameChat, key, title]);
   // A time cited in an answer is a link to /meetings/<id>?t=<ms>: here it shows the moment rather than reloading the page.
-  const follow = (event: MouseEvent) => {
+  const follow = useCallback((event: MouseEvent) => {
     // Opening it in a new tab is the link's own business.
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const link = (event.target as Element).closest("a");
     if (!link) return;
     const url = new URL(link.href, window.location.href);
     const ms = Number(url.searchParams.get("t"));
-    if (url.origin !== window.location.origin || url.pathname !== `/meetings/${meeting.id}` || !url.searchParams.has("t") || !Number.isFinite(ms)) return;
+    if (url.origin !== window.location.origin || url.pathname !== `/meetings/${meetingId}` || !url.searchParams.has("t") || !Number.isFinite(ms)) return;
     event.preventDefault();
     onMoment(ms);
-  };
-  const expanded = open && messages.length > 0;
-  return <section aria-label="Ask about this meeting" className="sticky bottom-0 z-10 border-t bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/85">
-    <div className="mx-auto w-full max-w-3xl px-4 py-2 sm:px-8">
-      {expanded && <>
-        <div className="flex items-center gap-1 pb-1">
-          <h2 className="flex-1 text-xs font-medium text-muted-foreground">Ask about this meeting</h2>
-          {chatId && <Button size="xs" variant="ghost" className="text-muted-foreground" nativeButton={false} render={<Link href={`/chat/${chatId}`} />}>Open in Chats</Button>}
-          <Button size="icon-xs" variant="ghost" aria-label="Hide the conversation" className="text-muted-foreground" onClick={() => setOpen(false)}><ChevronDownIcon /></Button>
-        </div>
-        <div ref={thread} tabIndex={0} aria-label="Conversation about this meeting" onClickCapture={follow} className="max-h-[45vh] space-y-4 overflow-y-auto pb-3 pr-1 outline-none">
-          {messages.map((message) => message.role === "user"
-            ? <p key={message.id} className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap rounded-2xl bg-muted px-3 py-1.5 text-sm">{withoutMeetingBrief(message.text)}</p>
-            : <div key={message.id} className="text-sm"><Markdown text={linkTimes(message.text, (ms) => `/meetings/${meeting.id}?t=${ms}`)} /></div>)}
-          {working && <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Spinner className="size-3.5" />Perry is reading the meeting…</p>}
-          {failed && <p role="alert" className="text-sm text-destructive">{failed}</p>}
-        </div>
-      </>}
-      <form onSubmit={(event) => void ask(event)} className="flex items-center gap-2">
-        <Input aria-label="Ask about this meeting" placeholder="Ask about this meeting…" value={text} maxLength={2000} onChange={(event) => setText(event.target.value)}
-          onFocus={() => { if (messages.length) setOpen(true); }} className="text-base sm:text-sm" />
-        <Button type="submit" size="icon" aria-label="Ask" disabled={!text.trim() || sending}>{sending ? <Spinner /> : <ArrowUpIcon />}</Button>
-      </form>
-      {!expanded && messages.length > 0 && <Button size="xs" variant="ghost" className="mt-1 text-muted-foreground" onClick={() => setOpen(true)}>Show the conversation</Button>}
-    </div>
-  </section>;
+  }, [meetingId, onMoment]);
+  const header = <div className="flex h-12 shrink-0 items-center gap-2 px-4">
+    <h2 className="flex-1 text-sm font-semibold">Chat</h2>
+    {chatId && <Button size="xs" variant="ghost" className="text-muted-foreground" nativeButton={false} render={<Link href={`/chat/${chatId}`} />}>Open in Chats</Button>}
+    <Button variant="ghost" size="icon-sm" aria-label="Close chat" onClick={onClose}><XIcon /></Button>
+  </div>;
+  const embed = useMemo<ChatEmbed | undefined>(() => chatId === undefined ? undefined : {
+    chatId, requestId: chatRequestId(meetingId), brief, shape, onCreated: created, onClickCapture: follow, header,
+    empty: "Ask anything about this meeting. Answers cite the moment in the transcript.",
+  // The header changes only with the chat id and its close.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chatId, meetingId, brief, shape, created, follow, onClose]);
+  return <aside aria-label="Chat" onKeyDown={(event) => { if (event.key === "Escape" && !event.defaultPrevented) onClose(); }}
+    className="fixed inset-0 z-30 flex flex-col bg-background lg:sticky lg:inset-auto lg:top-12 lg:z-0 lg:h-[calc(100dvh-3rem)] lg:w-[400px] lg:shrink-0 lg:border-l">
+    {embed ? <div className="min-h-0 flex-1"><ChatScreen embed={embed} /></div> : header}
+  </aside>;
 }
 
 /** The follow-up email: drafted from the notes, kept on the meeting. Copy it or open it in the mail app; Perry sends nothing. */
