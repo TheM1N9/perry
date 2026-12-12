@@ -47,6 +47,7 @@ import { PlatypusArt } from "./platypus-art";
 import { MoveToProject, NewProjectDialog, ProjectFolders } from "./projects";
 import { Spinner } from "@/components/ui/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { GetStarted } from "./get-started";
 import { deletesIn, deletesInShort, SettledChats, settlesByItself, useSettle, whyNotSettle } from "./settle";
 
 /** How many chats show before "Show all", so a long history stays scannable. */
@@ -146,6 +147,7 @@ export function AppSidebar() {
         <ChatGroups />
       </SidebarContent>
       <SidebarFooter className="gap-0.5">
+        <GetStarted />
         <PauseNotice />
         <DesktopPet />
         <AccountMenu />

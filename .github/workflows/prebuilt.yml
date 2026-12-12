@@ -36,10 +36,8 @@ jobs:
       matrix:
         # The Mac build only for main, a tag or a manual run: a pull request builds no Mac installer (desktop.yml).
         include: ${{ fromJSON((github.event_name == 'pull_request' || github.ref == 'refs/heads/qa') && '[{"target":"linux-x64","os":"ubuntu-latest"},{"target":"win32-x64","os":"windows-latest"}]' || '[{"target":"darwin-arm64","os":"macos-latest"},{"target":"linux-x64","os":"ubuntu-latest"},{"target":"win32-x64","os":"windows-latest"}]') }}
-    # The Mac build runs on the owner's own Mac (a self-hosted runner labelled perry-mac) for main, a tag, a manual run
-    # or a pull request from a branch of this repository: GitHub's macOS arm64 runners are often short. A pull request
-    # from a fork never does, so no outsider's code runs there; their PR workflows also wait for approval.
-    runs-on: ${{ matrix.os == 'macos-latest' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","macOS","ARM64","perry-mac"]') || matrix.os }}
+    # Every system runs on GitHub's hosted runners; the owner's Mac no longer runs CI.
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     defaults:
       run:
@@ -54,7 +52,7 @@ jobs:
         with:
           node-version: 24
           # Not on the owner's Mac, which keeps pnpm's store between runs (ci.yml says why).
-          cache: ${{ runner.environment == 'github-hosted' && 'pnpm' || '' }}
+          cache: pnpm
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
       # Real folders rather than pnpm's links, so the build packs and moves as it is, Windows included.
       - run: pnpm install --frozen-lockfile --config.node-linker=hoisted

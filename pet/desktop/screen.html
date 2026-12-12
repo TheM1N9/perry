@@ -1,80 +1,18 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-scene="skeleton">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<!-- Everything on this page is local: its script, styles, fonts and pictures sit in onboarding/ beside it (OFL licences there). -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' file: 'unsafe-inline'; script-src 'self' file:; img-src 'self' file: data:; font-src 'self' file:">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>Perry</title>
-<style>
-  /* Perry's colours (app/globals.css), as the pet's own pages have them. */
-  :root { --background: #ffffff; --foreground: #1d1d1f; --muted: #6e6e73; --border: #e5e5ea; --primary: #1d1d1f; --on-primary: #ffffff; --destructive: #c4221a; --sidebar: #f5f5f7; --bone: #ececf0; }
-  @media (prefers-color-scheme: dark) { :root { --background: #0c0c0e; --foreground: #f2f2f4; --muted: #a1a1a6; --border: rgb(255 255 255 / .12); --primary: #f2f2f4; --on-primary: #0c0c0e; --destructive: #ff7a70; --sidebar: #131316; --bone: #1f1f23; } }
-  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--background); color: var(--foreground); font: 14px/1.5 system-ui, sans-serif; }
-  main { width: min(28rem, calc(100vw - 3rem)); padding: 2rem 0; text-align: center; }
-  h1 { font-size: 1.4rem; margin: 0 0 .5rem; }
-  p { margin: 0 0 1.25rem; color: var(--muted); overflow-wrap: anywhere; }
-  form { display: grid; gap: .75rem; text-align: left; }
-  label { display: grid; gap: .25rem; font-weight: 600; }
-  input { font: inherit; padding: .55rem .7rem; border: 1px solid var(--border); border-radius: .5rem; background: transparent; color: inherit; }
-  .actions { display: flex; gap: .5rem; justify-content: center; flex-wrap: wrap; }
-  button { font: inherit; font-weight: 600; padding: .55rem 1rem; border-radius: .5rem; border: 1px solid var(--border); background: transparent; color: inherit; cursor: pointer; }
-  button.primary { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
-  /* The way out that is not the main thing to do: there, but not a second button competing with the first. */
-  button.link { border-color: transparent; color: var(--muted); font-weight: 500; padding: .55rem .5rem; text-decoration: underline; text-underline-offset: 3px; }
-  button:disabled { opacity: .55; cursor: default; }
-  #error { color: var(--destructive); white-space: pre-wrap; text-align: left; margin: 1rem 0 0; }
-  details { margin: 1rem 0 0; text-align: left; color: var(--muted); }
-  details summary { cursor: pointer; width: max-content; margin: 0 auto; }
-  details pre { margin: .5rem 0 0; max-height: 12rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.45 ui-monospace, monospace; padding: .6rem .7rem; border: 1px solid var(--border); border-radius: .5rem; }
-  [hidden] { display: none !important; }
-  /* The first screen's two ways in, and setup's checklist. */
-  .choice { text-align: left; border: 1px solid var(--border); border-radius: .75rem; padding: 1rem; margin: 0 0 1rem; }
-  .choice h2 { font-size: 1rem; margin: 0 0 .25rem; }
-  .choice p { margin: 0 0 .75rem; }
-  .choice button { width: 100%; }
-  .or { color: var(--muted); font-size: .8rem; margin: 0 0 1rem; }
-  #steps { list-style: none; margin: 0 0 1.25rem; padding: 0; text-align: left; display: grid; gap: .6rem; }
-  #steps li { display: grid; grid-template-columns: 1.25rem 1fr; gap: .1rem .6rem; align-items: start; }
-  #steps .mark { grid-row: span 2; width: 1rem; height: 1rem; margin-top: .2rem; border-radius: 50%; border: 1.5px solid var(--border); box-sizing: border-box; display: grid; place-items: center; font-size: .65rem; font-weight: 700; }
-  #steps [data-state="done"] .mark { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
-  #steps [data-state="running"] .mark { border-color: var(--foreground); border-right-color: transparent; animation: turn .8s linear infinite; }
-  #steps [data-state="failed"] .mark, #steps [data-state="blocked"] .mark { border-color: var(--destructive); color: var(--destructive); }
-  #steps .label { font-weight: 600; }
-  #steps [data-state="todo"] .label { color: var(--muted); }
-  #steps .detail { color: var(--muted); font-size: .85rem; overflow-wrap: anywhere; min-height: 0; }
-  @keyframes turn { to { transform: rotate(360deg); } }
-  @media (prefers-reduced-motion: reduce) { #steps [data-state="running"] .mark { animation: none; border-right-color: var(--foreground); } }
-  #blocked { text-align: left; border: 1px solid var(--border); border-radius: .75rem; padding: .85rem 1rem; margin: 0 0 1rem; }
-  #blocked p { margin: 0 0 .6rem; color: var(--foreground); }
-  #blocked code { display: block; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; padding: .5rem .6rem; border-radius: .5rem; border: 1px solid var(--border); overflow-wrap: anywhere; margin: 0 0 .6rem; user-select: all; }
-  /* With no title bar of the window's own (window.js), its top is where it is dragged from. */
-  html[data-desktop] body::before { content: ""; position: fixed; inset: 0 0 auto; z-index: -1; height: 48px; -webkit-app-region: drag; }
-
-  /* While Perry is looked for: the dashboard's shape (its sidebar, a top bar, a chat), not a word in the middle,
-     so the page that replaces it lands where the eye already is. */
-  #skeleton { position: fixed; inset: 0; display: grid; grid-template-columns: 256px 1fr; }
-  #skeleton aside { background: var(--sidebar); border-right: 1px solid var(--border); padding: 60px 12px 12px; display: grid; align-content: start; gap: 10px; }
-  #skeleton section { display: grid; grid-template-rows: 48px 1fr 96px; }
-  #skeleton header { border-bottom: 1px solid var(--border); }
-  #skeleton .thread { width: min(44rem, calc(100% - 4rem)); margin: 32px auto 0; display: grid; align-content: start; gap: 18px; }
-  #skeleton .composer { width: min(44rem, calc(100% - 4rem)); margin: 0 auto 24px; border: 1px solid var(--border); border-radius: 16px; }
-  .bone { height: 12px; border-radius: 6px; background: var(--bone); }
-  .bone.row { height: 28px; border-radius: 8px; }
-  .bone.mine { justify-self: end; width: 40%; height: 40px; border-radius: 14px; }
-  @media (prefers-reduced-motion: no-preference) {
-    .bone { animation: breathe 1.6s ease-in-out infinite; }
-    @keyframes breathe { 50% { opacity: .55; } }
-  }
-  @media (max-width: 720px) { #skeleton { grid-template-columns: 1fr; } #skeleton aside { display: none; } }
-  /* Only once it takes more than a moment, and quietly: the dashboard is on its way. */
-  #note { position: fixed; inset: auto 0 136px; margin: 0; text-align: center; animation: note .4s 1.5s both; }
-  @media (min-width: 721px) { #note { left: 256px; } }
-  @keyframes note { from { opacity: 0; } }
-  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-</style>
+<link rel="stylesheet" href="onboarding/onboarding.css">
 </head>
 <body>
-<div id="skeleton" aria-hidden="true" hidden>
+<!-- While Perry is looked for: the dashboard's shape (its sidebar, a top bar, a chat), not a word in the middle,
+     so the page that replaces it lands where the eye already is. Also all that cover.js lays over a loading dashboard. -->
+<div id="skeleton" aria-hidden="true">
   <aside>
     <div class="bone row"></div><div class="bone row" style="width:70%"></div><div class="bone row" style="width:80%"></div>
     <div class="bone row" style="width:60%"></div><div class="bone row" style="width:75%"></div><div style="height:14px"></div>
@@ -90,163 +28,23 @@
   </section>
 </div>
 <p id="note" aria-hidden="true" hidden>Starting Perry…</p>
-<main id="message">
-  <h1 id="title" aria-live="polite">Opening Perry…</h1>
-  <p id="text"></p>
-  <section class="choice" id="here" hidden>
-    <h2>Use this computer</h2>
-    <p>Perry downloads what he needs into his own folder and sets himself up here. Nothing else to install.</p>
-    <button class="primary" id="set-up" type="button">Set up Perry on this computer</button>
-  </section>
-  <p class="or" id="or" hidden>or</p>
-  <section class="choice" id="elsewhere" hidden>
-    <h2>Pair with your Perry on another computer</h2>
-    <p>On Perry's computer, open Settings → Devices, choose “Pair a phone or computer”, then enter the address and code it shows.</p>
-  </section>
-  <section id="setup" hidden>
-    <ol id="steps"></ol>
-    <div id="blocked" hidden>
-      <p id="blocked-text"></p>
-      <code id="blocked-command"></code>
-      <div class="actions"><button id="copy" type="button">Copy command</button><button class="primary" id="done-that" type="button">I've done it</button></div>
+
+<div id="app" class="grain">
+  <div class="bg"></div><div class="wash"></div>
+  <div id="scene">
+    <div class="stage">
+      <div class="floor"></div>
+      <div class="poser" id="poser" aria-hidden="true"></div>
+      <div class="bubble glass" id="bubble" role="status" aria-live="polite"></div>
     </div>
-  </section>
-  <form id="pairing" hidden>
-    <label>Address of Perry's computer<input id="address" autocomplete="off" spellcheck="false" placeholder="http://192.168.1.20:7377" required></label>
-    <label>Pairing code<input id="code" autocomplete="off" spellcheck="false" placeholder="ABCD-EFGH" required></label>
-    <button class="primary" id="pair" type="submit">Pair this computer</button>
-  </form>
-  <div class="actions">
-    <button id="retry" hidden>Try again</button>
-    <button id="pair-again" hidden>Pair again</button>
-    <button class="primary" id="setup-retry" hidden>Try again</button>
-    <button id="setup-stop" hidden>Stop</button>
-    <button id="setup-back" hidden>Back</button>
+    <div id="card" class="glass">
+      <div class="stp" id="stp" role="list" aria-label="Where you are"></div>
+      <div id="slot"></div>
+    </div>
   </div>
-  <p id="error" role="alert" hidden></p>
-  <details id="details" hidden><summary>Details</summary><pre id="details-text"></pre></details>
-</main>
-<script>
-  const el = (id) => document.getElementById(id);
-  const bridge = window.perryDesktop;
-  /** An address as a person reads it: its host, without the scheme or port. */
-  const host = (address) => { try { return new URL(address).hostname; } catch { return address ?? ""; } };
-  /** Shown or not, and the main thing to do or the way out beside it. */
-  const button = (id, shown, primary) => {
-    el(id).hidden = !shown;
-    el(id).className = primary ? "primary" : "link";
-  };
-  function render(state) {
-    if (!state) return;
-    const paired = state.mode === "paired";
-    const starting = state.view === "starting";
-    const loading = state.view === "loading" || starting;
-    // What happened, in a line; then the one thing to do about it.
-    const [title, text] = {
-      loading: ["Opening Perry…", ""],
-      down: paired ? ["Can't reach Perry", `Your Perry at ${host(state.address)} didn't answer. Check that its computer is on, and that this one is on the same network.`]
-        : ["Perry couldn't open", ""],
-      starting: ["Starting Perry…", ""],
-      updating: ["Updating Perry…", "Perry opens again by itself when it's done. This can take a few minutes."],
-      other: ["This isn't your Perry", `The Perry at ${host(state.address)} isn't the one this computer is paired with, so nothing was sent to it. Pair again to use it.`],
-      pair: state.canSetUp ? ["Welcome to Perry", "Perry runs on one of your computers, and you reach him from the others and your phone."]
-        : ["Pair with your Perry", "On Perry's computer, open Settings → Devices, choose “Pair a phone or computer”, then enter the address and code it shows."],
-      setup: setupWords(state.setup),
-    }[state.view] ?? ["Opening Perry…", ""];
-    el("skeleton").hidden = !loading;
-    el("note").hidden = !starting;
-    el("message").className = loading ? "sr" : "";
-    el("title").textContent = title;
-    el("text").textContent = [state.notice, state.view === "pair" ? "" : state.reason, text].filter(Boolean).join(" ");
-    el("pairing").hidden = state.view !== "pair";
-    if (state.view === "pair" && !el("address").value) el("address").value = state.address ?? "";
-    el("pair").disabled = Boolean(state.busy);
-    const down = state.view === "down";
-    button("retry", down || state.view === "other", !(state.view === "other"));
-    button("pair-again", paired && (down || state.view === "other"), state.view === "other");
-    const choosing = state.view === "pair" && state.canSetUp;
-    el("here").hidden = el("or").hidden = el("elsewhere").hidden = !choosing;
-    renderSetup(state.view === "setup" ? state.setup : null);
-    // Only the pairing screen and setup say what went wrong in red: what is there can be fixed there.
-    const error = state.view === "setup" ? state.setup?.error?.message : state.view === "pair" ? state.reason : null;
-    el("error").hidden = !error;
-    el("error").textContent = error ?? "";
-    // What Perry's own commands printed: there for whoever wants it, never the first thing read.
-    const details = state.view === "setup" ? state.setup?.error?.details : state.details;
-    el("details").hidden = !details;
-    el("details").open = false;
-    el("details-text").textContent = details ?? "";
-  }
-  function setupWords(setup) {
-    if (setup?.moving) {
-      if (setup.done) return ["Perry is up to date", "Opening your dashboard…"];
-      if (setup.error) return ["Updating Perry stopped", setup.error.retry === false ? "Your chats and settings are kept." : "Your chats and settings are kept. Try again."];
-      return ["Updating Perry", "Your chats, settings and engines stay as they are. This takes a minute."];
-    }
-    if (setup?.done) return ["Perry is set up", "Opening your dashboard…"];
-    if (setup?.blocked) return ["One thing Perry can't do himself", ""];
-    if (setup?.error) return ["Setup stopped", ""];
-    return ["Setting up Perry", "Everything goes in Perry's own folder. The first time takes a few minutes."];
-  }
-  const MARKS = { done: "✓", failed: "!", blocked: "!" };
-  function renderSetup(setup) {
-    el("setup").hidden = !setup;
-    for (const id of ["setup-retry", "setup-stop", "setup-back"]) el(id).hidden = true;
-    if (!setup) return;
-    const list = el("steps");
-    list.replaceChildren(...setup.steps.map((step) => {
-      const item = document.createElement("li");
-      item.dataset.state = step.state;
-      item.dataset.step = step.id;
-      const mark = document.createElement("span");
-      mark.className = "mark";
-      mark.setAttribute("aria-hidden", "true");
-      mark.textContent = MARKS[step.state] ?? "";
-      const label = document.createElement("span");
-      label.className = "label";
-      label.textContent = step.label;
-      const detail = document.createElement("span");
-      detail.className = "detail";
-      detail.textContent = step.detail;
-      const said = { done: "done", running: "in progress", failed: "failed", blocked: "waiting for you", todo: "to do" }[step.state];
-      item.setAttribute("aria-label", `${step.label}: ${said}${step.detail ? `. ${step.detail}` : ""}`);
-      item.append(mark, label, detail);
-      return item;
-    }));
-    el("blocked").hidden = !setup.blocked;
-    if (setup.blocked) {
-      el("blocked-text").textContent = setup.blocked.text;
-      el("blocked-command").hidden = el("copy").hidden = !setup.blocked.command;
-      el("blocked-command").textContent = setup.blocked.command ?? "";
-    }
-    el("setup-stop").hidden = !setup.running;
-    el("setup-retry").hidden = setup.running || setup.done || Boolean(setup.blocked) || setup.error?.retry === false;
-    el("setup-back").hidden = setup.running || setup.done;
-  }
-  // Laid over the loading dashboard (cover.js), with no bridge: the skeleton, and nothing to press.
-  if (!bridge) render({ view: "loading" });
-  else {
-    const off = bridge.onState(render);
-    addEventListener("pagehide", off, { once: true });
-    void bridge.state().then(render);
-  }
-  el("retry").addEventListener("click", () => void bridge.retry());
-  el("pair-again").addEventListener("click", () => void bridge.pairAgain());
-  el("set-up").addEventListener("click", () => void bridge.setUp());
-  el("setup-retry").addEventListener("click", () => void bridge.setUp());
-  el("done-that").addEventListener("click", () => void bridge.setUp());
-  el("setup-stop").addEventListener("click", () => void bridge.cancelSetup());
-  el("setup-back").addEventListener("click", () => void bridge.leaveSetup());
-  el("copy").addEventListener("click", () => {
-    void bridge.copy(el("blocked-command").textContent).then(() => {
-      el("copy").textContent = "Copied";
-      setTimeout(() => { el("copy").textContent = "Copy command"; }, 1500);
-    });
-  });
-  el("pairing").addEventListener("submit", (event) => {
-    event.preventDefault();
-    void bridge.pair(el("address").value, el("code").value);
-  });
-</script>
+  <div id="full"></div>
+</div>
+<script src="onboarding/brands.js"></script>
+<script src="onboarding/screen.js"></script>
 </body>
 </html>
