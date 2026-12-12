@@ -2,7 +2,7 @@
 export type Permission = "granted" | "denied" | "undetermined";
 
 /** A notification the owner tapped, or one of its buttons. `data` is the notification's own. */
-export type Tap = { id: string; action: "open" | "approve" | "deny"; data: unknown };
+export type Tap = { id: string; action: "open" | "approve" | "deny" | "done" | "snooze"; data: unknown };
 
 export type Presented = { id: string; data: unknown };
 

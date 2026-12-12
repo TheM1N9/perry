@@ -42,7 +42,7 @@ export const observe = internalMutation({
       const who = (await ctx.db.query("connectorAccounts").withIndex("by_account", (q) => q.eq("accountId", args.accountId)).first())?.identity;
       const app = APPS[args.toolkit];
       await ctx.scheduler.runAfter(0, internal.notify.notice, {
-        kind: "health", key: `connector:${args.accountId}:expired:${args.startedAt}`, topic,
+        kind: "health", key: `connector:${args.accountId}:expired:${args.startedAt}`, topic, actions: [{ kind: "open", label: "Reconnect", to: "apps" }],
         text: `Your ${nameOf(args.toolkit)}${who ? ` (${who})` : ""} needs reconnecting. Until then ${app?.lost ?? "I can't use it"}. Reconnect it in Connectors.`,
       });
     } else if (!args.expired && row?.authExpiredAt !== undefined) {

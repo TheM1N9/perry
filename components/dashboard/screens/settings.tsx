@@ -559,7 +559,7 @@ const LIMITS = [
 const NOTICE_SWITCHES = [
   { kind: "health", label: "Problems", tip: "When Perry can't work until you act: an engine signed out or out of plan, a connector to sign in again, your computer offline for long." },
   { kind: "brief", label: "Daily brief", tip: "What is on today, once a day: meetings, overdue and undated to-dos, what waits on you. Nothing is sent on a day with nothing on." },
-  { kind: "headsUp", label: "Heads-ups", tip: "A meeting moved or cancelled, and what to follow up after one." },
+  { kind: "headsUp", label: "Heads-ups", tip: "A meeting moved or cancelled, its brief a few minutes before it starts, what to follow up after one, and a to-do from a call that is overdue." },
   { kind: "news", label: "Good news", tip: "A problem fixed, or a long task finished." },
 ] as const;
 

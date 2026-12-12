@@ -11,6 +11,11 @@ import type { Href } from "expo-router";
 export const APPROVAL_CATEGORY = "perry_approval";
 export const APPROVE = "approve";
 export const DENY = "deny";
+/** The same for a to-do's notification (a due to-do, or a notice about one): its buttons are Done and Snooze (an hour). */
+export const TODO_CATEGORY = "perry_todo";
+export const DONE = "done";
+export const SNOOZE = "snooze";
+export const SNOOZE_MINUTES = 60;
 
 const KINDS = ["approval", "question", "reply", "todo", "meeting", "health", "news", "headsup", "brief"] as const;
 

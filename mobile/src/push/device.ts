@@ -3,7 +3,7 @@ import { isRunningInExpoGo } from "expo";
 import Constants from "expo-constants";
 import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
-import { APPROVAL_CATEGORY, APPROVE, DENY } from "./payload";
+import { APPROVAL_CATEGORY, APPROVE, DENY, DONE, SNOOZE, SNOOZE_MINUTES, TODO_CATEGORY } from "./payload";
 import { PushUnavailable, type Permission, type Presented, type Tap } from "./types";
 
 /** On a simulator iOS may never answer the request for a token. */
@@ -22,6 +22,11 @@ export async function setup(): Promise<void> {
   await Notifications.setNotificationCategoryAsync(APPROVAL_CATEGORY, [
     { identifier: APPROVE, buttonTitle: "Approve", options: { opensAppToForeground: true, isAuthenticationRequired: true } },
     { identifier: DENY, buttonTitle: "Deny", options: { opensAppToForeground: true, isDestructive: true } },
+  ]);
+  // A due to-do's too: the same, the app doing the asking of Perry once it is open.
+  await Notifications.setNotificationCategoryAsync(TODO_CATEGORY, [
+    { identifier: DONE, buttonTitle: "Done", options: { opensAppToForeground: true } },
+    { identifier: SNOOZE, buttonTitle: `Snooze ${SNOOZE_MINUTES === 60 ? "1 hour" : `${SNOOZE_MINUTES} min`}`, options: { opensAppToForeground: true } },
   ]);
 }
 
@@ -80,7 +85,7 @@ export async function pushToken(): Promise<string> {
 let handled = "";
 
 function tapOf({ actionIdentifier, notification }: Notifications.NotificationResponse): Tap {
-  const action = actionIdentifier === APPROVE ? "approve" : actionIdentifier === DENY ? "deny" : "open";
+  const action = actionIdentifier === APPROVE ? "approve" : actionIdentifier === DENY ? "deny" : actionIdentifier === DONE ? "done" : actionIdentifier === SNOOZE ? "snooze" : "open";
   return { id: notification.request.identifier, action, data: notification.request.content.data };
 }
 

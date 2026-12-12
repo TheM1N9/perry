@@ -27,7 +27,7 @@ const SETTINGS = [
   { name: "meetings", label: "Meeting notes", detail: "Notes from a meeting are ready.", initial: true },
   { name: "health", label: "Problems", detail: "Perry can't work until you act, like an engine signed out or your computer offline.", initial: true },
   { name: "news", label: "Good news", detail: "A problem fixed, like an engine signed in again or a computer back online.", initial: true },
-  { name: "headsUps", label: "Heads-ups", detail: "A meeting moved or cancelled, and what you said you'd follow up on.", initial: true },
+  { name: "headsUps", label: "Heads-ups", detail: "A meeting moved or cancelled, its brief just before it starts, and what you said you'd do.", initial: true },
   { name: "briefs", label: "Daily brief", detail: "What is on today, once a day.", initial: true },
   { name: "alsoChannels", label: "Telegram and WhatsApp too", detail: "Send them there as well as to this phone.", initial: false },
 ] as const;

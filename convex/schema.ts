@@ -1,7 +1,7 @@
 import { TURN_ERROR_CODES } from "../lib/turn-errors";
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
-import { vNotices, vNoticeClass } from "./lib/notices";
+import { vNotices, vNoticeActions, vNoticeClass } from "./lib/notices";
 
 export const vTurnErrorCode = v.union(...TURN_ERROR_CODES.map((code) => v.literal(code)));
 
@@ -1904,6 +1904,12 @@ export default defineSchema({
     heldFor: v.optional(v.union(v.literal("quiet"), v.literal("limit"), v.literal("call"))),
     /** A notice of one of Perry's own classes (lib/notices.ts): it is not counted against the daily limit. */
     noticeClass: v.optional(vNoticeClass),
+    /** What the screens offer as a button on a notice (lib/notices.ts, vNoticeAction). */
+    actions: v.optional(vNoticeActions),
+    /** After this a notice is no longer worth saying, to a phone it waited for or on a screen (a brief once the meeting began). */
+    expiresAt: v.optional(v.number()),
+    /** The owner put it away on a screen. */
+    dismissedAt: v.optional(v.number()),
   })
     .index("by_sent", ["sentAt"])
     .index("by_reserved", ["reservedAt"])
