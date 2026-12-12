@@ -6,7 +6,7 @@ import {
   ChevronRightIcon, CodeIcon, CopyIcon, PinIcon, DownloadIcon, FileTextIcon, FolderIcon, FolderInputIcon, LinkIcon, MessageSquareIcon, MoreHorizontalIcon,
   ShieldAlertIcon, SparklesIcon, Trash2Icon,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { useConvex, useMutation, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";

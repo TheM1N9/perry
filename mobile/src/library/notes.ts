@@ -1,7 +1,7 @@
 /**
  * Notes typed while the phone records (Library → Meetings → Record). The words go onto the meeting's page and each line
  * is sent with how long ago it was written (convex/meetings.ts setPhoneNotes), as the dashboard sends its own
- * (components/dashboard/screens/meetings.tsx useTypedMarks), so the write-up can set each beside what was said then.
+ * (components/notes/typed-marks.ts useTypedMarks), so the write-up can set each beside what was said then.
  *
  * Sent a moment after typing stops, and when the app leaves the screen or Stop is pressed. Only notes not yet sent are
  * kept on the phone, one small file: it is there if the app is closed during the recording, is sent the next time the

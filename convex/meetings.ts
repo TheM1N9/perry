@@ -542,7 +542,8 @@ export const latestLines = query({
     const meeting = await ctx.db.get(args.id);
     if (!meeting) return [];
     const limit = Math.min(60, Math.max(1, Math.floor(args.limit ?? 30)));
-    const rows = (await ctx.db.query("meetingSegments").withIndex("by_meeting", (q) => q.eq("meetingId", args.id)).order("desc").take(limit)).reverse();
+    // A silent chunk is saved as an empty line: read a few more than asked for, and leave those out.
+    const rows = (await ctx.db.query("meetingSegments").withIndex("by_meeting", (q) => q.eq("meetingId", args.id)).order("desc").take(limit + 20)).filter((row) => row.text.trim()).slice(0, limit).reverse();
     return nameSegments(rows, meeting.speakers, meeting.attendees, "Them").map(({ seq, source, text, name }) => ({ seq, name, mine: source === "you", text: text.slice(0, 600) }));
   },
 });
@@ -1145,10 +1146,12 @@ export const finishNotes = mutation({
     }
     // The owner's own next steps go onto their to-do list by themselves: only ones the write-up says are "You" (never one
     // it could not place), at most a few, each marked on its action so it is added once, however often it is written up.
+    // Only the first write-up does: a rewrite (another template) words the same step differently, and would add it again.
     let made = 0;
-    for (const action of actions) {
+    for (const action of meeting.actions === undefined ? actions : []) {
       if (action.todoId || action.owner?.toLowerCase() !== "you" || made >= MOST_AUTO_TODOS) continue;
-      action.todoId = await insertTodo(ctx, { title: action.text.slice(0, 200), by: "assistant" });
+      // What was said on the call is outside text, so a secret in it is left out of the title as it is from the page.
+      action.todoId = await insertTodo(ctx, { title: (await scrubbed(ctx, action.text)).text.slice(0, 200), by: "assistant" });
       made++;
     }
     await ctx.db.patch(args.id, {

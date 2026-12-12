@@ -71,16 +71,18 @@ export function PetNotesPage({ state, viewId, backLabel, onBack, pad, onPad, cal
 }) {
   const key = useDashboardKey();
   const listening = state.phase === "starting" || state.phase === "listening";
-  const meeting = useQuery(api.meetings.get, viewId ? { key, id: viewId } : "skip");
+  // While listening, the page is the meeting being heard (none yet while it starts), whatever it showed before.
+  const shownId = listening ? state.id ?? null : viewId;
+  const meeting = useQuery(api.meetings.get, shownId ? { key, id: shownId } : "skip");
   const event = meetingFor(calendar, now);
   const [title, setTitle] = useState("");
   const keys = hotkey ? describe(hotkey, /Mac/.test(navigator.platform)) : null;
   // A finished or still-written-up meeting is the page; while listening, the page is what is being heard.
-  const stopped = Boolean(viewId) && !listening;
+  const stopped = Boolean(shownId) && !listening;
   const written = stopped && meeting?.status === "done";
   const failed = stopped && meeting?.status === "failed";
   const writing = stopped && !written && !failed;
-  const start = () => onStart({ ...(title.trim() ? { title: title.trim() } : event ? { title: event.title, eventId: event.eventId } : {}) });
+  const start = () => onStart(title.trim() ? { title: title.trim() } : event ? { title: event.title, eventId: event.eventId } : {});
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="notes-page">
@@ -93,7 +95,7 @@ export function PetNotesPage({ state, viewId, backLabel, onBack, pad, onPad, cal
         {written && meeting && <CopyNotes meeting={meeting} />}
         {!stopped && !listening && pad.trim() && <span className="pr-1 text-xs text-muted-foreground">Saved</span>}
       </div>
-      {viewId && meeting ? (
+      {shownId && meeting ? (
         <TitleField id={meeting.id} saved={meeting.title} editable={listening || written} />
       ) : (
         <input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Untitled note" aria-label="Note title" autoComplete="off" spellCheck={false}
@@ -102,7 +104,7 @@ export function PetNotesPage({ state, viewId, backLabel, onBack, pad, onPad, cal
       {!stopped && !listening && <p className="min-h-5 flex-none px-4 pb-1 text-[12.5px] text-muted-foreground">{nextLine(calendar, now) ?? ""}</p>}
       {stopped && meeting && <p className="min-h-5 flex-none px-4 pb-1 text-[12.5px] text-muted-foreground">{writing ? "Writing up…" : metaOf(meeting)}</p>}
 
-      {!stopped && (listening && viewId && meeting?.noteId
+      {!stopped && (listening && shownId && meeting?.noteId
         ? <LivePad meetingId={meeting.id} noteId={meeting.noteId} pad={pad} onPad={onPad} />
         : <Pad value={pad} onChange={onPad} />)}
       {listening && <Heard id={state.id ?? null} />}
@@ -220,8 +222,10 @@ function LiveNotes({ meetingId, note, seed, onSeeded }: { meetingId: MeetingView
   useEffect(() => {
     if (seeded.current) return;
     seeded.current = true;
-    if (seed.trim() && !note.content.trim()) edit(seed);
-    onSeeded();
+    if (seed.trim()) {
+      edit(note.content.trim() ? `${note.content.trimEnd()}\n\n${seed}` : seed);
+      onSeeded();
+    }
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const box = field.current;

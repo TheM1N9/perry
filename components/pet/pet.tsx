@@ -864,6 +864,8 @@ function Pet() {
   const heardId = meeting.state.id ?? null;
   useEffect(() => {
     if (listenPhase === "starting" || listenPhase === "listening") { setNotesOpen(true); setBellOpen(false); }
+    // A new session shows its own meeting, never the last one's (the id comes once it has started).
+    if (listenPhase === "starting") setViewId(null);
   }, [listenPhase]);
   useEffect(() => { if (heardId) setViewId(heardId); }, [heardId]);
   const bellNow = useRef(bellOpen);
@@ -879,9 +881,12 @@ function Pet() {
   const leaveNotes = useRef(() => {});
   leaveNotes.current = () => {
     setNotesOpen(false);
+    // A write-up that was read here is not "ready" in the bell again.
+    if (viewId && viewId === meeting.written?.id) setReadySeen(viewId);
     if (listenPhase === "off") setViewId(null);
   };
-  const startNotes = useCallback((ask: NotesAsk) => { void meeting.start(ask); }, [meeting.start]);
+  const meetingStart = meeting.start;
+  const startNotes = useCallback((ask: NotesAsk) => { void meetingStart(ask); }, [meetingStart]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
