@@ -24,6 +24,7 @@
       "expo-font",
       ["expo-secure-store", { "faceIDPermission": false }],
       "expo-notifications",
+      ["expo-splash-screen", { "image": "./assets/splash.png", "imageWidth": 180, "resizeMode": "contain", "backgroundColor": "#ffffff", "dark": { "image": "./assets/splash.png", "backgroundColor": "#0c0c0e" } }],
       "./plugins/live-activity",
       "./plugins/app-intents",
       "./plugins/share",
