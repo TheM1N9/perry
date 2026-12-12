@@ -11,6 +11,7 @@ import { projectFrom } from "./projects";
 import { vEngine, vPerryPick, vRoute, vSource, vTrigger } from "./schema";
 import { ENGINE_LABELS, isEngine, type EngineKind } from "./lib/engines";
 import { LIMIT_HIT } from "./lib/usage";
+import { addRun, type JobUse } from "./lib/jobUsage";
 import type { Choice } from "./lib/routing";
 import { choose, jobAsk, routeOf, type Route } from "./routing";
 import { assertRunning, missedPatch, pausedAt } from "./pause";
@@ -788,6 +789,9 @@ export const finished = internalMutation({
       if (turn.reportedAt !== undefined) return null;
       // The note, recovery scheduling and delivery queue commit with this receipt.
       await ctx.db.patch(turn._id, { reportedAt: Date.now() });
+      // What the run used, added to the job's week once per turn (the receipt above); an engine that reported none adds nothing.
+      const tokenUse = addRun(job.tokenUse, (await ctx.db.get(turn.runId))?.usage, Date.now(), await timezoneOf(ctx));
+      if (tokenUse) await ctx.db.patch(job._id, { tokenUse });
     }
     const files = turn?.mediaKey && turn.conversationId === job.conversationId
       ? (await ctx.db.query("chatAttachments").withIndex("by_message", q => q.eq("conversationId", turn.conversationId).eq("messageKey", turn.mediaKey!)).collect()).filter(file => !file.removedAt)
@@ -876,6 +880,8 @@ export type JobView = {
   lastResult?: string;
   lastError?: string;
   chatId?: Id<"conversations">;
+  /** What its runs used the last week, a day at a time; the page totals it for its own clock (lib/jobUsage.ts summarize). */
+  tokenUse?: JobUse;
   /** The note each run's result is added to. */
   noteId?: Id<"notes">;
 };
@@ -901,6 +907,7 @@ const view = (job: Doc<"jobs">): JobView => ({
   lastResult: job.lastResult,
   lastError: job.lastError,
   chatId: job.conversationId,
+  ...(job.tokenUse ? { tokenUse: job.tokenUse } : {}),
   ...(job.noteId ? { noteId: job.noteId } : {}),
 });
 

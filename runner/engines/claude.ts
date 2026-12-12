@@ -302,7 +302,7 @@ function usageOf(result: SDKResultMessage): TokenUsage {
   const usage = result.usage as { input_tokens?: number; cache_creation_input_tokens?: number; cache_read_input_tokens?: number; output_tokens?: number; output_tokens_details?: { thinking_tokens?: number } };
   const input = (usage.input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0);
   const output = usage.output_tokens ?? 0;
-  return { inputTokens: input, cachedInputTokens: usage.cache_read_input_tokens ?? 0, outputTokens: output, reasoningTokens: usage.output_tokens_details?.thinking_tokens ?? 0, totalTokens: input + output };
+  return { inputTokens: input, cachedInputTokens: usage.cache_read_input_tokens ?? 0, ...(usage.cache_creation_input_tokens !== undefined ? { cacheWriteTokens: usage.cache_creation_input_tokens } : {}), outputTokens: output, reasoningTokens: usage.output_tokens_details?.thinking_tokens ?? 0, totalTokens: input + output };
 }
 
 const modelOf = (model: ModelInfo): EngineModel => ({

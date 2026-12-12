@@ -11,6 +11,7 @@ import type { InboxItem } from "@/convex/dashboard";
 import type { JobView } from "@/convex/jobs";
 import { enginesOf, modelKey, parseModelKey, type ModelOption } from "@/convex/lib/commands";
 import { ENGINE_LABELS } from "@/convex/lib/engines";
+import { summarize, type JobUseView } from "@/convex/lib/jobUsage";
 import { ago, fullDate, useNow } from "@/lib/format";
 import { describeSchedule } from "@/lib/when";
 import { useSession } from "@/lib/session";
@@ -354,6 +355,26 @@ export function Row({ label, children, ...props }: { label: string; children: Re
 
 const every = (minutes: number) => minutes >= 60 && minutes % 60 === 0 ? (minutes === 60 ? "hour" : `${minutes / 60} hours`) : `${minutes} minutes`;
 
+const compact = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
+const part = (count: number | undefined, what: string) => count === undefined ? "" : `${count.toLocaleString()} ${what}`;
+
+/** What its runs used, quietly: today and the week, and a warning only when today is far above the job's other days. */
+function tokenRow(use: JobUseView | undefined): ReactNode[] {
+  if (!use) return [];
+  const { today, week } = use;
+  const detail = [part(week.input, "in"), part(week.cacheRead, "cache read"), part(week.cacheWrite, "cache write"), part(week.output, "out")].filter(Boolean).join(" · ");
+  return [
+    <Row key="tokens" label="Tokens" data-job-tokens={use.high ? "high" : "ok"}>
+      <span title={`Last 7 days: ${detail}${use.last !== undefined ? `. Latest run: ${use.last.toLocaleString()}.` : ""}`} className="nums">
+        <span className={use.high ? "text-warning" : undefined}>{today.runs ? `${compact.format(today.tokens)} today` : "None today"}</span>
+        {today.runs > 1 && <span className="text-muted-foreground"> · {compact.format(Math.round(today.tokens / today.runs))} a run</span>}
+        <span className="text-muted-foreground"> · {compact.format(week.tokens)} in 7 days</span>
+        {use.high && <span className="text-warning"> · far above its usual</span>}
+      </span>
+    </Row>,
+  ];
+}
+
 /** A schedule's own rows: when it runs, its model (changed here, as on Work), and where its last run went. */
 function jobFields(job: JobView, timezone: string, now: number, { models, preferred, dashboardKey, setModel, keepOn }: {
   models: ModelOption[]; preferred: unknown; dashboardKey: string;
@@ -381,6 +402,7 @@ function jobFields(job: JobView, timezone: string, now: number, { models, prefer
         <SelectContent>{items.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectContent>
       </Select>
     </Row>,
+    ...tokenRow(summarize(job.tokenUse, now, timezone)),
     ...(job.waiting ? [<Row key="waiting" label="Waiting"><span className="text-warning">{job.waiting.why}</span></Row>] : []),
     ...(job.noEngine && job.enabled && !job.waiting ? [<Row key="engine" label="Waiting"><span className="text-muted-foreground">{job.noEngine}</span></Row>] : []),
     ...(moved && !job.stay && !job.waiting ? [

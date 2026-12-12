@@ -43,6 +43,8 @@ export const vLineBy = v.union(v.literal("owner"), v.literal("assistant"), v.lit
 export const vUsage = v.object({
   inputTokens: v.optional(v.number()),
   cachedInputTokens: v.optional(v.number()),
+  /** Tokens written to the prompt cache, also part of input; unset where the engine does not report them. */
+  cacheWriteTokens: v.optional(v.number()),
   outputTokens: v.optional(v.number()),
   reasoningTokens: v.optional(v.number()),
   totalTokens: v.optional(v.number()),
@@ -1808,6 +1810,11 @@ export default defineSchema({
     activity: v.optional(v.object({
       sources: v.array(vSource), goalsAt: v.optional(v.number()), threadsAt: v.optional(v.number()),
       before: v.optional(v.object({ sources: v.array(vSource), goalsAt: v.optional(v.number()), threadsAt: v.optional(v.number()) })),
+    })),
+    /** What its runs used the last week, a day at a time (lib/jobUsage.ts): unset until an engine reports tokens for a run. */
+    tokenUse: v.optional(v.object({
+      days: v.array(v.object({ day: v.string(), runs: v.number(), input: v.number(), cacheRead: v.number(), cacheWrite: v.optional(v.number()), output: v.number() })),
+      last: v.optional(v.number()),
     })),
     lastError: v.optional(v.string()),
     /** When the owner dismissed its last error from Needs you. */
