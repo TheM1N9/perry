@@ -34,6 +34,19 @@ contextBridge.exposeInMainWorld("perryPet", {
     return () => ipcRenderer.off("pet:place", handler);
   },
   idleSeconds: () => ipcRenderer.invoke("pet:idle"),
+  // What the computer is doing as it bears on him (locked, asleep, battery, heat, his power profile; pet/power.js): now, and each time it changes.
+  power: () => ipcRenderer.invoke("pet:power"),
+  onPower: (listener) => {
+    const handler = (_event, state) => listener(state);
+    ipcRenderer.on("pet:power", handler);
+    return () => ipcRenderer.off("pet:power", handler);
+  },
+  // The Talk keys' standing (which keys, why not, whether holding works), each time holding to talk starts or stops working.
+  onHotkeyState: (listener) => {
+    const handler = (_event, state) => listener(state);
+    ipcRenderer.on("pet:hotkey-state", handler);
+    return () => ipcRenderer.off("pet:hotkey-state", handler);
+  },
   openDashboard: (path) => ipcRenderer.send("pet:open", typeof path === "string" ? path : "/"),
   reportRenderError: () => ipcRenderer.send("pet:render-error"),
   // Talking to him: the hotkey, which keys it is on and moving it; its start, stop and cancel; what the page recorded, as text; how the model's first download goes.

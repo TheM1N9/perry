@@ -1263,6 +1263,8 @@ export function createDesktop(host) {
     pages = dashboardPages({ base: () => connection.base, icon, onError: reportError });
     win = mainWindow({
       state, icon, base: () => connection.base, onError: reportError, onClosed,
+      // With no tray and no pet, closing the window ends the app (onClosed): a window let go for being hidden must not.
+      mayDrop: () => (hasTray !== false || host.pet.isOn()) && !(pages?.children().length),
       onLoadFailed: () => {
         if (connection.mode === "unpaired") return;
         if (connection.mode === "paired") return showScreen("down");

@@ -55,6 +55,7 @@ const ERROR_MS = 20_000;
 const UNSENT_MS = 5 * 60_000;
 /** The model is let go of, and its memory with it, this long after it was last wanted. */
 const IDLE_MS = 10 * 60_000;
+const SPARE_MS = 60_000;
 /** Whisper saying nothing this long (no words, no download) is stuck. */
 const STUCK_MS = 120_000;
 const SAMPLE_RATE = 16_000;
@@ -125,11 +126,24 @@ export function createTalk({ petDir, models, state, fetch, connection, openRoute
     });
     return page;
   }
+  /** The spare page is a whole renderer held ready (tens of MB): kept for this long after it was last made ready, then let go; the next talk makes one on the spot. */
+  let spareTimer = null;
+  const dropSpare = () => {
+    clearTimeout(spareTimer);
+    spareTimer = null;
+    if (spare && !spare.win.isDestroyed()) spare.win.destroy();
+    spare = null;
+  };
   const prepare = () => {
-    if (!disposed && (!spare || spare.win.isDestroyed()) && connection().mode !== "unpaired") spare = makePage();
+    if (disposed || connection().mode === "unpaired") return;
+    if (!spare || spare.win.isDestroyed()) spare = makePage();
+    clearTimeout(spareTimer);
+    spareTimer = setTimeout(dropSpare, SPARE_MS);
   };
   const takePage = () => {
     const page = spare && !spare.win.isDestroyed() ? spare : makePage();
+    clearTimeout(spareTimer);
+    spareTimer = null;
     spare = null;
     return page;
   };
@@ -679,8 +693,7 @@ export function createTalk({ petDir, models, state, fetch, connection, openRoute
     if (disposed) return;
     disposed = true;
     if (current) end(current);
-    if (spare && !spare.win.isDestroyed()) spare.win.destroy();
-    spare = null;
+    dropSpare();
     clearTimeout(idleTimer);
     killWorker();
     job?.resolve("");
@@ -709,8 +722,7 @@ export function createTalk({ petDir, models, state, fetch, connection, openRoute
     reset: () => {
       // Unlike Esc, also one on its way: what it has not yet asked of the old Perry is not asked.
       if (current) end(current);
-      if (spare && !spare.win.isDestroyed()) spare.win.destroy();
-      spare = null;
+      dropSpare();
       prepare();
     },
     /** For the end-to-end check (artifacts/desktop-app). */

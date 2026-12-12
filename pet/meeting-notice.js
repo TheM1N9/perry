@@ -22,6 +22,7 @@ const WINDOW_WIDTH = 452;
 const WINDOW_HEIGHT = 92;
 /** The window hides this long after its last card goes, so the pill can rise back into the menu bar first. */
 const DISMISS_MS = 200;
+const GONE_MS = 2 * 60_000;
 /** Dropped this close to its home at the top centre, the pill goes back there. */
 const SNAP_PT = 28;
 /** A failed start or an early stop stays this long unless dismissed or retried. */
@@ -190,6 +191,12 @@ export function meetingNotice({ here, start, stop, keepGoing, holdEnding, forget
         if (prompt || !window || window.isDestroyed()) return;
         window.hide();
         displayId = null;
+        // A renderer kept for a pill that is not there: gone after a while, made again with the next card.
+        hideTimer = setTimeout(() => {
+          if (prompt || !window || window.isDestroyed()) return;
+          window.destroy();
+          window = null;
+        }, GONE_MS);
       }, DISMISS_MS);
     }
   };

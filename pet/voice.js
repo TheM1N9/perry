@@ -92,7 +92,7 @@ function fakeKeys(name) {
  * the hook did not hear at all (on Windows, while an app run as
  * administrator is in front, whose keys it cannot see) is a tap.
  */
-export function hotkeys(send, { holdMs = HOLD_MS, tap = "listen", fakeName = "perryFakeKeys" } = {}) {
+export function hotkeys(send, { holdMs = HOLD_MS, tap = "listen", fakeName = "perryFakeKeys", changed } = {}) {
   let hotkey = null;
   let listening = false;
   let pressedAt = 0;
@@ -186,7 +186,7 @@ export function hotkeys(send, { holdMs = HOLD_MS, tap = "listen", fakeName = "pe
   };
   const shortcut = () => {
     const now = Date.now();
-    if (hold === "access") startHook();
+    if (hold === "access") recheck();
     if (!names || key === null) return unheard(now);
     // Heard going down a moment ago, the usual order; already used, it is the key repeating.
     if (stroke?.down && now - stroke.heardAt < HEAR_MS) {
@@ -238,6 +238,20 @@ export function hotkeys(send, { holdMs = HOLD_MS, tap = "listen", fakeName = "pe
     }
   }
   startHook();
+  /** What hold() said last, so `changed` is told when it differs (Accessibility given, a key the hook cannot hear). */
+  const holdNow = () => hold ?? (hotkey && key === null ? "off" : null);
+  let told = holdNow();
+  const settled = () => {
+    const now = holdNow();
+    if (now === told) return;
+    told = now;
+    changed?.(now);
+  };
+  /** Ask again whether holding can work (macOS: once Perry has Accessibility). Each press does; so does coming back to him. */
+  function recheck() {
+    if (hold === "access") startHook();
+    settled();
+  }
 
   const change = (accelerator) => {
     if (accelerator === hotkey) return { hotkey };
@@ -254,6 +268,7 @@ export function hotkeys(send, { holdMs = HOLD_MS, tap = "listen", fakeName = "pe
     stroke = null;
     clearTimeout(waiting);
     waiting = null;
+    settled();
     return { hotkey };
   };
   const done = () => {
@@ -293,10 +308,10 @@ export function hotkeys(send, { holdMs = HOLD_MS, tap = "listen", fakeName = "pe
     return "pasted";
   };
   return {
-    change, done, paste, dispose,
+    change, done, paste, dispose, recheck,
     current: () => hotkey,
     // A key the hook has no name for cannot be heard coming up either.
-    hold: () => hold ?? (hotkey && key === null ? "off" : null),
+    hold: holdNow,
     start: () => { if (!listening) begin(false); },
   };
 }

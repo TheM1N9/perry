@@ -9,6 +9,10 @@ export type Rig = {
   dragStart(x?: number, y?: number): void;
   dragMove(dx: number, dy?: number): void;
   dragEnd(): void;
+  /** Freezes him in his still pose: every endless loop and the idle fidgets stop; cues already playing finish. Safe to call twice. */
+  rest(): void;
+  /** Starts the loops again from the still pose. A no-op unless resting. A setState while resting plays its cue and then stays still. */
+  wake(): void;
   /** Cancels every animation and observer and removes the drawing; safe to call twice. */
   destroy(): void;
 };

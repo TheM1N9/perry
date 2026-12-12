@@ -35,7 +35,10 @@ import { homedir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { SCREEN_RECORDING_SETTINGS, capture, lookKey } from "./look.js";
-import { DEFAULT_HOTKEY, hotkeys, transcribe, warmUp } from "./voice.js";
+import { DEFAULT_HOTKEY, hotkeys } from "./voice.js";
+import { transcriber } from "./transcriber.js";
+import { watchPower } from "./power.js";
+import { diagnostics } from "./diagnostics.js";
 import { listener, settingsPage } from "./listen.js";
 import { noticeCalls } from "./notice-calls.js";
 import { meetingNotice, recordingTrayIcon } from "./meeting-notice.js";
@@ -353,6 +356,9 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
   };
   /** Ghost: every click goes through him, even on him. */
   let ghost = Boolean(readState().ghost);
+  /** What the computer is doing as it bears on him (power.js): locked, asleep, on battery, hot, and the owner's profile. */
+  let power = null;
+  const away = () => { const state = power?.state(); return Boolean(state && (state.locked || state.suspended)); };
   /** Whether his page last said the pointer is on him (pet:solid): his window takes clicks then. */
   let solid = false;
   /**
@@ -368,7 +374,8 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
   const applyMouse = () => {
     if (!win || win.isDestroyed()) return;
     // Hidden, he forwards nothing: a window that forwards keeps Windows' hook from coming back for the others (the Notetaker's pill).
-    if (ghost || !win.isVisible()) return win.setIgnoreMouseEvents(true);
+    // Locked or asleep he hears nothing: no one is there to point at him.
+    if (ghost || !win.isVisible() || away()) return win.setIgnoreMouseEvents(true);
     if (solid) return win.setIgnoreMouseEvents(false);
     win.setIgnoreMouseEvents(true, { forward: false });
     // The Notetaker's pill forwards too, and the hook comes back only once no window does.
@@ -382,29 +389,48 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
    * sleep) puts it back. Elsewhere there is no such hook, so no quarter-second tick at all.
    */
   let topTimer = null;
-  let pointerTimer = null;
+  let stallTimer = null;
+  let stallUntil = 0;
+  /**
+   * Windows only. The hook may have gone while this process was too busy to answer it (see applyMouse). It used to be put
+   * back by a quarter-second tick that ran for as long as he was on screen. Now it is put back when something that may have
+   * stalled the process has happened (waking, unlocking, a screen change, his start, a late top check), and a 2 s tick that
+   * looks for a stall runs only for a short while after such a thing, then stops.
+   */
+  const watchStall = (ms = 30_000) => {
+    if (process.platform !== "win32" || quitting) return;
+    stallUntil = Math.max(stallUntil, Date.now() + ms);
+    if (stallTimer) return;
+    let tick = Date.now();
+    stallTimer = setInterval(() => {
+      const now = Date.now();
+      if (now - tick > 3_000) { applyMouse(); stallUntil = Math.max(stallUntil, now + 30_000); }
+      tick = now;
+      if (now > stallUntil || quitting || !liveWindow()?.isVisible()) { clearInterval(stallTimer); stallTimer = null; }
+    }, 2_000);
+  };
   const watchPet = () => {
     const onScreen = !quitting && Boolean(liveWindow()?.isVisible());
     if (onScreen && !topTimer) {
+      let last = Date.now();
       topTimer = setInterval(() => {
+        const now = Date.now();
+        // Later than it was due by a good while: this process was stalled (or asleep) and the hook may have gone.
+        if (now - last > 16_500) { applyMouse(); watchStall(); }
+        last = now;
         const window = liveWindow();
         if (!window?.isVisible()) return;
+        // Not while he cannot be seen: locked or asleep.
+        if (away()) return;
         window.setAlwaysOnTop(true, "floating");
         window.moveTop();
       }, 15_000);
-      if (process.platform === "win32") {
-        let tick = Date.now();
-        pointerTimer = setInterval(() => {
-          const now = Date.now();
-          if (now - tick > 500) applyMouse();
-          tick = now;
-        }, 250);
-      }
+      watchStall(60_000);
     } else if (!onScreen && topTimer) {
       clearInterval(topTimer);
-      clearInterval(pointerTimer);
+      clearInterval(stallTimer);
       topTimer = null;
-      pointerTimer = null;
+      stallTimer = null;
     }
   };
   /** pet.json, watched for his theme. */
@@ -456,6 +482,14 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
    * or the default. `hotkeyError` says why he does not have the one asked for.
    */
   let voice = null;
+  let recheckHold = null;
+  /** Speech to text, in a process of its own that exits when idle (transcriber.js): the model is never held by this one. */
+  let voiceModel = null;
+  /** The model is downloaded the first time, ahead of the first words; once it is on disk it is loaded when he is spoken to. */
+  const warmVoice = () => {
+    if (!voiceModel) return;
+    if (!existsSync(join(MODELS, "onnx-community"))) voiceModel.warm();
+  };
   let hotkeyError = null;
   /** The hotkey that shows him the screen (look.js), and why he does not have the one asked for. */
   let look = null;
@@ -504,6 +538,8 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     // Let go, or cancelled, before he could hear: nothing is left to start.
     if (type !== "start" && talkAsked) { talkAsked = 0; return; }
     if (type === "start") {
+      // The model loads while he is being talked to, not before.
+      voiceModel?.warm();
       // Talking to him brings him back if he was hidden, without taking the focus from what you are in.
       if (!liveWindow()?.isVisible()) show();
       // His window is still being made: said once its page listens.
@@ -733,6 +769,17 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     return target;
   }
 
+  /** Where the memory and the processor go, process by process and window by window (diagnostics.js): written to the logs folder and opened. */
+  const showDiagnostics = async () => {
+    try {
+      const file = join(LOG_DIR, "diagnostics.txt");
+      mkdirSync(LOG_DIR, { recursive: true, mode: 0o700 });
+      const { text } = diagnostics();
+      writeFileSync(file, `${text}\n`, { mode: 0o600 });
+      console.log(text);
+      if (await shell.openPath(file)) reportPetError("Could not open the diagnostics");
+    } catch (error) { reportPetError("Could not write the diagnostics", error); }
+  };
   /** His own items, in his tray's menu, and in the desktop app's under Pet (which has its own Open Perry and Quit). */
   function petItems(openPerry = [], inApp = false) {
     return [
@@ -751,6 +798,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       { label: "Keyboard shortcuts…", click: () => openDashboard("/settings/desktop-pet#shortcuts") },
       { label: "Report a problem…", click: () => openExternal(ISSUE_URL) },
       ...openPerry,
+      { label: "Diagnostics…", click: () => void showDiagnostics() },
       { label: "Open logs", click: async () => {
         try {
           mkdirSync(LOG_DIR, { recursive: true, mode: 0o700 });
@@ -846,7 +894,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       isOn: () => wanted,
       setOn: (on) => {
         desktopFile.save({ pet: on });
-        if (on) { show(); warmUp(MODELS); }
+        if (on) { show(); warmVoice(); }
         else sendHome();
       },
       menu: () => petItems([], true),
@@ -960,9 +1008,20 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
 
     // His theme, light, dark or the system's, from pet.json, where the dashboard saves it (Settings → Desktop pet).
     // It is what his page sees as the system's, so it follows as soon as it changes, without a reload.
+    // And the power profile, which is there too (Settings → Desktop pet → Power).
+    power = watchPower({
+      profile: () => readState().power,
+      changed: (state) => {
+        sendToPet("pet:power", state);
+        applyMouse();
+        // Waking or unlocking: the Windows mouse hook may have gone with the sleep.
+        if (!state.locked && !state.suspended) { watchStall(); voice?.recheck(); }
+      },
+    });
     const applyTheme = () => {
       const theme = readState().theme;
       nativeTheme.themeSource = theme === "light" || theme === "dark" ? theme : "system";
+      power?.refresh();
     };
     applyTheme();
     themeWatch = watchPath(STATE, applyTheme);
@@ -1078,6 +1137,8 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       dragFrom = null;
     });
     ipcMain.handle("pet:idle", () => powerMonitor.getSystemIdleTime());
+    // What the computer is doing, as it bears on how hard he works (power.js); changes come as pet:power.
+    ipcMain.handle("pet:power", () => power?.state() ?? null);
     // What was said, as text: the page records, this listens.
     ipcMain.handle("pet:transcribe", async (event, samples, options) => {
       try {
@@ -1087,7 +1148,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
         if (stand?.fail > 0) { stand.fail -= 1; return { error: "a stand-in failure" }; }
         const language = typeof options?.language === "string" && /^[a-z]{2,20}$/.test(options.language) ? options.language : undefined;
         if (stand) stand.language = language;
-        const text = await transcribe(MODELS, samples, (progress) => { if (ownPage(event)) sendToPet("pet:voice-progress", progress); }, language ? { language } : {});
+        const text = await voiceModel.transcribe(samples, (progress) => { if (ownPage(event)) sendToPet("pet:voice-progress", progress); }, language);
         if (text) lastHeard = text;
         return { text };
       } catch (error) {
@@ -1103,7 +1164,11 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       talkAsked = 0;
       event.sender.send("pet:voice", "start");
     });
-    voice = hotkeys(voiceTo);
+    // Told to his page when holding to talk starts or stops working (Accessibility given, say), so it need not ask again and again.
+    voice = hotkeys(voiceTo, { changed: () => sendToPet("pet:hotkey-state", standing()) });
+    // Coming back to him is when Accessibility may just have been given: ask once, here, not on a timer in his page.
+    recheckHold = () => voice?.recheck();
+    app.on("browser-window-focus", recheckHold);
     const take = (accelerator) => {
       const result = voice.change(accelerator);
       hotkeyError = result.error ?? null;
@@ -1127,7 +1192,8 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     ipcMain.handle("pet:set-hotkey", (_event, accelerator) => typeof accelerator === "string" ? take(accelerator) : standing());
     const saved = readState().hotkey ?? process.env.PERRY_PET_HOTKEY ?? DEFAULT_HOTKEY;
     if (take(saved).error && saved !== DEFAULT_HOTKEY) take(DEFAULT_HOTKEY);
-    if (!petAway) warmUp(MODELS);
+    voiceModel = transcriber({ here: HERE, models: MODELS, onStalled: () => reportPetError("The voice worker stalled") });
+    if (!petAway) warmVoice();
     ipcMain.on("pet:open", (_event, path) => openDashboard(path));
     meetings = listener({ here: HERE, models: MODELS, voices: join(HOME, "voices"), call: callMeeting, onError: reportPetError, tell: (state) => {
       sendToPet("pet:meeting", state);
@@ -1228,6 +1294,9 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     let endingAt = 0;
     powerMonitor.on("shutdown", () => { endingAt = Date.now(); });
     if (process.platform !== "win32") for (const signal of ["SIGTERM", "SIGHUP", "SIGINT"]) process.on(signal, leave);
+    // `kill -USR2 <pid>` writes the diagnostics file (logs/diagnostics.txt) without opening it, for measuring from a script.
+    const writeDiagnostics = () => { try { mkdirSync(LOG_DIR, { recursive: true, mode: 0o700 }); writeFileSync(join(LOG_DIR, "diagnostics.txt"), `${diagnostics().text}\n`, { mode: 0o600 }); } catch (error) { reportPetError("Could not write the diagnostics", error); } };
+    if (process.platform !== "win32") process.on("SIGUSR2", writeDiagnostics);
     const beforeQuit = (event) => {
       // Words not yet saved are saved first (a moment at most), while Perry is still up (mayQuit stops him); then the quit goes on.
       if (!notesSaved) {
@@ -1256,6 +1325,13 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       screen.off("display-metrics-changed", restand);
       powerMonitor.off("resume", applyMouse);
       powerMonitor.off("unlock-screen", applyMouse);
+      process.off("SIGUSR2", writeDiagnostics);
+      power?.dispose();
+      power = null;
+      if (recheckHold) app.off("browser-window-focus", recheckHold);
+      clearInterval(stallTimer);
+      stallTimer = null;
+      voiceModel?.dispose();
       stopNoticing?.();
       stopDuties();
       meetingPrompt.dispose();

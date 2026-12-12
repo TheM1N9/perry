@@ -10,7 +10,7 @@ import type { Id } from "@/convex/_generated/dataModel";
 import type { EngineUpdating, EngineView } from "@/convex/engines";
 import { ACCESS_HINTS, ACCESS_LABELS, ACCESSES, type Access } from "@/convex/lib/commands";
 import { SIGN_IN_LABELS, type EngineKind, type EngineUpdate, type LoginInteraction } from "@/convex/lib/engines";
-import type { PetTheme } from "@/convex/pet";
+import type { PetPower, PetTheme } from "@/convex/pet";
 import type { SecretName } from "@/convex/secrets";
 import type { SettingsSection } from "@/lib/settings";
 import { ago, errorText, useNow } from "@/lib/format";
@@ -642,6 +642,9 @@ function DesktopPet() {
   const { dashboardKey } = useSession();
   const pet = useQuery(api.pet.status, { key: dashboardKey });
   const setTheme = useAction(api.pet.setTheme);
+  const setPower = useAction(api.pet.setPower);
+  const [pickedPower, setPickedPower] = useState<PetPower | null>(null);
+  const power = pickedPower ?? pet?.power;
   const screenLook = useQuery(api.screen.getSetting, { key: dashboardKey });
   const setScreenLook = useMutation(api.screen.setSetting);
   // Shown as picked at once; the file is read back when the pet next checks in.
@@ -656,6 +659,17 @@ function DesktopPet() {
             setPicked(value);
             void setTheme({ key: dashboardKey, theme: value }).catch((cause) => { setPicked(null); toast.error(errorText(cause)); });
           }} />} />
+        <SettingRow label="Power" tip="This computer only. How soon the pet stands still when nothing happens: 60 s performance (30 s on battery), 30 s balanced (10 s on battery), 10 s battery saver. He always stands still while the screen is locked, the computer sleeps or it runs hot."
+          control={<ToggleGroup aria-label="Pet power" value={power ? [power] : []} onValueChange={(next) => {
+            const value = next[0] as PetPower | undefined;
+            if (!value) return;
+            setPickedPower(value);
+            void setPower({ key: dashboardKey, power: value }).catch((cause) => { setPickedPower(null); toast.error(errorText(cause)); });
+          }} spacing={0.5} className="w-fit max-w-full rounded-lg border bg-muted/50 p-0.5">
+            {([["performance", "Performance"], ["balanced", "Balanced"], ["battery-saver", "Battery saver"]] as const).map(([value, name]) => (
+              <ToggleGroupItem key={value} value={value} className="min-h-11 rounded-md px-2.5 text-sm text-muted-foreground hover:bg-transparent aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm sm:min-h-8">{name}</ToggleGroupItem>
+            ))}
+          </ToggleGroup>} />
         <SettingRow label="Screen access in chats" htmlFor="screen-look" tip="Perry may look when a question needs it. Captures show in the chat."
           control={<Switch id="screen-look" checked={screenLook ?? true} disabled={screenLook === undefined}
             onCheckedChange={(enabled) => void setScreenLook({ key: dashboardKey, enabled }).then(

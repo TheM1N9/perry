@@ -49,7 +49,7 @@ process.parentPort.on("message", async ({ data }) => {
   }
   const started = Date.now();
   try {
-    const options = { language, model: process.env.PERRY_VOICE_MODEL ?? `onnx-community/whisper-${model}` };
+    const options = { language: typeof data.language === "string" ? data.language : language, model: process.env.PERRY_VOICE_MODEL ?? `onnx-community/whisper-${model}` };
     const write = (samples) => transcribe(modelsDir, samples, progress, options);
     if (data.mode === "turns" || data.mode === "split") {
       const ready = await voices();

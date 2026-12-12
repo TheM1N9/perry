@@ -55,6 +55,12 @@ function readConfig(): Record<string, unknown> {
   }
 }
 
+/** How soon he stands still when nothing happens, and how often he checks in: performance, balanced (the default) or battery-saver. pet.json's `power`; pet/power.js reads it. */
+export const PET_POWER = ["performance", "balanced", "battery-saver"] as const;
+export type PetPower = (typeof PET_POWER)[number];
+const powerOf = (config: Record<string, unknown>): PetPower =>
+  PET_POWER.includes(config.power as PetPower) ? config.power as PetPower : "balanced";
+
 const themeOf = (config: Record<string, unknown>): PetTheme =>
   PET_THEMES.includes(config.theme as PetTheme) ? config.theme as PetTheme : "system";
 
@@ -64,6 +70,7 @@ const homePet = async (ctx: QueryCtx) => (await ctx.db.query("petPresence").coll
 export type PetView = {
   running: boolean;
   theme: PetTheme;
+  power: PetPower;
   /** The computer Perry runs on, where he appears. */
   host: string;
   /** Whether the owner has ever talked to him. */
@@ -83,6 +90,7 @@ export const status = query({
     return {
       running: Boolean(presence && Date.now() - presence.seenAt < PET_GONE_MS),
       theme: themeOf(readConfig()),
+      power: powerOf(readConfig()),
       host: hostname(),
       heardVoice: Boolean(await ctx.db.query("petFirstWords").first()),
       ...(presence?.permissions ? { permissions: presence.permissions } : {}),
@@ -218,6 +226,17 @@ export const setTheme = action({
   handler: async (_ctx, args) => {
     assertDashboardKey(args.key);
     writeFileSync(CONFIG, `${JSON.stringify({ ...readConfig(), theme: args.theme }, null, 2)}\n`);
+    return null;
+  },
+});
+
+/** His power profile, written to his config file; his window sees it change. */
+export const setPower = action({
+  args: { key: v.string(), power: v.union(v.literal("performance"), v.literal("balanced"), v.literal("battery-saver")) },
+  returns: v.null(),
+  handler: async (_ctx, args) => {
+    assertDashboardKey(args.key);
+    writeFileSync(CONFIG, `${JSON.stringify({ ...readConfig(), power: args.power }, null, 2)}\n`);
     return null;
   },
 });

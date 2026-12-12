@@ -110,8 +110,11 @@ const isScreen = (url) => String(url).split(/[?#]/)[0] === SCREEN_URL;
  * `base()` is the Perry whose pages the window may show and use permissions
  * for. `onClosed` runs once it is gone. `dispose()` takes it all down.
  */
-export function mainWindow({ state, base, icon, onError, onClosed, onLoadFailed, onCrashed }) {
+export function mainWindow({ state, base, icon, onError, onClosed, onLoadFailed, onCrashed, mayDrop = () => true }) {
   let win = null;
+  /** The window hidden or minimised for this long is let go (a renderer and its page's memory); the next Open Perry makes it again, where it was. */
+  let dropTimer = null;
+  const DROP_AFTER_MS = 5 * 60_000;
   /** Whether `win` was made without a title bar of its own. */
   let framed = false;
   let saveTimer = null;
@@ -216,6 +219,19 @@ export function mainWindow({ state, base, icon, onError, onClosed, onLoadFailed,
     window.once("ready-to-show", () => { if (!window.isDestroyed()) window.show(); });
     for (const event of ["resize", "move", "maximize", "unmaximize"]) window.on(event, saveLater);
     window.on("close", save);
+    // Hidden or minimised for good (not just behind another window): let go after a while, never while something is going on in it.
+    const watchHidden = () => {
+      clearTimeout(dropTimer);
+      dropTimer = null;
+      if (window.isDestroyed() || (window.isVisible() && !window.isMinimized())) return;
+      dropTimer = setTimeout(() => {
+        dropTimer = null;
+        if (window.isDestroyed() || win !== window || (window.isVisible() && !window.isMinimized()) || !mayDrop()) return;
+        save();
+        window.destroy();
+      }, DROP_AFTER_MS);
+    };
+    for (const event of ["hide", "minimize", "show", "restore", "focus"]) window.on(event, watchHidden);
     historyGestures(window);
     // macOS hides the traffic lights in full screen, so the page stops making room for them.
     window.on("enter-full-screen", () => window.webContents.send("desktop:fullscreen", true));
@@ -226,6 +242,7 @@ export function mainWindow({ state, base, icon, onError, onClosed, onLoadFailed,
     window.on("closed", () => {
       clearTimeout(saveTimer);
       saveTimer = null;
+      if (win === window) { clearTimeout(dropTimer); dropTimer = null; }
       if (win !== window) return;
       win = null;
       onClosed();
@@ -295,6 +312,8 @@ export function mainWindow({ state, base, icon, onError, onClosed, onLoadFailed,
       ipcMain.off("desktop:look", onLook);
       partition.setPermissionRequestHandler(null);
       partition.setPermissionCheckHandler(null);
+      clearTimeout(dropTimer);
+      dropTimer = null;
       const window = live();
       win = null;
       window?.destroy();
