@@ -1110,6 +1110,7 @@ function Pet() {
     urgent = noticeShown.kind === "health";
     bubble = (
       <Bubble id="notice" title={NOTICE_HEADING[noticeShown.kind]} detail={noticeWords(noticeShown.text)} onClose={() => setNoticeUp(null)}>
+        {noticeShown.offer && <BubbleButton primary onClick={() => { setNoticeUp(null); openPath("/chat"); }}>Review</BubbleButton>}
         {noticeShown.actions.map((action, index) => (
           <BubbleButton key={action.label} primary={index === 0} onClick={() => {
             if (action.kind === "open") { setNoticeUp(null); openPath(noticePath(action)); }

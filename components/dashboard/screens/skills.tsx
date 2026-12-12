@@ -15,6 +15,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Kbd } from "@/components/ui/kbd";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Textarea } from "@/components/ui/textarea";
 import { Spinner } from "@/components/ui/spinner";
 import { Markdown } from "../chat/markdown";
 import { ActionButton, CopyButton, EmptyState, List, ListSkeleton, Page, StatusBadge, useSearchParam } from "../common";
@@ -53,6 +54,7 @@ export function useSkills() {
 const addedOn = (at: number) => new Date(at).toLocaleDateString(undefined, { dateStyle: "medium" });
 /** Where a skill came from, in a few words: the site or folder it was imported from, or Perry. */
 function origin(skill: SkillView): string {
+  if (skill.personal) return "Personal skill";
   if (!skill.source) return "Written by Perry";
   try {
     const url = new URL(skill.source);
@@ -83,6 +85,9 @@ export function Skills() {
   const [open, setOpen] = useSearchParam("skill", "");
   const opened = skills?.find((skill) => skill.name === open) ?? skills?.find((skill) => skill.folder === open);
 
+  // Saving an offer while this page is open adds a new name on disk.
+  const missing = open && !opened && skills !== null;
+  useEffect(() => { if (missing) void refresh(); }, [missing, open, refresh]);
   const remove = async (skill: SkillView) => {
     await removeSkill({ key: dashboardKey, folder: skill.folder });
     if (open) setOpen("");
@@ -118,7 +123,7 @@ export function Skills() {
           ))}
         </List>
       )}
-      <SkillDialog skill={opened ?? null} onClose={() => setOpen("")} onRemove={remove} />
+      <SkillDialog key={opened?.folder} onSave={async name => { await refresh(); setOpen(name); }} skill={opened ?? null} onClose={() => setOpen("")} onRemove={remove} />
     </Page>
   );
 }
@@ -159,8 +164,10 @@ function SkillText({ text }: { text: string }) {
 }
 
 /** One skill: where it came from, its SKILL.md, and what else is in its folder. */
-function SkillDialog({ skill, onClose, onRemove }: { skill: SkillView | null; onClose: () => void; onRemove: (skill: SkillView) => Promise<unknown> }) {
+function SkillDialog({ skill, onClose, onRemove, onSave }: { onSave: (name: string) => Promise<void>; skill: SkillView | null; onClose: () => void; onRemove: (skill: SkillView) => Promise<unknown> }) {
   const { dashboardKey } = useSession();
+  const edit = useAction(api.skills.edit);
+  const [draft, setDraft] = useState<string | null>(null);
   const readSkill = useAction(api.skills.read, { refresh: false });
   const [read, setRead] = useState<{ folder: string; skill?: SkillRead; error?: string } | null>(null);
   const folder = skill?.folder;
@@ -190,7 +197,7 @@ function SkillDialog({ skill, onClose, onRemove }: { skill: SkillView | null; on
             <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
               <dt className="text-muted-foreground">From</dt>
               <dd className="min-w-0 [overflow-wrap:anywhere]">
-                {!skill.source ? "Written by Perry, or added by hand."
+                {skill.personal ? "Saved from your chat." : !skill.source ? "Written by Perry, or added by hand."
                   : /^https?:\/\//i.test(skill.source) ? <>Imported from <a href={skill.source} target="_blank" rel="noopener noreferrer" className="link">{skill.source}</a></>
                   : <>Imported from <span className="font-mono text-sm">{skill.source}</span></>}
               </dd>
@@ -206,7 +213,8 @@ function SkillDialog({ skill, onClose, onRemove }: { skill: SkillView | null; on
               : (
                 <div className="border-t pt-4" data-skill-md>
                   <p className="mb-2 font-mono text-xs text-muted-foreground">SKILL.md</p>
-                  <SkillText text={shown.skill.skill} />
+                  {draft === null ? <SkillText text={shown.skill.skill} /> :
+                    <Textarea autoFocus aria-label="Skill instructions" className="font-mono text-sm" value={draft} onChange={event => setDraft(event.target.value)} />}
                 </div>
               )}
             {others.length > 0 && (
@@ -218,8 +226,19 @@ function SkillDialog({ skill, onClose, onRemove }: { skill: SkillView | null; on
           </div>
           </ScrollArea>
           <DialogFooter className="gap-2">
-            <RemoveButton skill={skill} onRemove={() => onRemove(skill)} />
-            {!skill.problem && <Button render={<Link href={`/chat?draft=${encodeURIComponent(`$${skill.name} `)}`} />}><MessageSquarePlusIcon />Use in a chat</Button>}
+            {draft !== null && shown?.skill ? <>
+              <Button variant="ghost" onClick={() => setDraft(null)}>Cancel</Button>
+              <ActionButton disabled={draft === shown.skill.skill} action={async () => {
+                const saved = await edit({ key: dashboardKey, folder: skill.folder, before: shown.skill!.skill, text: draft });
+                setRead({ folder: skill.folder, skill: saved });
+                setDraft(null);
+                await onSave(saved.name);
+              }}>Save changes</ActionButton>
+            </> : <>
+              <RemoveButton skill={skill} onRemove={() => onRemove(skill)} />
+              {shown?.skill?.personal && <Button variant="outline" onClick={() => setDraft(shown.skill!.skill)}>Edit</Button>}
+              {!skill.problem && <Button render={<Link href={`/chat?draft=${encodeURIComponent(`$${skill.name} `)}`} />}><MessageSquarePlusIcon />Use in a chat</Button>}
+            </>}
           </DialogFooter>
         </>)}
       </DialogContent>

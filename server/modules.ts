@@ -132,6 +132,7 @@ import * as queue from "../convex/queue";
 import * as reactions from "../convex/reactions";
 import * as recovery from "../convex/recovery";
 import * as riff from "../convex/riff";
+import * as routines from "../convex/routines";
 import * as routing from "../convex/routing";
 import * as runner from "../convex/runner";
 import * as runs from "../convex/runs";
@@ -293,6 +294,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "reactions": reactions,
   "recovery": recovery,
   "riff": riff,
+  "routines": routines,
   "routing": routing,
   "runner": runner,
   "runs": runs,
