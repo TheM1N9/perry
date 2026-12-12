@@ -37,7 +37,7 @@ function inputHash(folder=ROOT,hash=createHash('sha256')){
   return hash;
 }
 async function completed(child){const[code,signal]=await once(child,'close');if(code!==0)throw Error(`ffmpeg failed (${signal||code}). Cached frames are retained.`);}
-const MIME={'.html':'text/html','.ttf':'font/ttf','.woff2':'font/woff2','.svg':'image/svg+xml','.js':'text/javascript'};
+const MIME={'.html':'text/html','.png':'image/png','.webp':'image/webp','.ttf':'font/ttf','.woff2':'font/woff2','.svg':'image/svg+xml','.js':'text/javascript'};
 const server=http.createServer((req,res)=>{
   let file;
   try{file=path.resolve(ROOT,'.'+decodeURIComponent(new URL(req.url,'http://local').pathname));}catch{res.writeHead(400);res.end();return;}

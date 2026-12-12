@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
 import { siGmail, siGooglemeet, siWhatsapp } from "simple-icons";
 import { Seen } from "@/components/fx/Seen";
 import { Chapter } from "./Chapter";
-import { Clay, d, Face, Logo, Obj, Sticker, Win } from "./bits";
+import { PerryPic, d, Face, Logo, Obj, Sticker, Win } from "./bits";
 
 /** A real screen from the dashboard, in a window, zoomed to where the active note points. */
 function Shot({ src, title, focus }: { src: string; title: string; focus: { x: number; y: number; s: number } }) {
@@ -93,7 +93,7 @@ function Meetings({ a }: { a: number }) {
       <Show when={a === 0} className="bottom-[7%] right-[7%]">
         <div className="flex items-end gap-2"><Sticker className="mb-14 w-[220px] rounded-br-md"><b>You&apos;re in a call. Take notes?</b><p className="flex items-center gap-1.5 text-[12.5px] text-ink-3"><Logo icon={siGooglemeet} size={12} />Launch sync</p>
           <div className="mt-2 flex gap-1.5 text-[12.5px] font-semibold"><span className="rounded-lg bg-ink px-3 py-1 text-white">Take notes</span><span className="rounded-lg bg-black/[0.06] px-2.5 py-1">Not now</span></div></Sticker>
-          <Clay width={110} className="fade w-[110px]" /></div>
+          <PerryPic width={110} className="fade w-[110px]" /></div>
       </Show>
       <Show when={a === 1} className="bottom-[7%] left-[9%] right-[9%]">
         <Sticker className="px-4 py-3.5">
@@ -166,7 +166,7 @@ export function Features() {
         notes={[{ title: "Talk to him", line: "Hold ⌥Space (Alt+Space on Windows) and speak. Your voice is transcribed on your computer." },
           { title: "Show him what you're stuck on", line: "He looks at the window and tells you what he sees." },
           { title: "Let him fix it", line: "Say yes and he does it, right there." }]}
-        peek={<Clay src="/v7/perry-fedora-laptop.png" width={280} className="pointer-events-none absolute -bottom-12 -right-10 w-[clamp(170px,26%,280px)]" />}>
+        peek={<PerryPic src="/v7/perry-laptop.webp" width={280} className="pointer-events-none absolute -bottom-12 -right-10 w-[clamp(170px,26%,280px)]" />}>
         {(a) => <Pet a={a} />}
       </Chapter>
       <Chapter id="meetings" label="Meeting notes" backdrop="/v7/panel-meadow.jpg" title="Stop being the note-taker."

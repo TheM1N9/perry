@@ -1,7 +1,7 @@
 /*
  * The desktop app's own screen (screen.html): the welcome, the ways to start, setup, permissions and the extra
  * computer's steps, and the plainer ones (down, other, updating) in the same scene. The look is Perry's landing page:
- * a sunlit backdrop under a little grain, a clay Perry on the left with a speech bubble, a frosted card on the right.
+ * a sunlit backdrop under a little grain, Perry on the left with a speech bubble, a frosted card on the right.
  *
  * Everything is local (the page's CSP allows nothing else): the fonts are woff2 files beside this one (licences: OFL-*.txt),
  * the pictures webp. Motion follows the brief: one entrance per container, 0/70/130/200 ms waves, springs only where
@@ -56,7 +56,7 @@ html[data-scene="skeleton"] #app, html[data-scene="scene"] #skeleton, html[data-
 @keyframes pin { 0% { opacity: 0; transform: translateY(26px) scale(.9); } 55% { opacity: 1; transform: translateY(-5px) scale(1.015); } 100% { transform: none; } }
 .pose.out { animation: pout 170ms ease-out forwards; }
 @keyframes pout { to { opacity: 0; transform: translateY(14px) scale(.95); } }
-.clay { filter: drop-shadow(0 22px 20px rgb(70 50 15 / .22)); user-select: none; -webkit-user-drag: none; }
+.perry-art { filter: drop-shadow(0 22px 20px rgb(70 50 15 / .22)); user-select: none; -webkit-user-drag: none; }
 
 .glass { background: rgb(255 255 255 / .74); backdrop-filter: blur(22px) saturate(1.6); -webkit-backdrop-filter: blur(22px) saturate(1.6);
   box-shadow: inset 0 1px 0 rgb(255 255 255 / .9), 0 0 0 1px rgb(0 0 0 / .06), 0 2px 6px rgb(0 0 0 / .04), 0 40px 80px -28px rgb(70 50 15 / .42); }
@@ -252,7 +252,7 @@ details.more pre { margin: 8px 0 0; max-height: 11rem; overflow: auto; white-spa
 .sysset .app { display: flex; align-items: center; gap: 8px; padding: 7px 10px; background: #fff; }
 .sysset .app + .app { border-top: 1px solid var(--hair); }
 .sysset .app i { width: 16px; height: 16px; border-radius: 4px; background: #d4d0c6; }
-.sysset .app i.me { background: #14213a url("perry-wave.webp") center 30% / 130% no-repeat; }
+.sysset .app i.me { background: #14213a url("perry-wave.webp") 52% 30% / 180% no-repeat; }
 .sysset .app > span:not(.toggle) { flex: 1; }
 .sysset .app .toggle { flex: none; }
 .sysset .toggle { width: 30px; height: 18px; pointer-events: none; }

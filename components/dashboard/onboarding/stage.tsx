@@ -25,7 +25,7 @@ export function Backdrops({ name }: { name: Backdrop }) {
 }
 
 /**
- * Perry on the left: a clay pose that lands with a settle when it changes, and a speech bubble that reacts to what
+ * Perry on the left: a pose that lands with a settle when it changes, and a speech bubble that reacts to what
  * the owner does. A new pose replaces the old one, which leaves in 170ms; the bubble's words cross-fade with a blur.
  */
 export function Stage({ pose, say, on, children }: { pose: Pose; say: string; on: boolean; children?: ReactNode }) {
@@ -46,8 +46,8 @@ export function Stage({ pose, say, on, children }: { pose: Pose; say: string; on
       <div className="poser">
         {poses.map((item) => (
           <div key={item.key} className={`pose ${item.out ? "out" : "in"}`} aria-hidden>
-            {/* eslint-disable-next-line @next/next/no-img-element -- a small clay sticker from public/onboarding, drawn as is */}
-            <img className="clay" src={`/onboarding/perry-${item.name}.webp`} alt="" draggable={false} />
+            {/* eslint-disable-next-line @next/next/no-img-element -- a still pose from public/onboarding, drawn as is */}
+            <img className="perry-art" src={`/onboarding/perry-${item.name}.webp`} alt="" draggable={false} />
           </div>
         ))}
       </div>

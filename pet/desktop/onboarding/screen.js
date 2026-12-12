@@ -82,7 +82,7 @@
     const size = (px) => scaled ? `calc(${px}px * var(--s))` : `${px}px`;
     return `<div class="obj" aria-hidden="true" style="width:${size(w)};height:${size(Math.round(w * .85))};background-position:${col * 50}% ${row * 100}%;${style}"></div>`;
   };
-  const img = (name, style = "") => `<img class="clay" src="onboarding/perry-${name}.webp" alt="" draggable="false" style="${style}">`;
+  const img = (name, style = "") => `<img class="perry-art" src="onboarding/perry-${name}.webp" alt="" draggable="false" style="${style}">`;
   const lead = (title, sub, delay = 0) => `<h1 class="serif r" id="title" style="--d:${delay}ms;--y:16px">${title}</h1><p class="sub r" id="text" style="--d:${delay + 70}ms;--y:10px;--x:0px">${sub ?? ""}</p>`;
   const foot = (primary, extra = "", back = "") => `<div class="foot r" style="--d:200ms;--y:6px;--x:0px">${back}<span class="grow"></span>${extra}${primary}</div>`;
   const backButton = (id) => `<button class="btn link" type="button" id="${id}">Back</button>`;

@@ -557,6 +557,8 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       },
     });
     win = self;
+    // A page that asks before it closes (notes with words not yet saved) must not hold up quitting or an update: it saves on the way out.
+    self.webContents.on("will-prevent-unload", event => event.preventDefault());
     // His timers run only while he is on screen, and he hears the pointer only then (applyMouse). While he is on
     // screen his page keeps counting down at full speed, and the system slows it again once he is hidden.
     self.on("show", () => { throttle(self).hold("on-screen"); watchPet(); applyMouse(); });
