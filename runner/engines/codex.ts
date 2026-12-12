@@ -143,6 +143,7 @@ export function toItem(item: TurnItem, phase: "started" | "completed"): EngineIt
 const usageOf = (last: CodexUsage): TokenUsage => ({
   inputTokens: last.inputTokens ?? 0,
   cachedInputTokens: last.cachedInputTokens ?? 0,
+  ...(typeof last.cacheWriteInputTokens === "number" ? { cacheWriteTokens: last.cacheWriteInputTokens } : {}),
   outputTokens: last.outputTokens ?? 0,
   reasoningTokens: last.reasoningOutputTokens ?? 0,
   totalTokens: last.totalTokens ?? 0,

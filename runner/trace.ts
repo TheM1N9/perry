@@ -83,6 +83,8 @@ export class TurnTrace {
   private dirtyAgents = new Set<string>();
   // Adapted from vercel/eve (Apache-2.0): packages/eve/src/cli/dev/tui/turn-clock.ts
   private usage = { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, reasoningTokens: 0, totalTokens: 0 };
+  /** Cache writes, once any response reported them: an engine that never does leaves it unset. */
+  private cacheWrite: number | undefined;
   private steps = 0;
   private usageDirty = false;
   private context: { used: number; window: number } | undefined;
@@ -147,6 +149,7 @@ export class TurnTrace {
     this.usage.outputTokens += last.outputTokens ?? 0;
     this.usage.reasoningTokens += last.reasoningTokens ?? 0;
     this.usage.totalTokens += last.totalTokens ?? 0;
+    if (last.cacheWriteTokens !== undefined) this.cacheWrite = (this.cacheWrite ?? 0) + last.cacheWriteTokens;
     this.steps += 1;
     this.usageDirty = true;
   }
@@ -179,7 +182,7 @@ export class TurnTrace {
     const report: TraceReport = {
       spans: [...this.dirty].map((id) => this.spans.get(id)!),
       ...(this.dirtyAgents.size ? { agents: [...this.dirtyAgents].map((id) => this.agents.get(id)!) } : {}),
-      ...(this.usageDirty ? { usage: { ...this.usage }, steps: this.steps, ...(this.context ? { context: this.context } : {}) } : {}),
+      ...(this.usageDirty ? { usage: { ...this.usage, ...(this.cacheWrite !== undefined ? { cacheWriteTokens: this.cacheWrite } : {}) }, steps: this.steps, ...(this.context ? { context: this.context } : {}) } : {}),
     };
     this.dirty.clear();
     this.dirtyAgents.clear();

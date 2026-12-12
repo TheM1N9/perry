@@ -276,6 +276,8 @@ export function usageOf(response?: PromptResponse): TokenUsage | undefined {
     inputTokens,
     outputTokens,
     cachedInputTokens: count("cachedReadTokens", "cachedInputTokens"),
+    // Only when the agent says: ACP's cachedWriteTokens is absent from most, and 0 would pretend it was counted.
+    ...(typeof found.cachedWriteTokens === "number" ? { cacheWriteTokens: found.cachedWriteTokens } : {}),
     reasoningTokens: count("thoughtTokens", "reasoningTokens"),
     totalTokens: count("totalTokens") || inputTokens + outputTokens,
   };
