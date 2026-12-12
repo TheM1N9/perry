@@ -407,6 +407,8 @@ export function mount(el) {
   const animations = new Set()
   const reduced = () => media.matches || el.hasAttribute('data-reduced-motion')
   let state = 'idle', lastAction, disposed = false
+  // Resting: the endless loops (and the idle fidget timer) are not running. Event cues (enter/cue) still play out once.
+  let resting = false, cueTimer
   let impulse, counter, lastMove, velocity = 0, limit = 13
   const pendulum = rig.querySelector('.pendulum')
   const swayTail = rig.querySelector('.sway')
@@ -434,7 +436,7 @@ export function mount(el) {
     velocity = 0
   }
   function after(duration, fn) {
-    play(rig,[],{duration},fn)
+    return play(rig,[],{duration},fn)
   }
   function animate(selector, duration, values, options={}) {
     const {delay=0, loop=false, hold=false, easing=sway, offsets} = options
@@ -450,7 +452,9 @@ export function mount(el) {
     }
   }
   function idleCue(wait = 12000 + Math.random()*8000) {
-    after(wait, () => {
+    if (resting) return
+    cueTimer = after(wait, () => {
+      if (resting) return
       const choices = idleActions.filter(a => a !== lastAction)
       lastAction = choices[Math.floor(Math.random()*choices.length)]
       act(lastAction)
@@ -497,7 +501,7 @@ export function mount(el) {
 
   function motion(delay,drop,replay) {
     const enter = (s,d,v,offsets) => animate(s,d,v,{delay,hold:true,offsets})
-    const loop = (s,d,v,start=0,offsets) => animate(s,d,v,{delay:delay+start,loop:true,offsets})
+    const loop = (s,d,v,start=0,offsets) => { if (!resting) animate(s,d,v,{delay:delay+start,loop:true,offsets}) }
     const cue = (s,d,v,start=0,offsets) => animate(s,d,v,{delay:delay+start,offsets})
     if (state==='idle') {
       loop('.breath',3930,[rest,bend(1.015,.974),rest])
@@ -723,6 +727,24 @@ export function mount(el) {
     impulse = recoil(pendulum,start,bend(1,stretch,angle),angle)
     counter = recoil(swayTail,tail,turn(-angle*.82),-angle*.82)
   }
+  // Still pose: cancel every endless loop and the fidget timer. Whatever the state's own drawing is (data-state) stays on
+  // screen; cues that are already playing finish. Safe to call twice.
+  function rest() {
+    if (disposed || resting) return
+    resting = true
+    cancel(cueTimer)
+    cueTimer = undefined
+    for (const a of animations) {
+      if (a.effect?.getComputedTiming().iterations === Infinity) cancel(a)
+    }
+  }
+  // Back to moving: the state's loops start again from its rest pose. A no-op unless resting.
+  function wake() {
+    if (disposed || !resting) return
+    resting = false
+    if (state !== 'dragged') render()
+    else motion(0,false,false)
+  }
   function destroy() {
     if (disposed) return
     disposed = true
@@ -748,5 +770,5 @@ export function mount(el) {
     }
   },{signal:events.signal})
   render()
-  return {setState,wave:()=>setState('waving'),dragStart,dragMove,dragEnd:()=>setState('idle'),destroy}
+  return {setState,wave:()=>setState('waving'),dragStart,dragMove,dragEnd:()=>setState('idle'),rest,wake,destroy}
 }

@@ -6,7 +6,7 @@ import {
 import { AnimatePresence, motion, useAnimationControls, useReducedMotion } from "motion/react";
 import { catchError, type ErrorInfo } from "next/error";
 import { toast } from "sonner";
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useConnection, useConvex, useMutation, useOptionalQuery, usePaginatedQuery, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -40,6 +40,7 @@ import type { OpenNotice as OpenNoticeView } from "@/convex/notices";
 import { PetBell, type BellMeeting } from "./bell";
 import { PetTip } from "./tip";
 import { useVoice, type HotkeyState, type VoiceBridge } from "./voice";
+import { onPetStir, stirPet, usePower, type PetPowerState } from "./power";
 import { useMeetings, type MeetingBridge } from "./meetings";
 import { NotesButton } from "./notes-button";
 import { PetNotesPage, type NotesAsk } from "./notes-page";
@@ -81,6 +82,11 @@ type Bridge = VoiceBridge & MeetingBridge & {
   onArmed: (listener: (armed: boolean) => void) => () => void;
   /** Seconds since the last key or mouse input anywhere on this computer. */
   idleSeconds: () => Promise<number>;
+  /** What the computer is doing as it bears on him (locked, asleep, battery, heat, the power profile), now and each time it changes (power.ts). Absent in a pet window from before. */
+  power?: () => Promise<PetPowerState | null>;
+  onPower?: (listener: (state: PetPowerState) => void) => () => void;
+  /** The Talk keys' standing, each time holding to talk starts or stops working. Absent in a pet window from before. */
+  onHotkeyState?: (listener: (state: HotkeyState) => void) => () => void;
   /** A page of the dashboard (a path), opened unlocked in the browser. */
   openDashboard: (path?: string) => void;
   reportRenderError?: () => void;
@@ -95,6 +101,12 @@ type Bridge = VoiceBridge & MeetingBridge & {
 declare global {
   interface Window { perryPet?: Bridge }
 }
+
+/** The owner's idle time, asked for now (the shell knows it; it is not kept), for a report that goes out between heartbeats. */
+const withIdle = <T,>(send: (idleSeconds: number) => Promise<T>) => Promise.resolve(window.perryPet?.idleSeconds() ?? 0).catch(() => 0).then(send);
+
+/** Where his body settles when he stands still: the bob, the fidgets and the breathing end (Body). */
+const STILL = { y: 0, rotate: 0, scale: 1, scaleY: 1, transition: { duration: 0.25 } };
 
 /** Nothing going on for this long (nothing to say, his panel shut, no work, no listening), and he takes his hat off and naps. */
 const NAP_AFTER_MS = 30_000;
@@ -451,7 +463,11 @@ function Pet() {
   const busy = useRef(false);
   busy.current = voice.state !== "idle";
 
-  const say = useCallback((title: string, detail?: string, ms = 3500, onOpen?: () => void, more?: Pick<Said, "undo" | "ambient">) => setSaid({ title, detail, until: Date.now() + ms, onOpen, ...more }), []);
+  const say = useCallback((title: string, detail?: string, ms = 3500, onOpen?: () => void, more?: Pick<Said, "undo" | "ambient">) => {
+    // Something to tell: he is not standing still for it.
+    stirPet();
+    setSaid({ title, detail, until: Date.now() + ms, onOpen, ...more });
+  }, []);
   const remarked = useRef<Partial<Record<keyof typeof REMARK_EVERY_MS, number>>>({});
   const [awaySeen, setAwaySeen] = useState<{ id: string; since: number } | null>(null);
   /** Whether a passing remark of this kind may be made now; it counts as made if so. */
@@ -569,34 +585,65 @@ function Pet() {
     void setTimezone({ key, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }).catch(() => {});
   }, [key, paired, setTimezone]);
 
-  // How long the owner has been away, once a minute, for the server, which then sends reminders to the phone.
+  // How long the owner has been away, for the server, which then sends reminders to the phone. Nothing here asks anything
+  // of the shell or the server on a timer of its own: he reports when something changes (he is shown or hidden, the screen
+  // locks or unlocks, the computer sleeps or wakes, the window gains or loses focus, the Talk keys change, the connection
+  // comes back), and the shell tells him when holding to talk starts or stops working (pet:hotkey-state).
+  // The one thing that cannot be pushed is that he is still there: the server counts a pet gone after 150 s without a
+  // report (convex/todos.ts), and no system tells an app when the owner goes idle. So a heartbeat, as slow as is safe
+  // (power.heartbeatMs: 60 to 110 s) and none at all while the screen is locked or the computer asleep.
   // Refused (this computer removed from Perry's Settings, or the key changed), he is locked out from then on.
   const [refused, setRefused] = useState<string | null>(null);
   if (refused) throw new Error(refused);
+  const power = usePower();
+  const deviceAway = power.locked || power.suspended;
+  const report = useRef<() => void>(() => {});
   useEffect(() => {
     const bridge = window.perryPet;
     if (!bridge) return;
+    let gone = false;
     let lastReport = 0;
-    const check = async () => {
-      const seconds = await bridge.idleSeconds().catch(() => 0);
-      idleNow.current = seconds;
-      if (Date.now() - lastReport >= 60_000) {
-        lastReport = Date.now();
-        // Holding the Talk keys can start working meanwhile: on a Mac, once he is given Accessibility.
-        const talk = await bridge.hotkey().catch(() => null);
-        if (talk && (talk.hold ?? null) !== (hotkeyNow.current.hold ?? null)) {
-          hotkeyNow.current = { ...hotkeyNow.current, hold: talk.hold };
-          setHotkey(hotkeyNow.current);
-        }
-        void presence({ key, idleSeconds: seconds, talking: busy.current, ...reported(hotkeyNow.current, lookKeyNow.current, listenKeyNow.current, pasteKeyNow.current) }).catch((error: unknown) => {
-          if (/dashboard key|removed from Perry/i.test(errorText(error))) setRefused(errorText(error));
-        });
-      }
+    report.current = () => {
+      // Events can come in bunches (focus and visibility together): one report serves them.
+      if (Date.now() - lastReport < 5_000) return;
+      lastReport = Date.now();
+      void bridge.idleSeconds().catch(() => 0).then((seconds) => {
+        if (gone) return;
+        idleNow.current = seconds;
+        return presence({ key, idleSeconds: seconds, talking: busy.current, ...reported(hotkeyNow.current, lookKeyNow.current, listenKeyNow.current, pasteKeyNow.current) });
+      }).catch((error: unknown) => {
+        if (/dashboard key|removed from Perry/i.test(errorText(error))) setRefused(errorText(error));
+      });
     };
-    void check();
-    const timer = window.setInterval(() => void check(), 5_000);
-    return () => window.clearInterval(timer);
+    report.current();
+    const tell = () => report.current();
+    const controller = new AbortController();
+    document.addEventListener("visibilitychange", tell, { signal: controller.signal });
+    window.addEventListener("focus", tell, { signal: controller.signal });
+    window.addEventListener("blur", tell, { signal: controller.signal });
+    // Holding to talk starts working (a Mac, once he is given Accessibility), or stops: said by the shell when it happens.
+    const unwatch = bridge.onHotkeyState?.((talk) => {
+      if ((talk.hold ?? null) === (hotkeyNow.current.hold ?? null)) return;
+      hotkeyNow.current = { ...hotkeyNow.current, hold: talk.hold };
+      setHotkey(hotkeyNow.current);
+      lastReport = 0;
+      report.current();
+    });
+    return () => {
+      gone = true;
+      controller.abort();
+      unwatch?.();
+      report.current = () => {};
+    };
   }, [key, presence]);
+  // Locking, unlocking, sleeping and waking are said the moment they happen; so is the connection coming back (the one catch-up).
+  const online = connection === "connected";
+  useEffect(() => { report.current(); }, [deviceAway, online]);
+  useEffect(() => {
+    if (!power.heartbeatMs || connection !== "connected") return;
+    const timer = window.setInterval(() => report.current(), power.heartbeatMs);
+    return () => window.clearInterval(timer);
+  }, [power.heartbeatMs, connection]);
 
   // Something Perry added from a chat is news: he says so.
   useEffect(() => {
@@ -753,7 +800,7 @@ function Pet() {
       // At once, not at the next render: the Look keys' report carries these too.
       hotkeyNow.current = result;
       setHotkey(result);
-      void presence({ key, idleSeconds: idleNow.current, talking: busy.current, ...reported(result, lookKeyNow.current, listenKeyNow.current, pasteKeyNow.current) }).catch(() => {});
+      void withIdle((idleSeconds) => presence({ key, idleSeconds, talking: busy.current, ...reported(result, lookKeyNow.current, listenKeyNow.current, pasteKeyNow.current) })).catch(() => {});
     }, () => {});
   }, [talkKeys, key, presence]);
   // The same for the Look keys. A pet window from before Look has none, and says it needs a restart.
@@ -764,12 +811,12 @@ function Pet() {
     void taking.then((result) => {
       lookKeyNow.current = result;
       setLookKey(result);
-      void presence({ key, idleSeconds: idleNow.current, talking: busy.current, ...reported(hotkeyNow.current, result, listenKeyNow.current, pasteKeyNow.current) }).catch(() => {});
+      void withIdle((idleSeconds) => presence({ key, idleSeconds, talking: busy.current, ...reported(hotkeyNow.current, result, listenKeyNow.current, pasteKeyNow.current) })).catch(() => {});
     }, () => {});
   }, [lookKeys, key, presence]);
   useEffect(() => {
     if (!meeting.hotkey.hotkey && !meeting.hotkey.error) return;
-    void presence({ key, idleSeconds: idleNow.current, talking: busy.current, ...reported(hotkeyNow.current, lookKeyNow.current, meeting.hotkey, pasteKeyNow.current) }).catch(() => {});
+    void withIdle((idleSeconds) => presence({ key, idleSeconds, talking: busy.current, ...reported(hotkeyNow.current, lookKeyNow.current, meeting.hotkey, pasteKeyNow.current) })).catch(() => {});
   }, [key, presence, meeting.hotkey]);
   // The paste keys, as the others. A pet window from before them has none.
   useEffect(() => {
@@ -778,7 +825,7 @@ function Pet() {
     void bridge.setPasteHotkey(pasteKeys).then((result) => {
       pasteKeyNow.current = result;
       setPasteKey(result);
-      void presence({ key, idleSeconds: idleNow.current, talking: busy.current, ...reported(hotkeyNow.current, lookKeyNow.current, listenKeyNow.current, result) }).catch(() => {});
+      void withIdle((idleSeconds) => presence({ key, idleSeconds, talking: busy.current, ...reported(hotkeyNow.current, lookKeyNow.current, listenKeyNow.current, result) })).catch(() => {});
     }, () => {});
   }, [pasteKeys, key, presence]);
   useEffect(() => {
@@ -801,7 +848,7 @@ function Pet() {
   // Talking starts or stops: the server hears at once, so an update waits for the end of the sentence.
   const talkingNow = voice.state !== "idle";
   useEffect(() => {
-    void presence({ key, idleSeconds: idleNow.current, talking: talkingNow, ...reported(hotkeyNow.current, lookKeyNow.current, listenKeyNow.current, pasteKeyNow.current) }).catch(() => {});
+    void withIdle((idleSeconds) => presence({ key, idleSeconds, talking: talkingNow, ...reported(hotkeyNow.current, lookKeyNow.current, listenKeyNow.current, pasteKeyNow.current) })).catch(() => {});
   }, [talkingNow, key, presence]);
   // Show him how, a few times at most, until it has been tried or waved away.
   useEffect(() => {
@@ -1375,6 +1422,20 @@ function Body({ mood, pose, status, level = 0, asleep, cheer = 0, glance = false
   const controls = useAnimationControls();
   const [tip, setTip] = useState(false);
   const figure = useRef<PerryFigureHandle>(null);
+  // Standing still: after `power.restMs` with no pointer over him, no new event and no change of what he is doing, his endless
+  // loops (the rig's, and the bob below) stop. Hover cues and the animation of anything new still play, then he settles again.
+  const power = usePower();
+  const [resting, setResting] = useState(false);
+  const last = useRef(0);
+  const forced = useRef(false);
+  forced.current = power.restMs === 0;
+  const stir = useCallback(() => {
+    last.current = performance.now();
+    // Locked, asleep or hot: he stays still whatever happens.
+    if (forced.current) return;
+    figure.current?.wake();
+    setResting(false);
+  }, []);
   const drag = useRef<{ x: number; y: number; lastX: number; lastY: number; left: number; top: number; moved: boolean } | null>(null);
   const dragEvents = useRef<AbortController | null>(null);
   const dragged = useRef(false);
@@ -1480,8 +1541,36 @@ function Body({ mood, pose, status, level = 0, asleep, cheer = 0, glance = false
           : mood === "listening" ? { y: -2, scale: 1 + level * 0.06, transition: { duration: 0.08 } }
           : { y: [0, -3, 0], transition: { duration: 3.2, repeat: Infinity, ease: "easeInOut" as const } };
 
+  // The pointer over him, his bubble or his panel, a key, or anything new for him to say.
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    window.addEventListener("mousemove", (event) => { if ((event.target as Element | null)?.closest?.("[data-solid]")) stir(); }, { passive: true, signal });
+    window.addEventListener("pointerdown", stir, { passive: true, signal });
+    window.addEventListener("keydown", stir, { passive: true, signal });
+    const unstir = onPetStir(stir);
+    return () => { controller.abort(); unstir(); };
+  }, [stir]);
+  // What he is doing, or what is waiting on the owner, changed: he moves, and the clock starts again.
+  useLayoutEffect(() => { stir(); }, [stir, rigPose, mood, status, badge, glance, nod, cheer, asleep, Boolean(recording)]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Nothing for this long, and he stands still. One timer, set again when it wakes, and gone with him; none while he listens.
+  useEffect(() => {
+    if (resting || mood === "listening") return;
+    const wait = () => power.restMs - (performance.now() - last.current);
+    const check = () => {
+      const left = wait();
+      if (left > 0) { timer = window.setTimeout(check, left); return; }
+      figure.current?.rest();
+      setResting(true);
+    };
+    let timer = window.setTimeout(check, Math.max(0, wait()));
+    return () => window.clearTimeout(timer);
+  }, [resting, mood, power.restMs]);
+
   return (
     <motion.div animate={controls} className="relative shrink-0" style={{ transformOrigin: "50% 100%" }}>
+      {/* His shadow is its own still piece under him: a filter on the figure itself would run again on every frame he moves. */}
+      <span aria-hidden className="pointer-events-none absolute inset-x-[20%] bottom-[3%] h-[9%] rounded-[50%] bg-black/25 blur-[5px] dark:bg-black/40" />
       {/* Over the circle that hides him, he shrinks into it, so it and what it says stay in sight. */}
       <motion.div animate={{ scale: armed ? 0.5 : 1 }} transition={{ type: "spring", stiffness: 420, damping: 26 }}>
       <motion.button
@@ -1504,10 +1593,10 @@ function Body({ mood, pose, status, level = 0, asleep, cheer = 0, glance = false
           onClick();
         }}
         className="block w-[104px] cursor-pointer touch-none rounded-3xl outline-none focus-visible:ring-3 focus-visible:ring-ring/40"
-        animate={bob}
+        animate={resting && mood !== "urgent" ? STILL : bob}
         style={{ transformOrigin: "50% 100%" }}
       >
-        <PerryFigure ref={figure} pose={rigPose} dim={asleep} className="pointer-events-none h-auto w-full drop-shadow-mascot" />
+        <PerryFigure ref={figure} pose={rigPose} dim={asleep} className="pointer-events-none h-auto w-full" />
       </motion.button>
       </motion.div>
       <StatusBadge status={asleep ? undefined : status} />

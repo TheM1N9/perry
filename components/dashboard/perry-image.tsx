@@ -33,6 +33,10 @@ export type PerryFigureHandle = {
   dragEnd: () => void;
   /** The pet-Perry walk, for a few seconds. */
   pet: () => void;
+  /** Still pose: the endless loops stop (the pet calls this after a while of nothing happening). Remembered across a remount of the rig. */
+  rest: () => void;
+  /** Moving again: pointer, an event or a state change. A no-op unless resting. */
+  wake: () => void;
 };
 
 /** How long the pet-Perry walk, a wave and the "done" cheer last before he is what he really is again. Timed here, not left to the rig: with less motion asked for the rig plays none of them out. */
@@ -55,6 +59,8 @@ export function PerryFigure({ pose = "idle", dim, className, ref }: { pose?: Per
   const cheered = useRef(false);
   const cheer = useRef<number | undefined>(undefined);
   const dragging = useRef(false);
+  /** Asked to rest: applied to the rig as soon as it is loaded, and again if it is ever drawn anew. */
+  const resting = useRef(false);
   const shown = () => (latest.current === "done" && cheered.current ? "idle" : latest.current);
   const settle = useCallback(() => {
     window.clearTimeout(hold.current);
@@ -82,6 +88,7 @@ export function PerryFigure({ pose = "idle", dim, className, ref }: { pose?: Per
       if (gone || !host.current) return;
       mounted = mount(host.current);
       rig.current = mounted;
+      if (resting.current) mounted.rest();
       mounted.setState(shown());
     });
     return () => {
@@ -103,6 +110,8 @@ export function PerryFigure({ pose = "idle", dim, className, ref }: { pose?: Per
     dragStart: () => { window.clearTimeout(hold.current); hold.current = undefined; dragging.current = true; rig.current?.dragStart(); },
     dragMove: (dx, dy) => rig.current?.dragMove(dx, dy),
     dragEnd: () => { dragging.current = false; settle(); },
+    rest: () => { if (dragging.current) return; resting.current = true; rig.current?.rest(); },
+    wake: () => { resting.current = false; rig.current?.wake(); },
     pet: () => {
       if (dragging.current) return;
       window.clearTimeout(hold.current);
