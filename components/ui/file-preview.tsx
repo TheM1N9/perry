@@ -1,12 +1,26 @@
 "use client";
 
 import { FileIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { pinchZoomImage } from "@/lib/pinch";
 import type { previewOf } from "@/convex/lib/library";
 import { LazyMarkdown, loadMarkdown, MarkdownLoading } from "@/components/dashboard/chat/lazy-markdown";
 import { AudioPlayer, VideoPlayer } from "./media-player";
 
 const TEXT_LIMIT = 200_000;
+
+/** An image a pinch (or Ctrl and the wheel) enlarges in place; a double click returns it. */
+function ZoomableImage({ src, name }: { src: string; name: string }) {
+  const box = useRef<HTMLDivElement>(null);
+  const image = useRef<HTMLImageElement>(null);
+  useEffect(() => (box.current && image.current ? pinchZoomImage(box.current, image.current) : undefined), []);
+  return (
+    <div ref={box} className="mx-auto max-h-[70vh] w-fit max-w-full overflow-auto rounded-xl">
+      {/* eslint-disable-next-line @next/next/no-img-element -- a file on this computer, served by /api/media */}
+      <img ref={image} src={src} alt={name} className="block max-h-[70vh] max-w-full object-contain" />
+    </div>
+  );
+}
 
 export function FilePreview({ item }: { item: { name: string; url: string; preview: ReturnType<typeof previewOf>; download?: string } }) {
   const [text, setText] = useState<string | null>(null);
@@ -43,8 +57,7 @@ export function FilePreview({ item }: { item: { name: string; url: string; previ
   );
   switch (item.preview) {
     case "image":
-      // eslint-disable-next-line @next/next/no-img-element -- a file on this computer, served by /api/media
-      return <img src={item.url} alt={item.name} className="mx-auto max-h-[70vh] max-w-full rounded-xl object-contain" />;
+      return <ZoomableImage key={item.url} src={item.url} name={item.name} />;
     case "video": return <VideoPlayer src={item.url} name={item.name} download={item.download ?? item.url} className="max-h-[70vh]" />;
     case "audio": return <AudioPlayer src={item.url} name={item.name} download={item.download ?? item.url} className="max-w-lg" />;
     case "pdf": return <iframe src={item.url} title={item.name} className="h-[70vh] w-full rounded-xl border" />;

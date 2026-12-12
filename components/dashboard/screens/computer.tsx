@@ -1,6 +1,5 @@
 "use client";
 
-import { Trash2Icon } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { useMutation, useQuery } from "@/client/react";
@@ -18,7 +17,7 @@ import { ActionButton, EmptyState, List, ListSkeleton, RelativeTime, Section, St
  * for Perry's turns and asks before it acts, as the chat's access says.
  * Nothing here listens on a port: every runner dials out, so none can be
  * reached from the internet. What one asks and waits on is in Needs you; its
- * rules and its record are under Access & approvals.
+ * rules and its record are in Settings.
  */
 export function Computers() {
   const { dashboardKey } = useSession();
@@ -70,7 +69,7 @@ function RunnerRow({ runner }: { runner: ComputeView["runners"][number] }) {
   );
 }
 
-/** Settings → Access & approvals: the requests a computer may run without asking, and asking on Telegram too. */
+/** Settings → Approval rules: the requests a computer may run without asking, and asking on Telegram too. */
 export function ApprovalRules() {
   const { dashboardKey } = useSession();
   const telegram = useQuery(api.dashboard.getCompute, { key: dashboardKey })?.telegramApprovals;
@@ -86,7 +85,7 @@ export function ApprovalRules() {
   });
 
   return (
-    <Section title="Always allowed" tip="Saved when you answer Always allow; a matching request then runs without asking. A decline is never remembered.">
+    <Section title="Always allowed" tip="Learned rules apply only to the action and location you confirmed, before Perry reads outside content in your reply.">
       {telegram?.ownerOnTelegram && (
         <label className="mb-4 flex cursor-pointer items-start justify-between gap-4">
           <span className="text-sm font-medium">Ask me on Telegram too</span>
@@ -101,19 +100,22 @@ export function ApprovalRules() {
           {rules.map((rule) => (
             <li key={rule.id} className="flex items-start gap-4 py-4">
               <div className="min-w-0 flex-1">
-                {rule.command && <code className="line-clamp-4 font-mono text-xs whitespace-pre-wrap [overflow-wrap:anywhere]">{rule.command}</code>}
-                <p className="mt-1.5 text-sm text-pretty">{rule.description}</p>
+                <StatusBadge tone={rule.kind === "learned" ? "success" : "neutral"}>{rule.kind === "learned" ? "Learned" : "Manual"}</StatusBadge>
+                {rule.command && <code className="mt-1.5 block font-mono text-xs whitespace-pre-wrap [overflow-wrap:anywhere]">{rule.command}</code>}
+                <p className="mt-1.5 text-sm [overflow-wrap:anywhere]">{rule.description}</p>
                 <p className="mt-0.5 flex flex-wrap gap-x-3 text-xs text-muted-foreground">
                   <span>{rule.runner}</span>
+                  <time dateTime={new Date(rule.createdAt).toISOString()}>{new Date(rule.createdAt).toLocaleDateString(undefined, { dateStyle: "medium" })}</time>
+                  <span className="nums">Approved {plural(rule.approvals, "time")}</span>
                   <span className="nums">Used {plural(rule.uses, "time")}</span>
                   {rule.lastUsedAt && <span>last <RelativeTime at={rule.lastUsedAt} /></span>}
                 </p>
               </div>
               {/* No question and no Undo: taking a permission away is the safe direction, and Always allow saves it again. */}
-              <Button variant="ghost" size="icon-sm" aria-label="Delete rule" className="shrink-0 text-muted-foreground hover:text-destructive"
+              <Button variant="ghost" size="sm" className="shrink-0 text-muted-foreground hover:text-destructive"
                 onClick={() => void deleteRule({ key: dashboardKey, id: rule.id })
-                  .then(() => toast.success("Deleted the rule. Matching requests ask again."), (cause) => toast.error(errorText(cause)))}>
-                <Trash2Icon />
+                  .then(() => toast.success("Rule revoked."), (cause) => toast.error(errorText(cause)))}>
+                Revoke
               </Button>
             </li>
           ))}

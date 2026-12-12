@@ -1922,11 +1922,14 @@ export const heldHandOff = internalQuery({
 /** Record outside evidence for memory provenance and standing-instruction protections (mcp.ts). */
 export const markOutside = internalMutation({
   args: { turnId: v.id("codexTurns") },
-  returns: v.null(),
+  // Only the call which atomically marked a clean owner turn can use a
+  // learned rule. Its own result still taints every subsequent call (#351).
+  returns: v.boolean(),
   handler: async (ctx, args) => {
     const turn = await ctx.db.get(args.turnId);
-    if (turn && turn.outsideAt === undefined) await ctx.db.patch(turn._id, { outsideAt: Date.now() });
-    return null;
+    if (!turn || turn.outsideAt !== undefined) return false;
+    await ctx.db.patch(turn._id, { outsideAt: Date.now() });
+    return turn.ownerTasks !== undefined;
   },
 });
 
