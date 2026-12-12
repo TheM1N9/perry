@@ -5,7 +5,7 @@ import { useMutation, useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { NOTICE_HEADING, noticePath, shownByHealthCard } from "@/lib/notice-actions";
+import { NOTICE_HEADING, noticePath } from "@/lib/notice-actions";
 import { useSession } from "@/lib/session";
 import { ActionButton } from "./common";
 
@@ -20,11 +20,10 @@ export function Notices({ className }: { className?: string }) {
   const dismiss = useMutation(api.notices.dismiss);
   const setDone = useMutation(api.todos.setDone);
   const pushBack = useMutation(api.todos.pushBack);
-  const shown = found?.filter((notice) => !shownByHealthCard(notice));
-  if (!shown?.length) return null;
+  if (!found?.length) return null;
   return (
     <div className={className}>
-      {shown.map((notice) => (
+      {found.map((notice) => (
         <Alert key={notice.id} variant="quiet" role="region" aria-label={NOTICE_HEADING[notice.kind]} data-notice={notice.kind}>
           <AlertTitle>{NOTICE_HEADING[notice.kind]}</AlertTitle>
           <AlertDescription className="whitespace-pre-line">{notice.text}</AlertDescription>

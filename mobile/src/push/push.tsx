@@ -9,7 +9,7 @@
  */
 import { router } from "expo-router";
 import { createContext, use, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AppState, Platform } from "react-native";
+import { Alert, AppState, Platform } from "react-native";
 import { BackendClient, BackendError } from "@/client/backend";
 import { useConvex } from "@/client/react";
 import { api } from "@/convex/_generated/api";
@@ -191,15 +191,18 @@ export function PushProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const next = actions[0];
     if (!next || sending.current) return;
+    // An approval's answer is told on the Board, where its tap leads; a to-do's tap leads to To-dos, which shows it done or not,
+    // so only a failure is said, as an alert, wherever the owner is.
+    const todo = next.kind === "todo";
     if (!reachable()) {
-      say({ tone: "quiet", text: "Your answer is sent when Perry is connected.", pending: true });
+      if (!todo) say({ tone: "quiet", text: "Your answer is sent when Perry is connected.", pending: true });
       return;
     }
     sending.current = true;
-    say({ tone: "quiet", text: "Sending your answer…", pending: true });
+    if (!todo) say({ tone: "quiet", text: "Sending your answer…", pending: true });
     const answer = next.kind === "approval" ? answerFromNotification(client, key, next.approvalId, next.approved) : answerTodo(client, key, next.todoId, next.done);
     void answer
-      .then(say)
+      .then((outcome) => { if (!todo) say(outcome); else if (outcome.tone === "warning") Alert.alert("Perry", outcome.text); })
       .finally(() => {
         sending.current = false;
         setActions((queue) => queue.slice(1));

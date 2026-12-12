@@ -41,7 +41,7 @@ export const sweep = internalMutation({
     const install = await ctx.db.query("installation").first();
     if (!install || install.paused?.at || !noticeOn(install.notices, "headsUp")) return null;
     const now = Date.now();
-    // Calls from the last three days, by their start, which is indexed: a few rows an hour.
+    // Calls from the last two weeks, newest first and at most 60, by their start, which is indexed: a few rows an hour. Follow-ups look at the last two days of them; commitments at all.
     const lately = await ctx.db.query("meetings").withIndex("by_started", (q) => q.gte("startedAt", now - COMMITMENTS_FROM_MS)).order("desc").take(MOST_MEETINGS);
     const recent = lately.filter((meeting) => meeting.startedAt >= now - TO_MS - 6 * 3_600_000);
     for (const meeting of recent) {

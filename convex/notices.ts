@@ -13,8 +13,8 @@ import { NOTICE, NOTICE_CLASSES, noticeLive, SHOWN_FOR_MS, vNoticeActions, vNoti
 export type OpenNotice = { id: Doc<"sent">["_id"]; kind: NoticeClass; text: string; at: number; actions: NoticeAction[] };
 
 const MOST_SHOWN = 4;
-/** Read a few more than are shown: some of what the index returns is settled or put away. */
-const READ_EACH = 12;
+/** Read more than are shown: a notice also has a record for each push and messaging copy, and some are settled or put away. */
+const READ_EACH = 60;
 
 export const open = query({
   args: { key: v.string() },

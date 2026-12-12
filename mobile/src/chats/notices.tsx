@@ -5,7 +5,6 @@ import { useMutation, useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { NoticeAction } from "@/convex/lib/notices";
 import { errorText } from "@/lib/format";
-import { shownByHealthCard } from "@/lib/notice-actions";
 import { Button, Notice } from "~/ui";
 
 /** The screen on this phone for an "open" action; where there is none (Engines, Apps, Devices, a schedule) the words say where to go. */
@@ -17,8 +16,9 @@ function hrefOf(action: Extract<NoticeAction, { kind: "open" }>): Href | null {
 
 /**
  * What Perry raised on his own and is still open (convex/notices.ts): a heads-up, the brief, good news, a failing
- * schedule, each with the one next step it carries as a button. A problem the health card above it already shows, with
- * its fix, is not said twice. A Perry from before it says nothing, and nothing shows.
+ * schedule, each with the one next step it carries as a button. The health card above it shows the live state of the
+ * default engine, the computer and connections with a one-tap fix; this is what Perry said about them, which also covers
+ * the other engines and plan limits. A Perry from before it says nothing, and nothing shows.
  */
 export function Notices({ serverKey }: { serverKey: string }) {
   const found = useOptionalQuery(api.notices.open, { key: serverKey }, { missingOk: true }).value;
@@ -27,8 +27,7 @@ export function Notices({ serverKey }: { serverKey: string }) {
   const pushBack = useMutation(api.todos.pushBack);
   const [busy, setBusy] = useState<string | null>(null);
   const [failed, setFailed] = useState<{ id: string; text: string } | null>(null);
-  const shown = found?.filter((notice) => !shownByHealthCard(notice));
-  if (!shown?.length) return null;
+  if (!found?.length) return null;
   const run = async (id: string, label: string, work: () => Promise<unknown>) => {
     setBusy(`${id}:${label}`);
     setFailed(null);
@@ -36,7 +35,7 @@ export function Notices({ serverKey }: { serverKey: string }) {
   };
   return (
     <View className="gap-3">
-      {shown.map((notice) => (
+      {found.map((notice) => (
         <Notice key={notice.id} tone="quiet" message={`${notice.text}${failed?.id === notice.id ? `\n${failed.text}` : ""}`}>
           {notice.actions.map((action) => {
             if (action.kind === "open") {

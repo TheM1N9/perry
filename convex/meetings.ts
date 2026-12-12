@@ -1381,7 +1381,7 @@ async function briefOf(ctx: QueryCtx, event: Doc<"upcomingMeetings">): Promise<B
 /** The brief is said this long before the meeting starts (a sweep every 5 minutes sees every meeting once in it). */
 const BRIEF_BEFORE_MS = 10 * 60_000;
 
-/** "Tue 15:00", on the owner's clock, for the day a meeting was held. */
+/** "Tue 12 Dec", on the owner's clock, for the day a meeting was held. */
 const dayOf = (at: number, timezone: string) => new Date(at).toLocaleDateString("en-GB", { timeZone: timezone, weekday: "short", day: "numeric", month: "short" });
 
 /**
@@ -1397,14 +1397,14 @@ export const briefSweep = internalMutation({
     const install = await ctx.db.query("installation").first();
     if (!install || install.paused?.at || !noticeOn(install.notices, "headsUp")) return null;
     const now = Date.now();
-    const near = (await ctx.db.query("upcomingMeetings").collect()).filter((event) => event.startsAt > now && event.startsAt - now <= BRIEF_BEFORE_MS);
+    const near = (await ctx.db.query("upcomingMeetings").collect()).filter((event) => !event.dismissedAt && event.startsAt > now && event.startsAt - now <= BRIEF_BEFORE_MS);
     if (!near.length) return null;
     const timezone = await timezoneOf(ctx);
     for (const event of near) {
       const key = `meeting-brief:${event.eventId.slice(0, 120)}:${event.startsAt}`;
       if (await noticeSaid(ctx, key)) continue;
       const brief = await briefOf(ctx, event);
-      if (!brief.agenda && !brief.before.length && !brief.open.length) continue;
+      if (!brief.agenda && !brief.before[0]?.decisions.length && !brief.open.length) continue;
       const lines = [`“${clip(event.title, 80)}” starts in ${Math.max(1, Math.round((event.startsAt - now) / 60_000))} minutes.`];
       if (brief.agenda) lines.push(`Agenda: ${clip(brief.agenda.replace(/\s+/g, " ").trim(), 200)}`);
       const last = brief.before[0];
@@ -1412,7 +1412,7 @@ export const briefSweep = internalMutation({
       if (brief.open.length) lines.push(`Still open:\n${brief.open.slice(0, 3).map((item) => `• ${clip(item.text, 120)}${item.owner ? ` (${clip(item.owner, 40)})` : ""}`).join("\n")}${brief.open.length > 3 ? `\n…and ${brief.open.length - 3} more.` : ""}`);
       await ctx.scheduler.runAfter(0, internal.notify.notice, {
         kind: "headsUp", key, topic: `meeting-brief-${event._id}`, text: lines.join("\n\n"),
-        actions: [{ kind: "open", label: "Open meeting", to: "meeting" }], expiresAt: event.startsAt + 5 * 60_000,
+        actions: [{ kind: "open", label: "Open meeting", to: "meeting" }], expiresAt: event.startsAt,
       });
     }
     return null;

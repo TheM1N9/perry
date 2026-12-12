@@ -517,12 +517,12 @@ function Pet() {
     preferences.setItem(LIMIT_STORAGE, JSON.stringify([...seen, limit.mark].slice(-20)));
     setLimitNews({ mark: limit.mark, until: Date.now() + LIMIT_SHOWS_MS });
   }, [limit?.mark, preferences]);
-  // What Perry raised on his own and is still open, with the button each carries. The server keeps what was said, so a second pet or the phone
-  // is not told again; here only the id of the one bubble is kept.
+  // What Perry raised on his own and is still open, with the button each carries. The server keeps what is open (and said it to the phone
+  // once); here only the id of the one bubble is kept, so a pet started again within minutes of a notice says it once more.
   const notices = useOptionalQuery(api.notices.open, { key }, { missingOk: true }).value;
   const dismissNotice = useMutation(api.notices.dismiss);
   const [noticeUp, setNoticeUp] = useState<{ id: Id<"sent">; until: number } | null>(null);
-  const freshNotice = notices?.find((notice) => Date.now() - notice.at < NOTICE_FRESH_MS)?.id;
+  const freshNotice = notices?.find((notice) => now - notice.at < NOTICE_FRESH_MS)?.id;
   useEffect(() => {
     if (freshNotice) setNoticeUp((before) => before?.id === freshNotice ? before : { id: freshNotice, until: Date.now() + NOTICE_SHOWS_MS });
   }, [freshNotice]);
