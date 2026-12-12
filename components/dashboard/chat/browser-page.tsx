@@ -2,24 +2,29 @@
 
 import { useEffect, useRef, type RefObject } from "react";
 import type { BrowserInput } from "@/lib/browser-protocol";
+import { pinchStep } from "@/lib/pinch";
 
 const modifiers = (event: { altKey: boolean; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }) =>
   (event.altKey ? 1 : 0) | (event.ctrlKey ? 2 : 0) | (event.metaKey ? 4 : 0) | (event.shiftKey ? 8 : 0);
 type Pointer = Extract<BrowserInput, { type: "pointer" }>;
 type Wheel = Extract<BrowserInput, { type: "wheel" }>;
 
-export function BrowserPage({ image, imageRef, title, paused, viewport, onInput }: {
+export function BrowserPage({ image, imageRef, title, paused, viewport, onInput, onZoom }: {
   image: string;
   imageRef: RefObject<HTMLImageElement | null>;
   title: string;
   paused: boolean;
   viewport: { width: number; height: number };
   onInput: (input: BrowserInput) => Promise<void>;
+  /** A pinch, once its fingers rest: the factor to zoom the page by (above 1 is in). */
+  onZoom: (factor: number) => void;
 }) {
   const surface = useRef<HTMLDivElement>(null);
   const keyboard = useRef<HTMLTextAreaElement>(null);
   const input = useRef(onInput);
   input.current = onInput;
+  const zoom = useRef(onZoom);
+  zoom.current = onZoom;
   const pointer = useRef<Pointer | null>(null);
   const wheel = useRef<Wheel | null>(null);
   const schedule = useRef(() => {});
@@ -58,8 +63,17 @@ export function BrowserPage({ image, imageRef, title, paused, viewport, onInput 
         enqueue();
       }
     };
+    // A pinch comes as a wheel with Ctrl held. The steps add up and are sent once the fingers rest, as one change of the page's size.
+    let pinch = 1;
+    let rest = 0;
     const scroll = (event: WheelEvent) => {
       event.preventDefault();
+      if (event.ctrlKey) {
+        pinch *= pinchStep(event);
+        clearTimeout(rest);
+        rest = window.setTimeout(() => { const factor = pinch; pinch = 1; if (active) zoom.current(factor); }, 180);
+        return;
+      }
       const rect = element.getBoundingClientRect();
       const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.height : 1;
       const pending = wheel.current;
@@ -78,6 +92,7 @@ export function BrowserPage({ image, imageRef, title, paused, viewport, onInput 
       active = false;
       schedule.current = () => {};
       cancelAnimationFrame(frame);
+      clearTimeout(rest);
       element.removeEventListener("wheel", scroll);
       pointer.current = null;
       wheel.current = null;
