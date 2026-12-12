@@ -143,6 +143,7 @@ import type * as settle from "../settle.js";
 import type * as skills from "../skills.js";
 import type * as speakers from "../speakers.js";
 import type * as speech from "../speech.js";
+import type * as suggestions from "../suggestions.js";
 import type * as sync from "../sync.js";
 import type * as taskDecisions from "../taskDecisions.js";
 import type * as tasks from "../tasks.js";
@@ -304,6 +305,7 @@ declare const fullApi: ApiFromModules<{
   skills: typeof skills;
   speakers: typeof speakers;
   speech: typeof speech;
+  suggestions: typeof suggestions;
   sync: typeof sync;
   taskDecisions: typeof taskDecisions;
   tasks: typeof tasks;

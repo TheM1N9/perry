@@ -104,12 +104,13 @@ const NO_FILES: ReadonlyArray<{ path: string; url: string }> = [];
 /** Message rows mounted while the reader is at the end; "Load earlier messages" adds MOUNT_STEP, and the end takes them away again. */
 const MOUNTED_ROWS = 150;
 const MOUNT_STEP = 50;
+/** For a brand-new owner, with nothing of theirs yet to suggest from (convex/suggestions.ts). */
 const STARTERS = [
   "Plan my day tomorrow",
   "Remind me to call Mum on Sunday",
   "Take notes in my next meeting",
-  "Every Monday, summarise my week",
 ];
+const SUGGESTION_REFRESH_MS = 5 * 60_000;
 
 const COMMANDS = [
   { command: "/model", hint: "List the models, or /model <name> to switch this chat" },
@@ -256,6 +257,18 @@ export function ChatScreen() {
   const modelQuery = useOptionalQuery(api.models.options, selectedId && !ownerChatReady ? "skip" : {
     key: dashboardKey, ...(selectedId ? { conversationId: selectedId } : newIn ? { projectId: newIn.id } : {}), ...(draftTarget ? { runnerId: draftTarget } : {}),
   });
+  // Perry's suggestions follow the owner's data live; this clock only moves on, so one whose time has passed goes too.
+  const [suggestClock, setSuggestClock] = useState(() => Math.floor(Date.now() / SUGGESTION_REFRESH_MS));
+  useEffect(() => {
+    if (selectedId) return;
+    const timer = setInterval(() => setSuggestClock(Math.floor(Date.now() / SUGGESTION_REFRESH_MS)), SUGGESTION_REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [selectedId]);
+  const suggestedNow = useQuery(api.suggestions.forNewChat, selectedId ? "skip" : { key: dashboardKey, at: suggestClock });
+  // The clock's tick is a new query that answers a moment later; the last answer stays up until it does, so the chips do not blink.
+  const lastSuggested = useRef<string[] | undefined>(undefined);
+  if (suggestedNow !== undefined) lastSuggested.current = suggestedNow;
+  const suggested = suggestedNow ?? lastSuggested.current;
   const defaultAccess = useQuery(api.dashboard.getDefaultAccess, { key: dashboardKey });
   const lastPicks = useQuery(api.dashboard.getLastPicks, { key: dashboardKey });
   const defaultEngine = useQuery(api.dashboard.getDefaultEngine, { key: dashboardKey });
@@ -1423,17 +1436,15 @@ export function ChatScreen() {
             </>}
           />
           <p className="mt-2 text-center text-xs text-muted-foreground">
-            {access === "full"
-              ? <span className="text-warning">Full access: {assistant} acts on this computer without asking. Every command still shows in Activity.</span>
-              : app
-                ? <>Your {app} chat. What you write here, and {assistant}&apos;s reply, also go to {app}.</>
-                : <>Type <Kbd className="font-mono">/</Kbd> for commands, <Kbd className="font-mono">$</Kbd> for skills.</>}
+            {app
+              ? <>Your {app} chat. What you write here, and {assistant}&apos;s reply, also go to {app}.</>
+              : <>Type <Kbd className="font-mono">/</Kbd> for commands, <Kbd className="font-mono">$</Kbd> for skills.</>}
           </p>
-          {!selectedId && (
-            <div className={cn("mt-4 flex flex-wrap justify-center gap-2", (Boolean(draft) || files.length > 0) && "invisible")} aria-hidden={Boolean(draft) || files.length > 0}>
-              {STARTERS.map((text, index) => (
+          {!selectedId && suggested !== undefined && (
+            <div className={cn("mt-3 flex flex-wrap justify-center gap-1.5", (Boolean(draft) || files.length > 0) && "invisible")} aria-hidden={Boolean(draft) || files.length > 0}>
+              {(suggested.length ? suggested : STARTERS).map((text, index) => (
                 // Straight after the welcome page the chips arrive in an uneven wave, once; each delay is its own.
-                <Button key={text} variant="outline" className={cn("h-9 rounded-full px-4 font-normal text-muted-foreground hover:text-foreground", first && "onb-wave")} style={first ? { "--d": `${180 + index * 45 - index * index * 5}ms` } as React.CSSProperties : undefined} onClick={() => { setDraft(text); composer.current?.focus(); }}>
+                <Button key={`${index}:${text}`} variant="outline" className={cn("h-7 rounded-full px-3 text-xs font-normal text-muted-foreground/80 hover:text-foreground", first && "onb-wave")} style={first ? { "--d": `${180 + index * 45 - index * index * 5}ms` } as React.CSSProperties : undefined} onClick={() => { setDraft(text); composer.current?.focus(); }}>
                   {text}
                 </Button>
               ))}
