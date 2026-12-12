@@ -79,7 +79,13 @@ export const snapshot = internalQuery({
     const chat = await ctx.db.get(args.chatId);
     const activity = chat ? await readActivity(ctx, args.chatId) : null;
     if (!chat || !activity?.running) return { title: chat ? titleOf(chat) : "Perry", running: null };
-    const question = (await ctx.db.query("userQuestions").withIndex("by_chat", (q) => q.eq("conversationId", args.chatId).eq("status", "pending")).first()) !== null;
+    // Only a question of a turn still running, as the chat shows it (questions.pending): one left by a stopped turn waits on nobody.
+    const asked = await ctx.db.query("userQuestions").withIndex("by_chat", (q) => q.eq("conversationId", args.chatId).eq("status", "pending")).collect();
+    let question = false;
+    for (const row of asked) {
+      const turn = await ctx.db.get(row.turnId);
+      if (turn?.status === "running" && !turn.stopRequested) { question = true; break; }
+    }
     const approval = activity.step?.pose === "waiting" && activity.step.live;
     return {
       title: titleOf(chat),

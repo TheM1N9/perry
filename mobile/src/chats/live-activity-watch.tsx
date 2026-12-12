@@ -60,7 +60,11 @@ export function ChatLiveActivity() {
       for (const item of outbox.snapshot()) {
         if (item.chatId && item.stage !== "failed" && item.at >= since && (!newest || item.at > newest.at)) newest = { id: item.chatId, at: item.at };
       }
-      if (newest && (sentRef.current?.id !== newest.id || sentRef.current.at < newest.at)) setSent(newest);
+      if (newest && (sentRef.current?.id !== newest.id || sentRef.current.at < newest.at)) {
+        // One chat at a time: the newest replaces the older, whose activity goes.
+        if (sentRef.current && sentRef.current.id !== newest.id) void chatActivity.end(sentRef.current.id);
+        setSent(newest);
+      }
     };
     look();
     return outbox.subscribe(look);
@@ -107,7 +111,12 @@ export function ChatLiveActivity() {
     const opened = path.split("/")[2] ?? "";
     const sync = (state: string | null | undefined) => {
       if (inChat(state)) void chatActivity.end(opened);
-      if (canPush && chat) tell("push:setActivityAway", { away: !inChat(state) || opened !== chat });
+      if (canPush && chat) {
+        const away = !inChat(state) || opened !== chat;
+        // Followed again each time it goes away: the computer lets go of the chat when its activity ends.
+        if (away) tell("push:followActivityChat", { chatId: chat });
+        tell("push:setActivityAway", { away });
+      }
     };
     sync(AppState.currentState);
     const subscription = AppState.addEventListener("change", sync);

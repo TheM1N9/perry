@@ -57,7 +57,8 @@ public enum ChatBridge {
     for activity in Activity<PerryChatAttributes>.activities where activity.attributes.chatId == chatId {
       var state = activity.content.state
       state.step = "Open Perry to stop it"
-      await activity.update(ActivityContent(state: state, staleDate: activity.content.staleDate))
+      // No stale date: the activity says this, and not that it is out of date.
+      await activity.update(ActivityContent(state: state, staleDate: nil))
     }
   }
 }

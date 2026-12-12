@@ -99,7 +99,8 @@ public final class ChatActivityModule: Module {
         self?.tokens[chatId] = token
         self?.sendEvent("onToken", ["chatId": chatId, "token": token])
       }
-      // The activity ended: its token goes with it.
+      // The activity ended: its token goes with it. Not when this task was only replaced by another for the same chat.
+      guard !Task.isCancelled else { return }
       self?.tokens[chatId] = nil
       self?.tokenTasks[chatId] = nil
     }

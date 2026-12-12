@@ -123,7 +123,10 @@ export const unregister = mutation({
     assertDashboardKey(args.key);
     const device = await phone(ctx, args.device);
     for (const row of await tokensOf(ctx, device._id)) await ctx.db.delete(row._id);
-    for (const row of await ctx.db.query("liveActivities").withIndex("by_device", (q) => q.eq("device", device._id)).collect()) await ctx.db.delete(row._id);
+    // Live Activities have a permission of their own: only the follow ends here (forgetActivity, when the phone is unpaired).
+    for (const row of await ctx.db.query("liveActivities").withIndex("by_device", (q) => q.eq("device", device._id)).collect()) {
+      await ctx.db.patch(row._id, { follows: undefined, token: undefined, startedAt: undefined, lastPushAt: undefined, lastSaid: undefined, scheduled: undefined });
+    }
     return null;
   },
 });
@@ -140,6 +143,18 @@ async function activityRow(ctx: MutationCtx, device: Id<"petDevices">): Promise<
   if (found[0]) return found[0];
   return (await ctx.db.get(await ctx.db.insert("liveActivities", { device })))!;
 }
+
+/** The phone is unpaired: nothing of its Live Activity is kept, the token for starting one with it. */
+export const forgetActivity = mutation({
+  args: { key: v.string(), device: v.optional(v.id("petDevices")) },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    assertDashboardKey(args.key);
+    const device = await phone(ctx, args.device);
+    for (const row of await ctx.db.query("liveActivities").withIndex("by_device", (q) => q.eq("device", device._id)).collect()) await ctx.db.delete(row._id);
+    return null;
+  },
+});
 
 /** The system's token for starting the activity by push, once it has one and whenever it changes: one a phone. */
 export const setActivityStartToken = mutation({
