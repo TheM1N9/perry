@@ -139,11 +139,12 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm install --dir pet --frozen-lockfile
       - run: pnpm --dir pet exec node node_modules/electron/install.js
+      # Cloud speech can still use the local speaker models. Keep that smaller
+      # cache separate so it cannot fill the Whisper key on a cold run.
       - uses: actions/cache@v6
-        if: matrix.mode != 'cloud'
         with:
           path: ${{ runner.temp }}/meeting-models
-          key: meeting-whisper-small-q8-${{ runner.os }}-v1
+          key: meeting-${{ matrix.mode == 'cloud' && 'diarizer' || 'whisper-small-q8' }}-${{ runner.os }}-v1
       - name: Install a WASAPI rendering endpoint on the disposable VM
         if: runner.os == 'Windows'
         shell: powershell
