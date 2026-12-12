@@ -5,7 +5,7 @@ import {
 } from "lucide-react";
 import { AnimatePresence, motion, useAnimationControls, useReducedMotion } from "motion/react";
 import { catchError, type ErrorInfo } from "next/error";
-import { toast } from "sonner";
+import { toast, useSonner } from "sonner";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useConnection, useConvex, useMutation, useOptionalQuery, usePaginatedQuery, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
@@ -1320,18 +1320,22 @@ const PlaceContext = createContext<Place>(CORNER);
 function Stage({ bubble, children }: { bubble: ReactNode; children: ReactNode }) {
   const [place, setPlace] = useState(CORNER);
   useEffect(() => window.perryPet?.onPlace?.(setPlace), []);
-  // The window has room round him only while there is a bubble or panel to show in it, and until the last one has gone.
-  const shown = Boolean(bubble);
-  const showing = useRef(shown);
-  useEffect(() => { showing.current = shown; }, [shown]);
+  // The window has room round him only while there is something to show in it (a bubble, the panel, a toast), and for a moment after the last has gone, so an exit is not cut short.
+  const { toasts } = useSonner();
+  const shown = Boolean(bubble) || toasts.length > 0;
   const [roomy, setRoomy] = useState(shown);
   if (shown && !roomy) setRoomy(true);
   useEffect(() => window.perryPet?.room?.(roomy), [roomy]);
+  useEffect(() => {
+    if (shown) return;
+    const timer = window.setTimeout(() => setRoomy(false), 700);
+    return () => window.clearTimeout(timer);
+  }, [shown]);
   return (
     <PlaceContext.Provider value={place}>
       <main className="fixed inset-0 grid select-none overflow-hidden p-3" style={{ gridTemplateRows: `minmax(0, 1fr) auto ${-place.y}px` }}>
         <div className={cn("flex min-h-0 justify-end", place.below ? "row-start-3 items-start pt-2.5" : "row-start-1 items-end pb-1")}>
-          <AnimatePresence mode="wait" onExitComplete={() => { if (!showing.current) setRoomy(false); }}>{bubble}</AnimatePresence>
+          <AnimatePresence mode="wait">{bubble}</AnimatePresence>
           {/* From the bubble's right edge to his, given up as far as it takes to keep the bubble in the window. */}
           <span aria-hidden className="min-w-0 shrink" style={{ flexBasis: 28 - place.x }} />
         </div>

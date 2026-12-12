@@ -395,11 +395,21 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     if (solid) win.setIgnoreMouseEvents(false);
     else {
       probed = null;
-      win.setIgnoreMouseEvents(true);
-      // The Notetaker's pill forwards, and its hook is put back by turning that off and on again.
-      meetingPrompt?.reforward(() => {});
+      if (probing) {
+        win.setIgnoreMouseEvents(true);
+        // The Notetaker's pill forwards, and its hook is put back by turning that off and on again.
+        meetingPrompt?.reforward(() => {});
+      } else {
+        // A page from before cursorWatch (this pet paired with an older Perry) answers no probe: it hears the pointer only if its moves are forwarded.
+        win.setIgnoreMouseEvents(true, { forward: false });
+        if (meetingPrompt) meetingPrompt.reforward(() => win.setIgnoreMouseEvents(true, { forward: true }));
+        else win.setIgnoreMouseEvents(true, { forward: true });
+      }
     }
-    if (!cursorTimer) cursorTimer = setTimeout(cursorWatch, CURSOR_MS.far);
+    if (!probing) {
+      clearTimeout(cursorTimer);
+      cursorTimer = null;
+    } else if (!cursorTimer) cursorTimer = setTimeout(cursorWatch, CURSOR_MS.far);
   };
   /**
    * Where the pointer is, a few times a second, while he is on screen (applyMouse starts it and says when to stop):
@@ -409,6 +419,8 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
    * (not while he is being dragged, when his window trails the pointer).
    */
   let cursorTimer = null;
+  /** Whether his page answers probes (pet:probing): one from before does not, and has his window forward the pointer's moves instead. */
+  let probing = false;
   const CURSOR_MS = { far: 250, near: 150, inside: 100 };
   /** Where in his window the pointer was when his page was last asked, so a pointer that has not moved is not asked about again. */
   let probed = null;
@@ -416,7 +428,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
   function cursorWatch() {
     cursorTimer = null;
     const target = liveWindow();
-    if (quitting || !target || !target.isVisible() || ghost || away()) return;
+    if (quitting || !probing || !target || !target.isVisible() || ghost || away()) return;
     const point = screen.getCursorScreenPoint();
     const box = target.getBounds();
     const [dx, dy] = [point.x - box.x, point.y - box.y];
@@ -641,8 +653,9 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
   function makeWindow() {
     const old = win;
     solid = false;
-    // A new page has nothing to show yet, and says when it has (pet:room).
+    // A new page has nothing to show yet, and says when it has (pet:room), and whether it answers probes (pet:probing).
     roomy = true;
+    probing = false;
     // A page that was resizing his panel is gone: its end will not come.
     if (resizing) { resizing = null; }
     standAt(spot);
@@ -1111,6 +1124,11 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     ipcMain.on("pet:solid", (event, on) => {
       if (!ownPage(event)) return;
       solid = Boolean(on);
+      applyMouse();
+    });
+    ipcMain.on("pet:probing", (event, on) => {
+      if (!ownPage(event) || probing === Boolean(on)) return;
+      probing = Boolean(on);
       applyMouse();
     });
     // His page has a bubble or panel to show (or has none): his window is the whole of it, or only his body.

@@ -19,7 +19,9 @@ contextBridge.exposeInMainWorld("perryPet", {
   onProbe: (listener) => {
     const handler = (_event, x, y) => listener(x === null ? null : Number(x), y === null ? null : Number(y));
     ipcRenderer.on("pet:probe", handler);
-    return () => ipcRenderer.off("pet:probe", handler);
+    // A shell that asks nothing of a page from before keeps forwarding the pointer's moves to it; this page answers, so it need not.
+    ipcRenderer.send("pet:probing", true);
+    return () => { ipcRenderer.off("pet:probe", handler); ipcRenderer.send("pet:probing", false); };
   },
   // Whether his page has a bubble or panel to show: his window is the whole of it, or only his body (pet/main.js compactFrame).
   room: (on) => ipcRenderer.send("pet:room", Boolean(on)),
