@@ -2,6 +2,7 @@
 
 import type { AuthConfigRetrieveResponse, Composio } from "@composio/core";
 import { v } from "convex/values";
+import { connectorScope } from "./lib/approvalLearning";
 import { internal } from "./_generated/api";
 import { internalAction } from "./_generated/server";
 import { vSource } from "./schema";
@@ -623,7 +624,7 @@ export const search = internalAction({
 
 /** Bounded preparation calls fail closed unless provider metadata identifies the exact operation as read-only. */
 export const execute = internalAction({
-  args: { slug: v.string(), calendarRefresh: v.optional(v.boolean()), args: v.optional(v.any()), accountId: v.optional(v.string()), readOnly: v.optional(v.boolean()), conversationId: v.optional(v.id("conversations")), turnId: v.optional(v.id("codexTurns")), requestId: v.optional(v.string()) },
+  args: { slug: v.string(), calendarRefresh: v.optional(v.boolean()), args: v.optional(v.any()), accountId: v.optional(v.string()), readOnly: v.optional(v.boolean()), firstOutside: v.optional(v.boolean()), conversationId: v.optional(v.id("conversations")), turnId: v.optional(v.id("codexTurns")), requestId: v.optional(v.string()) },
   handler: async (
     ctx,
     input,
@@ -689,10 +690,12 @@ export const execute = internalAction({
         const scope = JSON.stringify({ accountId: selected.accountId, toolkit: selected.toolkit, slug: input.slug, args: input.args ?? {} }, (_key, value) => value && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value);
         if (scope.length > 12_000) return { ok: false, error: "This operation is too large to review. Prepare a smaller operation." };
         requestId = input.requestId ?? `${input.turnId}:${createHash("sha256").update(scope).digest("hex")}`;
-        const reserved = await ctx.runMutation(internal.approvals.connected, { conversationId: input.conversationId, turnId: input.turnId, requestId, scope, slug: input.slug });
+        const learnable = input.firstOutside && !tool.tags?.includes("destructiveHint")
+          ? connectorScope(selected.toolkit, selected.accountId, input.slug, input.args ?? {}) : undefined;
+        const reserved = await ctx.runMutation(internal.approvals.connected, { conversationId: input.conversationId, turnId: input.turnId, requestId, scope, slug: input.slug, learnable });
         if (!reserved.id) return { ok: false, state: "scope_changed", requestId, error: reserved.error };
         const id = reserved.id;
-        const claim = await ctx.runMutation(internal.approvals.claimConnected, { id, turnId: input.turnId });
+        const claim = await ctx.runMutation(internal.approvals.claimConnected, { id, turnId: input.turnId, learnable });
         if (claim.state === "done") return claim.result ? { ...JSON.parse(decryptCredential("secrets", claim.result)), requestId } : { ok: true, state: "done", requestId, error: "This operation already completed. Its response is no longer retained; inspect the destination account for the outcome. It was not repeated." };
         if (claim.state !== "claimed") return { ok: false, state: claim.state, requestId, ...(claim.state === "pending" ? { approvalId: id } : {}), error: claim.state === "pending" ? "Waiting for the owner to review this exact operation." : ["executing", "unknown"].includes(claim.state) ? "This operation entered execution and will not be repeated. Check the destination account before preparing a new operation; its outcome may be unknown." : "The operation was declined, expired or stopped. Tell the owner where things stand." };
         claimed = id;
