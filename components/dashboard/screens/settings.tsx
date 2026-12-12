@@ -57,18 +57,20 @@ import { ChatRetention } from "../chat-retention";
 /**
  * What each section of Settings holds (lib/settings.ts names them and puts
  * them in groups). Each key sits beside what it unlocks; the Composio key is
- * with the connectors, in Apps & skills. People has pages of its own (people.tsx).
+ * under Advanced, in Connected apps (the connectors link there). People has pages of its own (people.tsx).
  */
 const SECTIONS: Record<Exclude<SettingsSection, "people">, () => ReactNode> = {
   general: () => <><YourAssistant /><Preferences /><Updates /></>,
   engines: () => <EnginesSection />,
   devices: () => <DevicesSection />,
-  access: () => <><NewChatAccess /><ApprovalRules /><RecentRequests /></>,
+  access: () => <><NewChatAccess /><RecentRequests /></>,
+  "approval-rules": ApprovalRules,
   chats: () => <ChatRetention />,
   notifications: () => <Manners />,
   telegram: () => <Telegram />,
   whatsapp: () => <WhatsApp />,
   "desktop-pet": () => <><DesktopPet /><Shortcuts /><MeetingSettings groqKey={<KeyRow name="GROQ_API_KEY" className="mt-3 border-t" />} /></>,
+  composio: () => <Section title="Composio" description="The key Perry connects your apps with. Saving or clearing it starts the connectors over."><KeyRow name="COMPOSIO_API_KEY" className="pt-0" /></Section>,
   activity: () => <Activity />,
   internet: () => <Internet />,
   logins: () => <Logins />,
@@ -746,8 +748,8 @@ function ThemeChoice<Value extends string>({ label, value, onChange }: { label: 
 
 /**
  * One service key, entered beside what it unlocks: the Telegram bot token in
- * Telegram, the Gemini API key with the engines, the Composio key with the
- * connectors. A key entered here is write-only: it is saved on this computer,
+ * Telegram, the Gemini API key with the engines, the Composio key under
+ * Settings › Connected apps. A key entered here is write-only: it is saved on this computer,
  * and nothing reads one back to the page. You see whether it is set, where it
  * came from, and its last four characters. One saved here overrides one in
  * .env.local; clearing it falls back to that one.
