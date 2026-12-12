@@ -321,7 +321,8 @@ async function handleRpc(ctx: ActionCtx, request: Request): Promise<Response> {
         }
       }
       // Whether the turn read something from outside before this call: what it writes is from outside (issue #136).
-      if (READS_OUTSIDE.has(name) || name === "read_chat" || name === "read_chat_attachment") await ctx.runMutation(internal.codex.markOutside, { turnId: access.turnId });
+      const firstOutside: boolean = (READS_OUTSIDE.has(name) || name === "read_chat" || name === "read_chat_attachment")
+        && await ctx.runMutation(internal.codex.markOutside, { turnId: access.turnId });
       const outside = !(await ctx.runQuery(internal.codex.outwardAllowed, { turnId: access.turnId }));
       const acting = standing(name, input);
       if (acting && outside) {
@@ -343,7 +344,7 @@ async function handleRpc(ctx: ActionCtx, request: Request): Promise<Response> {
         const cancellable = internet || name === "browser" || name === "upload_files" || name === "run_action";
         const timer = cancellable ? setInterval(() => void check(), 500) : undefined;
         const signal = AbortSignal.any([request.signal, controller.signal, AbortSignal.timeout(11 * 60_000)]);
-        const bound = { ...tool, ctx: { ...ctx, userId: access.userId, threadId: access.threadId, fromJob: access.fromJob, conversationId: access.conversationId, turnId: access.turnId, outside, readOnly: bounded, signal } };
+        const bound = { ...tool, ctx: { ...ctx, userId: access.userId, threadId: access.threadId, fromJob: access.fromJob, conversationId: access.conversationId, turnId: access.turnId, outside, firstOutside: firstOutside && !bounded, readOnly: bounded, signal } };
         let output: unknown;
         try {
           if (cancellable) await check();
