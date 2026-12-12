@@ -398,7 +398,7 @@ function PanelBody({ panel, mode, reasons, conversationId, project, details, wid
     : null;
 
   return <div ref={root} className="flex min-h-0 flex-1 flex-col">
-    <div className="flex h-12 shrink-0 items-center gap-1 border-b pr-1.5 pl-2" data-panel-tabbar>
+    <div className="flex h-12 shrink-0 items-center gap-1 border-b pr-1.5 pl-2" data-panel-tabbar data-desktop-bar="">
       {/* Scrolls sideways when tabs run out of room, which clips anything drawn outside a tab: their focus rings are inset. */}
       <div ref={tablist} role="tablist" aria-label="Chat panel" className="flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
         {state.tabs.map((id) => {
