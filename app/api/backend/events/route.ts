@@ -117,12 +117,14 @@ export async function GET(request: Request) {
   if (!await mayWatch(request)) return new Response("Sign in to follow Perry's changes.", { status: 401, headers: { "cache-control": "no-store" } });
   if (request.signal.aborted) return new Response(null, { status: 499 });
   const signal = shutdown ? AbortSignal.any([request.signal, shutdown]) : request.signal;
+  const pet = await petOf(request);
+  if (request.signal.aborted) return new Response(null, { status: 499 });
+  // After the last await: from the limit check to hub.add (in the stream's start, run synchronously) nothing yields,
+  // so concurrent requests cannot all pass the limit before one registers.
   const hub = hubOf(backend());
   if (hub.streams.size >= STREAM_LIMIT) {
     return new Response("Too many open change streams.", { status: 429, headers: { "Retry-After": "5" } });
   }
-  const pet = await petOf(request);
-  if (request.signal.aborted) return new Response(null, { status: 499 });
   const unlink = pet ? link(backend(), pet) : () => {};
   let cleanup = () => {};
   const stream = new ReadableStream<Uint8Array>({
