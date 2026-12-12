@@ -18,8 +18,9 @@ type Prepared = { v: 1; base: string | null; on: string; told: Record<string, st
 /** The digests a chat keeps: the session they hold for. */
 type Kept = { v: 1; session: string; on: string; told: Record<string, string> };
 
-/** Session digests kept separately from pinned sections. */
+/** Digest of the assistant’s name and personality in this engine session. */
 export const IDENTITY_KEY = "(assistant identity)";
+/** Digest of About me, kept apart from the individual pinned sections. */
 export const ABOUT_KEY = "(about me)";
 
 /** The engine and model a session's digests hold for. */

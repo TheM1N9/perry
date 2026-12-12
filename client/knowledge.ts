@@ -135,7 +135,10 @@ export function useKnowledge(key: string) {
   for (const a of writing?.answers ?? []) preference("answer", a.text, a.id);
   for (const style of writing?.style ?? []) preference("style", style);
   for (const word of writing?.words ?? []) preference("words", word);
-  groups.push({ title: "Answers, style and vocabulary", items: preferences, empty: "No saved answer preferences, writing style or vocabulary yet." }, {
+  groups.push({
+    title: "Answers, style and vocabulary", items: preferences,
+    empty: writing ? "No preferences saved yet." : "Your writing preferences will appear here when available.",
+  }, {
     title: "People", empty: "No people yet.",
     items: people.results.map(p => ({
       id: p.id, title: p.name, detail: [p.role, p.company, ...p.emails].filter(Boolean).join(" · "),
@@ -179,9 +182,9 @@ function usePersonalSkills(key: string): Item[] {
     }).catch(() => { if (active) setItems([]); });
     return () => { active = false; };
   }, [list, key]);
-  return items.map(({ name, folder }) => ({
-    id: folder, title: name, detail: "Personal skill",
-    load: async () => {
+  return items.map(({ name, folder, tooLongToEdit }) => ({
+    id: folder, title: name, detail: tooLongToEdit ? "Personal skill · Too long to edit here" : "Personal skill",
+    load: tooLongToEdit ? undefined : async () => {
       const { skill } = await read({ key, folder });
       return {
         values: { Instructions: skill },

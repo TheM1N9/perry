@@ -219,6 +219,8 @@ export type InstalledSkill = {
   /** Where it was imported from (install_skill). Unset: Perry wrote it, or it was put in the folder by hand. */
   source?: string;
   personal?: boolean;
+  /** The editor must never save a truncated preview over a longer file. */
+  tooLongToEdit?: boolean;
   /** When it was installed, or its SKILL.md first written. */
   addedAt: number;
   /** Why the engines pass it over: a SKILL.md with no usable name or description. */
@@ -248,7 +250,7 @@ function describe(folder: string): InstalledSkill {
     name: usable ? name! : folder,
     description: description ?? "",
     ...(typeof origin.source === "string" ? { source: origin.source } : {}),
-    ...(personal ? { personal: true } : {}),
+    ...(personal ? { personal: true, tooLongToEdit: skill.length > SHOWN_READ } : {}),
     addedAt: typeof origin.installedAt === "number" ? origin.installedAt : statSync(join(path, "SKILL.md")).birthtimeMs,
     ...(!usable ? { problem: "Its SKILL.md names no skill (lowercase letters, digits and hyphens), so the engines pass it over." }
       : !description ? { problem: "Its SKILL.md has no description, so the engines pass it over." } : {}),
@@ -305,7 +307,9 @@ export function editPersonalSkill(folder: string, before: string, text: string) 
   const root = skillFolder(folder);
   const path = join(root, "SKILL.md");
   if (!lstatSync(root).isDirectory() || !lstatSync(path).isFile() || !describe(folder).personal) throw new Error("Only personal skills can be edited here.");
-  if (readFileSync(path, "utf8") !== before) throw new Error("This skill changed. Reopen it to see the latest version.");
+  const current = readFileSync(path, "utf8");
+  if (current.length > SHOWN_READ) throw new Error("This skill is too long to edit here.");
+  if (current !== before) throw new Error("This skill changed. Reopen it to see the latest version.");
   const { name, description } = frontmatter(text);
   if (!name || !NAME.test(name) || !description || text.length > SHOWN_READ) throw new Error("Keep a name (lowercase letters, digits and hyphens) and description in the header, and stay under 200,000 characters.");
   if (listSkills().some(skill => skill.folder !== folder && skill.name === name)) throw new Error(`There's already a skill called ${name}.`);
