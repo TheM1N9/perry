@@ -72,10 +72,13 @@ jobs:
           out app "$(printf '%s\n' "$files" | grep -qvE '^(docs|site|mobile|film)/|\.md$' && echo true || echo false)"
           # Code that behaves differently on each system: the runner, the scripts that install and start Perry, the
           # desktop app and pet, installers, patches, dependencies and the workflows themselves.
-          # The fast tier: Linux only, no end-to-end runs; those come with the push to qa.
-          out full false
+          # Chat and message delivery, and the end-to-end runs that broke only on Windows after merging (#650): these
+          # get every system and the replays before merge, as a push to qa does. Everything else: the fast tier, Linux
+          # only, no end-to-end runs; those come with the push to qa.
+          risky=$(any '^(convex/(codex|dashboard|queue)\.ts$|runner/|components/dashboard/chat/|artifacts/(message-lifecycle|machine-lifecycle|desktop-setup-stop|guest-files|worker-webhook|whatsapp-progress)/)')
+          out full "$risky"
           out desktop false
-          out e2e false
+          out e2e "$risky"
           out site "$(any '^site/')"
           out mobile "$(any '^(mobile|client|convex)/|^(package\.json|pnpm-lock\.yaml)$')"
           # For scripts/ci-replays.ts, which skips the replays a change can't affect.
