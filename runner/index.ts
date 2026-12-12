@@ -784,7 +784,7 @@ async function main() {
       console.log(dim("  This computer's connection changed; restarting to use it."));
       process.exit(0);
     }
-  }, 5_000);
+  }, 30_000);
   configWatch.unref?.();
 
   const heartbeat = setInterval(() => {
@@ -1682,7 +1682,7 @@ ${text}` } : asked;
   };
   watch(api.meetings.pendingFollowUps, { token }, () => { void draftFollowUps(); });
   // Also retry when an engine signed in after the pending query last changed.
-  const meetingPoll = setInterval(() => { void writeMeetings(); void draftFollowUps(); }, 60_000);
+  const meetingPoll = setInterval(() => { void writeMeetings(); void draftFollowUps(); }, 5 * 60_000);
 
   const stop = async () => {
     subscriptionsStopped = true;

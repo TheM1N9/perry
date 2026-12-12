@@ -760,7 +760,7 @@ export function runWhatsApp(runtime: Runtime): () => Promise<void> {
         const watch = setInterval(() => {
           void link().then((now) => { if (isCurrent() && (!now?.wanted || now.mode !== wanted.mode || now.phone !== wanted.phone)) closed("unlinked"); }).catch(() => {});
           if (connected && Date.now() - lastEvent > QUIET_MS) { console.warn("[perry] WhatsApp: quiet for too long; reconnecting"); closed("dropped"); }
-        }, 5_000);
+        }, 15_000);
         // Photos that came due since: someone new in People, or one a week old.
         const photos = setInterval(() => refreshPhotos(current, isCurrent), 60_000);
         const onAbort = () => closed("unlinked");

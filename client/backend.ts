@@ -123,6 +123,13 @@ const IDLE_QUERY_TTL = 60_000;
 /** `keepShown`: how often a read may meet a gateway's error while the change stream is open before it fails; about half a minute. */
 const AWAY_TRIES = 10;
 
+/**
+ * A page hidden this long lets go of its change stream, so a tab left open for days is not woken every 15 s by its
+ * keep-alive. Shown again it opens the stream, which asks everything once (the one catch-up read). Not the desktop
+ * pet's page, whose open stream is what says it is running (authorize).
+ */
+const HIDDEN_STREAM_MS = 5 * 60_000;
+
 /** A change asks again the queries kept only in the background this long after it, or after their last round. */
 const BACKGROUND_PAUSE_MS = 2_000;
 
@@ -271,6 +278,7 @@ export class BackendClient {
   };
   /** Called when the change stream connects or drops, for anything that shows it. */
   onConnection?: (connected: boolean) => void;
+  private petStream = false;
   private connection: "connecting" | "connected" | "disconnected" = "connecting";
   private connectionListeners = new Set<Listener>();
   /** The server's clock minus this one's, from the last answer that said (`now`); 0 until then. */
@@ -311,9 +319,12 @@ export class BackendClient {
   }
 
   /** The key or token to open the change stream with, learned or dropped after construction. */
-  authorize(key?: string) {
-    if (key === this.streamKey) return;
+  authorize(key?: string, options: { pet?: boolean } = {}) {
+    const pet = Boolean(options.pet && key);
+    if (key === this.streamKey && pet === this.petStream) return;
     this.streamKey = key;
+    // The desktop pet's page says so on its stream: the server counts a pet running while one is open (events/route.ts).
+    this.petStream = pet;
     if (!this.stream) return;
     this.suspend();
     this.resume();
@@ -944,12 +955,23 @@ export class BackendClient {
    */
   private watchVisibility() {
     if (this.stopWatchingVisibility || this.closed || typeof document === "undefined" || typeof document.addEventListener !== "function") return;
+    let sleep: ReturnType<typeof setTimeout> | undefined;
+    let slept = false;
     const shown = () => {
-      if (document.visibilityState !== "visible" || this.closed) return;
+      if (this.closed) return;
+      if (document.visibilityState !== "visible") {
+        if (sleep === undefined && !this.petStream) sleep = setTimeout(() => { sleep = undefined; if (!this.closed && this.hidden()) { slept = true; this.suspend(); } }, HIDDEN_STREAM_MS);
+        return;
+      }
+      clearTimeout(sleep);
+      sleep = undefined;
+      if (slept) { slept = false; this.resume(); return; }
       if (!this.reviveStaleStream?.()) this.askHiddenDue();
     };
     document.addEventListener("visibilitychange", shown);
-    this.stopWatchingVisibility = () => document.removeEventListener("visibilitychange", shown);
+    // Opened hidden (a tab restored in the background) it sleeps in time too.
+    shown();
+    this.stopWatchingVisibility = () => { clearTimeout(sleep); document.removeEventListener("visibilitychange", shown); };
   }
 
   /** What changed while the page was hidden, asked now that it is shown. */
@@ -1106,7 +1128,7 @@ export class BackendClient {
         heard = checked = Date.now();
         watchdog = setTimeout(check, STREAM_CHECK_MS);
         try {
-          const response = await this.fetcher(this.resolve("/api/backend/events"), { signal,
+          const response = await this.fetcher(this.resolve(this.petStream ? "/api/backend/events?pet=1" : "/api/backend/events"), { signal,
             headers: { accept: "text/event-stream", ...(this.streamKey ? { authorization: `Bearer ${this.streamKey}` } : {}) } });
           heard = Date.now();
           if (!response.ok || !response.body) {

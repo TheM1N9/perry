@@ -248,7 +248,9 @@ function superviseDuties(runtime: Runtime, engine: SyncEngine) {
     } finally { busy = false; }
   };
   const unsubscribe = engine.onRole(() => void evaluate());
-  const timer = setInterval(() => void evaluate(), 5_000);
+  // A role change comes by onRole. What is left to look at is another computer taking WhatsApp (synced only) and a failed
+  // upkeep trying again after five minutes, so unsynced there is almost nothing to wake for.
+  const timer = setInterval(() => void evaluate(), runtime.sync.enabled ? 5_000 : 60_000);
   void evaluate();
   return async () => {
     closed = true;
@@ -311,6 +313,8 @@ export async function startBackend() {
 async function startParts(runtime: Runtime): Promise<SyncEngine> {
   // Also brings an install from before the default engine was asked for forward: Codex, as it was, written down.
   await runtime.runMutation("installation:ensure", {}, { internal: true });
+  // No pet's change stream is open yet: any a stopped server left marked running are not (convex/todos.ts, link).
+  await runtime.runMutation("todos:unlinkAll", {}, { internal: true });
   await engineFromSetup(runtime);
   await engineFromEnvironment(runtime);
   await pairThisMachine(runtime).catch((error) => console.error(`[perry] could not connect this computer: ${String(error)}`));
