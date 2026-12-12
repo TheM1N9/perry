@@ -22,13 +22,28 @@ const retries: Array<{ name: string; before: number; after: number; elapsedMs: n
 const count = (path: string) => requests.filter(request => request.path === path).length;
 const boundary = () => page.getByRole("heading", { name: "This page couldn't load", exact: true });
 const noteLink = () => page.getByRole("link", { name: title, exact: true });
+// The boundary's own buttons. The sidebar's update control is also a button named "Try again" while the update check
+// has failed (components/dashboard/updates.tsx), and that comes and goes on its own, so a page-wide query matches it.
+const retry = () => page.locator("main[role=alert]").getByRole("button", { name: "Try again", exact: true });
+const reload = () => page.locator("main[role=alert]").getByRole("button", { name: "Reload", exact: true });
 const library = () => page.getByRole("link", { name: "Library: files", exact: true });
-const gotoBrain = async () => { await page.goto(`${BASE}/brain`); };
+// Each page load opens the change stream, and 250 ms after it opens the page asks every query again (client/backend.ts
+// connect). An injected failure is answered once THAT load's stream is open, so the refresh meets the failed read
+// waiting to retry and is not counted as a second retry. The wait is armed here, before the navigation starts: a
+// request event for the stream can arrive after the route handler has run, and the handler would then wait on the
+// previous load's finished stream, answer at once, and let the retry finish before the refresh (a third request,
+// on the runners whose stream opens slowly: Windows).
+let streamOpened: Promise<unknown> = Promise.resolve();
+const visit = async (url: string) => {
+  streamOpened = page.waitForResponse((reply: any) => reply.url().endsWith("/api/backend/events"), { timeout: 5_000 }).catch(() => null);
+  await page.goto(url);
+};
+const gotoBrain = () => visit(`${BASE}/brain`);
 const recover = async (path: string, name: string) => {
   fault = undefined;
   const before = count(path), started = Date.now();
   const response = page.waitForResponse((reply: any) => reply.url().endsWith("/api/backend/call") && reply.request().postDataJSON()?.path === path, { timeout: 2_000 });
-  await page.getByRole("button", { name: "Try again", exact: true }).click();
+  await retry().click();
   const reply = await response, elapsedMs = Date.now() - started, after = count(path);
   retries.push({ name, before, after, elapsedMs, status: reply.status() });
   assert.equal(reply.status(), 200);
@@ -65,11 +80,6 @@ try {
     connected = await chromium.connectOverCDP(`http://127.0.0.1:${browser.port}`);
     page = connected.contexts()[0].pages().find((item: any) => item.url().startsWith(BASE));
     assert.ok(page);
-    // Each page load opens the change stream, and 250 ms after it opens the page asks every query again
-    // (client/backend.ts connect). An injected failure is answered once the stream is open, so that refresh
-    // meets the failed read waiting to retry and is not counted as a second retry on a slow runner.
-    let streamOpened: Promise<unknown> = Promise.resolve();
-    page.on("request", (request: any) => { if (request.url().endsWith("/api/backend/events")) streamOpened = request.response().catch(() => null); });
     // A recovered read waits out the injected failure, which is held up to 5 s for the change stream (above), then the
     // client's retry: on a slow Windows runner the hold alone used up a 5 s budget.
     const RECOVERY_MS = 20_000;
@@ -125,13 +135,13 @@ try {
       const beforeChat = count("dashboard:getChatMessages");
       fault = { path: "dashboard:getChatMessages", status: 500, error: "Synthetic temporary chat-history failure", remaining: 1 };
       const chatRecovered = page.waitForResponse((reply: any) => reply.url().endsWith("/api/backend/call") && reply.request().postDataJSON()?.path === "dashboard:getChatMessages" && reply.status() === 200, { timeout: RECOVERY_MS });
-      await page.goto(`${BASE}/chat/${chatId}`); await chatRecovered; await page.locator("#composer").waitFor();
+      await visit(`${BASE}/chat/${chatId}`); await chatRecovered; await page.locator("#composer").waitFor();
       assert.equal(await boundary().count(), 0);
       assert.equal(count("dashboard:getChatMessages") - beforeChat, 2);
       check("transientChatHistoryReadRestoresComposerWithoutBoundary", true);
 
       fault = undefined;
-      await page.goto(`${BASE}/chat/${deletedChat}`);
+      await visit(`${BASE}/chat/${deletedChat}`);
       await page.locator("#composer").waitFor();
       await app.call("dashboard:deleteChat", { key: KEY, id: deletedChat });
       const missing = (title: string) => page.getByText(title, { exact: true });
@@ -155,14 +165,14 @@ try {
         ["chat", "This chat isn't here"], ["projects", "This project isn't here"],
         ["brain", "This page isn't here"], ["library", "This file isn't here"],
       ]) {
-        await page.goto(`${BASE}/${route}/%25`);
+        await visit(`${BASE}/${route}/%25`);
         await missing(title).waitFor();
         assert.equal(await boundary().count(), 0);
       }
       check("encodedPercentShowsTheEmptyStateOnEachDetailRoute", true);
 
       const beforeGuest = count("models:options") + count("interactive:list");
-      await page.goto(`${BASE}/chat/${guestChat}`);
+      await visit(`${BASE}/chat/${guestChat}`);
       await page.getByRole("note").filter({ hasText: "Read only" }).waitFor();
       assert.equal(count("models:options") + count("interactive:list"), beforeGuest);
       assert.equal(await boundary().count(), 0);
@@ -170,7 +180,7 @@ try {
 
       const beforeDetails = count("models:options");
       fault = { path: "models:options", status: 500, error: "Synthetic model list failure" };
-      await page.goto(`${BASE}/chat/${chatId}`);
+      await visit(`${BASE}/chat/${chatId}`);
       await page.getByText("Some chat details are temporarily unavailable.", { exact: true }).waitFor();
       assert.equal(count("models:options") - beforeDetails, 3);
       assert.ok(await page.locator("#composer").isVisible());
@@ -180,9 +190,9 @@ try {
       fault = { path: "notes:list", status: 404, error: "No public query named notes:list", version: "newer-dashboard-fixture" };
       await gotoBrain();
       await page.getByRole("heading", { name: "Reload Perry", exact: true }).waitFor();
-      assert.equal(await page.getByRole("button", { name: "Try again", exact: true }).count(), 0);
+      assert.equal(await retry().count(), 0);
       fault = undefined;
-      await page.getByRole("button", { name: "Reload", exact: true }).click();
+      await reload().click();
       await noteLink().waitFor();
       check("changedDashboardBuildOffersReloadAndRecovers", true);
 
@@ -258,8 +268,8 @@ try {
 
       fault = { path: "dashboard:listChats", status: 500, error: "Synthetic shared-shell query failure" };
       await gotoBrain(); await boundary().waitFor();
-      assert.ok(await page.getByRole("button", { name: "Try again", exact: true }).isVisible());
-      assert.ok(await page.getByRole("button", { name: "Reload", exact: true }).isVisible());
+      assert.ok(await retry().isVisible());
+      assert.ok(await reload().isVisible());
       assert.equal(await library().count(), 0);
       assert.ok(await page.getByText("Perry's server returned an error. Try again, or reload the dashboard.", { exact: true }).isVisible());
       check("sharedShellFailureHasPerryRecoveryControls", true);
