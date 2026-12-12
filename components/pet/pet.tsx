@@ -84,6 +84,8 @@ type Bridge = VoiceBridge & MeetingBridge & {
   /** A page of the dashboard (a path), opened unlocked in the browser. */
   openDashboard: (path?: string) => void;
   reportRenderError?: () => void;
+  /** A note's save, for the window to wait on before it closes (quit, update): registered by note id, the last wins; the returned function takes it back. Absent in a pet window from before. */
+  setNotesFlush?: (id: string, flush: () => Promise<unknown>) => () => void;
   /** Showing him the screen (pet/look.js): a picture now, for the owner (`byOwner`) or for Perry; one taken with the Look hotkey; which keys that is on. Absent in a pet window from before. */
   look?: (byOwner?: boolean) => Promise<TakenShot>;
   onLook?: (listener: (shot: TakenShot) => void) => () => void;

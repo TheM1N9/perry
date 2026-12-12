@@ -294,6 +294,24 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
   let quitting = false;
   /** When the app goes without Perry (leave). */
   let leaving = false;
+  /**
+   * Notes with words not yet saved, before his window closes for a quit or an update (the page asks nothing then, see
+   * will-prevent-unload): the page is asked to save, once, and waited for at most this long, so a server that does
+   * not answer never holds up either.
+   */
+  const NOTES_WAIT_MS = 2000;
+  let notesSaved = false;
+  const saveNotes = () => new Promise((resolve) => {
+    notesSaved = true;
+    const page = win && !win.isDestroyed() ? win.webContents : null;
+    if (!page || page.isDestroyed()) return resolve();
+    // Whatever the page could not send is on this computer (autosave.ts keeps a copy): written to disk before the window goes.
+    const finish = () => { clearTimeout(timer); ipcMain.off("pet:flush-notes-done", heard); try { page.session.flushStorageData(); } catch { /* Going anyway. */ } resolve(); };
+    const heard = (event) => { if (event.sender === page) finish(); };
+    const timer = setTimeout(finish, NOTES_WAIT_MS);
+    ipcMain.on("pet:flush-notes-done", heard);
+    try { page.send("pet:flush-notes"); } catch { finish(); }
+  });
   /** The desktop app (pet/desktop), made below; and whether, as a mode of it, he is off: no window at all. */
   let desktop = null;
   let petAway = false;
@@ -559,6 +577,12 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     win = self;
     // A page that asks before it closes (notes with words not yet saved) must not hold up quitting or an update: it saves on the way out.
     self.webContents.on("will-prevent-unload", event => event.preventDefault());
+    // An update closes his window itself (before-quit-for-update), without before-quit: it waits here for the notes.
+    self.on("close", (event) => {
+      if (!leaving || quitting || notesSaved) return;
+      event.preventDefault();
+      void saveNotes().then(() => { if (!self.isDestroyed()) self.close(); });
+    });
     // His timers run only while he is on screen, and he hears the pointer only then (applyMouse). While he is on
     // screen his page keeps counting down at full speed, and the system slows it again once he is hidden.
     self.on("show", () => { throttle(self).hold("on-screen"); watchPet(); applyMouse(); });
@@ -1206,6 +1230,12 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     if (process.platform !== "win32") for (const signal of ["SIGTERM", "SIGHUP", "SIGINT"]) process.on(signal, leave);
     const beforeQuit = (event) => {
       if (!leaving && Date.now() - endingAt > 60_000 && !desktop.mayQuit(() => app.quit())) return event.preventDefault();
+      // Words not yet saved are saved first (a moment at most); then the quit goes on, with nothing asked again.
+      if (!notesSaved) {
+        event.preventDefault();
+        void saveNotes().then(() => app.quit());
+        return;
+      }
       app.off("before-quit", beforeQuit);
       quitting = true;
       ++loads;

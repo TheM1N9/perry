@@ -28,6 +28,8 @@ export type SaveNote = (id: NoteView["id"], patch: NoteDraft & { expectedRevisio
 /** How long typing must pause before it is saved, as in autosave.tsx. */
 const PAUSE = 800;
 const DEADLINE = 15_000;
+/** localStorage key (plus the note's id) of the unsaved words. */
+const KEPT = "perry:note-unsaved:";
 const CONFLICT = "Changed elsewhere while you typed. Your words are still here.";
 
 const fields = (note: NoteView): NoteDraft => ({ title: note.title, content: note.content });
@@ -48,7 +50,30 @@ export class NoteAutosave {
   };
   private publish(patch: Partial<NoteSave>) {
     this.state = { ...this.state, ...patch };
+    if (patch.draft || patch.note) this.keep();
     for (const listener of this.listeners) listener();
+  }
+  /**
+   * A copy of the unsaved words on this computer (one entry per note, gone once saved), for a server that
+   * cannot be reached as the window closes: the next time the note opens, they come back (see `kept`).
+   */
+  private keep() {
+    const { note, draft } = this.state;
+    if (!note || !draft) return;
+    try {
+      if (equal(fields(note), draft)) localStorage.removeItem(KEPT + note.id);
+      else localStorage.setItem(KEPT + note.id, JSON.stringify({ revision: note.revision, ...draft }));
+    } catch { /* No storage (private window, server render): the words are only on screen, as before. */ }
+  }
+  /** The words kept for this note, when they were typed over this very revision of it (not over one the server has left behind). */
+  private kept(note: NoteView): NoteDraft | undefined {
+    try {
+      const copy = JSON.parse(localStorage.getItem(KEPT + note.id) ?? "null");
+      if (copy && copy.revision === note.revision && typeof copy.title === "string" && typeof copy.content === "string" && !equal(fields(note), copy)) {
+        return { title: copy.title, content: copy.content };
+      }
+    } catch { /* Unreadable or no storage. */ }
+    return undefined;
   }
   private get changed() {
     return Boolean(this.state.note && this.state.draft && !equal(fields(this.state.note), this.state.draft));
@@ -64,7 +89,9 @@ export class NoteAutosave {
       this.generation++;
       clearTimeout(this.timer);
       this.pending = undefined;
-      this.publish({ note, draft: fields(note), remote: note, status: "saved", error: undefined });
+      const kept = this.kept(note);
+      this.publish({ note, draft: kept ?? fields(note), remote: note, status: kept ? "dirty" : "saved", error: undefined });
+      if (kept) this.schedule();
       return;
     }
     if (note.revision <= (this.state.remote?.revision ?? 0)) return;
