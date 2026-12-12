@@ -94,7 +94,11 @@ func picture(_ filter: SCContentFilter, frame: CGRect, app: String?) async throw
 func screenshot(_ target: NSRunningApplication?) async throws -> Object {
     let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
     if let app = target {
-        guard let window = content.windows.first(where: { $0.owningApplication?.processID == app.processIdentifier && $0.windowLayer == 0 && !$0.frame.isEmpty }) else {
+        // SCShareableContent does not promise front-to-back order. Match the app's frontmost visible window.
+        let windows = content.windows.filter { $0.owningApplication?.processID == app.processIdentifier && $0.windowLayer == 0 && !$0.frame.isEmpty }
+        let order = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+        let ids = order?.compactMap { $0[kCGWindowNumber as String] as? CGWindowID } ?? []
+        guard let window = ids.lazy.compactMap({ id in windows.first { $0.windowID == id } }).first else {
             throw Failure("This app has no visible window.")
         }
         return try await picture(SCContentFilter(desktopIndependentWindow: window), frame: window.frame, app: describe(app))
@@ -151,6 +155,7 @@ func input(_ request: Request, deliver: ([CGEvent]) throws -> Void) throws {
             let right = request.button == "right"
             guard let down = CGEvent(mouseEventSource: nil, mouseType: right ? .rightMouseDown : .leftMouseDown, mouseCursorPosition: point, mouseButton: right ? .right : .left),
                   let up = CGEvent(mouseEventSource: nil, mouseType: right ? .rightMouseUp : .leftMouseUp, mouseCursorPosition: point, mouseButton: right ? .right : .left) else { throw Failure("Could not make a click.") }
+            for event in [down, up] { event.setIntegerValueField(.mouseEventClickState, value: 1) }
             try deliver([down, up])
         } else if request.action == "scroll", let lines = request.lines,
                   let event = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: -Int32(lines), wheel2: 0, wheel3: 0) {
@@ -168,7 +173,10 @@ struct Computer {
         let named = r.app.flatMap { name in workspace.runningApplications.first { matches($0, name) } }
         if r.action == "open_app", let name = r.app {
             let running: NSRunningApplication
-            if let named { running = named; running.activate(options: []) }
+            if let named {
+                guard named.isActive || named.activate(options: []) else { throw Failure("Could not activate the app.") }
+                running = named
+            }
             else {
                 let urls = ["/Applications", "/System/Applications", "/System/Applications/Utilities", NSHomeDirectory() + "/Applications"]
                     .map { URL(fileURLWithPath: $0).appendingPathComponent(name + ".app") }

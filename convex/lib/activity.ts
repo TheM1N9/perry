@@ -42,8 +42,7 @@ function host(url: unknown): string {
   try { return new URL(String(url)).hostname.replace(/^www\./, ""); } catch { return "a page"; }
 }
 
-/** Perry's own tools (convex/tools.ts), as the owner would say what it is doing. */
-const OWN_TOOLS: Record<string, (input: Record<string, unknown>) => Step> = {
+const DESKTOP: Record<string, () => Step> = {
   screenshot: () => ({ label: "Taking a screenshot", pose: "reading" }),
   look_at_screen: () => ({ label: "Taking a screenshot", pose: "reading" }),
   read_ui: () => ({ label: "Reading app controls", pose: "reading" }),
@@ -52,6 +51,13 @@ const OWN_TOOLS: Record<string, (input: Record<string, unknown>) => Step> = {
   key: () => ({ label: "Using the keyboard", pose: "typing" }),
   scroll: () => ({ label: "Scrolling in an app", pose: "reading" }),
   open_app: () => ({ label: "Opening an app", pose: "running" }),
+};
+
+export const isDesktopTool = (name: string) => Object.prototype.hasOwnProperty.call(DESKTOP, name);
+
+/** Perry's own tools (convex/tools.ts), as the owner would say what it is doing. */
+const OWN_TOOLS: Record<string, (input: Record<string, unknown>) => Step> = {
+  ...DESKTOP,
   brain_search: () => ({ label: "Checking what I remember", pose: "remembering" }),
   search_memory: () => ({ label: "Checking what I remember", pose: "remembering" }),
   brain_list: () => ({ label: "Looking through your pages", pose: "reading" }),

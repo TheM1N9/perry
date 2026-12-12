@@ -613,6 +613,8 @@ export default defineSchema({
    * is a pet on another computer; the one on Perry's own computer has none.
    */
   petPresence: defineTable({
+    /** A live pet renderer with the native desktop bridge. */
+    desktop: v.optional(v.boolean()),
     device: v.optional(v.id("petDevices")),
     /** The owner is talking to it, until about then: an update waits. */
     talkingUntil: v.optional(v.number()),

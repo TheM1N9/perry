@@ -24,8 +24,7 @@ import { enabled as interactiveEnabled } from "./interactive";
  * A Codex turn runs on the owner's machine, so it cannot call the tools a
  * fallback turn binds in-process (fallback.ts). Each turn points Codex at this
  * endpoint instead, which makes connected accounts, memory and work tracking
- * the same on both paths. The computer tools are left out: Codex already has a shell
- * and file access on that machine, under the runner's approval policy.
+ * the same on both paths. Desktop actions use the same pet and approval path for all engines.
  *
  * Streamable HTTP, stateless, JSON responses only. The caller authenticates
  * with its runner token and is served only while that runner has a Codex turn

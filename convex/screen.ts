@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 import { internalMutation, internalQuery, mutation, query, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
+import { randomUUID } from "node:crypto";
 import { resolve, sep } from "node:path";
 import { assertDashboardKey } from "./lib/auth";
 import { runningPets } from "./todos";
@@ -19,23 +20,30 @@ async function allowed(ctx: QueryCtx, args: Chat) {
   }
   const chat = await ctx.db.get(args.conversationId);
   const turn = await ctx.db.get(args.turnId);
-  if (!chat || chat.contactId || chat.jobId || chat.taskId || !turn || turn.guest || turn.conversationId !== chat._id ||
+  if (!chat || chat.contactId || chat.jobId || chat.taskId || !turn || turn.ownerTasks === undefined || turn.guest || turn.conversationId !== chat._id ||
       turn.status !== "running" || turn.stopRequested || turn.stopped) throw new Error("Desktop actions require a live owner chat.");
-  return { revision, full: chat.access === "full" };
+  return { revision, full: chat.access === "full", runId: turn.runId };
 }
 
 export const check = internalQuery({ args: { ...chatArgs, revision: v.number() }, handler: allowed });
 
-export const target = internalQuery({
-  args: chatArgs,
+/** Record the step here, including denials, independently of an engine's optional trace. */
+export const begin = internalMutation({
+  args: { ...chatArgs, action: v.string() },
   handler: async (ctx, args) => {
-    const { revision } = await allowed(ctx, args);
+    const { revision, runId } = await allowed(ctx, args);
     const previous = await ctx.db.query("screenLooks").withIndex("by_turn", q => q.eq("turnId", args.turnId)).first();
     const pets = await runningPets(ctx);
     const pet = previous ? pets.find(p => p.device === previous.device) : pets[0];
-    if (!pet) throw new Error("The desktop pet is offline. Ask the owner to start it.");
+    if (!pet?.desktop) throw new Error("Start or update the desktop pet on that computer to use desktop tools.");
+    const run = await ctx.db.get(runId);
+    if (run?.status !== "running") throw new Error("This run has ended.");
+    const span = await ctx.db.insert("runSpans", {
+      runId, kind: "mcpToolCall", name: args.action, callId: "desktop:" + randomUUID(), status: "running", startedAt: Date.now(),
+    });
+    await ctx.db.patch(runId, { toolCalls: [...(run.toolCalls ?? []), args.action] });
     const name = pet.device ? (await ctx.db.get(pet.device))?.name : "this computer";
-    return { presence: pet._id, name: name ?? "the paired computer", revision };
+    return { span, device: pet.device, presence: pet._id, name: name ?? "the paired computer", revision };
   },
 });
 
@@ -47,11 +55,11 @@ async function authorized(ctx: QueryCtx, args: Chat & { approvalId: Id<"approval
 }
 
 export const ask = internalMutation({
-  args: { ...chatArgs, presence: v.id("petPresence"), revision: v.number(), approvalId: v.id("approvals"), action: v.string(), why: v.string(), parameters: v.string() },
+  args: { ...chatArgs, device: v.optional(v.id("petDevices")), presence: v.id("petPresence"), revision: v.number(), approvalId: v.id("approvals"), action: v.string(), why: v.string(), parameters: v.string() },
   handler: async (ctx, { presence, ...args }): Promise<Id<"screenLooks">> => {
     await authorized(ctx, args);
     const pet = (await runningPets(ctx)).find(p => p._id === presence);
-    if (!pet) throw new Error("That computer went offline.");
+    if (!pet?.desktop || pet.device !== args.device) throw new Error("That computer went offline.");
     const previous = await ctx.db.query("screenLooks").withIndex("by_turn", q => q.eq("turnId", args.turnId)).first();
     if (previous && previous.device !== pet.device) throw new Error("The active computer changed. Check the screen again.");
     const pending = await ctx.db.query("screenLooks").withIndex("by_status", q => q.eq("status", "asked").gt("createdAt", Date.now() - LOOK_WAIT_MS)).collect();
@@ -82,10 +90,15 @@ export const get = internalQuery({
 
 /** The tool has consumed the response or stopped waiting. Retain no UI tree or typed text in the queue. */
 export const finish = internalMutation({
-  args: { id },
+  args: { id: v.optional(id), span: v.id("runSpans"), status: v.union(v.literal("ok"), v.literal("declined"), v.literal("error")) },
   handler: async (ctx, args) => {
-    const row = await ctx.db.get(args.id);
+    const row = args.id ? await ctx.db.get(args.id) : null;
     if (row) await ctx.db.patch(row._id, { parameters: undefined, result: undefined, status: row.status === "asked" ? "failed" : row.status });
+    const span = await ctx.db.get(args.span);
+    if (span?.status === "running") {
+      const endedAt = Date.now();
+      await ctx.db.patch(span._id, { status: args.status, endedAt, durationMs: endedAt - span.startedAt });
+    }
   },
 });
 

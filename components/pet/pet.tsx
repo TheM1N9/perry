@@ -896,25 +896,26 @@ function Pet() {
   useEffect(() => {
     const pet = window.perryPet;
     if (!desktopId || !pet) return;
-    let cancelled = false;
+    const controller = new AbortController();
+    const { signal } = controller;
     const id = desktopId;
     void (async () => {
       try {
         if (!pet.desktop) throw new Error("Restart or update the desktop pet to use this computer.");
         const reply = await pet.desktop(id);
-        if (cancelled || !reply) return;
-        const kept = reply.image ? await keepPicture(reply.image) : null;
-        if (cancelled) return;
+        if (signal.aborted || !reply) return;
+        const kept = reply.image ? await keepPicture(reply.image, signal) : null;
+        if (signal.aborted) return;
+        if (kept && mayRemark("looked")) say("I looked at your screen", undefined, 6000, undefined, { ambient: true });
         await fulfilLook({ key, id, result: reply.result, path: kept?.path });
-        if (!cancelled && kept && mayRemark("looked")) say("I looked at your screen", undefined, 6000, undefined, { ambient: true });
       } catch (error) {
-        if (cancelled) return;
+        if (signal.aborted) return;
         const message = error instanceof Error ? error.message : String(error);
         if (message.includes("System Settings")) say("Perry needs permission", message, 30000);
         await fulfilLook({ key, id, error: message }).catch(() => {});
       }
     })();
-    return () => { cancelled = true; pet.cancelDesktop?.(id); };
+    return () => { controller.abort(); pet.cancelDesktop?.(id); };
   }, [desktopId, key, fulfilLook, say, mayRemark]);
 
   // The notes page. Listening starting anywhere (its round button, the Listen keys, the dashboard) brings him to it, so
@@ -1264,7 +1265,7 @@ function Pet() {
 const standing = (state: HotkeyState) => ({ ...(state.hotkey ? { hotkey: state.hotkey } : {}), ...(state.error ? { error: state.error } : {}) });
 const reported = (talk: HotkeyState, look: HotkeyState, listen: HotkeyState, paste: HotkeyState) => {
   const { hotkey, error } = standing(talk);
-  return { ...(hotkey ? { hotkey } : {}), ...(error ? { hotkeyError: error } : {}), ...(talk.hold ? { hotkeyHold: talk.hold } : {}), keys: { look: standing(look), listen: standing(listen), paste: standing(paste) } };
+  return { desktop: Boolean(window.perryPet?.desktop), ...(hotkey ? { hotkey } : {}), ...(error ? { hotkeyError: error } : {}), ...(talk.hold ? { hotkeyHold: talk.hold } : {}), keys: { look: standing(look), listen: standing(listen), paste: standing(paste) } };
 };
 
 /** A line or two of a reply, for a bubble: its start, or while it is being written, its end. */

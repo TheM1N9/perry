@@ -23,25 +23,33 @@ async function perform(ctx: ToolCtx, action: Action, input: { why: string }): Pr
   const { conversationId, turnId, signal } = ctx;
   if (!conversationId || !turnId || ctx.fromJob || ctx.readOnly) return { error: "Desktop actions require a live owner chat." };
   signal?.throwIfAborted();
-  const target = await ctx.runQuery(internal.screen.target, { conversationId, turnId });
+  const target = await ctx.runMutation(internal.screen.begin, { conversationId, turnId, action });
   const { why, ...parameters } = input;
-  const approval = await ctx.runMutation(internal.approvals.askForBrowser, {
-    conversationId, turnId, explicit: true, desktop: true,
-    title: title[action] + " on " + target.name,
-    detail: Object.entries(parameters).map(([key, value]) => key + "  " + JSON.stringify(value)).join("\n") + "\n\n" + why,
-  });
-  let status = approval.status;
+  let outcome: "ok" | "declined" | "error" = "error";
+  let pending: Id<"approvals"> | undefined;
   let id: Id<"screenLooks"> | undefined;
   try {
+    signal?.throwIfAborted();
+    const approval = await ctx.runMutation(internal.approvals.askForBrowser, {
+      conversationId, turnId, explicit: true, desktop: true,
+      title: title[action] + " on " + target.name,
+      detail: Object.entries(parameters).map(([key, value]) => key + "  " + JSON.stringify(value)).join("\n") + "\n\n" + why,
+    });
+    let status = approval.status;
+    if (status === "pending") pending = approval.id;
     while (status === "pending") {
       await delay(500, undefined, { signal });
       status = await ctx.runMutation(internal.approvals.decisionOf, { id: approval.id });
       await ctx.runQuery(internal.screen.check, { conversationId, turnId, revision: target.revision });
     }
-    if (status !== "approved" && status !== "auto") return { error: "Desktop action declined or expired. Do not attempt another way." };
+    pending = undefined;
+    if (status !== "approved" && status !== "auto") {
+      outcome = "declined";
+      return { error: "Desktop action declined or expired. Do not attempt another way." };
+    }
     signal?.throwIfAborted();
     const request = await ctx.runMutation(internal.screen.ask, {
-      conversationId, turnId, revision: target.revision, presence: target.presence, approvalId: approval.id,
+      conversationId, turnId, revision: target.revision, presence: target.presence, device: target.device, approvalId: approval.id,
       action, why, parameters: JSON.stringify(parameters),
     });
     id = request;
@@ -52,12 +60,17 @@ async function perform(ctx: ToolCtx, action: Action, input: { why: string }): Pr
       if (!row || row.status === "failed") return { error: row?.error ?? "Desktop action stopped." };
       if (row.status !== "done") continue;
       if (row.path) await ctx.runMutation(internal.media.shareFromTurn, { turnId, path: row.path, look: true });
-      return { result: JSON.parse(row.result ?? "{}"), ...(row.path ? { path: row.path } : {}) };
+      const result = JSON.parse(row.result ?? "{}");
+      outcome = "ok";
+      return { result, ...(row.path ? { path: row.path } : {}) };
     }
     return { error: "The desktop pet did not answer in time. Check the result before retrying." };
   } finally {
-    if (status === "pending") await ctx.runMutation(internal.approvals.cancelBrowser, { id: approval.id });
-    if (id) await ctx.runMutation(internal.screen.finish, { id });
+    try {
+      await ctx.runMutation(internal.screen.finish, { id, span: target.span, status: outcome });
+    } finally {
+      if (pending) await ctx.runMutation(internal.approvals.cancelBrowser, { id: pending });
+    }
   }
 }
 

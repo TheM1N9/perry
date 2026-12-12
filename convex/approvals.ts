@@ -402,7 +402,7 @@ export const settle = mutation({
     const runner = await authenticate(ctx, args.token);
     const row = await ctx.db.get(args.id);
     // A timeout settles a request even at the very end of its life.
-    if (row?.runnerId !== runner._id || row.status !== "pending") return null;
+    if (row?.runnerId !== runner._id || row.status !== "pending" || row.desktop) return null;
     await settleRow(ctx, row, !answerable(row) ? { approved: false, by: "timeout" } : { approved: args.approved, by: args.by, always: args.always });
     return null;
   },
@@ -495,7 +495,8 @@ export const askForBrowser = internalMutation({
   returns: v.object({ id: v.id("approvals"), status: v.string() }),
   handler: async (ctx, args) => {
     const chat = args.conversationId ? await ctx.db.get(args.conversationId) : null;
-    const runnerId = chat?.codexRunnerId ?? (await ctx.db.query("runners").first())?._id;
+    const runnerId = args.desktop && args.turnId ? (await ctx.db.get(args.turnId))?.runnerId
+      : chat?.codexRunnerId ?? (await ctx.db.query("runners").first())?._id;
     if (!runnerId) throw new Error("No computer is connected to ask on.");
     const now = Date.now();
     if (args.title.length > 64_000 || (args.detail?.length ?? 0) > 64_000) throw new Error("Split this operation into smaller reviewable steps.");

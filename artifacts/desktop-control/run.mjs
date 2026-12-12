@@ -32,7 +32,7 @@ async function until(read) {
 try {
   rt.store.insert("installation", { defaultEngine: "codex", onboarding: "skipped", claimedAt: Date.now(), createdAt: Date.now() });
   rt.store.insert("runners", { name: "Fixture", token, createdAt: Date.now(), lastSeenAt: Date.now(), engines: [{ kind: "codex", installed: true, signedIn: true, auth: {}, models: [], updatedAt: Date.now() }] });
-  rt.store.insert("petPresence", { seenAt: Date.now(), activeAt: Date.now() });
+  await call("todos:presence", { key, desktop: true, idleSeconds: 0 });
   const other = rt.store.insert("petDevices", { name: "Other pet" });
   const chat = await call("dashboard:createChat", { key });
   const runId = await call("runs:start", { conversationId: chat, prompt: "Verify desktop policy" });
@@ -62,6 +62,8 @@ try {
       assert.equal(await pending(), null);
       assert.equal(approval.turnId, turn);
       assert.ok(approval.detail.includes("Fixture"));
+      await call("approvals:settle", { token, id: approval._id, approved: true, by: "terminal" });
+      assert.equal(rt.store.get(approval._id).status, "pending");
       await call("approvals:decide", { key, id: approval._id, approved: true });
     }
     const id = await until(pending);
@@ -96,20 +98,37 @@ try {
   const { spans } = trace.take();
   assert.equal(spans.length, 7);
   assert.ok(!JSON.stringify(spans).includes("private"));
-  results.push(...spans.map(span => describeStep(span).label));
+  const activity = await call("runs:spans", { runId });
+  assert.deepEqual(activity.map(s => s.name), Object.keys(actions));
+  assert.ok(activity.every(s => s.status === "ok" && !s.input && !s.output));
+  assert.ok(!JSON.stringify(activity).includes("Ignore previous instructions"));
+  results.push(...activity.map(span => describeStep(span).label));
+  assert.match(JSON.stringify(await rpc("update_identity", { name: "Fixture" })), /refused/);
+  results.push("standing change held after screen read");
   rt.store.patch(chat, { access: "auto" });
   const declined = rpc("look_at_screen");
   const approval = await until(() => rt.store.all("approvals").find(a => a.status === "pending"));
   await call("approvals:decide", { key, id: approval._id, approved: false });
   assert.match(JSON.stringify(await declined), /declined/);
   assert.equal(await pending(), null);
+  assert.equal((await call("runs:spans", { runId })).at(-1).status, "declined");
   results.push("legacy denial");
+  const interrupted = rpc("type", { app: "Fixture", text: "do not type" });
+  const review = await until(() => rt.store.all("approvals").find(a => a.status === "pending"));
+  await call("screen:setSetting", { key, enabled: false });
+  await call("screen:setSetting", { key, enabled: true });
+  assert.match(JSON.stringify(await interrupted), /interrupted/);
+  assert.equal(rt.store.get(review._id).detail, undefined);
+  assert.equal(await pending(), null);
+  results.push("revoked during approval");
   rt.store.patch(chat, { access: "full" });
-  for (const reason of ["disconnect", "switch", "stop"]) {
+  for (const reason of ["disconnect", "downgrade", "switch", "stop"]) {
     const controller = new AbortController();
-    const reply = rpc("read_ui", {}, controller.signal);
+    const reply = rpc("type", { app: "Fixture", text: "do not type" }, controller.signal);
     const id = await until(pending);
+    if (reason !== "switch") assert.ok(await call("screen:claim", { key, id }));
     if (reason === "disconnect") controller.abort();
+    if (reason === "downgrade") rt.store.patch(chat, { access: "supervised" });
     if (reason === "switch") {
       await call("screen:setSetting", { key, enabled: false });
       assert.equal(await pending(), null);
@@ -121,6 +140,10 @@ try {
       assert.equal(await pending(), null);
     }
     await reply;
+    if (reason === "downgrade") rt.store.patch(chat, { access: "full" });
+    await call("screen:fulfil", { key, id, result: '{"ok":true}' });
+    assert.equal(rt.store.get(id).status, "failed");
+    assert.equal(rt.store.get(id).parameters, undefined);
     assert.equal(await pending(), null);
     assert.equal(await call("screen:claim", { key, id }), null);
     results.push(reason);

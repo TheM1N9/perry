@@ -32,6 +32,7 @@ import ScreenCaptureKit
                 case "click":
                     precondition(event.location.x == CGFloat(x) && event.location.y == CGFloat(y))
                     precondition(events.map { $0.type } == [.leftMouseDown,.leftMouseUp])
+                    precondition(events.allSatisfy { $0.getIntegerValueField(.mouseEventClickState) == 1 })
                     let local = window.convertPoint(fromScreen: NSPoint(x:event.location.x,y:NSScreen.screens[0].frame.height-event.location.y))
                     precondition(button.frame.contains(local))
                     button.title = "Verified"
@@ -56,9 +57,8 @@ import ScreenCaptureKit
         var png: Data?
         var method = "NSView"
         if #available(macOS 14.0, *), CGPreflightScreenCaptureAccess() {
-            let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly:true)
-            guard let own = content.windows.first(where: { $0.windowID == window.windowNumber && $0.owningApplication?.processID == getpid() }) else { fatalError() }
-            let shot = try await picture(SCContentFilter(desktopIndependentWindow:own), frame:own.frame,app:"Fixture")
+            let shot = try await screenshot(here)
+            precondition(shot["width"] as? Int == Int(window.frame.width))
             png = Data(base64Encoded:shot["image"] as! String)
             method = "ScreenCaptureKit"
         } else {

@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { access, mkdir, readFile, rename, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,7 +20,7 @@ async function macHelper(home, signal) {
   await mkdir(cache, { recursive: true, mode: 0o700 });
   const path = join(cache, digest);
   if (await access(path).then(() => true, () => false)) return path;
-  const temp = path + "." + process.pid;
+  const temp = path + "." + randomUUID();
   try {
     await run("/usr/bin/xcrun", ["swiftc", "-parse-as-library", source, "-o", temp], { signal, timeout: 20000 });
     await rename(temp, path);
@@ -32,10 +32,22 @@ async function macHelper(home, signal) {
 
 async function native(command, args, request, signal) {
   const task = run(command, args, { signal, windowsHide: true, maxBuffer: 40 * 1024 * 1024, timeout: 15000 });
-  task.child.stdin?.on("error", () => { /* A stopped helper can close the pipe before the write. */ });
-  task.child.stdin?.end(JSON.stringify(request));
-  const { stdout } = await task;
-  const { image, error, ...result } = JSON.parse(stdout);
+  const pipe = task.child.stdin;
+  const closed = () => { /* Stop can close the pipe before the write. */ };
+  pipe?.on("error", closed);
+  let reply;
+  try {
+    pipe?.end(JSON.stringify(request));
+    const { stdout } = await task;
+    reply = JSON.parse(stdout);
+  } catch {
+    signal.throwIfAborted();
+    // Neither stderr nor partial JSON (which can contain screen text) belongs in Activity or chat.
+    throw new Error("The desktop helper did not answer. Check the result before retrying.");
+  } finally {
+    pipe?.off("error", closed);
+  }
+  const { image, error, ...result } = reply;
   if (error) throw new Error(error);
   return { result: JSON.stringify(result), image: image && "data:image/png;base64," + image };
 }
@@ -51,7 +63,8 @@ export function computer(home, call, shoot) {
     stop();
     const controller = new AbortController();
     current = { id, controller };
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(29000)]);
+    const signal = controller.signal;
+    const deadline = setTimeout(() => controller.abort(), 29000);
     let timer;
     try {
       const mac = process.platform === "darwin";
@@ -81,6 +94,7 @@ export function computer(home, call, shoot) {
         // Keep the pre-existing screen and foreground window captures available during platform rollout.
         if (request.action !== "screenshot" || request.app) throw new Error("Desktop control on this platform is experimental and turned off.");
         const shot = await shoot(false);
+        signal.throwIfAborted();
         const picture = shot[request.which];
         if (!picture) throw new Error(shot.error ?? "No matching picture.");
         return { image: picture.image, result: JSON.stringify({ name: picture.name }) };
@@ -89,6 +103,7 @@ export function computer(home, call, shoot) {
       if (process.platform === "win32") return await native(join(folder, "windows", "publish", "PerryComputer.exe"), [], request, signal);
       throw new Error("Unsupported desktop.");
     } finally {
+      clearTimeout(deadline);
       clearTimeout(timer);
       controller.abort();
       if (current?.controller === controller) current = null;

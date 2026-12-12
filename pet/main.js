@@ -573,7 +573,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
   const callBackend = async (path, args, signal = AbortSignal.timeout(30_000)) => {
     if (await whoAnswers(signal) !== "ok") throw new Error("The Perry this computer paired with didn't answer.");
     const response = await net.fetch(`${BASE}/api/backend/call`, {
-      method: "POST", headers: { "Content-Type": "application/json" },
+      method: "POST", redirect: "error", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ path, args: { ...args, key: KEY } }), signal,
     });
     const answer = await response.json();
@@ -716,6 +716,12 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       self.hide();
       loadLater(3000);
     });
+    const navigating = (event) => {
+      if (event.isMainFrame && !event.isSameDocument && liveWindow() === self) desktopActions.stop();
+    };
+    const contents = self.webContents;
+    contents.on("did-start-navigation", navigating);
+    contents.once("destroyed", () => contents.off("did-start-navigation", navigating));
     self.webContents.on("render-process-gone", (_event, { reason }) => {
       if (quitting || liveWindow() !== self) return;
       desktopActions.stop();
@@ -808,6 +814,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
   };
   const hide = () => { wanted = false; forgetTalk(); liveWindow()?.hide(); refreshMenu(); };
   const dropWindow = () => {
+    desktopActions.stop();
     clearDrag();
     const gone = win;
     win = null;
@@ -1089,6 +1096,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     power = watchPower({
       profile: () => readState().power,
       changed: (state) => {
+        if (state.locked || state.suspended) desktopActions.stop();
         sendToPet("pet:power", state);
         applyMouse();
         // Waking or unlocking: the Windows mouse hook may have gone with the sleep.
@@ -1355,11 +1363,21 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       duties?.calling();
       sendToPet("pet:call-active", call.active);
     });
-    const fromPet = event => ownPage(event) && event.senderFrame === event.sender.mainFrame;
+    const fromPet = event => ownPage(event) && event.senderFrame === event.sender.mainFrame
+      && event.senderFrame.url.split(/[?#]/, 1)[0] === new URL("/pet", BASE).href;
     const cancelDesktop = (event, id) => { if (fromPet(event)) desktopActions.stop(id); };
     ipcMain.on("pet:cancel-desktop", cancelDesktop);
-    ipcMain.handle("pet:desktop", (event, id) => fromPet(event) ? desktopActions.perform(id) : null);
-    ipcMain.handle("pet:look", async (_event, byOwner) => await shoot(byOwner === true));
+    ipcMain.handle("pet:desktop", (event, id) => {
+      if (!fromPet(event)) return null;
+      const state = power.state();
+      if (state.locked || state.suspended) throw new Error("Unlock this computer first.");
+      return desktopActions.perform(id);
+    });
+    // The shortcut and tray share directly through lookNow. Older pet pages must respect the chat switch too.
+    ipcMain.handle("pet:look", async (event, byOwner) => {
+      if (!fromPet(event) || !await callBackend("screen:getSetting", {})) return { error: "Screen access is off." };
+      return await shoot(byOwner === true);
+    });
     look = lookKey(() => void lookNow());
     ipcMain.handle("pet:set-look-hotkey", (_event, accelerator) => {
       if (typeof accelerator === "string") {
@@ -1413,6 +1431,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       try { clearHolder(HOME); } catch { /* Quitting anyway; a stale record names a process that is gone, which holderOf ignores. */ }
       desktopActions.stop();
       ipcMain.removeHandler("pet:desktop");
+      ipcMain.removeHandler("pet:look");
       ipcMain.off("pet:cancel-desktop", cancelDesktop);
       ipcMain.off("pet:render-error", renderError);
       screen.off("display-added", applyMouse);
