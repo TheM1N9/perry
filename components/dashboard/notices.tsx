@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useMutation, useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -21,10 +22,13 @@ export function Notices({ className }: { className?: string }) {
   const dismiss = useMutation(api.notices.dismiss);
   const setDone = useMutation(api.todos.setDone);
   const pushBack = useMutation(api.todos.pushBack);
-  if (!found?.length) return null;
+  // The year already has its own Share button. Leave the weekly card on the other pages.
+  const onYear = usePathname() === "/year";
+  const visible = onYear ? found?.filter(notice => notice.kind !== "recap") : found;
+  if (!visible?.length) return null;
   return (
     <div className={className}>
-      {found.map((notice) => (
+      {visible.map((notice) => (
         <Alert key={notice.id} variant="quiet" role="region" aria-label={NOTICE_HEADING[notice.kind]} data-notice={notice.kind}>
           <AlertTitle>{NOTICE_HEADING[notice.kind]}{notice.recap && <Link href="/year" className="ml-3 text-xs text-muted-foreground">See your year</Link>}</AlertTitle>
           <AlertDescription className="whitespace-pre-line">{notice.text}</AlertDescription>

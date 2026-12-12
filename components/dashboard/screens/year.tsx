@@ -17,7 +17,7 @@ const number = (n: number, one: string, many = one + "s") => `${n.toLocaleString
 function Highlight({ item }: { item: Story["months"][number] }) {
   const { counts: c, meeting, todo, routine } = item;
   const month = new Date(2000, item.month - 1, 1).toLocaleDateString(undefined, { month: "long" });
-  const memory = item.promise ? `You kept your word on “${item.promise}”` : meeting ? `Notes from “${meeting}”` : todo ? `You finished “${todo}”` : routine ? `Perry ran “${routine}”` : "Time to talk";
+  const memory = item.promise ? `You kept your word on “${item.promise}”` : meeting ? `Notes from “${meeting}”` : todo ? `You finished “${todo}”` : routine ? `Perry ran “${routine}”` : item.days === 1 ? "A day to catch up" : `We talked on ${number(item.days, "day")}`;
   const details = [
     c.replies && number(c.replies, "reply", "replies"), c.jobs && number(c.jobs, "job run"),
     c.meetings && number(c.meetings, "meeting"), c.todos && number(c.todos, "to-do cleared", "to-dos cleared"),
@@ -37,7 +37,7 @@ function StoryBody({ story }: { story: Story }) {
   if (!days && !people.length) return <EmptyState mascot title="A fresh page">
     Your conversations, meetings and finished to-dos will tell the story here.
   </EmptyState>;
-  const stats = recapStats(counts);
+  const stats = recapStats(counts).filter(([n]) => n > 0);
   return <>
     <div className="flex min-h-48 items-center justify-between overflow-hidden rounded-2xl bg-teal-50 bg-[url('/onboarding/meadow.webp')] bg-cover bg-center px-5 dark:bg-slate-900/55 dark:bg-blend-multiply dark:bg-[url('/onboarding/dusk.webp')] sm:px-8">
       <div className="min-w-0 text-slate-900 dark:text-white">

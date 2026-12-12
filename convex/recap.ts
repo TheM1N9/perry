@@ -4,7 +4,7 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { isMine } from "./followUps";
-import { zoneOf } from "./jobs";
+import { QUIET, zoneOf } from "./jobs";
 import { assertDashboardKey } from "./lib/auth";
 import { dayOf } from "./lib/jobUsage";
 import { NOTICE, type Recap } from "./lib/notices";
@@ -12,7 +12,7 @@ import { clip } from "./lib/plain";
 import { peopleOfYear } from "./people";
 
 const empty = (): Recap => ({ replies: 0, jobs: 0, meetings: 0, todos: 0, promises: 0, minutes: 0 });
-type Month = { month: number; counts: Recap; meeting?: string; todo?: string; routine?: string; promise?: string };
+type Month = { month: number; counts: Recap; days: number; meeting?: string; todo?: string; routine?: string; promise?: string };
 const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 
 /** A single pass over completed work. Bucket by the owner's date of completion, including work started earlier.
@@ -24,15 +24,16 @@ async function activity(ctx: QueryCtx, install: Doc<"installation"> | null, from
   const months = new Map<number, Month>();
   function bucket(at: number) {
     const day = date.format(at);
-    days.add(day);
     const month = Number(day.slice(5, 7));
-    const item = months.get(month) ?? { month, counts: empty() };
+    const item = months.get(month) ?? { month, counts: empty(), days: 0 };
+    if (!days.has(day)) item.days++;
+    days.add(day);
     months.set(month, item);
     return item;
   }
 
   // Exclude housekeeping, retries and messages that joined an existing reply. Older runs can predate turn records.
-  type Routine = { name: string; runs: number; outputDays: Set<string>; credited: Set<string> };
+  type Routine = { name: string; runs: number; outputDays: Set<string>; credited?: string };
   const routines = new Map<Id<"jobs">, Routine>();
   const chats = new Map<Id<"conversations">, Routine | "reply" | null>();
   async function classify(id: Id<"conversations">) {
@@ -42,7 +43,7 @@ async function activity(ctx: QueryCtx, install: Doc<"installation"> | null, from
     const job = await ctx.db.get(chat.jobId);
     if (!job || job.builtin || job.duplicateOf) return null;
     const routine = routines.get(job._id) ?? {
-      name: job.name, runs: 0, credited: new Set<string>(),
+      name: job.name, runs: 0,
       outputDays: new Set(job.tokenUse?.days.filter(d => d.output > 0).map(d => d.day)),
     };
     routines.set(job._id, routine);
@@ -54,7 +55,7 @@ async function activity(ctx: QueryCtx, install: Doc<"installation"> | null, from
     const source = chats.get(run.conversationId);
     if (!source) continue;
     const turn = await ctx.db.query("codexTurns").withIndex("by_run", q => q.eq("runId", run._id)).order("desc").first();
-    if (turn?.flush || turn?.checkpoint || turn?.hidden || turn?.kind === "compact" || turn?.stopped || turn?.retrying) continue;
+    if (turn?.flush || turn?.checkpoint || turn?.hidden || turn?.reactionOnly || turn?.kind === "compact" || turn?.stopped || turn?.retrying) continue;
     if (!turn && await ctx.db.query("codexSteers").withIndex("by_run", q => q.eq("runId", run._id)).first()) continue;
     const item = bucket(run.finishedAt!);
     // Only these labels can reach the week's card. Tool arguments, queries and file names stay in the chat.
@@ -74,9 +75,12 @@ async function activity(ctx: QueryCtx, install: Doc<"installation"> | null, from
       item.counts.jobs++;
       // A frequently polled job can have hundreds of runs. Credit it at most once per day with output.
       // The job rollup covers the past week. Older days rely on each run's own usage.
+      // A quiet check still ran, but the engine spent tokens saying it had nothing to report.
+      if (turn?.response?.trim() === QUIET && !turn.mediaKey) continue;
       const day = date.format(run.finishedAt!);
-      if (!source.credited.has(day) && (source.outputDays.has(day) || (run.usage?.outputTokens ?? 0) > 0)) {
-        source.credited.add(day);
+      // by_finished is chronological, so we only need the last day credited for each job.
+      if (source.credited !== day && (source.outputDays.has(day) || (run.usage?.outputTokens ?? 0) > 0)) {
+        source.credited = day;
         item.counts.minutes += 2;
       }
     }
@@ -137,11 +141,12 @@ export async function weekly(ctx: MutationCtx, install: Doc<"installation">, now
     if (row.fromId?.startsWith(NOTICE)) alerts++;
   }
   const date = new Intl.DateTimeFormat("en-US", { timeZone: zone, month: "short", day: "numeric" });
+  const saved = counts.minutes < 1 ? "30 seconds" : plural(Math.floor(counts.minutes), "minute");
   const lines = [
-    `${date.format(from)} – ${date.format(until - 1)} · ${plural(counts.replies, "reply", "replies")}, ${plural(counts.jobs, "job")} run${alerts ? `, ${plural(alerts, "heads-up", "heads-ups")}` : ""}.`,
+    `${date.format(from)} – ${date.format(until - 1)} · ${plural(counts.replies, "reply", "replies")}, ${plural(counts.jobs, "job run")}${alerts ? `, ${plural(alerts, "heads-up", "heads-ups")}` : ""}.`,
     ...(handled.length ? [`I helped with ${handled.slice(0, 2).join(" and ")}.`] : []),
     `${plural(counts.meetings, "meeting")} written up. You cleared ${plural(counts.todos, "to-do")} and kept ${plural(counts.promises, "meeting promise")}.`,
-    `Estimated time saved · ${counts.minutes === 0.5 ? "30 seconds" : plural(Math.floor(counts.minutes), "minute")} (30s per reply, 2 min per job per day with output).`,
+    ...(counts.minutes ? [`About ${saved} saved · 30 seconds per reply and 2 minutes per job on days it produced a result.`] : []),
   ];
   await ctx.scheduler.runAfter(0, internal.notify.notice, {
     kind: "recap", key: `recap:${week}`, topic: "recap", recap: counts, text: lines.join("\n"),

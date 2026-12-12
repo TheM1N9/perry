@@ -10,6 +10,7 @@ import type { Id } from "@/convex/_generated/dataModel";
 import type { EngineUpdating, EngineView } from "@/convex/engines";
 import { ACCESS_HINTS, ACCESS_LABELS, ACCESSES, type Access } from "@/convex/lib/commands";
 import { SIGN_IN_LABELS, type EngineKind, type EngineUpdate, type LoginInteraction } from "@/convex/lib/engines";
+import type { NoticeClass } from "@/convex/lib/notices";
 import type { PetPower, PetTheme } from "@/convex/pet";
 import type { SecretName } from "@/convex/secrets";
 import type { SettingsSection } from "@/lib/settings";
@@ -588,7 +589,7 @@ function Manners() {
   const briefLatest = useRef(briefAt);
   useEffect(() => { if (manners) { briefLatest.current = manners.briefAt; setBriefAt(manners.briefAt); } }, [manners?.briefAt]);
   const setNotices = useMutation(api.dashboard.setNotices);
-  const notices = (next: { notices?: Partial<Record<"health" | "brief" | "recap" | "headsUp" | "news", boolean>>; quietImportant?: boolean; briefAt?: string }, success: string) =>
+  const notices = (next: { notices?: Partial<Record<NoticeClass, boolean>>; quietImportant?: boolean; briefAt?: string }, success: string) =>
     void setNotices({ key: dashboardKey, ...next }).then(() => toast.success(success), (cause) => toast.error(errorText(cause)));
   const limit = manners?.dailyLimit;
   const hours =(on: boolean, start = latest.current.start, end = latest.current.end) => on ? { quietHours: { start, end } } : {};

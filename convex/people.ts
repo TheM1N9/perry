@@ -446,7 +446,7 @@ export async function peopleOfYear(ctx: QueryCtx, from: number, until: number) {
   // Descending by parent puts all merged identities before roots (no parent). Hold only the
   // matching edge ids of those aliases until their root arrives, never mail subjects or whole profiles.
   const aliases = new Map<ContactId, { meetings: Set<Id<"meetings">>; mail: Set<string> }>();
-  for await (const row of ctx.db.query("contacts").withIndex("by_parent").order("desc")) {
+  for await (const row of ctx.db.query("contacts").withIndex("by_people", q => q.eq("channel", "people")).order("desc")) {
     if (!isPerson(row)) continue;
     const id = row.mergedInto ?? row._id;
     const edges = aliases.get(id) ?? { meetings: new Set<Id<"meetings">>(), mail: new Set<string>() };
