@@ -75,7 +75,7 @@ jobs:
           # Chat and message delivery, and the end-to-end runs that broke only on Windows after merging (#650): these
           # get every system and the replays before merge, as a push to qa does. Everything else: the fast tier, Linux
           # only, no end-to-end runs; those come with the push to qa.
-          risky=$(any '^(convex/(codex|dashboard|queue)\.ts$|runner/|components/dashboard/chat/|artifacts/(message-lifecycle|machine-lifecycle|desktop-setup-stop|guest-files|worker-webhook|whatsapp-progress)/)')
+          risky=$(any '^(convex/(codex|dashboard|queue)\.ts$|runner/|components/dashboard/chat/|artifacts/(message-lifecycle|machine-lifecycle|desktop-setup-stop|guest-files|page-recovery|worker-webhook|whatsapp-progress)/)')
           out full "$risky"
           out desktop false
           out e2e "$risky"
