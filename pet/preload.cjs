@@ -15,9 +15,9 @@ contextBridge.exposeInMainWorld("perryPet", {
     return () => { if (unsaved.get(key) === flush) unsaved.delete(key); };
   },
   solid: (on) => ipcRenderer.send("pet:solid", Boolean(on)),
-  // Asked a few times a second while the pointer is in his window and not on him (pet/main.js cursorWatch): where in the window it is. His page answers with solid().
+  // Asked a few times a second while the pointer is in his window and not on him (pet/main.js cursorWatch): where in the window it is. His page answers with solid(). Without a place (null), the pointer has gone from him and his window has stopped taking it.
   onProbe: (listener) => {
-    const handler = (_event, x, y) => listener(Number(x), Number(y));
+    const handler = (_event, x, y) => listener(x === null ? null : Number(x), y === null ? null : Number(y));
     ipcRenderer.on("pet:probe", handler);
     return () => ipcRenderer.off("pet:probe", handler);
   },

@@ -72,8 +72,8 @@ type Bridge = VoiceBridge & MeetingBridge & {
   solid: (on: boolean) => void;
   /** Whether there is a bubble or panel to show: the window is the whole of it, or only his body (and the pointer's moves over the clear space round him go nowhere). Absent in a pet window from before. */
   room?: (on: boolean) => void;
-  /** The shell asks, while the pointer is in the window and not on something to click, what is under it: where in the window it is. Answered with solid(). Absent in a pet window from before. */
-  onProbe?: (listener: (x: number, y: number) => void) => () => void;
+  /** The shell asks, while the pointer is in the window and not on something to click, what is under it: where in the window it is. Answered with solid(); with no place, the pointer has gone from him. Absent in a pet window from before. */
+  onProbe?: (listener: (x: number | null, y: number | null) => void) => () => void;
   /** Where he goes: his spot, the window's top-left corner with him in its bottom-right one, in screen points. */
   moveTo: (x: number, y: number) => void;
   /** Where he stands in the window, now and each time that changes. Absent in a pet window from before, which keeps him in its corner. */
@@ -266,7 +266,11 @@ function useClickThrough() {
     const move = (event: MouseEvent) => say(Boolean((event.target as Element | null)?.closest?.("[data-solid]")));
     const leave = () => say(false);
     // While the window lets clicks through it hears no moves, so the shell asks what is under the pointer.
-    const stopProbe = bridge.onProbe?.((x, y) => say(Boolean(document.elementFromPoint(x, y)?.closest("[data-solid]"))));
+    const stopProbe = bridge.onProbe?.((x, y) => {
+      // No place: the shell has seen the pointer go from him, and let clicks through again; he is no longer on him either.
+      if (x === null || y === null) solid = false;
+      else say(Boolean(document.elementFromPoint(x, y)?.closest("[data-solid]")));
+    });
     window.addEventListener("mousemove", move);
     document.addEventListener("mouseleave", leave);
     return () => {
@@ -1319,7 +1323,7 @@ function Stage({ bubble, children }: { bubble: ReactNode; children: ReactNode })
   // The window has room round him only while there is a bubble or panel to show in it, and until the last one has gone.
   const shown = Boolean(bubble);
   const showing = useRef(shown);
-  showing.current = shown;
+  useEffect(() => { showing.current = shown; }, [shown]);
   const [roomy, setRoomy] = useState(shown);
   if (shown && !roomy) setRoomy(true);
   useEffect(() => window.perryPet?.room?.(roomy), [roomy]);

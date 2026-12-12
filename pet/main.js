@@ -405,8 +405,8 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
    * Where the pointer is, a few times a second, while he is on screen (applyMouse starts it and says when to stop):
    * quickly while it is in his window or just by it, slowly elsewhere. In his window, and not on something to click,
    * his page is asked what is under it. On something to click, his window takes the pointer, and it is his page that
-   * hears when it leaves; this only notices the pointer having left his window without his page hearing (not while he
-   * is being dragged, when his window trails the pointer).
+   * hears when it leaves; this only notices the pointer having left his window without his page hearing, and says so
+   * (not while he is being dragged, when his window trails the pointer).
    */
   let cursorTimer = null;
   const CURSOR_MS = { far: 250, near: 150, inside: 100 };
@@ -424,7 +424,12 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     const near = dx >= -CURSOR_NEAR && dy >= -CURSOR_NEAR && dx < box.width + CURSOR_NEAR && dy < box.height + CURSOR_NEAR;
     if (inside && !solid) {
       if (probed?.x !== dx || probed?.y !== dy) { probed = { x: dx, y: dy }; sendToPet("pet:probe", dx, dy); }
-    } else if (solid && !near && !dragging) { solid = false; applyMouse(); }
+    } else if (solid && !near && !dragging) {
+      // The pointer is gone and his page did not hear it: it is told, or it would think it is still on him and not say so when it comes back.
+      solid = false;
+      sendToPet("pet:probe", null, null);
+      applyMouse();
+    }
     cursorTimer = setTimeout(cursorWatch, inside ? CURSOR_MS.inside : near ? CURSOR_MS.near : CURSOR_MS.far);
   }
   /**
