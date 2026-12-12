@@ -60,7 +60,8 @@ class ShareModule : Module() {
     // Taken: the same intent is not read again when the app comes back to the front.
     intent.action = Intent.ACTION_MAIN
     val folder = File(context.cacheDir, "shared").apply { mkdirs() }
-    val files = uris.mapNotNull { uri -> copy(context, uri, folder) }
+    // Only as many as the app takes (its MOST_FILES): copying the rest of a large share would be for nothing.
+    val files = uris.take(10).mapNotNull { uri -> copy(context, uri, folder) }
     if (text == null && files.isEmpty()) return null
     return mapOf("text" to text, "files" to files)
   }

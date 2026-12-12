@@ -105,14 +105,16 @@ export function ShareInbox() {
 
     if (Platform.OS === "android") {
       const take = (shared: Shared | null | undefined) => {
-        if (!shared || !alive) return;
+        // A share the phone already handed over is kept even when this effect ran again meanwhile (a new connection): only the
+        // moving to New chat waits for the screen to be there.
+        if (!shared) return;
         // The drafts are loaded first (reading loads them): the app can have opened on the Board, Library or Settings.
         readDraft(serverId, "new");
         // Into the box if New chat is open (the app opens on it), else into its draft.
         addToDraft(serverId, "new", shared.files, MOST_FILES, shared.text);
         openNewChat(serverId);
         // Not again when it already shows: the app opened on New chat, and a second one would be under the first.
-        if (pathRef.current !== "/chat/new") router.navigate("/chat/new");
+        if (alive && pathRef.current !== "/chat/new") router.navigate("/chat/new");
       };
       // Listening first: a share arriving between the two is then sent as an event, not kept for a next mount.
       const subscription = native.addListener("onShared", take);
