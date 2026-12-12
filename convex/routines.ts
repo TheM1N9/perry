@@ -76,7 +76,10 @@ function workflow(asks: Ask[]) {
   let sources: Ask[] = [];
   let completed: { steps: string[]; sources: Ask[] } | undefined;
   const finish = () => {
-    if (steps.length >= 2 && steps.length <= 8) completed = { steps, sources };
+    // A single “if … then …” sentence is not a walkthrough. Two steps
+    // need either separate turns or an explicit first step.
+    const explicit = sources.length > 1 || STEP.test(sources[0]?.text ?? "");
+    if (steps.length >= (explicit ? 2 : 3) && steps.length <= 8) completed = { steps, sources };
     steps = [];
     sources = [];
   };

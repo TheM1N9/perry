@@ -767,7 +767,7 @@ const FAILING_AFTER = 2;
  * that goes through ends the streak, and lets go of a notice still waiting.
  */
 async function noteFailing(ctx: MutationCtx, job: Doc<"jobs">, error: string | undefined, offline: boolean) {
-  if (job.duplicateOf || job.routine) return;
+  if (job.duplicateOf) return;
   if (!error) {
     if (!job.failing) return;
     await ctx.db.patch(job._id, { failing: undefined });
@@ -781,6 +781,14 @@ async function noteFailing(ctx: MutationCtx, job: Doc<"jobs">, error: string | u
   const failing = { count: (job.failing?.count ?? 0) + 1, since: job.failing?.since ?? Date.now() };
   await ctx.db.patch(job._id, { failing });
   if (failing.count !== FAILING_AFTER) return;
+  if (job.routine) {
+    await ctx.runMutation(internal.notify.recordNotice, {
+      kind: "health", key: `job:${job._id}:failing:${failing.since}`, topic: `job-${job._id}`,
+      text: `“${job.name}” failed twice. Check its latest run.`,
+      actions: [{ kind: "open", label: "See schedule", to: "job", id: job._id }],
+    });
+    return;
+  }
   const why = clip(error.split("\n").find((line) => line.trim())?.trim() ?? "no reason given", 140);
   await ctx.scheduler.runAfter(0, internal.notify.notice, {
     kind: "health", key: `job:${job._id}:failing:${failing.since}`, topic: `job-${job._id}`, actions: [{ kind: "open", label: "See schedule", to: "job", id: job._id }],
