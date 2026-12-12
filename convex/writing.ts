@@ -6,11 +6,12 @@ import { internalMutation, internalQuery, mutation, query, type MutationCtx, typ
 import { ArgumentError } from "../server/validate";
 import { askPreference } from "./approvals";
 import { editProposal } from "./compaction";
-import { ENGINE_LABELS, type EngineKind } from "./lib/engines";
+import { ENGINES, ENGINE_LABELS, type EngineKind } from "./lib/engines";
 import { assertDashboardKey } from "./lib/auth";
 import { dropLine, memoryPage, rewordLine, secretIn } from "./pages";
 
 type Writing = Doc<"writing">;
+export const styleNotes = (row: Writing | null) => [...row?.style ?? [], ...row?.mailStyle ?? []];
 const read = (ctx: QueryCtx) => ctx.db.query("writing").first();
 async function save(ctx: MutationCtx, row: Writing | null, patch: Partial<Writing>) {
   if (row) await ctx.db.patch(row._id, patch);
@@ -29,31 +30,61 @@ async function answers(ctx: QueryCtx) {
 
 // Only recognize direct requests. Do not quote the message, paste or attachment into Brain.
 const cues: Array<[string, RegExp, string]> = [
-  ["length", /^(?:shorter|too (?:long|verbose)|more concise|(?:keep (?:it|answers|replies)|be|make (?:it|answers|replies)) (?:short(?:er)?|brief|concise)|(?:i prefer )?(?:short|concise|brief) (?:answers|replies))\b/i, "Keep answers short."],
-  ["length", /^(?:more detail(?:ed)?|too (?:short|brief)|(?:give me |include |add )more detail|(?:i prefer )?(?:detailed|longer) (?:answers|replies))\b/i, "Give detailed answers."],
-  ["format", /^(?:(?:use|prefer|i prefer|write in|answer in) )?(?:bullets?|bullet points?|bulleted lists?)\b/i, "Use bullet points."],
+  ["length", /^(?:shorter|too (?:long|verbose)|more concise|(?:(?:keep|make) (?:it|(?:your )?(?:answers|replies|responses))|be) (?:short(?:er)?|brief|concise)|(?:i prefer )?(?:short|concise|brief) (?:answers|replies|responses))\b/i, "Keep answers short."],
+  ["length", /^(?:more detail(?:ed)?|too (?:short|brief)|(?:give me |include |add )more detail|(?:be|make it) (?:more )?detailed|(?:i prefer )?(?:detailed|longer) (?:answers|replies|responses))\b/i, "Give detailed answers."],
+  ["format", /^(?:(?:use|prefer|i prefer|write in|answer in|respond in|reply in) )?(?:bullets?|bullet points?|bulleted lists?)\b/i, "Use bullet points."],
   ["format", /^(?:no bullets?|(?:don['’]t|do not) use bullets?|(?:(?:use|i prefer|write in|answer in) )?(?:prose|paragraphs))\b/i, "Write in prose."],
   ["units", /^(?:(?:use|i prefer|switch to) )?metric\b/i, "Use metric units."],
   ["units", /^(?:(?:use|i prefer|switch to) )?imperial\b/i, "Use imperial units."],
 ];
 function explicit(text: string) {
   const found = new Map<string, string>();
-  for (const part of text.split(/[,;.!?\n]|\s+and\s+/i).slice(0, 10)) {
+  for (const part of text.split(/[,;!?\n]|\.(?!\d)|\s+and\s+/i).slice(0, 10)) {
     const words = part.trim().replace(/^(?:(?:please|always|from now on) )+/i, "");
     for (const [slot, pattern, answer] of cues) if (pattern.test(words)) found.set(slot, answer);
     const language = /^(?:(?:answer|respond|reply|write|speak)(?: to me)? in|use|switch to|i prefer) (english|spanish|french|german|italian|telugu|hindi|tamil|kannada|marathi|bengali|malayalam|chinese|mandarin|japanese|portuguese|korean|arabic|dutch|russian|polish|turkish|urdu|swedish|indonesian)\b/i.exec(words)?.[1];
     if (language) found.set("language", "Reply in " + language[0].toUpperCase() + language.slice(1).toLowerCase() + ".");
     const units = /^(?:use|i prefer|switch to) (celsius|fahrenheit|kilomet(?:er|re)s|miles|kilograms|pounds)\b/i.exec(words)?.[1];
     if (units) found.set("units", "Use " + (/celsius|fahrenheit/i.test(units) ? units[0].toUpperCase() + units.slice(1).toLowerCase() : units.toLowerCase()) + ".");
-    const engine = /^(?:use|switch to|i prefer) (claude|codex|gemini|grok|cursor|opencode)(?: ([a-z0-9.-]{2,36}))? for (.+)$/i.exec(words);
+    const engine = /^(?:use|switch to|(?:i )?prefer) (.+?) for (.+)$/i.exec(words);
     if (engine) {
-      const task = taskOf(engine[3]);
-      if (task) found.set("engine-" + task, "Prefer " + ENGINE_LABELS[engine[1].toLowerCase() as EngineKind] + (engine[2] ? " (" + engine[2] + ")" : "") + " for " + task + ".");
+      const task = taskOf(engine[2]);
+      const pick = engine[1].toLowerCase();
+      const kind = ENGINES.find(k => [k, ENGINE_LABELS[k].toLowerCase()].some(label => pick === label || pick.startsWith(label + " ")));
+      if (task && kind) {
+        const name = ENGINE_LABELS[kind];
+        const model = engine[1].slice(pick.startsWith(name.toLowerCase()) ? name.length : kind.length).trim().replace(/^\((.+)\)$/, "$1");
+        if (!model || /^[a-z0-9._/-]{1,50}$/i.test(model)) found.set("engine-" + task, enginePreference(kind, task, model));
+      }
     }
     const tone = /^(?:(?:be|sound|keep it|make it|use|i prefer) )?(?:an? )?(?:more )?(formal|casual|direct|friendly|warm|professional|neutral|playful|conversational|informal)(?: tone)?(?: please)?$/i.exec(words)?.[1];
     if (tone) found.set("tone", (/^[aeiou]/i.test(tone) ? "Use an " : "Use a ") + tone.toLowerCase() + " tone.");
   }
   return found;
+}
+
+/** Consolidation tags the dimension. A normal remember call can also
+ * express the same preference without a tag. It still needs confirmation. */
+export function answerSlot(text: string, tags: string[], preference: boolean) {
+  const tag = tags.find(tag => /^answer:(length|format|language|units|tone|engine-[a-z]{2,24})$/.test(tag));
+  if (tag) return tag.slice(7);
+  if (!preference) return;
+  const direct = explicit(text.slice(0, 320)).keys().next().value;
+  if (direct) return direct;
+  if (/\b(?:bullets?|prose|paragraphs?)\b/i.test(text)) return "format";
+  if (/\bunits\b/i.test(text)) return "units";
+  if (/\btone\b/i.test(text)) return "tone";
+  if (/\b(?:engine|model)\b/i.test(text)) {
+    const task = taskOf(text);
+    return task ? "engine-" + task : "other";
+  }
+  if (/\b(?:answers?|replies|responses?|respond|reply)\b/i.test(text)) {
+    return /\b(?:short|brief|concise|detailed|length)\b/i.test(text) ? "length" : "other";
+  }
+}
+
+function enginePreference(engine: EngineKind, task: string, model?: string) {
+  return "Prefer " + ENGINE_LABELS[engine] + (model ? " (" + model + ")" : "") + " for " + task + ".";
 }
 
 function taskOf(text: string) {
@@ -70,8 +101,8 @@ export async function proposeAnswer(ctx: MutationCtx, slot: string, words: strin
   if (!text || text.length > 160 || (await read(ctx))?.learnAnswers === false) return;
   const key = "answer:" + slot;
   const last = await ctx.db.query("brainProposals").withIndex("by_key", q => q.eq("key", key)).order("desc").first();
-  if (last?.status === "pending") return last._id;
-  if (last?.status !== "stale" && last?.after[0] === text && Date.now() - last.createdAt < 90 * 86_400_000) return;
+  if (last?.status === "pending") return last.after[0] === text ? last._id : undefined;
+  if (last?.status === "declined" && last.after[0] === text && Date.now() - last.createdAt < 90 * 86_400_000) return;
   const current = (await answers(ctx)).find(line => line.answerSlot === slot);
   if (current?.text === text || await secretIn(ctx, text)) return;
   const page = await memoryPage(ctx, { kind: "about" });
@@ -87,8 +118,10 @@ export async function proposeAnswer(ctx: MutationCtx, slot: string, words: strin
 
 export async function modelPicked(ctx: MutationCtx, chat: Doc<"conversations">, engine?: EngineKind, model?: string, text = "") {
   if (chat.contactId || chat.jobId || chat.taskId || !engine || (chat.engine === engine && (model || undefined) === chat.model)) return;
-  const task = taskOf(text) ?? taskOf(chat.title ?? "");
-  if (task) await proposeAnswer(ctx, "engine-" + task, "Prefer " + ENGINE_LABELS[engine] + (model ? " (" + model + ")" : "") + " for " + task + ".");
+  const threadId = !text && ctx.db.normalizeId("agentThreads", chat.threadId);
+  const recent = !threadId ? [] : await ctx.db.query("agentMessages").withIndex("by_thread_order", q => q.eq("threadId", threadId)).order("desc").take(6);
+  const task = taskOf(text || recent.find(item => item.message.role === "user" && !item.text.startsWith("/"))?.text || "") ?? taskOf(chat.title ?? "");
+  if (task) await proposeAnswer(ctx, "engine-" + task, enginePreference(engine, task, model));
 }
 
 export async function learnWords(ctx: MutationCtx, text: string) {
@@ -98,14 +131,14 @@ export async function learnWords(ctx: MutationCtx, text: string) {
     .filter(word => validWord(word) && !/^(?:THE|AND|FOR|NOT|YES|YOU|ALL|PLEASE|TODO|FROM|THIS|THAT)$/.test(word)).slice(0, 8);
   if (!terms.length) return;
   const row = await read(ctx);
-  if (row?.learnWords === false || await secretIn(ctx, text)) return;
-  const fresh = terms.filter(word => !row?.excluded?.includes(digest(word)) && !row?.learned?.includes(word));
-  if (fresh.length) await save(ctx, row, { learned: [...fresh, ...row?.learned ?? []].slice(0, 64) });
+  if (row?.learnWords === false) return;
+  const fresh = terms.filter(word => !row?.excluded?.includes(digest(word)) && !row?.learned?.includes(word) && !row?.words?.includes(word));
+  if (fresh.length && !await secretIn(ctx, text)) await save(ctx, row, { learned: [...fresh, ...row?.learned ?? []].slice(0, 64) });
 }
 
 export async function ownerText(ctx: MutationCtx, text: string) {
   const words = text.split(/<!-- attachments:|\n\s*>/)[0].trim();
-  if (!words || words.startsWith("/") || words.includes("~~~") || words.includes("```")) return;
+  if (!words || words.startsWith(">") || words.startsWith("/") || words.includes("~~~") || words.includes("```")) return;
   if (words.length <= 320) for (const [slot, answer] of explicit(words)) await proposeAnswer(ctx, slot, answer);
   await learnWords(ctx, words);
 }
@@ -135,8 +168,7 @@ export const feedback = internalQuery({
 async function vocabulary(ctx: QueryCtx, row: Writing | null) {
   const manual = row?.words ?? [];
   if (row?.learnWords === false) return manual;
-  const contacts = (await Promise.all((["known", "allowed"] as const).map(status =>
-    ctx.db.query("contacts").withIndex("by_status", q => q.eq("status", status)).order("desc").take(40)))).flat();
+  const contacts = await ctx.db.query("contacts").withIndex("by_people", q => q.eq("channel", "people").eq("mergedInto", undefined)).order("desc").take(40);
   const names = contacts.flatMap(c => [c.name, ...c.person?.aliases ?? [], c.person?.company ?? ""]);
   const seen = new Set(manual.map(normalize));
   const excluded = new Set(row?.excluded);
@@ -150,14 +182,14 @@ async function vocabulary(ctx: QueryCtx, row: Writing | null) {
   return result;
 }
 
-export async function localWords(ctx: QueryCtx, manual = "") {
+export async function localWords(ctx: QueryCtx) {
   const words = await vocabulary(ctx, await read(ctx));
-  return [manual, ...words].filter(Boolean).join(", ").slice(0, 800);
+  return words.join(", ").slice(0, 800);
 }
 
 export const vocabularyPrompt = internalQuery({
-  args: { manual: v.optional(v.string()) },
-  handler: async (ctx, { manual }) => localWords(ctx, manual),
+  args: {},
+  handler: localWords,
 });
 
 export const speech = query({
@@ -165,12 +197,12 @@ export const speech = query({
   handler: async (ctx, { key }) => {
     assertDashboardKey(key);
     const speech = (await ctx.db.query("installation").first())?.meetingSpeech;
-    return { model: speech?.model ?? "small", language: speech?.language ?? "en", vocabulary: await localWords(ctx, speech?.vocabulary) };
+    return { model: speech?.model ?? "small", language: speech?.language ?? "en", vocabulary: await localWords(ctx) };
   },
 });
 
 export async function preferences(ctx: QueryCtx) {
-  return { answers: (await answers(ctx)).map(line => line.text), style: (await read(ctx))?.style ?? [] };
+  return { answers: (await answers(ctx)).map(line => line.text), style: styleNotes(await read(ctx)) };
 }
 
 export const settings = query({
@@ -183,14 +215,14 @@ export const settings = query({
       learnAnswers: row?.learnAnswers !== false, learnWords: row?.learnWords !== false, consent: !!row?.consent,
       pending: pending.filter(p => p.answerSlot).map(p => ({ id: p._id, text: p.after[0], before: p.before[0]?.text })),
       answers: (await answers(ctx)).map(line => ({ id: line._id, text: line.text })),
-      style: row?.style ?? [], words: await vocabulary(ctx, row),
+      sampling: row?.sampling, sampleFailed: row?.sampleFailed, style: styleNotes(row), words: await vocabulary(ctx, row),
     };
   },
 });
 
 export const decide = mutation({
   args: { key: v.string(), id: v.id("brainProposals"), approved: v.boolean(), text: v.optional(v.string()) },
-  handler: async (ctx, args): Promise<void> => {
+  handler: async (ctx, args): Promise<string | undefined> => {
     assertDashboardKey(args.key);
     const proposal = await ctx.db.get(args.id);
     if (!proposal?.answerSlot || proposal.status !== "pending") throw new ArgumentError("That suggestion has already been answered.");
@@ -202,6 +234,7 @@ export const decide = mutation({
       if (edited && !await editProposal(ctx, args.id, edited)) throw new ArgumentError("Choose a short preference without secrets.");
       await ctx.runMutation(internal.compaction.decided, { id: args.id, approved: args.approved });
     }
+    if (args.approved && (await ctx.db.get(args.id))?.status === "stale") return "That preference changed while the suggestion was waiting. Nothing was replaced.";
   },
 });
 
@@ -215,24 +248,26 @@ export const change = mutation({
     if (args.kind === "answer") {
       const line = args.id && await ctx.db.get(args.id);
       if (!line?.answerSlot || line.text !== args.old || !line.pageId || line.supersededBy) throw new ArgumentError("That preference has changed.");
+      if (text && (await answers(ctx)).some(other => other._id !== line._id && normalize(other.text) === normalize(text))) throw new ArgumentError("Already on the list.");
       if (text) await rewordLine(ctx, line, text, { by: "owner" });
       else await dropLine(ctx, line, { by: "owner" });
       return;
     }
-    const items = args.kind === "words" ? await vocabulary(ctx, row) : row?.style ?? [];
+    const items = args.kind === "words" ? await vocabulary(ctx, row) : styleNotes(row);
     if (args.old && !items.includes(args.old)) throw new ArgumentError("That entry has changed.");
     if (text === args.old) return;
     if (text && items.some(item => item !== args.old && normalize(item) === normalize(text))) throw new ArgumentError("Already on the list.");
     if (args.kind === "style") {
-      const style = items.filter(item => item !== args.old);
+      const style = (row?.style ?? []).filter(item => item !== args.old);
+      const mailStyle = row?.mailStyle?.filter(item => item !== args.old);
       if (text) style.push(text);
-      if (style.length > 8) throw new ArgumentError("Keep up to eight style notes.");
-      await save(ctx, row, { style });
+      if (style.length + (mailStyle?.length ?? 0) > 8) throw new ArgumentError("Keep up to eight style notes.");
+      await save(ctx, row, { style, mailStyle });
     } else {
       if (text && !validWord(text)) throw new ArgumentError("Use a name or term up to 48 characters.");
       const words = (row?.words ?? []).filter(item => item !== args.old);
       const excluded = (row?.excluded ?? []).filter(item => item !== digest(text));
-      if (args.old) excluded.push(digest(args.old));
+      if (args.old && normalize(args.old) !== normalize(text)) excluded.push(digest(args.old));
       if (text) words.unshift(text);
       if (words.length > 64) throw new ArgumentError("Keep up to 64 personal terms.");
       await save(ctx, row, { words, excluded, learned: row?.learned?.filter(item => item !== args.old) });
@@ -248,20 +283,33 @@ export const learning = mutation({
     if (kind === "consent") {
       if (enabled === !!row?.consent) return;
       const consent = enabled ? crypto.randomUUID() : undefined;
-      await save(ctx, row, { consent, style: enabled ? row?.style : undefined });
-      if (consent) await ctx.scheduler.runAfter(0, internal.composio.sampleStyle, { consent });
+      await save(ctx, row, { consent, sampling: enabled, sampleFailed: undefined, mailStyle: undefined });
+      if (consent) {
+        await ctx.scheduler.runAfter(0, internal.composio.sampleStyle, { consent });
+        // A crash can interrupt a connector action. End the wait without
+        // repeating the read. A finished or revoked sample ignores this.
+        await ctx.scheduler.runAfter(60_000, internal.writing.sampled, { consent, notes: [] });
+      }
     } else await save(ctx, row, { [kind]: enabled, ...(kind === "learnAnswers" && !enabled ? { reactions: undefined } : {}) });
   },
 });
 
 export const allowed = internalQuery({
   args: { consent: v.string() },
-  handler: async (ctx, args) => (await read(ctx))?.consent === args.consent,
+  handler: async (ctx, args) => {
+    const row = await read(ctx);
+    return row?.consent === args.consent && row.sampling === true;
+  },
 });
 export const sampled = internalMutation({
   args: { consent: v.string(), notes: v.array(v.string()) },
   handler: async (ctx, args) => {
     const row = await read(ctx);
-    if (row?.consent === args.consent) await save(ctx, row, { style: [...new Set([...row.style ?? [], ...args.notes])].slice(0, 8) });
+    // A read already in flight can complete after the timeout. Only that
+    // same opt-in can recover, never one the owner revoked or replaced.
+    if (row?.consent !== args.consent || (!row.sampling && !(row.sampleFailed && args.notes.length))) return;
+    const manual = row.style ?? [];
+    const mailStyle = args.notes.filter(note => !manual.includes(note)).slice(0, 8 - manual.length);
+    await save(ctx, row, { sampling: false, sampleFailed: !args.notes.length, mailStyle });
   },
 });

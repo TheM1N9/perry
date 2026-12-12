@@ -762,7 +762,7 @@ export const claimTurn = mutation({
     // Routing's pick of model, not the owner's: an engine that no longer offers it runs the turn on its own model.
     const route = (await ctx.db.get(job.runId))?.route;
     // The local style notes are never copied into the synced turn or its retries.
-    const writing = job.guest || conversation.contactId || job.preparation || job.stateless || job.hidden
+    const writing = job.guest || conversation.contactId || conversation.jobId || job.preparation || job.stateless || job.hidden || job.flush || job.checkpoint
       ? "" : writingInstructions(await preferences(ctx));
     return {
       ...job,

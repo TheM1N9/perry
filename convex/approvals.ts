@@ -348,7 +348,7 @@ export async function accessChanged(ctx: MutationCtx, conversationId: Id<"conver
   const pending = await ctx.db.query("approvals").withIndex("by_status", (q) => q.eq("status", "pending")).take(200);
   const now = Date.now();
   for (const row of pending) {
-    if (row.conversationId !== conversationId || !await activeRequest(ctx, row)) continue;
+    if (row.connectedAction?.requiresConfirmation || row.conversationId !== conversationId || !await activeRequest(ctx, row)) continue;
     await ctx.db.patch(row._id, { status: "auto", decidedBy: "trust", decidedAt: now });
     if (row.telegramMessageId) await ctx.scheduler.runAfter(0, internal.approvals.showOutcomeOnTelegram, { id: row._id });
   }
@@ -405,12 +405,14 @@ export const connected = internalMutation({
       return { id: existing._id };
     }
     const now = Date.now();
-    const full = chat.access === "full";
+    // Sending mail always needs approval of this account, recipients and exact message.
+    const requiresConfirmation = /^(?:GMAIL|OUTLOOK)_(?:SEND|REPLY|FORWARD)(?:_|$)/i.test(args.slug);
+    const full = chat.access === "full" && !requiresConfirmation;
     const id = await ctx.db.insert("approvals", {
       runnerId: turn.runnerId, turnId: args.turnId, conversationId: args.conversationId, kind: "tool", title: `Run ${args.slug}`,
       detail: args.scope, createdAt: now, status: full ? "auto" : "pending",
       ...(full ? { decidedBy: "trust" as const, decidedAt: now } : {}),
-      connectedAction: { requestId: args.requestId, scope: args.scope, turnId: args.turnId, state: "ready" },
+      connectedAction: { requestId: args.requestId, scope: args.scope, turnId: args.turnId, state: "ready", requiresConfirmation },
     });
     if (!full) await ask(ctx, id);
     return { id };

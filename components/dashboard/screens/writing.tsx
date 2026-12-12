@@ -74,14 +74,18 @@ export function Writing() {
       <SettingRows>
         {toggle("learnAnswers", "Suggest preferences", "Perry learns from your corrections, reactions and model choices. Only confirmed suggestions go into Brain.")}
         {settings.pending.map(({ id, text, before }) => <Item key={id} text={text} before={before} suggestion
-          save={value => decide({ key, id, approved: true, text: value })} remove={() => decide({ key, id, approved: false })} />)}
+          save={async value => {
+            const error = await decide({ key, id, approved: true, text: value });
+            if (error) throw new Error(error);
+          }} remove={() => decide({ key, id, approved: false })} />)}
         {settings.answers.map(({ id, text: old }) => <Item key={id} text={old}
           save={text => change({ key, kind: "answer", id, old, text })} remove={() => change({ key, kind: "answer", id, old })} />)}
       </SettingRows>
     </Section>
     <Section title="Writing style" description="For email drafts, replies and meeting follow-ups. You approve before anything is sent.">
-      {toggle("consent", "Learn from sent mail", "Read up to eight sent messages once from a connected Gmail or Outlook account. Perry keeps only style notes on this computer. Turning this off clears the notes.")}
-      {settings.consent && !settings.style.length && <p className="text-xs text-muted-foreground">No style notes yet. If none appear, check your mail connection and switch learning off and on to retry.</p>}
+      {toggle("consent", "Learn from sent mail", "Read up to eight sent messages once from a connected Gmail or Outlook account. Perry keeps only style notes on this computer. Turning this off removes learned notes and keeps your edits.")}
+      {settings.sampling && <output className="block text-sm text-muted-foreground">Looking for patterns in sent mail…</output>}
+      {settings.sampleFailed && <output className="block text-sm text-muted-foreground">Perry couldn’t find usable sent mail. Check your connection, then switch learning off and on to retry.</output>}
       {list("style", "Add style note")}
     </Section>
     <Section title="Vocabulary">

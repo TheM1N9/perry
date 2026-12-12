@@ -226,6 +226,9 @@ export default defineSchema({
     learnAnswers: v.optional(v.boolean()),
     learnWords: v.optional(v.boolean()),
     consent: v.optional(v.string()),
+    sampling: v.optional(v.boolean()),
+    sampleFailed: v.optional(v.boolean()),
+    mailStyle: v.optional(v.array(v.string())),
     style: v.optional(v.array(v.string())),
     words: v.optional(v.array(v.string())),
     learned: v.optional(v.array(v.string())),
@@ -2059,6 +2062,7 @@ export default defineSchema({
     /** One immutable connected-account operation; retries never dispatch a second time. */
     connectedAction: v.optional(v.object({
       requestId: v.string(), scope: v.string(), turnId: v.id("codexTurns"),
+      requiresConfirmation: v.optional(v.boolean()),
       state: v.union(v.literal("ready"), v.literal("executing"), v.literal("done"), v.literal("unknown")),
       startedAt: v.optional(v.number()), result: v.optional(v.string()),
     })),

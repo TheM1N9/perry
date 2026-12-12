@@ -42,7 +42,7 @@ export const voiceNote = internalAction({
         : args.localPath ? await readFile(args.localPath).catch(() => Buffer.alloc(0)) : Buffer.alloc(0);
       if (!audio.length) throw new Error(gone);
       const settings = (await ctx.runQuery(internal.installation.get, {}))?.meetingSpeech;
-      const vocabulary = await ctx.runQuery(internal.writing.vocabularyPrompt, { manual: settings?.vocabulary });
+      const vocabulary = await ctx.runQuery(internal.writing.vocabularyPrompt, {});
       const text = await transcribeWhatsAppVoice(audio, controller.signal, { vocabulary, language: settings?.language ?? "auto", model: process.env.PERRY_VOICE_MODEL ?? `onnx-community/whisper-${settings?.model ?? "small"}` });
       controller.signal.throwIfAborted();
       return { text };
@@ -133,7 +133,7 @@ export const phonePiece = internalAction({
       const speech = context.speech;
       const model = process.env.PERRY_VOICE_MODEL ?? `onnx-community/whisper-${speech.model}`;
       // Who said what is told apart on this computer, with the words from either model; without it, the words are the owner's, as before.
-      const vocabulary = speech.provider === "local" ? await ctx.runQuery(internal.writing.vocabularyPrompt, { manual: speech.vocabulary }) : undefined;
+      const vocabulary = speech.provider === "local" ? await ctx.runQuery(internal.writing.vocabularyPrompt, {}) : undefined;
       const apart = process.env.PERRY_DIARIZE !== "0";
       const signal = new AbortController().signal;
       const inTurns = async (write: boolean) => {

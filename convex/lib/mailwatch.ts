@@ -173,12 +173,29 @@ export function mailEnvelopes(data: unknown) {
   });
 }
 
+// Gmail can return MIME parts instead of messageText. Skip attachments and
+// forwarded messages, and decode only the beginning of the first text part.
+function gmailText(value: unknown, depth = 0): string | undefined {
+  const part = record(value);
+  if (!part || part.filename || depth > 3) return;
+  if (part.mimeType === "text/plain" || part.mimeType === "text/html") {
+    const data = record(part.body)?.data;
+    if (typeof data === "string" && data) return Buffer.from(data.slice(0, 8000), "base64url").toString("utf8");
+  }
+  if (Array.isArray(part.parts) && String(part.mimeType).startsWith("multipart/")) {
+    for (const child of part.parts.slice(0, 8)) {
+      const text = gmailText(child, depth + 1);
+      if (text) return text;
+    }
+  }
+}
+
 /** Read once in the connector action. Nothing from the message can become a
  * note: only counts select from these fixed descriptions. Ignore quoted replies. */
 export function sentStyle(data: unknown, toolkit: string): string[] {
   const samples = listIn(data, ["messages", "emails", "value"]).slice(0, 8).flatMap(entry => {
     if (entry.isDraft || (toolkit === "gmail" && (!Array.isArray(entry.labelIds) || !entry.labelIds.includes("SENT") || entry.labelIds.includes("DRAFT")))) return [];
-    const raw = first(entry, ["messageText", "body"]) ?? first(record(entry.body) ?? {}, ["content"]) ?? first(entry, ["bodyPreview", "snippet"]);
+    const raw = first(entry, ["messageText", "body"]) ?? first(record(entry.body) ?? {}, ["content"]) ?? gmailText(entry.payload) ?? first(entry, ["bodyPreview", "snippet"]);
     if (!raw) return [];
     const body = raw.slice(0, 4000).split(/<blockquote|<div[^>]+(?:gmail_quote|divRplyFwdMsg)/i)[0]
       .replace(/<br\s*\/?>|<\/(?:p|div)>/gi, "\n").replace(/<[^>]+>/g, "").replace(/&nbsp;/gi, " ")
@@ -189,7 +206,7 @@ export function sentStyle(data: unknown, toolkit: string): string[] {
   const common = (pattern: RegExp) => samples.filter(body => pattern.test(body)).length > samples.length / 2;
   const notes = [common(/^(?:\S+\s+){50}/) ? "Give context in a few short paragraphs." : "Keep the message brief and get to the point."];
   for (const greeting of ["Hey", "Hi", "Hello", "Dear"]) {
-    if (common(new RegExp("^" + greeting + "\\b", "i"))) notes.push("Open with “" + greeting + "” and the recipient’s name.");
+    if (common(new RegExp("^" + greeting + "\\b", "i"))) notes.push("Open with “" + greeting + "”.");
   }
   for (const close of ["Cheers", "Thanks", "Thank you", "Best", "Regards", "Best regards", "Warm regards"]) {
     if (common(new RegExp("(?:^|\\n)\\s*" + close + "[,! .]*\\s*(?:\\n[^\\n]{1,48})?$", "i"))) notes.push("Sign off with “" + close + "”.");

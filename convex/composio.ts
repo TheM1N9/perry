@@ -1018,14 +1018,15 @@ export const sampleStyle = internalAction({
   args: { consent: v.string() },
   handler: async (ctx, args): Promise<void> => {
     if (!await ctx.runQuery(internal.writing.allowed, args)) return;
-    const key = await ctx.runQuery(internal.secrets.get, { name: "COMPOSIO_API_KEY" });
-    if (!key) return;
-    const composio = await client(key);
-    for (const [toolkit, slug, input] of [
-      ["gmail", MAIL_READ, { query: "in:sent -in:drafts", max_results: 8, include_payload: true }],
-      ["outlook", "OUTLOOK_LIST_MESSAGES", { user_id: "me", folder: "sentitems", top: 8, select: ["body", "isDraft"] }],
-    ] as const) {
-      try {
+    let notes: string[] = [];
+    try {
+      const key = await ctx.runQuery(internal.secrets.get, { name: "COMPOSIO_API_KEY" });
+      if (!key) return;
+      const composio = await client(key);
+      for (const [toolkit, slug, input] of [
+        ["gmail", MAIL_READ, { query: "in:sent -in:drafts", max_results: 8, verbose: true, include_payload: true }],
+        ["outlook", "OUTLOOK_LIST_SENT_ITEMS_MESSAGES", { top: 8, select: ["body", "isDraft"] }],
+      ] as const) {
         const accounts = await composio.connectedAccounts.list({ userIds: [USER_ID], toolkitSlugs: [toolkit], limit: ACCOUNTS_PER_APP });
         const account = accounts.items.find(item => item.status === "ACTIVE" && item.toolkit.slug === toolkit);
         if (!account) continue;
@@ -1034,13 +1035,13 @@ export const sampleStyle = internalAction({
           || tool.tags.some(tag => ["createHint", "updateHint", "destructiveHint"].includes(tag))) continue;
         if (!await ctx.runQuery(internal.writing.allowed, args)) return;
         const reply = await composio.tools.execute(slug, { userId: USER_ID, connectedAccountId: account.id, arguments: input, dangerouslySkipVersionCheck: true });
-        const notes = reply.successful ? sentStyle(reply.data, toolkit) : [];
-        await ctx.runMutation(internal.writing.sampled, { ...args, notes });
-        return;
-      } catch {
-        // Never put provider errors, which can include mail, in logs or scheduled failure records.
-        return;
+        if (reply.successful) notes = sentStyle(reply.data, toolkit);
+        break;
       }
+    } catch {
+      // Provider errors can include mail. Never save them in logs or scheduled failure records.
+    } finally {
+      await ctx.runMutation(internal.writing.sampled, { ...args, notes });
     }
   },
 });

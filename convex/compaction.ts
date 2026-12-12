@@ -121,6 +121,7 @@ export async function propose(ctx: MutationCtx, input: {
     const id = ctx.db.normalizeId("memories", raw);
     const line = id ? await ctx.db.get(id) : null;
     if (!line || line.supersededBy) return { error: `Line ${raw} is not a current line.` };
+    if (line.answerSlot) return { error: "Only the owner changes confirmed answer preferences." };
     if (input.kind !== "rollup" && input.kind !== "topic" && line.pageId !== page._id) return { error: `Line ${raw} is not on "${page.title}".` };
     if (MOVES.includes(input.kind) && target && scopeOfLine(line) !== scopeOfPage(target)) return { error: `Line ${raw} is read in other chats than "${target.title}" is: it cannot move there.` };
     if ((input.kind === "split" || input.kind === "topic") && (line.conversationId || scopeOfLine(line) !== (firstScope ??= scopeOfLine(line)))) return { error: "Those lines are read in different chats: they cannot go on one page." };
