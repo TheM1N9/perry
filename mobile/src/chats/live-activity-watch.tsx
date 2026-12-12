@@ -17,6 +17,8 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { useChatRequests } from "~/chats/dock";
 import { chatActivity, chatActivityAvailable, chatActivityPush, endChatActivity, onChatActivityStartToken, onChatActivityStop, onChatActivityToken, watchChatActivityPush, type ChatActivityContent } from "~/chats/live-activity";
 import { outboxFor } from "~/chats/outbox";
+import { ensureNotifications } from "~/intents/notify";
+import { clearRecentChats } from "~/intents/shortcuts";
 import { usePerry } from "~/perry/provider";
 import * as device from "~/push/device";
 import { usePush } from "~/push/push";
@@ -49,6 +51,9 @@ export function ChatLiveActivity() {
   const [sent, setSent] = useState<{ id: string; at: number } | null>(null);
   const sentRef = useRef(sent);
   sentRef.current = sent;
+  // Android: the notification permission is asked for while the app is in front, when a reply is first about to want it.
+  const sentId = sent?.id;
+  useEffect(() => { if (sentId) void ensureNotifications(); }, [sentId]);
   /** Calls to the computer: an older Perry has none of them, which is no reason to say anything. */
   const tell = useCallback((path: string, args: object) => { void client.call(path, { key, ...args }, { timeoutMs: 15_000 }).catch(() => {}); }, [client, key]);
 
@@ -94,7 +99,7 @@ export function ChatLiveActivity() {
     ] : [];
     chatActivity.ended = canPush ? () => tell("push:clearActivityToken", {}) : undefined;
     // The vault changed or locked: nothing of a chat stays on the lock screen.
-    const dropped = client.subscribeDropped(() => { void endChatActivity(); setSent(null); });
+    const dropped = client.subscribeDropped(() => { void endChatActivity(); clearRecentChats(); setSent(null); });
     return () => { stop(); for (const off of tokens) off(); dropped(); chatActivity.ended = undefined; chatActivity.dispose(); };
   }, [client, key, canPush, tell]);
 

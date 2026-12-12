@@ -1,12 +1,14 @@
 /**
- * The recording on the lock screen and in the Dynamic Island (iPhone; modules/perry-live-activity, plugins/live-activity).
- * The system draws the clock itself, so Perry only says when it changes: it starts, it is paused or continued, and the
- * write-up begins ("Writing notes…", which stays a few seconds). The buttons on it come back as `onAction`. At most a
- * handful of calls in a whole meeting, none while it runs. Android's microphone service has its own notification already.
+ * The recording on the lock screen and in the Dynamic Island (iPhone; modules/perry-live-activity, plugins/live-activity), and
+ * as an ongoing notification on Android (a promoted "Live Update" on Android 16, modules/perry-live-activity/android: it takes
+ * over the notification of expo-audio's microphone service, so there is one). The system draws the clock itself, so Perry only
+ * says when it changes: it starts, it is paused or continued, and the write-up begins ("Writing notes…", which stays a few
+ * seconds). The buttons on it come back as `onAction`. At most a handful of calls in a whole meeting, none while it runs.
  */
 import { requireOptionalNativeModule } from "expo";
 import { useEffect, useRef } from "react";
 import { Platform } from "react-native";
+import { ensureNotifications } from "~/intents/notify";
 
 type Native = {
   show(phase: "recording" | "paused" | "writing", startedAt: number, pausedAt: number | null): Promise<boolean>;
@@ -14,8 +16,8 @@ type Native = {
   addListener(event: "onAction", listener: (event: { action: string }) => void): { remove(): void };
 };
 
-// Absent on Android, in a browser, in Expo Go and in a build made before it.
-const native = Platform.OS === "ios" ? requireOptionalNativeModule<Native>("PerryLiveActivity") : null;
+// Absent in a browser, in Expo Go and in a build made before it.
+const native = Platform.OS === "ios" || Platform.OS === "android" ? requireOptionalNativeModule<Native>("PerryLiveActivity") : null;
 /** How long "Writing notes…" stays after the recording ends. */
 const WRITING_SECONDS = 6;
 
@@ -50,7 +52,8 @@ export function useRecordingActivity(recording: Recording) {
     const since = at - now.current.elapsedNow();
     if (phase === "recording" || phase === "paused") {
       shown.current = true;
-      queue(() => native.show(phase, since, phase === "paused" ? at : null));
+      // Android needs the notification permission, which the recording's start (the app in front) is the time to ask for.
+      queue(async () => { await ensureNotifications(); return native.show(phase, since, phase === "paused" ? at : null); });
     } else if (phase === "finishing") {
       wrote.current = true;
       queue(() => native.show("writing", since, at));

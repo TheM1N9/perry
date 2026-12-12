@@ -1,0 +1,6 @@
+<resources>
+  <!-- See through to what was open: the dialog is all there is. -->
+  <style name="PerryQuick" parent="@android:style/Theme.Translucent.NoTitleBar">
+    <item name="android:windowAnimationStyle">@null</item>
+  </style>
+</resources>

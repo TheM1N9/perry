@@ -1,9 +1,10 @@
 /**
- * A running chat reply on the lock screen and in the Dynamic Island (iPhone; modules/perry-live-activity, plugins/live-activity).
+ * A running chat reply on the lock screen and in the Dynamic Island (iPhone; modules/perry-live-activity, plugins/live-activity),
+ * and on Android as one ongoing notification, promoted to a "Live Update" on Android 16 (modules/perry-live-activity/android).
  * The system draws the clock itself, so Perry only says when the step or the state changes: at most one update every few
  * seconds, and none while nothing changes but a refresh of the "out of date" time every so often while the app is awake.
  * One activity at a time, so the controller below holds one piece of content and one timer. The watching that decides what
- * to say is in live-activity.tsx. Android has no equivalent.
+ * to say is in live-activity-watch.tsx. Android has no push token for it yet: the computer cannot update it (phase 3, FCM).
  */
 import Constants from "expo-constants";
 import { requireOptionalNativeModule } from "expo";
@@ -32,11 +33,14 @@ type Native = {
   addListener(event: "onStartToken", listener: (event: { token: string }) => void): { remove(): void };
 };
 
-// Absent on Android, in a browser, in Expo Go and in a build made before it.
-const native = Platform.OS === "ios" ? requireOptionalNativeModule<Native>("PerryChatActivity") : null;
+// Absent in a browser, in Expo Go and in a build made before it.
+const native = Platform.OS === "ios" || Platform.OS === "android" ? requireOptionalNativeModule<Native>("PerryChatActivity") : null;
 export const chatActivityAvailable = native !== null;
 
-/** Two updates at least this far apart (ActivityKit has a budget, and a step can change several times in a second). */
+/**
+ * Two updates at least this far apart (ActivityKit has a budget, and a step can change several times in a second). Android has no such
+ * budget, and no timers while the app is in the background (React Native pauses them there): `set` sends there at once.
+ */
 const MIN_GAP_MS = 4_000;
 /** Seconds after an update when the system calls it out of date: the activity then says to open Perry rather than a step long gone. */
 const STALE_SECONDS = 60;
@@ -77,8 +81,9 @@ class Controller {
     this.current = content;
     this.push = push;
     // What is already said is not said again before it is time to refresh it.
-    if (same && this.timer !== undefined) return;
+    if (same && (this.timer !== undefined || Platform.OS === "android")) return;
     this.cancel();
+    if (Platform.OS === "android") { this.send(); return; }
     this.timer = setTimeout(() => this.send(), Math.max(0, this.lastSent + MIN_GAP_MS - Date.now()));
   }
 

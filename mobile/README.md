@@ -353,8 +353,18 @@ buttons; when Stop is pressed it says "Writing notes…" for a few seconds and g
 The clock is the system's own timer view, so nothing updates it while it runs: the activity is changed only when the recording
 starts, pauses, continues and ends. The buttons are App Intents that run in the app's process (which a recording keeps alive)
 and reach the recording screen as an event. Needs no App Group or entitlement. Signing: Xcode signs the extension with the same
-team as the app (set it for both targets, `Perry` and `PerryRecordingActivity`, under Signing & Capabilities). Android has no
-equivalent: expo-audio's microphone service already shows the ongoing notification, without Pause and Stop buttons.
+team as the app (set it for both targets, `Perry` and `PerryRecordingActivity`, under Signing & Capabilities).
+
+**Android** (`modules/perry-live-activity/android`, same `PerryLiveActivity` module and `src/library/live-activity.ts`): an ongoing
+notification with the system's chronometer (`when` plus `setUsesChronometer`: nothing in JavaScript ticks), "Recording" or "Paused at
+m:ss", and Pause/Continue and Stop buttons that run in the app's process (a broadcast to `ActionReceiver`, which a recording keeps
+alive) and reach the recording screen as the same `onAction` event. It does not start a service of its own: expo-audio's microphone
+service is already the foreground service, and posts its notification under id 2001; this one is posted under the same id and
+replaces it in place, so there is one notification, and the service takes it down when the recording ends. "Writing notes…" is a plain
+notification that clears itself after 8 s. On Android 16 it asks to be promoted ("Live Updates": a status-bar chip and the lock screen,
+`android.requestPromotedOngoing`, needs the `POST_PROMOTED_NOTIFICATIONS` permission the module declares; the person can switch it off per
+app); older Androids show it as a normal ongoing notification. Notification permission (Android 13+) is asked for when a recording
+starts (`src/intents/notify.ts`).
 
 To check on a phone: start a recording and lock the phone (lock screen and Dynamic Island show the clock), press Pause and Continue
 there, then Stop (the notes open when the app is next shown); also with Live Activities switched off in Settings → Perry (recording
@@ -391,6 +401,16 @@ approval says "Needs you" and a tap opens that chat; Stop on the lock screen sto
 stay a few minutes; unpair (or change the vault) mid-reply and it goes; with push, force-quit the app mid-reply and the computer
 keeps it moving; with `PERRY_IOS_PUSH=off`, the same with the app awake, and "Open Perry to see progress" once it sleeps.
 
+**Android** (the same module's `PerryChatActivity`, `ChatNotifier.kt`; `src/chats/live-activity.ts` is the same controller): one ongoing
+notification, promoted on Android 16 (`Notification.ProgressStyle`, no end to it, when the reply is working), with the chat's title, the step,
+a chronometer, and Stop; "Needs you · …", "Reply ready" with the first line, and failed read as on the iPhone, a tap opens `perry:///chat/<id>`.
+Stop is a screen-less activity (`StopChatActivity`): with the app running it goes to JavaScript at once (`dashboard.stopChat`); with the app
+ended it opens the app on the chat and the Stop is carried out there. One at a time (a single notification id); ended at unpair and on a vault
+change as on the iPhone. React Native pauses JavaScript timers while the app is in the background, so on Android the controller sends an update
+the moment the step changes instead of after a timer, and the "out of date" mark is a native alarm (10 minutes without news). Local updates only
+while the app's process lives: `ChatNotifier.update` is the hook for FCM (phase 3), which will let the computer update it; nothing registers with
+Firebase yet.
+
 ### The share sheet
 
 Share a link, photo, PDF, file or text from any app to **Perry**: a small sheet asks where it goes (New chat, Add as to-do, or one
@@ -415,7 +435,7 @@ open; and from an Android share menu.
 
 ## Siri, Shortcuts and the Action button
 
-iPhone only. App Intents for "Ask Perry", "Add a to-do", "What's on my list today?", "Start taking notes" and "Stop taking
+iPhone: App Intents for "Ask Perry", "Add a to-do", "What's on my list today?", "Start taking notes" and "Stop taking
 notes" (`plugins/app-intents/`), found in Siri, Shortcuts, Spotlight and the Action button. The plugin copies two Swift files into
 the app's own target at prebuild: no extension, no App Group, no entitlement, and no React Native in them. "Add a to-do" and
 "Today" call Perry straight from Swift (`PerryClient.swift`: every address asked at once, then one call) and answer in a
@@ -429,6 +449,18 @@ or a Perry too old (a missing function, or no `phoneRecording` for notes) are sa
 To check on a phone: say "Hey Siri, add a to-do in Perry"; the same with the computer off (it says it can't reach Perry); "What's on
 my list today in Perry"; "Ask Perry"; "Start taking notes in Perry" then "Stop taking notes in Perry"; and each as an Action button or
 Shortcuts action, and from Spotlight.
+
+**Android** (`plugins/android-shortcuts`, `modules/perry-intents`, `src/intents/shortcuts.ts`): long-press the launcher icon for **Ask Perry**,
+**Add a to-do** and **Start notes** (static, `res/xml/shortcuts.xml`, written at prebuild) and the three latest chats and **Today's list**
+(dynamic, published from the chat list the phone keeps, only when it changes; unpairing and the vault locking remove them). Each is a link of
+the app's own, the same `perry://intent/…` routes as the iPhone (`ask`, `notes?do=start`) plus `todo` and `today`. Add a to-do (a dialog,
+prefilled with what was said) and Today's list (a dialog) are answered by `QuickActivity`, a transparent activity that reaches Perry by plain
+HTTP (`PerryClient.kt`, the Swift client ported: every address asked at once, then one call) with no React Native started, over whatever is
+open; the pairing it needs is kept sealed with an Android Keystore key (`SessionVault.kt`, written by `src/intents/session.ts`). A link from
+another app reaches it through the app (`routeQuickLink` in `+native-intent.tsx`), since Android ignores intent-filter priority for an app
+that is not the system's. `shortcuts.xml` also declares capabilities (`actions.intent.GET_THING` for Ask, `CREATE_THING` for to-dos,
+`OPEN_APP_FEATURE` for notes) for Google Assistant and Gemini App Actions; these need the app to be installed from Google Play to be
+matched, so they are declared but not exercised here.
 
 ## Notifications
 

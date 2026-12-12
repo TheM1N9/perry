@@ -5,6 +5,7 @@
  * words, which Perry's vault can redact after the phone kept them.
  */
 import type { EngineKind } from "@/convex/lib/engines";
+import { clearRecentChats, publishRecentChats } from "~/intents/shortcuts";
 import { clearKept, readKept, readKeptNow, writeKept } from "./kept";
 
 /** A chat as the offline list keeps it. */
@@ -46,8 +47,11 @@ export function cachedChat(serverId: string, id: string): CachedChat | undefined
 export async function writeCachedChats(serverId: string, chats: CachedChat[]) {
   writes++;
   writeKept("chats", { serverId, chats: chats.map(rowOf) });
+  // Android's launcher long-press list (the newest three, when they change).
+  publishRecentChats(chats);
 }
 
 export async function clearCachedChats() {
   clearKept("chats");
+  clearRecentChats();
 }
