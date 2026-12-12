@@ -20,6 +20,8 @@ export function useNoteSaves(note: NoteView) {
   });
   const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
   useEffect(() => controller.receive(note), [controller, note]);
+  // Words kept from a window that closed before they were saved (autosave.ts) are saved once the page is here (never while it is only rendering).
+  useEffect(() => { if (controller.dirty) void controller.flush(); }, [controller]);
   // Closing the tab with words still to save asks first, and saves them meanwhile.
   useEffect(() => {
     const leaving = (event: BeforeUnloadEvent) => {
@@ -30,6 +32,8 @@ export function useNoteSaves(note: NoteView) {
     window.addEventListener("beforeunload", leaving);
     return () => window.removeEventListener("beforeunload", leaving);
   }, [controller]);
+  // In the pet's window, which closes for a quit or an update without asking: it waits (a moment, pet/main.js) for this save.
+  useEffect(() => window.perryPet?.setNotesFlush?.(note.id, () => (controller.dirty ? controller.flush() : Promise.resolve(true))), [controller, note.id]);
   // Leaving by an in-app link: what is typed is saved on the way out (never over a newer note).
   useEffect(() => () => { void controller.flush().finally(() => controller.dispose()); }, [controller]);
   return { controller, state };
