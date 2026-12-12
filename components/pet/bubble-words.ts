@@ -32,5 +32,7 @@ export function noticeWords(text: string, max = 90): string {
 
 /** "Studio Mac wants to run git push": who asks, and what for. A command names its program; the rest says its kind. */
 export function askTitle(runner: string, kind: string, what: string, title: string): string {
-  return `${oneLine(runner, 28)} wants to ${kind === "command" ? `run ${commandHead(title)}` : what}`;
+  // Only a plain command is named: with a pipe, a second command, a substitution or a redirect, the program is not all there is, and the headline says only what the full text below it spells out.
+  const plain = kind === "command" && !/[;&|<>$`()\n\\]/.test(title);
+  return `${oneLine(runner, 28)} wants to ${plain ? `run ${commandHead(title)}` : what}`;
 }

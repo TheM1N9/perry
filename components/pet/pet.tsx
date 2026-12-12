@@ -499,7 +499,7 @@ function Pet() {
     if (text !== undefined) setDraft(text);
     // A reply from another chat stays held up until that chat is read.
     setReply((held) => held && held.id === id ? null : held);
-    setTab("chat");
+    setTab("chat"); setNotesOpen(false); setBellOpen(false);
     setOpen(true);
   }, [setChatId]);
   const reading = open && tab === "chat";
@@ -673,7 +673,7 @@ function Pet() {
   const { start: listen, stop: stopListening, cancel: cancelListening } = voice;
   const talk = useCallback((sends: boolean) => {
     talkSends.current = sends && localVoiceNow.current.sendsAtOnce;
-    setTab("chat");
+    setTab("chat"); setNotesOpen(false); setBellOpen(false);
     setOpen(true);
     void listen().then((on) => { if (!on && sends) window.perryPet?.voiceDone(); });
   }, [listen]);
@@ -699,7 +699,7 @@ function Pet() {
   const retryHeard = useCallback(() => {
     // Back in the box to check, rather than sent: it has been a while since it was said.
     talkSends.current = false;
-    setTab("chat");
+    setTab("chat"); setNotesOpen(false); setBellOpen(false);
     setOpen(true);
     void heardText(voice.retry());
   }, [heardText, voice.retry]);
@@ -823,7 +823,7 @@ function Pet() {
     // What to allow on a Mac, and where, takes a while to read: it stays up longer.
     if (!taken.window && !taken.screen) return say("I couldn't see the screen", taken.error, taken.needs ? 30_000 : 8000);
     setShot({ ...taken, use: taken.window ? "window" : "screen" });
-    setTab("chat");
+    setTab("chat"); setNotesOpen(false); setBellOpen(false);
     setOpen(true);
   }, [say]);
   useEffect(() => window.perryPet?.onLook?.(showShot), [showShot]);
@@ -977,7 +977,7 @@ function Pet() {
     const ask = asking[asking.length - 1];
     urgent = true;
     bubble = (
-      <Bubble tone="ask" title={askTitle(ask.runner, ask.kind, ASKS[ask.kind], ask.title)} code={oneLine(ask.title, 120)}
+      <Bubble tone="ask" title={askTitle(ask.runner, ask.kind, ASKS[ask.kind], ask.title)} code={ask.title}
         detail={[ask.chat && `In ${oneLine(ask.chat.title, 40)}`, asking.length > 1 && `${asking.length - 1} more waiting`].filter(Boolean).join(" · ") || undefined}>
         <BubbleButton primary onClick={() => attempt(decide({ key, id: ask.id, approved: true }))}>Allow once</BubbleButton>
         <BubbleButton onClick={() => attempt(decide({ key, id: ask.id, approved: false }))}>Decline</BubbleButton>
