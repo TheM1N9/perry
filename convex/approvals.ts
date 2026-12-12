@@ -318,7 +318,7 @@ async function settleRow(ctx: MutationCtx, row: Doc<"approvals">, answer: { appr
   if (answer.by === "timeout" && answer.followUp !== false) await ctx.runMutation(internal.taskDecisions.expiredApproval, { id: row._id });
   // A change to Brain, made or not (compaction.ts).
   if (row.kind === "brain" && row.proposalId) {
-    await ctx.scheduler.runAfter(0, internal.compaction.decided, { id: row.proposalId, approved: answer.approved && answer.by !== "timeout", ...(answer.by === "timeout" ? { expired: true } : {}) });
+    await ctx.runMutation(internal.compaction.decided, { id: row.proposalId, approved: answer.approved && answer.by !== "timeout", ...(answer.by === "timeout" ? { expired: true } : {}) });
   }
   // Someone Perry may now talk with, or not (contacts.ts). In the same step, so nobody is found answered yet still waiting.
   if ((row.kind === "contact" || row.kind === "message") && row.contactId) {
@@ -570,6 +570,19 @@ export async function answerAboutContact(ctx: MutationCtx, args: { contactId: Id
     open = await ctx.db.get(await ctx.db.insert("approvals", { runnerId, kind: "contact", contactId: args.contactId, title: args.title.slice(0, 900), status: "pending", createdAt: Date.now() }));
   }
   await settleRow(ctx, open!, { approved: args.approved, by, device, name });
+}
+
+/** Answer preferences always need an explicit decision, even in full access.
+ * Keep them quiet in Brain, Settings and the approval list. */
+export async function askPreference(ctx: MutationCtx, proposalId: Id<"brainProposals">, detail: string) {
+  const runner = await ctx.db.query("runners").first();
+  if (!runner) return; // Settings can still settle the proposal on an unpaired install.
+  const approvalId = await ctx.db.insert("approvals", {
+    runnerId: runner._id, kind: "brain", proposalId, title: "Remember this answer preference?",
+    detail, status: "pending", createdAt: Date.now(),
+  });
+  await ctx.db.patch(proposalId, { approvalId });
+  await ctx.scheduler.runAfter(BRAIN_TTL_MS + 1, internal.approvals.expireUnanswered, { id: approvalId });
 }
 
 // --- Asking the owner ---------------------------------------------------

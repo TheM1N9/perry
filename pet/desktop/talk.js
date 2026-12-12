@@ -267,7 +267,7 @@ export function createTalk({ petDir, models, state, fetch, connection, openRoute
     }
     job = next;
     try {
-      speaker(job.speech).postMessage({ seq: job.seq, samples: job.samples });
+      speaker(job.speech).postMessage({ seq: job.seq, samples: job.samples, vocabulary: job.speech.vocabulary });
       watchForStuck();
     } catch (error) {
       finishJob(null, error instanceof Error ? error : new Error(String(error)));
@@ -331,8 +331,7 @@ export function createTalk({ petDir, models, state, fetch, connection, openRoute
   }
 
   const speechSettings = async (session) => {
-    const speech = (await ask(session, "meetings:settings", {}).catch(() => null))?.speech;
-    return { model: speech?.model ?? "small", language: speech?.language ?? "en" };
+    return await ask(session, "writing:speech", {}).catch(() => null) ?? { model: "small", language: "en" };
   };
 
   async function send(session) {

@@ -373,7 +373,7 @@ export function listener({ here, models, voices = join(models, "..", "voices"), 
     // The others on the call are cut into one voice's turns; the owner's own voice is only learned, for a phone to know them by.
     // Writing each turn on its own costs Whisper more than the chunk whole: a computer falling behind goes back to whole chunks.
     const mode = !session.cluster ? undefined : session.writing.source === "them" ? (behind(session) < TURNS_WHILE_BEHIND_MS ? "turns" : undefined) : session.memory ? "print" : undefined;
-    session.worker.postMessage({ ...session.writing, mode, state: session.state });
+    session.worker.postMessage({ ...session.writing, mode, state: session.state, vocabulary: session.speech?.vocabulary });
   }
 
   /**

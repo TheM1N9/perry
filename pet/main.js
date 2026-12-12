@@ -503,11 +503,11 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
   let stopNoticing = null;
   let presenceNow = () => ({ idleSeconds: 0 });
   let meetingPrompt = null;
-  const callMeeting = async (path, args) => {
+  const callMeeting = async (path, args, timeout = 30_000) => {
     if (await whoAnswers() !== "ok") throw new Error("The Perry this computer paired with didn't answer.");
     const response = await net.fetch(`${BASE}/api/backend/call`, {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ path, args: { ...args, key: KEY } }), signal: AbortSignal.timeout(30_000),
+      body: JSON.stringify({ path, args: { ...args, key: KEY } }), signal: AbortSignal.timeout(timeout),
     });
     const answer = await response.json();
     if (!response.ok) throw new Error(answer.error ?? `Perry's server answered ${response.status}`);
@@ -1149,7 +1149,8 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
         if (stand?.fail > 0) { stand.fail -= 1; return { error: "a stand-in failure" }; }
         const language = typeof options?.language === "string" && /^[a-z]{2,20}$/.test(options.language) ? options.language : undefined;
         if (stand) stand.language = language;
-        const text = await voiceModel.transcribe(samples, (progress) => { if (ownPage(event)) sendToPet("pet:voice-progress", progress); }, language);
+        const speech = await callMeeting("writing:speech", {}, 1500).catch(() => null);
+        const text = await voiceModel.transcribe(samples, (progress) => { if (ownPage(event)) sendToPet("pet:voice-progress", progress); }, language ?? speech?.language, speech?.vocabulary);
         if (text) lastHeard = text;
         return { text };
       } catch (error) {

@@ -73,7 +73,7 @@ async function runCommand(
     const models: ModelOption[] = await ctx.runQuery(internal.models.list, { conversationId: conversation._id });
     if (!modelCommand.name) return describeModels(models, conversation.model, engine);
     const { model, reply } = pickModel(models, modelCommand.name, conversation.effort, engine);
-    if (model) await ctx.runMutation(internal.conversations.setModel, { id: conversation._id, model: model.id, engine: model.engine });
+    if (model) await ctx.runMutation(internal.conversations.setModel, { id: conversation._id, model: model.id, engine: model.engine, picked: true });
     return reply;
   }
 

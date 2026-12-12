@@ -1,5 +1,7 @@
 import { deliverTurnInOrder } from "./lib/turn-delivery";
 import { settleAfterTurn } from "./settle";
+import { writingInstructions } from "./assistant";
+import { preferences } from "./writing";
 import { mainDevice, thisDevice } from "./lib/sync";
 import { queueProgress, queueText } from "./whatsapp";
 import { createHash, randomBytes } from "node:crypto";
@@ -759,8 +761,12 @@ export const claimTurn = mutation({
     const prompt = job.prompt.replace(ATTACHMENTS_MARKER, "");
     // Routing's pick of model, not the owner's: an engine that no longer offers it runs the turn on its own model.
     const route = (await ctx.db.get(job.runId))?.route;
+    // The local style notes are never copied into the synced turn or its retries.
+    const writing = job.guest || conversation.contactId || job.preparation || job.stateless || job.hidden
+      ? "" : writingInstructions(await preferences(ctx));
     return {
       ...job,
+      recalled: writing ? [job.recalled, writing].filter(Boolean).join("\n\n") : job.recalled,
       ...(job.requestedModel && route?.model === job.requestedModel && route.by !== "owner" ? { modelFallback: true } : {}),
       prompt: job.resetResumes ? `Continue the previous request after the usage reset. Use the recorded progress and do not repeat completed actions.\n\nOriginal owner request:\n${prompt}` : prompt,
       mcpGrant,

@@ -213,6 +213,7 @@ const remember = createTool({
         ...(ctx.conversationId ? { from: ctx.conversationId } : {}),
       },
     );
+    if (result.proposed) return { stored: false, superseded: 0, note: "An answer preference is waiting for owner confirmation in Settings." };
     if (result.refused) return { stored: false, superseded: 0, note: [result.refused, result.leftOut].filter(Boolean).join(" ") };
     const unlinked = result.linked === false ? " There is no to-do with that id, so it is not linked; list_todos shows them." : "";
     // A project's Journey is read from every chat of the owner's, whichever chat wrote in it.

@@ -53,6 +53,7 @@ import { dashboardAnalyticsAllowed, setDashboardAnalyticsConsent } from "@/lib/a
 import { ActionButton, attempt, CodeDisplay, CommandLine, EmptyState, InfoTip, List, ListSkeleton, SecretInput, Section, SettingRow, SettingRows, StatusBadge } from "../common";
 import { Internet } from "./internet";
 import { ChatRetention } from "../chat-retention";
+import { Writing } from "./writing";
 
 /**
  * What each section of Settings holds (lib/settings.ts names them and puts
@@ -65,6 +66,7 @@ const SECTIONS: Record<Exclude<SettingsSection, "people">, () => ReactNode> = {
   devices: () => <DevicesSection />,
   access: () => <><NewChatAccess /><ApprovalRules /><RecentRequests /></>,
   chats: () => <ChatRetention />,
+  writing: () => <Writing />,
   notifications: () => <Manners />,
   telegram: () => <Telegram />,
   whatsapp: () => <WhatsApp />,

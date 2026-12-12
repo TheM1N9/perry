@@ -801,7 +801,7 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
       duringReply: !fresh && replying, createdAt: Date.now(),
       ...(fresh ? {
         createRequestId: newChatRequest.current.get(draftScope), ...(newIn ? { projectId: newIn.id } : {}),
-        picks: { model, engine, effort: pickedEffort ?? "", access: draftAccess, ...(draftTarget ? { runnerId: draftTarget } : {}) },
+        picks: { model, engine, pickedModel: draftModel !== undefined && draftEngine === engine, effort: pickedEffort ?? "", access: draftAccess, ...(draftTarget ? { runnerId: draftTarget } : {}) },
       } : {}),
     };
     // The message shows at once, and the composer is empty for the next one; a failure keeps it in the chat, with Retry.

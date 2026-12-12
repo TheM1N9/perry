@@ -1,3 +1,4 @@
+import { proposeAnswer } from "./writing";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -159,7 +160,7 @@ export const add = internalMutation({
     refused: v.optional(v.string()),
     /** Saved with secrets left out: what was left out, for Perry to tell the owner (issue #137). */
     leftOut: v.optional(v.string()),
-    /** Legacy proposal receipts; new imported instructions save as reference data. */
+    /** An answer preference awaiting owner confirmation. */
     proposed: v.optional(v.id("brainProposals")),
     /** It went in a project's Journey, which every chat of the owner's reads. */
     journey: v.optional(v.boolean()),
@@ -181,6 +182,14 @@ export const add = internalMutation({
     const sources = [...(args.basedOn ?? []), ...(args.by === "job" ? args.supersedes ?? [] : [])].flatMap((raw) => { const id = ctx.db.normalizeId("memories", raw); return id ? [id] : []; });
     const fromOutside = args.by !== "owner" && (args.origin === "tool" || theirs || (await Promise.all(sources.map((id) => ctx.db.get(id)))).some((line) => line?.origin === "tool"));
     const origin = fromOutside ? "tool" as const : args.origin;
+    const answer = args.tags.find(tag => /^answer:(length|format|language|units|tone|engine-[a-z]{2,24})$/.test(tag));
+    if (args.by !== "owner" && !fromOutside && !theirs && (answer || (kind === "profile" || args.type === "preference") &&
+      /\b(?:answers?|replies|responses?|respond|reply|bullet points?|units|tone|engine|model)\b/i.test(text))) {
+      const slot = answer?.slice(7) ?? (/\b(?:short|brief|concise|detailed|length)\b/i.test(text) ? "length"
+        : /\b(?:bullets?|prose|paragraphs?)\b/i.test(text) ? "format" : /\bunits\b/i.test(text) ? "units" : /\btone\b/i.test(text) ? "tone" : "other");
+      const proposed = await proposeAnswer(ctx, slot, text, args.by === "job" ? "job" : "assistant");
+      return { proposed, duplicate: !proposed, superseded: 0, refused: proposed ? undefined : "No new answer preference was proposed." };
+    }
     // Imported instructions are saved as reference data, never as the owner's standing preferences.
     if (fromOutside && !theirs && (kind === "profile" || args.type === "preference" || /^preferences?$/i.test(args.section?.trim() ?? "") || standingLike(text))) {
       kind = "core";

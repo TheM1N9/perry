@@ -82,7 +82,7 @@ export function transcriber({ here, models, onStalled = () => {} }) {
     if (job || !queue.length || disposed) return;
     job = queue.shift();
     try {
-      start().postMessage({ seq: job.seq, samples: job.samples, mode: "plain", ...(job.language ? { language: job.language } : {}) });
+      start().postMessage({ seq: job.seq, samples: job.samples, vocabulary: job.vocabulary, mode: "plain", ...(job.language ? { language: job.language } : {}) });
       watch();
     } catch (error) {
       finish(error instanceof Error ? error : new Error(String(error)));
@@ -90,9 +90,9 @@ export function transcriber({ here, models, onStalled = () => {} }) {
   }
   return {
     /** What was said, as text; `progress` hears how the model's first download goes. */
-    transcribe: (samples, progress, language) => new Promise((resolve, reject) => {
+    transcribe: (samples, progress, language, vocabulary) => new Promise((resolve, reject) => {
       if (disposed) return reject(new Error("Perry is closing."));
-      queue.push({ seq: ++seq, samples, progress, language, resolve, reject });
+      queue.push({ seq: ++seq, samples, progress, language, vocabulary, resolve, reject });
       pump();
     }),
     /** Load the model ahead of the words, and let the worker go again if none come. */

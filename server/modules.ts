@@ -161,6 +161,7 @@ import * as whatsappInbox from "../convex/whatsappInbox";
 import * as work from "../convex/work";
 import * as workers from "../convex/workers";
 import * as workspace from "../convex/workspace";
+import * as writing from "../convex/writing";
 
 export const modules: Record<string, Record<string, unknown>> = {
   "agentStore": agentStore,
@@ -322,4 +323,5 @@ export const modules: Record<string, Record<string, unknown>> = {
   "work": work,
   "workers": workers,
   "workspace": workspace,
+  "writing": writing,
 };

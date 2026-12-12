@@ -172,3 +172,30 @@ export function mailEnvelopes(data: unknown) {
     return [{ id, thread: first(entry, ["threadId", "conversationId"]) || id, at, sent, inbox, subject, from, to }];
   });
 }
+
+/** Read once in the connector action. Nothing from the message can become a
+ * note: only counts select from these fixed descriptions. Ignore quoted replies. */
+export function sentStyle(data: unknown, toolkit: string): string[] {
+  const samples = listIn(data, ["messages", "emails", "value"]).slice(0, 8).flatMap(entry => {
+    if (entry.isDraft || (toolkit === "gmail" && (!Array.isArray(entry.labelIds) || !entry.labelIds.includes("SENT") || entry.labelIds.includes("DRAFT")))) return [];
+    const raw = first(entry, ["messageText", "body"]) ?? first(record(entry.body) ?? {}, ["content"]) ?? first(entry, ["bodyPreview", "snippet"]);
+    if (!raw) return [];
+    const body = raw.slice(0, 4000).split(/<blockquote|<div[^>]+(?:gmail_quote|divRplyFwdMsg)/i)[0]
+      .replace(/<br\s*\/?>|<\/(?:p|div)>/gi, "\n").replace(/<[^>]+>/g, "").replace(/&nbsp;/gi, " ")
+      .split(/^\s*(?:>|On .{1,200} wrote:|--+ ?(?:Original|Forwarded) Message|From:|Sent from my )/im)[0].trim();
+    return body.length >= 12 ? [body] : [];
+  });
+  if (!samples.length) return [];
+  const common = (pattern: RegExp) => samples.filter(body => pattern.test(body)).length > samples.length / 2;
+  const notes = [common(/^(?:\S+\s+){50}/) ? "Give context in a few short paragraphs." : "Keep the message brief and get to the point."];
+  for (const greeting of ["Hey", "Hi", "Hello", "Dear"]) {
+    if (common(new RegExp("^" + greeting + "\\b", "i"))) notes.push("Open with “" + greeting + "” and the recipient’s name.");
+  }
+  for (const close of ["Cheers", "Thanks", "Thank you", "Best", "Regards", "Best regards", "Warm regards"]) {
+    if (common(new RegExp("(?:^|\\n)\\s*" + close + "[,! .]*\\s*(?:\\n[^\\n]{1,48})?$", "i"))) notes.push("Sign off with “" + close + "”.");
+  }
+  if (common(/\b(?:i['’]m|we['’]ll|let['’]s|can['’]t|don['’]t|it['’]s|i['’]ll)\b/i)) notes.push("Use conversational contractions.");
+  if (common(/!/)) notes.push("Use an occasional exclamation point for warmth.");
+  if (common(/^\s*[-*•]\s/m)) notes.push("Put next steps in bullets.");
+  return notes;
+}
