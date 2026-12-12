@@ -2,9 +2,10 @@ import { Platform } from "react-native";
 import { Directory, File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
 
+export const canExport = true;
+
 /** A share may outlive the chooser on Android, but must not outlive the pairing. */
 export function clearExports() {
-  if (Platform.OS === "web") return;
   try {
     const dir = new Directory(Paths.cache, "exports");
     if (dir.exists) dir.delete();

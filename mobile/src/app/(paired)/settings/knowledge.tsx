@@ -4,7 +4,7 @@ import { editDraft, useKnowledge, type Draft, type Item } from "@/client/knowled
 import { useAsk } from "~/board/ask";
 import { UPDATE_PERRY } from "~/perry/skew";
 import { usePerry } from "~/perry/provider";
-import { exportData } from "~/settings/export";
+import { canExport, exportData } from "~/settings/export";
 import { SettingsPage } from "~/settings/page";
 import { ListSection } from "~/t3/components/ui/ListSection";
 import { Button, Loading, Text } from "~/ui";
@@ -38,7 +38,8 @@ function KnowledgePage() {
   }
   if (!groups) return <Loading label="Loading…" />;
   return <SettingsPage testID="knowledge">
-    <Button label="Export your data" disabled={connection.status !== "online"} busy={busy} onPress={() => void download()} />
+    {canExport ? <Button label="Export your data" disabled={connection.status !== "online"} busy={busy} onPress={() => void download()} />
+      : <Text variant="muted">Export your data from the dashboard or phone app.</Text>}
     {groups.map(group => <ListSection key={group.title} title={group.title}>
       {group.items.length ? group.items.map(item => <Row key={item.id} item={item} />)
         : <Text className="p-4" variant="muted">{group.empty}</Text>}
