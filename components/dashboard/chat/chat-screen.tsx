@@ -78,6 +78,8 @@ import { useUpdateRestarting } from "../update-run";
 /** Only a task's own chat needs it, so it loads with one (it brings the Board's answers and forms). */
 const TaskBar = dynamic(() => import("../task-bar").then((module) => module.TaskBar), { ssr: false });
 
+const PerryLive = dynamic(() => import("./perry-live"), { ssr: false });
+
 const messageKey = (message: ChatMessage) => message.id;
 const agentKey = (agent: ChatAgent) => agent.id;
 const NO_AGENTS: ChatAgent[] = [];
@@ -257,7 +259,17 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
   /** Messages not confirmed sent yet, by request id (chat-store.ts keeps them on disk too); each leaves once listed or discarded. */
   const outbox = useRef(new Map<string, OutboxJob>());
   const newChatRequest = useRef(new Map<string, string>());
-  const { setPaused } = usePause();
+  const { setPaused, paused } = usePause();
+  // The first send replaces /chat with its new id. Only that transition keeps voice mode active.
+  const [voiceSession, setVoiceSession] = useState<{ scope: string; created?: string } | null>(null);
+  const carryVoiceSession = (scope: string, created: ChatId) => {
+    setVoiceSession(current => current?.scope === scope ? { ...current, created } : current);
+  };
+  const live = voiceSession && (voiceSession.scope === draftScope || voiceSession.created === draftScope) && !paused && connection === "connected";
+  useEffect(() => {
+    if (!live) setVoiceSession(null);
+    else if (voiceSession.scope !== draftScope) setVoiceSession({ scope: draftScope });
+  }, [live, draftScope, voiceSession]);
   const stopChat = useMutation(api.dashboard.stopChat);
   const compactChat = useAction(api.dashboard.compactChat);
   const registerAttachment = useMutation(api.dashboard.registerAttachment);
@@ -791,12 +803,19 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
     if (!citations.length && message.startsWith("/") && files.length === 0 && await runCommand(message)) return;
     // Sent while a reply is running, the message joins that reply (it steers it).
     if ((!message && files.length === 0) || busy || changingComputer || uploading || submitting.current) return;
+    const job = makeJob(message, text, citations, files, mode);
+    setDraft(""); draftControl.current?.writeCitations([]); setFiles([]); setError(""); setNotice("");
+    composer.current?.endDictation();
+    await deliver(job);
+  }
+
+  function makeJob(message: string, text: string, citations: OutboxJob["citations"], files: File[], mode: OutboxJob["mode"]): OutboxJob {
     const fresh = !selectedId;
     // An embedded chat's first message carries its brief; one made but never answered carries it again.
     const opening = embed && (fresh || (messageStatus !== "LoadingFirstPage" && !messages.some((item) => item.role === "user") && !shownPending.length));
     if (fresh && !newChatRequest.current.has(draftScope)) newChatRequest.current.set(draftScope, embed?.requestId ?? randomUUID());
     if (newChatRequest.current.size > 8) newChatRequest.current.delete(newChatRequest.current.keys().next().value!);
-    const job: OutboxJob = {
+    return {
       requestId: randomUUID(), scope: draftScope, chatId: selectedId, text: opening ? embed.brief(message) : message, draftText: text, citations, mode, files,
       duringReply: !fresh && replying, createdAt: Date.now(),
       ...(fresh ? {
@@ -804,12 +823,15 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
         picks: { model, engine, effort: pickedEffort ?? "", access: draftAccess, ...(draftTarget ? { runnerId: draftTarget } : {}) },
       } : {}),
     };
-    // The message shows at once, and the composer is empty for the next one; a failure keeps it in the chat, with Retry.
-    setDraft(""); draftControl.current?.writeCitations([]); setFiles([]); setError(""); setNotice("");
-    // Sent: dictation closes with the message, and what it was still writing down is not for the next one.
-    composer.current?.endDictation();
-    await deliver(job);
   }
+
+  // Speech goes through the same durable outbox, steering and approvals. Never take an unsent draft, citation or file along.
+  const sendSpeech = useChatEvent((text: string, media: File[]) => {
+    if (!live || submitting.current || draftScopeNow.current !== draftScope || (selectedId && (chat?.channel !== "web" || chat.contact))) return;
+    const job = makeJob(text, text, [], media, "auto");
+    void deliver(job);
+    return job.requestId;
+  });
 
   /**
    * Send a message, or send it again: the same request id each time, so the server takes it once however many times
@@ -845,7 +867,10 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
         id = await createChat({ key: dashboardKey, requestId: job.createRequestId, ...(job.projectId ? { projectId: job.projectId as Id<"projects"> } : {}) });
         job.chatId = id;
         submission.id = id;
-        if (embed && job.createRequestId === embed.requestId) embed.onCreated(id);
+        if (embed && job.createRequestId === embed.requestId) {
+          carryVoiceSession(job.scope, id);
+          embed.onCreated(id);
+        }
         void saveOutboxJob(job);
       }
       setPending(items => items.map(item => item.requestId === requestId ? { ...item, id } : item));
@@ -888,7 +913,10 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
       // Nobody here to see the server list it: the chat it went to shows it from its history.
       if (job.scope !== draftScopeNow.current) setPending(items => items.filter(item => item.requestId !== requestId));
       const project = job.scope.startsWith("new:") ? job.scope.slice(4) || null : undefined;
-      if (job.picks && window.location.pathname === "/chat" && new URL(window.location.href).searchParams.get("project") === project) router.replace(`/chat/${id}`);
+      if (job.picks && window.location.pathname === "/chat" && new URL(window.location.href).searchParams.get("project") === project) {
+        carryVoiceSession(job.scope, id);
+        router.replace(`/chat/${id}`);
+      }
       // A send already crossing the network must acknowledge before Stop can cover it.
       if (submission.controller.signal.reason === "stop") await stopChat({ key: dashboardKey, id }).catch(fail);
       // Full access is chosen for a chat, never carried into the next new one.
@@ -1037,7 +1065,7 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
     }
   }
 
-  const editRow = useChatEvent((message: ChatMessage) => setEditing(message));
+  const editRow = useChatEvent((message: ChatMessage) => { setVoiceSession(null); setEditing(message); });
   const regenerateRow = useChatEvent((message: ChatMessage) => { void rewind(message.id); });
   const branchRow = useChatEvent((message: ChatMessage) => { void branch(message.id); });
   const noteRow = useChatEvent((message: ChatMessage) => { void saveAsNote(message.id); });
@@ -1065,6 +1093,7 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
   /** A queued message's words, into the composer to be changed; what was being written there comes back after. */
   const startQueueEdit = (item: UpNextItem & { queued: NonNullable<UpNextItem["queued"]> }) => {
     if (!selectedId) return;
+    setVoiceSession(null);
     setQueueEdit({ id: item.queued.id, conversationId: item.queued.conversationId, stash: draftControl.current?.read() ?? "" });
     setDraft(item.text); setError("");
     window.setTimeout(() => composer.current?.focus(), 0);
@@ -1409,6 +1438,12 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
             ref={composer}
             assistant={assistant}
             scope={draftScope}
+            onLive={!app && !queueEdit && !paused && connection === "connected" && !summary?.isAgent ? () => setVoiceSession({ scope: draftScope }) : undefined}
+            live={live && !app && !queueEdit && <PerryLive
+              chatId={selectedId} messages={messages} waiting={waiting} access={access}
+              busy={busy || changingComputer || Boolean(uploading) || Boolean(selectedId ? !chat : voiceSession.created)}
+              engine={engine ?? defaultEngine ?? undefined} model={modelInfo} models={models} onModel={applyModel}
+              onSend={sendSpeech} onEnd={() => setVoiceSession(null)} />}
             draft={draft}
             citations={queueEdit ? [] : citations}
             onCitationsChange={setCitations}
@@ -1418,7 +1453,7 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
             onQueue={() => void submit(draft, "queue")}
             editingQueued={queueEdit ? { onCancel: endQueueEdit } : undefined}
             onStop={selectedId ? stop : undefined}
-            onEditLast={selectedId && !embed && lastUser && !app && !summary?.isAgent && !waiting && !busy ? () => setEditing(lastUser) : undefined}
+            onEditLast={selectedId && !embed && lastUser && !app && !summary?.isAgent && !waiting && !busy ? () => editRow(lastUser) : undefined}
             waiting={waiting || Boolean(uploading)}
             busy={busy || changingComputer || Boolean(selectedId && chat === undefined)}
             uploading={uploading}

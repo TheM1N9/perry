@@ -3,6 +3,7 @@
 import { readFile } from "node:fs/promises";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
+import { speechWav } from "../lib/voice-note";
 import { action, internalAction, internalMutation, internalQuery, type ActionCtx } from "./_generated/server";
 import { transcribeWhatsAppVoice } from "../server/whatsapp-voice";
 import { diarizePiece, type PieceSpeakers, type Turn } from "../server/meeting-piece";
@@ -216,11 +217,7 @@ export const transcribe = action({
     const audio = Buffer.from(args.audio, "base64");
     const expectedBytes = Math.round((args.endMs - args.startMs) * 16) * 2;
     if (audio.length !== expectedBytes || audio.length < 2) throw new Error("Speech must be 16 kHz mono PCM16.");
-    const wave = Buffer.alloc(44 + audio.length);
-    wave.write("RIFF", 0); wave.writeUInt32LE(36 + audio.length, 4); wave.write("WAVEfmt ", 8);
-    wave.writeUInt32LE(16, 16); wave.writeUInt16LE(1, 20); wave.writeUInt16LE(1, 22);
-    wave.writeUInt32LE(16_000, 24); wave.writeUInt32LE(32_000, 28); wave.writeUInt16LE(2, 32); wave.writeUInt16LE(16, 34);
-    wave.write("data", 36); wave.writeUInt32LE(audio.length, 40); audio.copy(wave, 44);
+    const wave = speechWav(audio);
     const form = new FormData();
     form.set("file", new Blob([wave], { type: "audio/wav" }), "speech.wav");
     form.set("model", "whisper-large-v3");

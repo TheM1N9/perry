@@ -16,6 +16,7 @@ import {
   type EngineRequest, type EngineStatus, type ItemStatus, type ItemType, type LoginFlow, type PerryTools, type QuickTurn, type RequestOption,
   type TokenUsage, type TurnHandle, type TurnInput, type TurnResult, type TurnSink, type TurnState, FULL_ACCESS_INSTRUCTIONS, toolsOfChat,
 } from "../engine";
+import { LIVE_AUDIO_FILE } from "../../lib/voice-note";
 import { HOME, PATHS } from "../home";
 import { describeMachine } from "../shell";
 import { instructionsUpdate } from "../instructions";
@@ -482,6 +483,7 @@ ${line}`.slice(-4000); this.onText(line); });
         clientInfo: { name: "perry", title: "Perry", version: "0.1.0" },
       })]), this.options.startupMs, `${this.label}'s ACP server`);
       await this.authenticate(conn);
+      this.capabilities.audio = conn.init.agentCapabilities?.promptCapabilities?.audio === true;
       this.conn = conn;
       this.rest();
       return conn;
@@ -821,26 +823,32 @@ ${line}`.slice(-4000); this.onText(line); });
     return update && `<perry-instructions>\n${update}\n</perry-instructions>`;
   }
 
-  /** `inline` false: images go as file references too, for a steer request that takes text only. */
+  /** Text-only steering requests carry file references instead of inline media. */
   private async blocks(conn: Connection, session: Session, input: TurnInput, prompt: string, attachments: EngineAttachment[], inline = true): Promise<ContentBlock[]> {
     const blocks: ContentBlock[] = [];
     const instructions = this.instructionsFor(session, input);
     if (instructions) blocks.push({ type: "text", text: instructions });
     if (input.recalled) blocks.push({ type: "text", text: input.recalled });
     let text = prompt;
-    const images = inline && conn.init.agentCapabilities?.promptCapabilities?.image;
-    const pictures: ContentBlock[] = [];
+    const accepts = conn.init.agentCapabilities?.promptCapabilities;
+    const media: ContentBlock[] = [];
     for (const attachment of attachments) {
       const path = attachment.localPath;
-      if (images && path && attachment.contentType?.startsWith("image/")) {
+      const mimeType = attachment.contentType;
+      const type = accepts?.image && mimeType?.startsWith("image/") ? "image"
+        : accepts?.audio && mimeType === "audio/wav" && attachment.fileName === LIVE_AUDIO_FILE ? "audio" : null;
+      if (inline && type && path && mimeType) {
         try {
-          pictures.push({ type: "image", mimeType: attachment.contentType, data: (await readFile(path)).toString("base64") });
+          media.push({ type, mimeType, data: (await readFile(path)).toString("base64") });
           continue;
         } catch { /* unreadable: sent as a file reference below */ }
       }
       text += `\nAttached file: ${attachment.fileName} (${path ?? attachment.url})`;
     }
-    blocks.push({ type: "text", text }, ...pictures);
+    if (media.some(block => block.type === "audio")) {
+      text = [text, "The attached audio is my spoken message. Respond to it conversationally."].filter(Boolean).join("\n");
+    }
+    blocks.push({ type: "text", text }, ...media);
     return blocks;
   }
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUpIcon, MonitorIcon, PaperclipIcon, SlidersHorizontalIcon, SquareIcon, XIcon } from "lucide-react";
+import { AudioLinesIcon, ArrowUpIcon, MonitorIcon, PaperclipIcon, SlidersHorizontalIcon, SquareIcon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
 import { ACCESS_HINTS, ACCESS_LABELS, ACCESSES, typingSkill, type Access, type ModelOption } from "@/convex/lib/commands";
 import { cn } from "@/lib/utils";
@@ -91,7 +91,7 @@ type Pickers = {
 
 export function Composer({
   ref, assistant, scope, draft, onDraftChange, onCaret, onSubmit, onQueue, onStop, waiting, busy, uploading, files, onAddFiles, onRemoveFile,
-  suggestions, suggesting = "Commands", completing, pickers, above, editing, editingQueued, citations = [], onCitationsChange, onEditLast,
+  live, onLive, suggestions, suggesting = "Commands", completing, pickers, above, editing, editingQueued, citations = [], onCitationsChange, onEditLast,
 }: {
   /** Up arrow in an empty box: edit your last message. */
   onEditLast?: () => void;
@@ -112,6 +112,8 @@ export function Composer({
   files: File[];
   onAddFiles: (files: File[]) => void;
   onRemoveFile: (file: File) => void;
+  live?: ReactNode;
+  onLive?: () => void;
   suggestions: Suggestion[];
   /** What the suggestions are, for screen readers: commands, or skills. */
   suggesting?: string;
@@ -219,6 +221,7 @@ export function Composer({
           </ul>}
           <PickedFiles files={files} onRemove={onRemoveFile} disabled={Boolean(uploading || busy)} className="overflow-visible p-0" />
         </div> : <PickedFiles files={files} onRemove={onRemoveFile} disabled={Boolean(uploading)} />}
+        {live}
         <PromptEditor
           ref={editor}
           value={draft}
@@ -251,7 +254,12 @@ export function Composer({
           <input ref={picker} type="file" multiple hidden accept={ACCEPT} onChange={(event) => { onAddFiles(Array.from(event.target.files ?? [])); event.currentTarget.value = ""; }} />
           {pickers && <ModelPickers {...pickers} />}
           <span className="ml-auto" />
-          <MicButton dictation={dictation} disabled={Boolean(editing && (uploading || busy))} />
+          {!live && <MicButton dictation={dictation} disabled={Boolean(editing && (uploading || busy))} />}
+          {onLive && !live && <Hint label="Perry Live">
+            <Button type="button" size="icon" variant="secondary" className="size-9 shrink-0 rounded-full" aria-label="Perry Live"
+              disabled={busy || Boolean(uploading) || dictation.listening || !!dictation.speech.writing || !!dictation.speech.failed}
+              onClick={() => { dictation.forget(); onLive(); }}><AudioLinesIcon /></Button>
+          </Hint>}
           {uploading && <span className="nums mr-1 flex items-center gap-1.5 text-xs text-muted-foreground" role="status"><Spinner className="size-3" />Uploading {uploading.index} of {uploading.total}</span>}
           {!editing && !editingQueued && waiting && !empty && <>
             {onStop && <Hint label="Stop the reply" keys="Esc"><Button type="button" size="icon" variant="secondary" className="size-9 shrink-0 rounded-full" aria-label="Stop the reply" onClick={onStop}><SquareIcon className="size-3.5 fill-current" /></Button></Hint>}
