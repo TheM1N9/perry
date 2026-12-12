@@ -25,7 +25,7 @@ class StopChatReceiver : BroadcastReceiver() {
           PerryClient.call("dashboard:stopChat", JSONObject().put("id", chatId), PerryClient.reach(app))
           null
         } catch (error: Failure) {
-          if (error.notPaired) "Open Perry to stop it" else error.message ?: "Couldn't stop it"
+          if (error.notPaired) "Open Perry to stop it" else if (error.offline) "Couldn't reach Perry to stop it" else error.message ?: "Couldn't stop it"
         } catch (error: Exception) {
           "Couldn't reach Perry to stop it"
         }

@@ -70,6 +70,9 @@ internal object ChatNotifier {
    */
   fun update(context: Context, chat: Chat, staleSeconds: Double = 0.0): Boolean {
     if (!PerryNotify.allowed(context)) return false
+    // A reply that was stopped from the notification stays "Stopped": the app's own watch, awake, then sees the chat idle and says "Reply ready" over it.
+    val saved = load(context)
+    if (saved?.chatId == chat.chatId && saved.state == "stopped" && (chat.state == "done" || chat.state == "failed")) return true
     PerryNotify.ensureChannels(context)
     save(context, chat)
     PerryNotify.manager(context).notify(PerryNotify.CHAT_ID, build(context, chat, stale = false, timeoutMs = 0))
@@ -182,8 +185,10 @@ internal object ChatNotifier {
   fun stopFailed(context: Context, chatId: String, note: String?) {
     val chat = load(context) ?: return
     if (chat.chatId != chatId || !chat.running || current(context) == null) return
-    update(context, chat.copy(step = note ?: "Couldn't stop it"))
+    // The reply goes on: its "out of date" alarm is set again, as the app's own update would.
+    update(context, chat.copy(step = note ?: "Couldn't stop it"), STOP_FAILED_STALE_SECONDS)
   }
 
   private const val STOPPED_SECONDS = 20.0
+  private const val STOP_FAILED_STALE_SECONDS = 600.0
 }

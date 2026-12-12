@@ -8,7 +8,7 @@ import java.util.concurrent.ExecutorCompletionService
 import java.util.concurrent.Executors
 
 /** Perry's own words for what went wrong (the iPhone's PerryIntentError). */
-internal class Failure(message: String, val notPaired: Boolean = false) : Exception(message)
+internal class Failure(message: String, val notPaired: Boolean = false, val offline: Boolean = false) : Exception(message)
 
 internal class Reached(val urls: List<String>, val key: String, val origin: String)
 
@@ -21,7 +21,7 @@ internal object PerryClient {
   private const val CALL_MS = 15_000
 
   private fun notPaired() = Failure("Perry isn't set up on this phone yet. Open the Perry app and pair it with your computer.", notPaired = true)
-  private fun offline() = Failure("I can't reach Perry on your computer. Check that it's on and that this phone can reach it.")
+  private fun offline() = Failure("I can't reach Perry on your computer. Check that it's on and that this phone can reach it.", offline = true)
 
   /** Plain http to anything but this device or Tailscale (which encrypts what it carries): the key is not sent over it while an encrypted address is still being asked. */
   private fun unencrypted(origin: String): Boolean {
