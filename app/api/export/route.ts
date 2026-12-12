@@ -11,6 +11,8 @@ export async function GET(request: Request) {
     const device = key && await keyIsTheirs(request, key) ? await authorizeDeviceKey(key) : null;
     if (device?.kind !== "phone" && device?.kind !== "desktop") return new Response(null, { status: 401 });
   }
+  // Next also dispatches HEAD here. No download will consume its stream.
+  if (request.method === "HEAD") return new Response(null, { headers: { "Cache-Control": "private, no-store" } });
   const shutdown = dashboardShutdownSignal();
   const signal = shutdown ? AbortSignal.any([request.signal, shutdown]) : request.signal;
   const path = backend().sql.prepare("PRAGMA database_list").get()?.file;

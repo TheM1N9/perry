@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { DownloadIcon } from "lucide-react";
-import { useKnowledge, type Item } from "@/client/knowledge";
+import { editDraft, useKnowledge, type Draft, type Item } from "@/client/knowledge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -25,10 +25,10 @@ export function Knowledge() {
 }
 
 function KnowledgeRow({ item }: { item: Item }) {
-  const [draft, setDraft] = useState<{ item: Item; values: Record<string, string> }>();
+  const [draft, setDraft] = useState<Draft>();
   const controls = <>
     {item.action && <ActionButton size="sm" variant="outline" action={item.action.run}>{item.action.label}</ActionButton>}
-    {item.fields && <Button size="sm" variant="outline" onClick={() => setDraft({ item, values: item.fields! })}>Edit</Button>}
+    {(item.fields || item.load) && <ActionButton size="sm" variant="outline" action={async () => setDraft(await editDraft(item))}>Edit</ActionButton>}
     {item.remove && <ActionButton size="sm" variant="ghost" action={item.remove} confirm={{
       title: (item.removeLabel ?? "Delete") + "?", label: item.removeLabel ?? "Delete", body: item.warning ?? item.title,
     }}>{item.removeLabel ?? "Delete"}</ActionButton>}
@@ -44,7 +44,7 @@ function KnowledgeRow({ item }: { item: Item }) {
         </label>;
       })}
       <div className="flex gap-2">
-        <ActionButton size="sm" action={async () => { await draft.item.save!(draft.values); setDraft(undefined); }}>Save</ActionButton>
+        <ActionButton size="sm" action={async () => { await draft.save(draft.values); setDraft(undefined); }}>Save</ActionButton>
         <Button size="sm" variant="ghost" onClick={() => setDraft(undefined)}>Cancel</Button>
       </div>
     </div>}

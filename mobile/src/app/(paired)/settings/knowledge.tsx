@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { TextInput, View } from "react-native";
-import { useKnowledge, type Item } from "@/client/knowledge";
+import { editDraft, useKnowledge, type Draft, type Item } from "@/client/knowledge";
 import { useAsk } from "~/board/ask";
 import { UPDATE_PERRY } from "~/perry/skew";
 import { usePerry } from "~/perry/provider";
@@ -20,13 +20,13 @@ export default function Knowledge() {
 }
 
 function KnowledgePage() {
-  const { session } = usePerry();
+  const { session, connection } = usePerry();
   const server = session!.server;
   const groups = useKnowledge(server.key);
   const [ask, sheet] = useAsk();
   const [busy, setBusy] = useState(false);
   const current = useRef<AbortController | null>(null);
-  useEffect(() => () => current.current?.abort(), [server.key]);
+  useEffect(() => () => current.current?.abort(), [server.key, server.url]);
   async function download() {
     if (current.current) return;
     const controller = current.current = new AbortController();
@@ -37,7 +37,7 @@ function KnowledgePage() {
   }
   if (!groups) return <Loading label="Loading…" />;
   return <SettingsPage testID="knowledge">
-    <Button label="Export your data" busy={busy} onPress={() => void download()} />
+    <Button label="Export your data" disabled={connection.status !== "online"} busy={busy} onPress={() => void download()} />
     {groups.map(group => <ListSection key={group.title} title={group.title}>
       {group.items.length ? group.items.map(item => <Row key={item.id} item={item} />)
         : <Text className="p-4" variant="muted">{group.empty}</Text>}
@@ -50,10 +50,10 @@ function KnowledgePage() {
 function Row({ item }: { item: Item }) {
   const [ask, sheet] = useAsk();
   const [busy, setBusy] = useState(false);
-  const [draft, setDraft] = useState<{ item: Item; values: Record<string, string> }>();
+  const [draft, setDraft] = useState<Draft>();
   const run = async (action: () => Promise<unknown>) => {
     setBusy(true);
-    try { await action(); setDraft(undefined); }
+    try { await action(); }
     catch (error) { ask({ title: "Couldn’t save", message: error instanceof Error ? error.message : "Please try again." }); }
     finally { setBusy(false); }
   };
@@ -67,14 +67,14 @@ function Row({ item }: { item: Item }) {
           onChangeText={text => setDraft({ ...draft, values: { ...draft.values, [name]: text } })} />
       </View>)}
       <View className="flex-row gap-2">
-        <Button label="Save" busy={busy} onPress={() => void run(() => draft.item.save!(draft.values))} />
+        <Button label="Save" busy={busy} onPress={() => void run(async () => { await draft.save(draft.values); setDraft(undefined); })} />
         <Button label="Cancel" disabled={busy} variant="secondary" onPress={() => setDraft(undefined)} />
       </View>
     </> : <>
       {item.detail ? <Text variant="muted" numberOfLines={3}>{item.detail}</Text> : null}
       <View className="flex-row flex-wrap gap-2">
         {item.action && <Button label={item.action.label} disabled={busy} variant="secondary" onPress={() => void run(item.action!.run)} />}
-        {item.fields && <Button label="Edit" disabled={busy} variant="secondary" onPress={() => setDraft({ item, values: item.fields! })} />}
+        {(item.fields || item.load) && <Button label="Edit" disabled={busy} variant="secondary" onPress={() => void run(async () => setDraft(await editDraft(item)))} />}
         {item.remove && <Button label={remove} disabled={busy} variant="secondary" onPress={() => ask({
           title: remove + "?", message: item.warning ?? item.title, choice: { label: remove, destructive: true }, onChoose: () => void run(item.remove!),
         })} />}

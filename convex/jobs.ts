@@ -1,3 +1,4 @@
+import { paginationOptsValidator } from "convex/server";
 import { CronExpressionParser } from "cron-parser";
 import { createThread } from "./lib/agent";
 import { v } from "convex/values";
@@ -1040,6 +1041,20 @@ export const listForDashboard = query({
   handler: async (ctx, args): Promise<{ timezone: string; jobs: JobView[] }> => {
     assertDashboardKey(args.key);
     return { timezone: await timezoneOf(ctx), jobs: (await ctx.db.query("jobs").collect()).map(view) };
+  },
+});
+
+/** Only recurring and event-driven work, without run history or usage data. */
+export const knownRoutines = query({
+  args: { key: v.string(), paginationOpts: paginationOptsValidator },
+  handler: async (ctx, { key, paginationOpts }) => {
+    assertDashboardKey(key);
+    const result = await ctx.db.query("jobs").order("desc").filter(q => q.and(
+      q.eq(q.field("builtin"), undefined), q.eq(q.field("duplicateOf"), undefined), q.eq(q.field("runAt"), undefined),
+    )).paginate(paginationOpts);
+    return { ...result, page: result.page.map(job => ({
+      id: job._id, name: job.name, prompt: job.prompt, enabled: job.enabled, schedule: job.schedule, trigger: job.trigger?.label,
+    })) };
   },
 });
 

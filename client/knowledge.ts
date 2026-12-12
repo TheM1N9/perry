@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { makeFunctionReference } from "convex/server";
 import { isSettingsSection } from "../lib/settings";
+import { NOTICE_HEADING } from "../lib/notice-actions";
 import { describeSchedule } from "../lib/when";
 import { api } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
@@ -21,15 +22,21 @@ const undoNotice = makeFunctionReference<"mutation", { key: string; id: string; 
 type Writing = { answers: { id: Id<"memories">; text: string }[]; style: string[]; words: string[] };
 const writingSettings = makeFunctionReference<"query", { key: string }, Writing>("writing:settings");
 const writingChange = makeFunctionReference<"mutation", { key: string; kind: "answer" | "style" | "words"; old: string; text?: string; id?: Id<"memories"> }, void>("writing:change");
-const skillEdit = makeFunctionReference<"action", { key: string; folder: string; before: string; text: string }, void>("skills:edit");
 
+export type Draft = { values: Record<string, string>; save: (values: Record<string, string>) => Promise<unknown> };
 export type Item = {
+  load?: () => Promise<Draft>;
   id: string; title: string; detail?: string;
   fields?: Record<string, string>;
   save?: (values: Record<string, string>) => Promise<unknown>;
   action?: { label: string; run: () => Promise<unknown> };
   remove?: () => Promise<unknown>; removeLabel?: string; warning?: string;
 };
+export async function editDraft(item: Item): Promise<Draft> {
+  if (item.load) return item.load();
+  return { values: item.fields!, save: item.save! };
+}
+
 export type Group = { title: string; items: Item[]; empty?: string; more?: () => void };
 const page = { initialNumItems: 5 };
 const hours = (start?: string, stop?: string) => start && stop ? start + " – " + stop : "Not set";
@@ -55,12 +62,13 @@ export function useKnowledge(key: string) {
   const undo = useMutation(undoNotice);
   const writing = useOptionalQuery(writingSettings, isSettingsSection("writing") ? { key } : "skip", { missingOk: true }).value;
   const editWriting = useMutation(writingChange);
-  const jobs = useQuery(api.jobs.listForDashboard, { key });
+  const jobs = usePaginatedQuery(api.jobs.knownRoutines, { key }, page);
+  const enableJob = useMutation(api.jobs.setEnabled);
   const saveJob = useMutation(api.jobs.saveFromDashboard);
   const removeJob = useMutation(api.jobs.removeFromDashboard);
   const skills = usePersonalSkills(key);
 
-  if (!persona || !manners || !jobs || [memories, people, rules].some(list => list.status === "LoadingFirstPage")) return;
+  if (!persona || !manners || [memories, people, rules, jobs].some(list => list.status === "LoadingFirstPage")) return;
   const rhythmItems: Item[] = [];
   const groups: Group[] = [{
     title: "About you",
@@ -77,7 +85,7 @@ export function useKnowledge(key: string) {
     ],
   }, {
     title: "Memories", empty: "No memories yet.",
-    items: memories.results.map(m => ({
+    items: memories.results.filter(m => !writing?.answers.some(a => a.id === m.id)).map(m => ({
       id: m.id, title: m.text, detail: [m.archived && "Archived", m.outside && "Outside source", m.scope, m.section, m.day].filter(Boolean).join(" · "),
       fields: { Memory: m.text },
       save: async v => { const error = await change({ key, id: m.id, text: v.Memory }); if (error) throw new Error(error); },
@@ -97,6 +105,11 @@ export function useKnowledge(key: string) {
         action: { label: manners.notices.brief ? "Turn off" : "Turn on", run: () => notices({ key, notices: { brief: !manners.notices.brief } }) },
         remove: rhythm?.fixedBrief ? () => editRhythm({ key, action: "autoBrief" }) : undefined, removeLabel: "Use automatic time" },
   );
+  for (const kind of ["headsUp", "news", "health"] as const) {
+    const on = manners.notices[kind];
+    rhythmItems.push({ id: kind, title: NOTICE_HEADING[kind], detail: on ? "On" : "Off",
+      action: { label: on ? "Turn off" : "Turn on", run: () => notices({ key, notices: { [kind]: !on } }) } });
+  }
   if (rhythm) {
     const items = rhythmItems;
     items.unshift({ id: "work", title: "Work hours", detail: hours(rhythm.start, rhythm.stop),
@@ -122,7 +135,7 @@ export function useKnowledge(key: string) {
   for (const a of writing?.answers ?? []) preference("answer", a.text, a.id);
   for (const style of writing?.style ?? []) preference("style", style);
   for (const word of writing?.words ?? []) preference("words", word);
-  groups.push({ title: "Answers, style and vocabulary", items: preferences, empty: "No separate preferences yet." }, {
+  groups.push({ title: "Answers, style and vocabulary", items: preferences, empty: "No saved answer preferences, writing style or vocabulary yet." }, {
     title: "People", empty: "No people yet.",
     items: people.results.map(p => ({
       id: p.id, title: p.name, detail: [p.role, p.company, ...p.emails].filter(Boolean).join(" · "),
@@ -141,12 +154,14 @@ export function useKnowledge(key: string) {
     more: rules.status === "CanLoadMore" ? () => rules.loadMore(20) : undefined,
   }, {
     title: "Routines and personal skills", empty: "No routines or personal skills yet.",
-    items: [...jobs.jobs.filter(job => !job.builtin && !job.runAt).map((job): Item => ({
-      id: job.id, title: job.name, detail: [job.trigger?.label || (job.schedule && (describeSchedule(job.schedule) ?? job.schedule)), !job.enabled && "Paused"].filter(Boolean).join(" · "),
+    items: [...jobs.results.map((job): Item => ({
+      id: job.id, title: job.name, detail: [job.trigger || (job.schedule && (describeSchedule(job.schedule) ?? job.schedule)), !job.enabled && "Paused"].filter(Boolean).join(" · "),
+      action: { label: job.enabled ? "Pause" : "Resume", run: () => enableJob({ key, id: job.id, enabled: !job.enabled }) },
       fields: { Name: job.name, Instructions: job.prompt },
       save: v => saveJob({ key, id: job.id, name: v.Name, prompt: v.Instructions, schedule: job.schedule }),
       remove: () => removeJob({ key, id: job.id }), warning: "Delete this routine and stop future runs?",
     })), ...skills],
+    more: jobs.status === "CanLoadMore" ? () => jobs.loadMore(20) : undefined,
   });
   return groups;
 }
@@ -154,23 +169,28 @@ export function useKnowledge(key: string) {
 function usePersonalSkills(key: string): Item[] {
   const list = useAction(api.skills.list, { refresh: false });
   const read = useAction(api.skills.read, { refresh: false });
-  const edit = useAction(skillEdit);
+  const edit = useAction(api.skills.edit);
   const remove = useAction(api.skills.remove);
   const [items, setItems] = useState<SkillView[]>([]);
-  const [open, setOpen] = useState<{ folder: string; text: string }>();
   useEffect(() => {
     let active = true;
     void list({ key }).then(rows => {
-      if (active) setItems(rows.filter((s: SkillView & { personal?: boolean }) => s.personal));
+      if (active) setItems(rows.filter(s => s.personal));
     }).catch(() => { if (active) setItems([]); });
     return () => { active = false; };
   }, [list, key]);
   return items.map(({ name, folder }) => ({
     id: folder, title: name, detail: "Personal skill",
-    ...(open?.folder === folder ? {
-      fields: { Instructions: open.text },
-      save: async (v: Record<string, string>) => { await edit({ key, folder, before: open.text, text: v.Instructions }); setOpen(undefined); },
-    } : { action: { label: "Read", run: async () => setOpen({ folder, text: (await read({ key, folder })).skill }) } }),
+    load: async () => {
+      const { skill } = await read({ key, folder });
+      return {
+        values: { Instructions: skill },
+        save: async v => {
+          const updated = await edit({ key, folder, before: skill, text: v.Instructions });
+          setItems(rows => rows.map(row => row.folder === folder ? { ...row, name: updated.name } : row));
+        },
+      };
+    },
     remove: async () => { await remove({ key, folder }); setItems(rows => rows.filter(row => row.folder !== folder)); },
     warning: "Delete this skill and its files?",
   }));
