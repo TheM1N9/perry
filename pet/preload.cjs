@@ -15,6 +15,14 @@ contextBridge.exposeInMainWorld("perryPet", {
     return () => { if (unsaved.get(key) === flush) unsaved.delete(key); };
   },
   solid: (on) => ipcRenderer.send("pet:solid", Boolean(on)),
+  // Asked a few times a second while the pointer is in his window and not on him (pet/main.js cursorWatch): where in the window it is. His page answers with solid().
+  onProbe: (listener) => {
+    const handler = (_event, x, y) => listener(Number(x), Number(y));
+    ipcRenderer.on("pet:probe", handler);
+    return () => ipcRenderer.off("pet:probe", handler);
+  },
+  // Whether his page has a bubble or panel to show: his window is the whole of it, or only his body (pet/main.js compactFrame).
+  room: (on) => ipcRenderer.send("pet:room", Boolean(on)),
   moveTo: (x, y) => ipcRenderer.send("pet:move", Number(x), Number(y)),
   // A drag of him: where his body is in the window as it starts, and its end; whether he is over the circle that hides him.
   dragStart: (bodyX, bodyY) => ipcRenderer.send("pet:drag", "start", Number(bodyX), Number(bodyY)),

@@ -70,6 +70,10 @@ import { clockOf } from "@/convex/lib/meetings";
 type Bridge = VoiceBridge & MeetingBridge & {
   /** Whether the pointer is over something to click; elsewhere clicks pass through. */
   solid: (on: boolean) => void;
+  /** Whether there is a bubble or panel to show: the window is the whole of it, or only his body (and the pointer's moves over the clear space round him go nowhere). Absent in a pet window from before. */
+  room?: (on: boolean) => void;
+  /** The shell asks, while the pointer is in the window and not on something to click, what is under it: where in the window it is. Answered with solid(). Absent in a pet window from before. */
+  onProbe?: (listener: (x: number, y: number) => void) => () => void;
   /** Where he goes: his spot, the window's top-left corner with him in its bottom-right one, in screen points. */
   moveTo: (x: number, y: number) => void;
   /** Where he stands in the window, now and each time that changes. Absent in a pet window from before, which keeps him in its corner. */
@@ -247,23 +251,26 @@ function PetErrorFallback(_props: object, { error, reset }: ErrorInfo) {
 const PetErrorBoundary = catchError(PetErrorFallback);
 
 /**
- * Only what is marked data-solid takes the pointer. The window hears the
- * pointer everywhere (forwarded while it lets clicks through), so it can
- * tell the shell each time it crosses onto or off something to click.
+ * Only what is marked data-solid takes the pointer. While the window lets
+ * clicks through it hears no moves, so the shell asks (onProbe) a few times a
+ * second while the pointer is in it; once it takes the pointer, the moves come
+ * by themselves. Either way this tells the shell each time the pointer crosses
+ * onto or off something to click.
  */
 function useClickThrough() {
   useEffect(() => {
     const bridge = window.perryPet;
     if (!bridge) return;
     let solid = false;
-    const move = (event: MouseEvent) => {
-      const over = Boolean((event.target as Element | null)?.closest?.("[data-solid]"));
-      if (over !== solid) bridge.solid((solid = over));
-    };
-    const leave = () => { if (solid) bridge.solid((solid = false)); };
+    const say = (over: boolean) => { if (over !== solid) bridge.solid((solid = over)); };
+    const move = (event: MouseEvent) => say(Boolean((event.target as Element | null)?.closest?.("[data-solid]")));
+    const leave = () => say(false);
+    // While the window lets clicks through it hears no moves, so the shell asks what is under the pointer.
+    const stopProbe = bridge.onProbe?.((x, y) => say(Boolean(document.elementFromPoint(x, y)?.closest("[data-solid]"))));
     window.addEventListener("mousemove", move);
     document.addEventListener("mouseleave", leave);
     return () => {
+      stopProbe?.();
       window.removeEventListener("mousemove", move);
       document.removeEventListener("mouseleave", leave);
     };
@@ -1309,11 +1316,18 @@ const PlaceContext = createContext<Place>(CORNER);
 function Stage({ bubble, children }: { bubble: ReactNode; children: ReactNode }) {
   const [place, setPlace] = useState(CORNER);
   useEffect(() => window.perryPet?.onPlace?.(setPlace), []);
+  // The window has room round him only while there is a bubble or panel to show in it, and until the last one has gone.
+  const shown = Boolean(bubble);
+  const showing = useRef(shown);
+  showing.current = shown;
+  const [roomy, setRoomy] = useState(shown);
+  if (shown && !roomy) setRoomy(true);
+  useEffect(() => window.perryPet?.room?.(roomy), [roomy]);
   return (
     <PlaceContext.Provider value={place}>
       <main className="fixed inset-0 grid select-none overflow-hidden p-3" style={{ gridTemplateRows: `minmax(0, 1fr) auto ${-place.y}px` }}>
         <div className={cn("flex min-h-0 justify-end", place.below ? "row-start-3 items-start pt-2.5" : "row-start-1 items-end pb-1")}>
-          <AnimatePresence mode="wait">{bubble}</AnimatePresence>
+          <AnimatePresence mode="wait" onExitComplete={() => { if (!showing.current) setRoomy(false); }}>{bubble}</AnimatePresence>
           {/* From the bubble's right edge to his, given up as far as it takes to keep the bubble in the window. */}
           <span aria-hidden className="min-w-0 shrink" style={{ flexBasis: 28 - place.x }} />
         </div>
