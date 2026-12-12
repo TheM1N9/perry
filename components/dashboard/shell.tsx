@@ -3,7 +3,7 @@
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
-import { useConvex, useMutation, useQuery } from "@/client/react";
+import { useConnection, useConvex, useMutation, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import { matches } from "@/convex/lib/shortcuts";
 import { useShortcuts } from "@/hooks/use-shortcuts";
@@ -164,7 +164,15 @@ function DeviceEnded({ why }: { why: "removed" | "signed-out" }) {
 function NavigationReads() {
   const client = useConvex();
   const { dashboardKey } = useSession();
+  const connection = useConnection();
   useEffect(() => startNavigation(client, dashboardKey), [client, dashboardKey]);
+  useEffect(() => {
+    if (connection !== "connected") return;
+    const id = location.pathname.match(/^\/chat\/([^/]+)$/)?.[1];
+    if (id && !client.snapshot("dashboard:getChat", { key: dashboardKey, id }).loaded) {
+      client.prefetchChat(dashboardKey, id, true);
+    }
+  }, [client, dashboardKey, connection]);
   return null;
 }
 

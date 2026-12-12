@@ -251,7 +251,7 @@ export class BackendClient {
   /** While the change stream is open or waiting to be: opens it again now if it has gone quiet, and says whether it did. */
   private reviveStaleStream?: () => boolean;
   /** A hovered chat's state, held a moment for the click (prefetchChat): one chat at a time. */
-  private chatHold?: { key: string; id: string; stop: () => void; timer: ReturnType<typeof setTimeout> };
+  private chatHold?: { key: string; id: string; opening: boolean; stop: () => void; timer: ReturnType<typeof setTimeout> };
   /** Lets pagination discard its load-more fallback on redaction/session changes. */
   chatCacheGeneration = 0;
   /**
@@ -644,8 +644,12 @@ export class BackendClient {
   }
 
   /** Keep one intended chat through navigation, so mounting the screen joins even a completed read. */
-  prefetchChat(key: string, id: string) {
-    if (this.closed || (this.chatHold?.key === key && this.chatHold.id === id)) return;
+  prefetchChat(key: string, id: string, opening = false) {
+    if (this.closed) return;
+    if (this.chatHold?.key === key && this.chatHold.id === id) {
+      this.chatHold.opening ||= opening;
+      return;
+    }
     this.releaseChatHold();
     const args = { key, id };
     const page = { ...args, paginationOpts: { numItems: CHAT_PAGE_SIZE, cursor: null } };
@@ -656,7 +660,7 @@ export class BackendClient {
       const result = this.snapshot(name, input);
       if (result.error || (name === "dashboard:getChat" && result.value === null)) this.releaseChatHold();
     }, { background: true }));
-    this.chatHold = { key, id, stop: () => { for (const stop of stops) stop(); },
+    this.chatHold = { key, id, opening, stop: () => { for (const stop of stops) stop(); },
       timer: setTimeout(() => this.releaseChatHold(), CHAT_PREFETCH_HOLD_MS) };
   }
 
@@ -723,11 +727,15 @@ export class BackendClient {
     let firstRead: (() => void) | undefined;
     let visible: (() => void) | undefined;
     for (const [sub, grant] of this.queryWaiters) {
-      if (this.inBackground(sub)) continue;
-      if (!sub.loaded) {
-        if (isChatHistory(sub.name) || sub.name === "dashboard:getChat") return grant;
-        firstRead ??= grant;
+      const background = this.inBackground(sub);
+      if (!sub.loaded && (isChatHistory(sub.name) || sub.name === "dashboard:getChat")) {
+        // A chat opened by URL still waits for its editor to mount. Keep the usual
+        // background invalidation rules, but give its first reads the same priority.
+        const args = sub.args as { key?: string; id?: string };
+        if (!background || (this.chatHold?.opening && this.chatHold.id === args.id && this.chatHold.key === args.key)) return grant;
       }
+      if (background) continue;
+      if (!sub.loaded) firstRead ??= grant;
       visible ??= grant;
     }
     return firstRead ?? visible ?? this.queryWaiters.values().next().value;

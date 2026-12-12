@@ -38,8 +38,8 @@ let dashboard: { client: BackendClient; key: string } | undefined;
 /** Only an unlocked dashboard can start reads from the router hook. */
 export function startNavigation(client: BackendClient, key: string) {
   dashboard = { client, key };
-  // A direct chat already subscribes to its transcript. A speculative copy started
-  // before the first event stream connects would be discarded as soon as it opens.
+  // NavigationReads starts a direct chat after the first event stream connects,
+  // since the start of a stream discards any unseen data from before it opened.
   if (!location.search && !location.pathname.startsWith("/chat/")) warmScreen(client, key, location.pathname);
   return () => {
     dashboard = undefined;
@@ -67,7 +67,7 @@ export function warmScreen(client: BackendClient, key: string, href: string, nav
   const parent = path.slice(0, slash);
   const id = path.slice(slash + 1);
   if (parent === "/chat") {
-    client.prefetchChat(key, id);
+    client.prefetchChat(key, id, navigating);
     return;
   }
   const queries: Array<[string, Record<string, unknown>]> = (SCREENS[path] ?? []).map((name) => [name, { key }]);
