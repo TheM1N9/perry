@@ -11,7 +11,7 @@ import { dropLine, ensurePeople, findPage, memoryPage, placeFor, putLine, reword
 import { standingLike } from "./lib/provenance";
 import { vEngine, vLineBy, vMemoryKind, vMemoryOrigin } from "./schema";
 import { pinnedBudget } from "./lib/budget";
-import { ABOUT_KEY } from "./lib/told";
+import { ABOUT_KEY, IDENTITY_KEY } from "./lib/told";
 import { vectorKeyOf } from "./archive";
 
 /**
@@ -847,7 +847,7 @@ const CHANGED_HEADER = "## Pinned memory: what changed\nOnly the pinned sections
  */
 export const context = internalAction({
   args: {
-    query: v.string(), seen: v.optional(v.record(v.string(), v.string())), chat: vChat,
+    query: v.string(), identity: v.optional(v.string()), seen: v.optional(v.record(v.string(), v.string())), chat: vChat,
     /** The engine the turn runs on, and the context window it reported for this chat if it did: what the pinned budget is a share of. */
     engine: v.optional(vEngine), window: v.optional(v.number()),
   },
@@ -858,7 +858,8 @@ export const context = internalAction({
     // Lines of the sections sent condensed that bear on the message come first; then the rest of what bears on it.
     const inCondensed = (memory: MemoryView) => loaded.condensed.some((item) => item.pageId === memory.pageId && (item.section ?? "") === (memory.section ?? ""));
     const found = args.query.trim()
-      ? (await ctx.runAction(internal.memories.recall, { query: args.query, limit: loaded.condensed.length ? 14 : 6, chat: args.chat })).filter((memory) => !shown.has(memory.id))
+      ? (await ctx.runAction(internal.memories.recall, { query: args.query, limit: loaded.condensed.length ? 14 : 6, chat: args.chat })
+        .catch(error => { console.error(`Recall unavailable: ${String(error)}`); return []; })).filter((memory: MemoryView) => !shown.has(memory.id))
       : [];
     const matching = found.filter(inCondensed).slice(0, 8);
     const relevant = found.filter((memory) => !inCondensed(memory)).slice(0, 6);
@@ -869,6 +870,7 @@ export const context = internalAction({
     // A digest of About me and of each pinned section; a key that comes twice is told apart by its place.
     const digestOf = async (text: string) => (await sha256(text)).slice(0, 16);
     const told: Record<string, string> = {};
+    if (args.identity) told[IDENTITY_KEY] = await digestOf(args.identity);
     if (loaded.about) told[ABOUT_KEY] = await digestOf(loaded.about);
     const pieces = await Promise.all(loaded.pieces.map(async (piece) => ({ ...piece, digest: await digestOf(piece.text) })));
     for (const piece of pieces) {
@@ -884,7 +886,7 @@ export const context = internalAction({
     let pinned = loaded.standing;
     if (seen) {
       const changed = pieces.filter((piece) => seen[piece.key] !== piece.digest);
-      const gone = Object.keys(seen).filter((key) => key !== ABOUT_KEY && !(key in told));
+      const gone = Object.keys(seen).filter((key) => key !== ABOUT_KEY && key !== IDENTITY_KEY && !(key in told));
       const parts: Array<{ part: string; texts: string[] }> = [];
       for (const piece of changed) {
         if (parts.at(-1)?.part === piece.part) parts.at(-1)!.texts.push(piece.text);

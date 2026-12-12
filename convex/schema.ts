@@ -2094,6 +2094,7 @@ export default defineSchema({
    * yes is remembered. A decline is asked again next time.
    */
   approvalRules: defineTable({
+    paused: v.optional(v.object({ scope: v.optional(v.object({ action: v.string(), where: v.string() })) })),
     runnerId: v.id("runners"),
     kind: v.union(v.literal("command"), v.literal("file")),
     command: v.optional(v.string()),

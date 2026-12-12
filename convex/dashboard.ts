@@ -1780,6 +1780,23 @@ export type MemoryView = {
   project?: string;
 };
 
+/** Brain-backed and legacy memories together. About me is edited as a
+ * document above these rows, and ordinary note blocks belong to Notes. */
+export const knownMemories = query({
+  args: { key: vKey, paginationOpts: paginationOptsValidator },
+  handler: async (ctx, { key, paginationOpts }) => {
+    assertDashboardKey(key);
+    const result = await ctx.db.query("memories").order("desc")
+      .filter(q => q.and(q.eq(q.field("supersededBy"), undefined), q.neq(q.field("kind"), "page"),
+        q.or(q.neq(q.field("kind"), "profile"), q.eq(q.field("pageId"), undefined))))
+      .paginate(paginationOpts);
+    return { ...result, page: result.page.map(m => ({
+      id: m._id, text: m.text, day: m.day, section: m.section, archived: !!m.archivedAt, outside: m.origin === "tool",
+      scope: m.conversationId ? "One chat" : m.projectId ? "One project" : "Everywhere",
+    })) };
+  },
+});
+
 export const listMemories = query({
   args: { key: vKey, query: v.optional(v.string()), kind: v.optional(vMemoryKind) },
   handler: async (ctx, args): Promise<MemoryView[]> => {
@@ -2102,11 +2119,14 @@ export const personaHistory = query({
 
 /** USER.md from the About you page, saved as the owner types: the same words again change nothing, and a sitting's saves are one version. */
 export const saveUserMd = mutation({
-  args: { key: vKey, text: v.string() },
+  args: { key: vKey, text: v.string(), previous: v.optional(v.string()) },
   returns: v.object({ changed: v.boolean() }),
   handler: async (ctx, args): Promise<{ changed: boolean }> => {
     assertDashboardKey(args.key);
-    return await ctx.runMutation(internal.persona.writeUser, { text: args.text, by: "owner", typing: true });
+    if (args.previous !== undefined && args.previous !== (await readPersona(ctx)).user) {
+      throw new ArgumentError("Your profile has changed. Reopen it before saving.");
+    }
+    return await ctx.runMutation(internal.persona.writeUser, { text: args.text, by: "owner", typing: true, replacePreferences: args.previous !== undefined });
   },
 });
 

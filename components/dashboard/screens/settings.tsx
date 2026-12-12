@@ -12,6 +12,7 @@ import { ACCESS_HINTS, ACCESS_LABELS, ACCESSES, type Access } from "@/convex/lib
 import { SIGN_IN_LABELS, type EngineKind, type EngineUpdate, type LoginInteraction } from "@/convex/lib/engines";
 import type { PetPower, PetTheme } from "@/convex/pet";
 import type { SecretName } from "@/convex/secrets";
+import { Knowledge } from "./knowledge";
 import type { SettingsSection } from "@/lib/settings";
 import { ago, errorText, useNow } from "@/lib/format";
 import { DEVICE_REFUSAL, useSession } from "@/lib/session";
@@ -60,6 +61,7 @@ import { ChatRetention } from "../chat-retention";
  * with the connectors, in Apps & skills. People has pages of its own (people.tsx).
  */
 const SECTIONS: Record<Exclude<SettingsSection, "people">, () => ReactNode> = {
+  knowledge: Knowledge,
   general: () => <><YourAssistant /><Preferences /><Updates /></>,
   engines: () => <EnginesSection />,
   devices: () => <DevicesSection />,
