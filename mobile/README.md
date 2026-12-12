@@ -178,6 +178,12 @@ it thinks, what it may do and, with more than one computer, where it runs, all a
 paired Perry offers them (`src/chats/picks.ts`). A new chat's go with its first message;
 Full access is for that chat only. A Perry too old to say leaves the logo out.
 
+The newest words of the last five chats opened are kept on the phone (`src/chats/kept-messages.ts`),
+so the app opened on one of them shows it at once: in the cache folder, which isn't backed up, and
+on iPhone readable only while it is unlocked (`modules/perry-private-files`). They are deleted when
+Perry's vault changes, when the connection comes back, and on unpairing; after the first two, Perry's
+next answer is kept instead.
+
 Without a connection a message still sends: it says "Waiting for a connection", and goes
 when Perry is back, in order, also after the app was closed (`src/chats/outbox.ts`).
 

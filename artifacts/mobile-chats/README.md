@@ -140,7 +140,12 @@ check reads attachments from Perry's tables instead.
   hidden screens in the page keep their own).
 - A message's words stay on the phone after Perry's vault redacted them →
   `keptListHoldsNoMessageWords` (the kept list has no previews, and a copy an older
-  build kept with them shows none and is saved again without them), and
-  `noSavedMessageWordsOnTheDisk` (none of the chats' saved words, theirs or
-  Perry's, anywhere in the phone's kept storage after chats were made ready and opened).
+  build kept with them shows none and is saved again without them);
+  `vaultChangeDeletesWhatThePhoneKept` and `streamBackDeletesWhatThePhoneKept` (every copy
+  is gone while Perry's new answer is held back, then back without the hidden words).
+- The app opened again on a chat shows it blank until Perry answers →
+  `relaunchShowsTheChatsLastWordsAtOnce` (Perry's answers held 9 s).
+- The phone keeps more than it says: other chats, files, tools' output, whole histories →
+  `keepsOnlyTheLastFiveChatsNewestWords` (at most 20 messages and 30,000 letters of each, and
+  no words anywhere else in its storage); any of it after unpairing → `unpairingLeavesNoWords`.
 - Any uncaught error in the page → `noUncaughtPageErrors`.

@@ -2,7 +2,8 @@
  * Chats kept ready in memory, so opening one shows its conversation at once: the top few of the Chats list once it
  * is known, and the chats opened last. Each is held as the reads its screen makes (the chat, its newest page of
  * messages, its replies' work), kept current by Perry's change stream, a moment after what is on screen, so a message
- * Perry's vault redacts goes from here too, at once (client/backend.ts, refresh). Never written to disk.
+ * Perry's vault redacts goes from here too, at once (client/backend.ts, refresh). Only the words of the last few opened are also kept on the phone
+ * (kept-messages.ts).
  */
 import { useEffect, useState } from "react";
 import { functionName, type BackendClient } from "@/client/backend";
