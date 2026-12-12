@@ -438,3 +438,20 @@ export const forget = mutation({
     }
   },
 });
+
+/** Rank the saved graph for a single year, folding merged identities before counting shared calls and mail. */
+export async function peopleOfYear(ctx: QueryCtx, from: number, until: number) {
+  const top: Array<{ id: ContactId; name: string; meetings: number; messages: number }> = [];
+  const within = ({ at }: { at: number }) => at >= from && at < until;
+  for await (const row of ctx.db.query("contacts").withIndex("by_channel_external", q => q.eq("channel", "people"))) {
+    if (!isPerson(row) || row.mergedInto) continue;
+    const person = describe(await family(ctx, row));
+    const meetings = person.meetings.filter(within).length;
+    const messages = person.mail.filter(within).length;
+    if (!meetings && !messages) continue;
+    top.push({ id: row._id, name: row.name, meetings, messages });
+    top.sort((a, b) => b.meetings + b.messages - a.meetings - a.messages || a.name.localeCompare(b.name));
+    if (top.length > 3) top.pop();
+  }
+  return top;
+}

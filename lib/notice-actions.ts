@@ -16,4 +16,4 @@ export function noticePath({ to, id }: OpenAction): string {
 }
 
 /** What a notice is called above its words, as the phone's push calls it (convex/lib/notices.ts, NOTICE_TITLE). */
-export const NOTICE_HEADING: Record<NoticeClass, string> = { health: "Perry needs you", brief: "Your day", headsUp: "Heads-up", news: "Good news" };
+export const NOTICE_HEADING: Record<NoticeClass, string> = { health: "Perry needs you", brief: "Your day", recap: "Your week with Perry", headsUp: "Heads-up", news: "Good news" };

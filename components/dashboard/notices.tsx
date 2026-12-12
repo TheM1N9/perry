@@ -7,6 +7,7 @@ import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/u
 import { Button } from "@/components/ui/button";
 import { NOTICE_HEADING, noticePath } from "@/lib/notice-actions";
 import { useSession } from "@/lib/session";
+import { ShareRecap } from "./share-recap";
 import { ActionButton } from "./common";
 
 /**
@@ -25,9 +26,10 @@ export function Notices({ className }: { className?: string }) {
     <div className={className}>
       {found.map((notice) => (
         <Alert key={notice.id} variant="quiet" role="region" aria-label={NOTICE_HEADING[notice.kind]} data-notice={notice.kind}>
-          <AlertTitle>{NOTICE_HEADING[notice.kind]}</AlertTitle>
+          <AlertTitle>{NOTICE_HEADING[notice.kind]}{notice.recap && <Link href="/year" className="ml-3 text-xs text-muted-foreground">See your year</Link>}</AlertTitle>
           <AlertDescription className="whitespace-pre-line">{notice.text}</AlertDescription>
           <AlertAction>
+            {notice.recap && <ShareRecap counts={notice.recap} />}
             {notice.actions.map((action) => action.kind === "open"
               ? <Button key={action.label} size="sm" nativeButton={false} render={<Link href={noticePath(action)} />}>{action.label}</Button>
               : <ActionButton key={action.label} size="sm" variant="outline"

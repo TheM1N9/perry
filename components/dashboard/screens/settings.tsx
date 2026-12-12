@@ -558,6 +558,7 @@ const LIMITS = [
 /** Perry's own notices, each its own switch (convex/lib/notices.ts). None counts against the daily limit; a call holds all but the first. */
 const NOTICE_SWITCHES = [
   { kind: "health", label: "Problems", tip: "When Perry can't work until you act: an engine signed out or out of plan, a connector to sign in again, your computer offline for long." },
+  { kind: "recap", label: "Weekly recap", tip: "A look back at last week, on Monday at your brief time or when Perry is next available." },
   { kind: "brief", label: "Daily brief", tip: "What is on today, once a day: meetings, overdue and undated to-dos, what waits on you. Nothing is sent on a day with nothing on." },
   { kind: "headsUp", label: "Heads-ups", tip: "A meeting moved or cancelled, its brief a few minutes before it starts, what to follow up after one, and a to-do from a call that is overdue." },
   { kind: "news", label: "Good news", tip: "A problem fixed, or a long task finished." },
@@ -587,7 +588,7 @@ function Manners() {
   const briefLatest = useRef(briefAt);
   useEffect(() => { if (manners) { briefLatest.current = manners.briefAt; setBriefAt(manners.briefAt); } }, [manners?.briefAt]);
   const setNotices = useMutation(api.dashboard.setNotices);
-  const notices = (next: { notices?: Partial<Record<"health" | "brief" | "headsUp" | "news", boolean>>; quietImportant?: boolean; briefAt?: string }, success: string) =>
+  const notices = (next: { notices?: Partial<Record<"health" | "brief" | "recap" | "headsUp" | "news", boolean>>; quietImportant?: boolean; briefAt?: string }, success: string) =>
     void setNotices({ key: dashboardKey, ...next }).then(() => toast.success(success), (cause) => toast.error(errorText(cause)));
   const limit = manners?.dailyLimit;
   const hours =(on: boolean, start = latest.current.start, end = latest.current.end) => on ? { quietHours: { start, end } } : {};
