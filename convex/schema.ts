@@ -697,11 +697,12 @@ export default defineSchema({
    */
   pushTokens: defineTable({
     device: v.id("petDevices"),
-    provider: v.literal("expo"),
+    /** Expo's push service (iPhone), or Firebase Cloud Messaging directly (an Android phone, server/fcm.ts). */
+    provider: v.union(v.literal("expo"), v.literal("fcm")),
     token: v.string(),
     platform: v.string(),
     createdAt: v.number(),
-    /** When Expo last accepted a push for it. */
+    /** When Expo or Firebase last accepted a push for it. */
     lastOkAt: v.optional(v.number()),
     /** Failed sends in a row; reset when one gets through. */
     failures: v.number(),

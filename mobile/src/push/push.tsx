@@ -61,7 +61,8 @@ export function usePush(): Push {
  */
 const call = <T,>(client: BackendClient, path: "push:register" | "push:unregister" | "push:forgetActivity" | "push:setPrefs", args: object) => client.call<T>(path, args, { timeoutMs: 15_000 }).then((result) => result.value);
 
-type Prefs = { notify?: { previews?: boolean } } | null;
+/** `sending` is false when Perry on the computer has nothing to push to this phone with (no Firebase key for an Android phone). */
+type Prefs = { notify?: { previews?: boolean }; sending?: boolean } | null;
 
 /** Why registering failed, as the owner should hear it. */
 function refusal(error: unknown): PushStatus {
@@ -142,7 +143,8 @@ export function PushProvider({ children }: { children: ReactNode }) {
         const token = await device.pushToken();
         if (!current) return;
         const registered = await call<Prefs>(client, "push:register", { key, token, platform: Platform.OS });
-        report({ kind: "on", previews: registered?.notify?.previews });
+        if (registered?.sending === false) report({ kind: "server", reason: "Perry on your computer isn't set up to push to Android phones yet." });
+        else report({ kind: "on", previews: registered?.notify?.previews });
       } catch (error) {
         report(refusal(error));
       }
