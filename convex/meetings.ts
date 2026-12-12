@@ -543,7 +543,7 @@ export const latestLines = query({
     if (!meeting) return [];
     const limit = Math.min(60, Math.max(1, Math.floor(args.limit ?? 30)));
     // A silent chunk is saved as an empty line: read a few more than asked for, and leave those out.
-    const rows = (await ctx.db.query("meetingSegments").withIndex("by_meeting", (q) => q.eq("meetingId", args.id)).order("desc").take(limit + 20)).filter((row) => row.text.trim()).slice(0, limit).reverse();
+    const rows = (await ctx.db.query("meetingSegments").withIndex("by_meeting", (q) => q.eq("meetingId", args.id)).order("desc").take(limit + 20)).filter((row) => row.text.trim()).slice(0, limit).sort((a, b) => a.startMs - b.startMs || a.seq - b.seq);
     return nameSegments(rows, meeting.speakers, meeting.attendees, "Them").map(({ seq, source, text, name }) => ({ seq, name, mine: source === "you", text: text.slice(0, 600) }));
   },
 });
