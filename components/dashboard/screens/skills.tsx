@@ -188,7 +188,7 @@ function SkillDialog({ skill, onClose, onRemove, onSave }: { onSave: (name: stri
       <DialogContent className="max-h-[calc(100dvh-2rem)] grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto] sm:max-w-2xl" aria-label={skill ? `The ${skill.name} skill` : undefined}>
         {skill && (<>
           <DialogHeader className="min-w-0 pr-8">
-            <DialogTitle className="font-mono">{skill.name}</DialogTitle>
+            <DialogTitle className="font-mono [overflow-wrap:anywhere]">{skill.name}</DialogTitle>
             <DialogDescription className="text-pretty [overflow-wrap:anywhere]">{skill.description}</DialogDescription>
           </DialogHeader>
           <ScrollArea className="-mx-4 min-h-0" viewportClassName="px-4" data-skill-read={skill.name}>

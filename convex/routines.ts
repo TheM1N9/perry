@@ -15,7 +15,7 @@ import { ownerChat } from "./taskDecisions";
 
 const DAY = 86_400_000;
 const WEEK = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-type Ask = { text: string; at: number; runId?: Id<"runs"> };
+type Ask = { text: string; at: number; runId?: Id<"runs">; chatId: Id<"conversations"> };
 type Offer = NonNullable<Doc<"sent">["offer"]>;
 
 // Match the owner's words, keeping negations, names and numbers. Never generalize a
@@ -35,7 +35,7 @@ function suitable(text: string) {
 function timing(asks: Ask[], ends: number[], clock: Intl.DateTimeFormat, zone: string) {
   // Count distinct calls and dates, never a burst of retries.
   const calls = new Set(asks.map(({ at }) => ends.find(end => at >= end && at - end <= 30 * 60_000)).filter(end => end !== undefined));
-  if (calls.size >= 3 && calls.size >= asks.length * 0.75) return { when: "after meetings" };
+  if (calls.size >= 3 && calls.size >= asks.length * 0.75) return { when: "after meetings", start: "when each meeting’s notes are ready" };
 
   const days = new Map(asks.map(ask => [dayOf(ask.at, zone), clock.format(ask.at)]));
   if (days.size < 3) return;
@@ -62,9 +62,11 @@ function timing(asks: Ask[], ends: number[], clock: Intl.DateTimeFormat, zone: s
     on = weekdays ? "1-5" : "*";
     repeat = weekdays ? "every weekday" : "every day";
   }
-  return { when: `${repeat} at ${time} (${zone})`, schedule: `${middle % 60} ${Math.floor(middle / 60)} * * ${on}` };
+  return { when: repeat, start: `at ${time} local time`, schedule: `${middle % 60} ${Math.floor(middle / 60)} * * ${on}` };
 }
 
+// Split explicit transitions only. “The second report” is still one request.
+const BREAK = /\n+|[.;,]\s+(?=(?:second|third|next)\b)|[.;,]?\s+(?:and\s+)?(?=(?:then|finally|lastly|after that)\b|(?:step\s*)?[2-8][.):]\s)/i;
 const STEP = /^(?:(?:step\s*)?\d+[.):]|first|second|third|then|next|finally|lastly|after that)[:,.-]?\s+/i;
 
 /** Only consecutive, explicitly connected instructions in the same conversation.
@@ -74,12 +76,12 @@ function workflow(asks: Ask[]) {
   let sources: Ask[] = [];
   let completed: { steps: string[]; sources: Ask[] } | undefined;
   const finish = () => {
-    if (steps.length >= 3 && steps.length <= 8) completed = { steps, sources };
+    if (steps.length >= 2 && steps.length <= 8) completed = { steps, sources };
     steps = [];
     sources = [];
   };
   for (const ask of asks) {
-    const parts = ask.text.length > 2000 ? [] : ask.text.split(/\n+|(?:[.;,]\s+| and\s+)(?=(?:then|second|third|next|finally|lastly|after that)\b)/i);
+    const parts = ask.text.length > 2000 ? [] : ask.text.split(BREAK).map(part => part.trim());
     if (ask.at - (sources[sources.length - 1]?.at ?? 0) > 60 * 60_000) finish();
     const first = parts[0] ?? "";
     if (!STEP.test(first) || /^(?:first|(?:step\s*)?1[.):])/i.test(first)) finish();
@@ -109,22 +111,22 @@ function workflow(asks: Ask[]) {
 
 // Notices expire. Remember only the digest after that, even for a dismissal,
 // a removed skill or a job the owner later deletes.
-async function propose(ctx: MutationCtx, identity: string, offer: Offer, sources: Ask[], when?: string) {
+async function propose(ctx: MutationCtx, identity: string, offer: Offer, sources: Ask[], timing?: { when: string; start: string }) {
   const digest = createHash("sha256").update(identity).digest("hex");
   if (await ctx.db.query("routineOffers").withIndex("by_digest", q => q.eq("digest", digest)).first()) return false;
   // A forwarded message can have role "user" too. Only a turn that started
   // with the owner's own words gets ownerTasks at claim time (#351). Check
   // candidates only. Reading a connector later does not taint the initial ask.
   for (const source of sources) {
-    if (!source.runId) continue; // Older local history predates turn links.
+    if (!source.runId) return false;
     const run = source.runId;
     const turn = await ctx.db.query("codexTurns").withIndex("by_run", q => q.eq("runId", run)).order("desc").first();
-    if (!turn?.ownerTasks || turn.prompt.trim() !== source.text) return false;
+    if (!turn?.ownerTasks || turn.conversationId !== source.chatId || turn.status !== "done" || turn.stopped || turn.prompt.trim() !== source.text) return false;
   }
   if (await secretIn(ctx, offer.kind === "job" ? offer.prompt : offer.steps.join("\n"))) return false;
   if (offer.kind === "skill") offer.name = availableSkillName(offer.name);
   const text = offer.kind === "skill" ? `Save this as a skill?\n$${offer.name} · ${offer.steps.length} steps`
-    : `You ask for this ${when}. Should I do it for you?\n“${offer.prompt}”`;
+    : `You ask for this ${timing?.when}. Should I do it for you ${timing?.start}?\n“${offer.prompt}” · Read-only`;
   // In-app only. The owner's words should never be forwarded to a messaging app.
   const id: Id<"sent"> | null = await ctx.runMutation(internal.notify.recordNotice, { kind: "headsUp", key: `routine:${digest}`, text });
   if (!id) return false;
@@ -152,8 +154,8 @@ export const sweep = internalMutation({
       if (!thread) continue;
       const rows = await ctx.db.query("agentMessages").withIndex("by_thread_order", q => q.eq("threadId", thread))
         .filter(q => q.eq(q.field("message.role"), "user")).order("desc").take(40);
-      const asks = rows.filter(row => row._creationTime >= since && (row.runId || chat.channel === "web")).reverse()
-        .map(row => ({ at: row._creationTime, text: row.message.content.trim(), runId: row.runId }));
+      const asks = rows.filter(row => row._creationTime >= since).reverse()
+        .map(row => ({ chatId: chat._id, at: row._creationTime, text: row.message.content.trim(), runId: row.runId }));
       if (!skillOffered && asks.length && asks[asks.length - 1].at >= now - 2 * DAY && !chat.pendingTurns) {
         const walk = workflow(asks.filter(ask => ask.at >= now - 2 * DAY));
         if (walk) {
@@ -162,7 +164,7 @@ export const sweep = internalMutation({
         }
       }
       for (const ask of asks) {
-        if (ask.text.length > 200 || /[\r\n]/.test(ask.text) || STEP.test(ask.text)) continue;
+        if (!ask.runId || ask.text.length < 10 || ask.text.length > 200 || /[\r\n]/.test(ask.text) || STEP.test(ask.text)) continue;
         const key = intent(ask.text);
         if (key.length < 9 || !key.includes(" ") || /^(?:how are you|good (morning|afternoon|evening)|thank you|keep going|continue|yes|no)\b/.test(key)) continue;
         const group = groups.get(key) ?? [];
@@ -181,7 +183,7 @@ export const sweep = internalMutation({
       const at = timing(asks, ends, clock, zone);
       if (!at) continue;
       const prompt = asks[0].text;
-      if (await propose(ctx, `job:${key}`, { kind: "job", prompt, schedule: at.schedule }, asks, at.when)) break;
+      if (await propose(ctx, `job:${key}`, { kind: "job", prompt, schedule: at.schedule }, asks, at)) break;
     }
   },
 });
@@ -197,6 +199,9 @@ export const accept = mutation({
     const offer = row.offer;
     await ctx.db.patch(row._id, { dismissedAt: Date.now() });
     if (offer.kind === "skill") return createPersonalSkill(offer);
+    // The owner may have scheduled it manually since this notice appeared.
+    const existing = (await ctx.db.query("jobs").collect()).find(job => intent(job.prompt) === intent(offer.prompt));
+    if (existing) return existing._id;
     const result = await ctx.runMutation(internal.jobs.create, {
       name: clip(offer.prompt, 80), prompt: offer.prompt, routine: true,
       ...(offer.schedule ? { schedule: offer.schedule } : { trigger: { kind: "meeting" as const, label: "After each meeting’s notes are ready" } }),

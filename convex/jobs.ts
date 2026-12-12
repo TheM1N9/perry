@@ -613,10 +613,10 @@ export const run = internalAction({
           : `\n\nThere were no conversations since ${from}, so there is nothing to do: reply with exactly ${QUIET}.`;
       }
       // A briefing follows up on what the owner left open, the way a friend asks how it went (the heartbeat's came with its own).
-      if (job.schedule && !job.builtin && !job.routine) context += (await followUps(ctx)).context;
       // A recurring job of the owner's may be their briefing: it hears about what Perry alerted them to since
       // it last ran, so something important at night is in the morning brief as well.
       if (job.schedule && !job.builtin && !job.routine) {
+        context += (await followUps(ctx)).context;
         const alerts: string[] = await ctx.runQuery(internal.memories.alertsSince, { since: args.since ?? Date.now() - 86_400_000 });
         if (alerts.length) {
           context += `\n\nAlerts you sent the owner since this job last ran:\n${alerts.map((alert) => `- ${alert}`).join("\n")}\n` +
@@ -726,7 +726,7 @@ export const wait = internalMutation({
 async function tellOnce(ctx: MutationCtx, job: Doc<"jobs">, text: string, tries = job.recovery?.tries ?? 0) {
   const told = Boolean(job.recovery);
   await ctx.db.patch(job._id, { recovery: { at: job.recovery?.at ?? Date.now(), tries } });
-  if (told || job.builtin) return;
+  if (told || job.builtin || job.routine) return;
   // Through the same door as everything Perry says unprompted: quiet hours and the day's limit hold it (notify.ts).
   await ctx.scheduler.runAfter(0, internal.notify.deliver, { text, ...(job.origin ? { origin: job.origin } : {}) });
 }
@@ -767,7 +767,7 @@ const FAILING_AFTER = 2;
  * that goes through ends the streak, and lets go of a notice still waiting.
  */
 async function noteFailing(ctx: MutationCtx, job: Doc<"jobs">, error: string | undefined, offline: boolean) {
-  if (job.duplicateOf) return;
+  if (job.duplicateOf || job.routine) return;
   if (!error) {
     if (!job.failing) return;
     await ctx.db.patch(job._id, { failing: undefined });
@@ -812,6 +812,7 @@ export const finished = internalMutation({
     // Only a real memory id counts, so ordinary words after "asked:" stay.
     const asked: Id<"memories">[] = [];
     const result = (files.length && (!args.result?.trim() || args.result.trim() === QUIET) ? "Files prepared." : args.result)?.replace(ASKED_LINE, (line, raw: string) => {
+      if (job.routine) return line;
       const id = ctx.db.normalizeId("memories", raw);
       if (!id) return line;
       asked.push(id);
@@ -832,7 +833,7 @@ export const finished = internalMutation({
     await ctx.db.patch(job._id, { lastResult: report === undefined ? undefined : clip(report, 500), lastError: args.error === undefined || job.duplicateOf ? undefined : clip(args.error, 500), ...(args.error ? {} : { recovery: undefined }) });
     await noteFailing(ctx, job, args.error, args.offline === true);
     // A limit held it and the owner was told (tellOnce); now it ran, with nothing of its own to report: say that it did.
-    if (!args.error && job.recovery && !job.builtin && !(result && result !== QUIET)) {
+    if (!args.error && job.recovery && !job.builtin && !job.routine && !(result && result !== QUIET)) {
       await ctx.scheduler.runAfter(0, internal.notify.notice, { kind: "news", key: `job:${job._id}:recovered:${job.recovery.at}`, topic: `job-${job._id}`, text: `“${job.name}” ran again after hitting its plan's limit.` });
     }
     // Stopped by a plan's limit: it runs again where there is room, or after the reset.
@@ -843,6 +844,15 @@ export const finished = internalMutation({
         ...(args.error && job.missed ? { pendingFiles: [...new Set([...job.activeFiles, ...(job.pendingFiles ?? [])])] } : {}),
       });
       await queueFolder(ctx, (await ctx.db.get(job._id))!);
+    }
+    // Routine results stay in the job chat. Never forward them to a linked
+    // messaging account or let outside text append itself to a note.
+    if (job.routine) {
+      if (result && result !== QUIET && !args.error) await ctx.runMutation(internal.notify.recordNotice, {
+        kind: "news", key: `routine-result:${job._id}:${args.turnId}`, text: `“${job.name}” is ready.`,
+        actions: [{ kind: "open", label: "View result", to: "job", id: job._id }],
+      });
+      return null;
     }
     if (result && result !== QUIET) {
       if (isHeartbeat(job)) {
@@ -977,6 +987,7 @@ export const update = internalMutation({
     const id = ctx.db.normalizeId("jobs", args.id);
     const job = id ? await ctx.db.get(id) : null;
     if (!job) return { updated: false, error: "There is no job with that id; list_jobs shows them." };
+    if (job.routine && args.noteId) return { updated: false, error: "Read-only routines keep results in their own chat." };
     // Built-in prompts are kept current from code, so only when they run is the owner's to change.
     if (job.builtin && (args.name || args.prompt || args.at)) {
       return { updated: false, error: "A built-in job can only be put on another cron schedule, paused or resumed." };
