@@ -32,6 +32,7 @@ import { useRemoving } from "./undo-remove";
 const PAGES = [
   // Riff is retired (issue #557): hidden, its pages kept.
   // { href: "/live", label: "Riff", icon: FileTextIcon },
+  { href: "/people", label: "People", icon: BookUserIcon },
   { href: "/meetings", label: "Meetings", icon: HeadphonesIcon },
   { href: "/board", label: "Board", icon: LayoutDashboardIcon },
   // What Needs you and Work were, now on the Board, under the names they had.

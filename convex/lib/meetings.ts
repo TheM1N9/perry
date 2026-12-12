@@ -313,7 +313,7 @@ export function joinable(url: unknown): string | undefined {
 
 const LINK = /https:\/\/[^\s"'<>)\]]+/g;
 
-export type Upcoming = { eventId: string; title: string; startsAt: number; endsAt: number; joinUrl?: string; attendees?: string[]; description?: string };
+export type Upcoming = { eventId: string; title: string; startsAt: number; endsAt: number; joinUrl?: string; attendees?: string[]; attendeeEmails?: string[]; description?: string };
 
 type CalendarEvent = {
   id?: unknown; summary?: unknown; status?: unknown; eventType?: unknown; location?: unknown; description?: unknown; hangoutLink?: unknown;
@@ -364,6 +364,10 @@ export function meetingsIn(data: unknown): Upcoming[] {
     const people = event.attendees ?? [];
     if (people.some((person) => person.self === true && (person.responseStatus === "declined" || person.responseStatus === "tentative"))) continue;
     const others = people.filter((person) => person.self !== true && person.resource !== true && person.type !== "resource");
+    const guests = others.map(person => ({
+      name: String(person.displayName || person.emailAddress?.name || person.email || person.emailAddress?.address || "").trim().slice(0, 320),
+      email: String(person.email || person.emailAddress?.address || "").trim().slice(0, 320),
+    })).filter(person => person.name).slice(0, 30);
     const text = [event.location, event.description, event.bodyPreview].filter((part) => typeof part === "string").join(" ");
     const joinUrl = [event.hangoutLink, event.onlineMeeting?.joinUrl, event.onlineMeetingUrl, ...(event.conferenceData?.entryPoints ?? []).filter((point) => point.entryPointType === "video").map((point) => point.uri), ...(text.match(LINK) ?? [])]
       .map(joinable).find(Boolean);
@@ -376,7 +380,7 @@ export function meetingsIn(data: unknown): Upcoming[] {
       ...(joinUrl ? { joinUrl } : {}),
       // Markup and the join instructions every invitation carries are cut: what is left is what someone wrote.
       ...(about ? { description: about.replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&#39;/g, "'").replace(/&amp;/g, "&").replace(LINK, " ").replace(/\s+/g, " ").trim().slice(0, 500) } : {}),
-      ...(others.length ? { attendees: others.map((person) => String(person.displayName ?? person.email ?? person.emailAddress?.name ?? person.emailAddress?.address ?? "")).filter(Boolean).slice(0, 30) } : {}),
+      ...(guests.length ? { attendees: guests.map(person => person.name), attendeeEmails: guests.map(person => person.email) } : {}),
     });
   }
   return found;

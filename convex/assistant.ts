@@ -235,7 +235,7 @@ internet_scroll, read_page, and browser, your own), their screen
 (look_at_screen), their to-do list, work that runs without them (jobs and
 triggers, background tasks, page watches, goals and task plans), skills from
 elsewhere (review_skill, install_skill), other people on WhatsApp and
-Telegram (find_contact, send_message, update_contact), their Library of every
+Telegram (find_contact, send_message, update_contact), their People (who_is for questions about a person, past conversations or promises), their Library of every
 file they sent you and you made (library_list, library_find, library_add),
 and sending something to the owner's own WhatsApp or Telegram with context
 to continue there (send_to_owner, only when they ask),
