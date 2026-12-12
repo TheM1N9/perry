@@ -10,7 +10,7 @@ import { useFonts } from "expo-font";
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useEffect } from "react";
-import { StyleSheet, useColorScheme, View } from "react-native";
+import { AccessibilityInfo, Platform, StyleSheet, useColorScheme, View } from "react-native";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
@@ -63,6 +63,8 @@ function Navigation() {
       showPaired(null);
       return;
     }
+    // React Native's live region speaks on Android only; VoiceOver is told here (the moment is the only sign of success before the tabs).
+    if (Platform.OS === "ios") AccessibilityInfo.announceForAccessibility(`Paired with ${paired}`);
     const timer = setTimeout(() => showPaired(null), PAIRED_MOMENT_MS);
     return () => clearTimeout(timer);
   }, [paired, holding]);
@@ -78,6 +80,8 @@ function Navigation() {
           <Stack.Screen name="pair" options={{ animation }} />
         </Stack.Protected>
       </Stack>
+      {/* The opaque cover stays under the moment: the moment fades in from nothing, and the swap under it must not show meanwhile. */}
+      {switching ? <View style={[StyleSheet.absoluteFill, { backgroundColor: colors.background }]}><Loading label="Pairing…" /></View> : null}
       {paired !== null && !holding ? (
         // Reduce Motion, which reanimated reads from the system, skips the fades; the words still show for the moment.
         <Animated.View entering={FadeIn.duration(180)} exiting={FadeOut.duration(180)} accessibilityLiveRegion="polite" accessible accessibilityLabel={`Paired with ${paired}`}
@@ -85,7 +89,7 @@ function Navigation() {
           <SymbolView name="checkmark.circle.fill" size={56} tintColorClassName="accent-primary-text" type="monochrome" />
           <Text numberOfLines={2} className="text-center text-lg text-foreground">Paired with {paired}</Text>
         </Animated.View>
-      ) : switching ? <View style={[StyleSheet.absoluteFill, { backgroundColor: colors.background }]}><Loading label="Pairing…" /></View> : null}
+      ) : null}
     </View>
   );
 }
