@@ -65,6 +65,16 @@ try {
     const reply=document.querySelector('[data-reply-stage]')?.getAttribute('data-reply-stage');
     return want==="sent"?!reply:want==="queued"?reply==="queued"||reply==="waiting-for-slot":reply===want;
   },text,value);check(`${text}: ${value}`,true);};
+  // A message sent into a running reply says nothing under it (#650): it sits where it was sent, above the reply's
+  // continuation. "Placed" is where each row holding `text` stands against that live reply, and "unlabelled" that none says a stage.
+  const placed=text=>inPage(words=>{
+    const reply=document.querySelector('[data-role=assistant][data-thinking], [data-role=assistant][data-streaming]');
+    return Array.from(document.querySelectorAll('[data-role=user]')).filter(el=>el.textContent.includes(words)).map(el=>!reply?"no-reply":reply.compareDocumentPosition(el)&Node.DOCUMENT_POSITION_PRECEDING?"above":"below");
+  },text);
+  const unlabelled=text=>inPage(words=>Array.from(document.querySelectorAll('[data-role=user]')).filter(el=>el.textContent.includes(words)).every(el=>!el.querySelector('[data-message-delivery]')),text);
+  const steerOf=async runId=>(await messages()).page.find(message=>message.runId===runId)?.steer?.status;
+  // The server has the message as a steer in `status`, and the page no longer says "preparing" under it.
+  const steered=async(entry,status)=>{await until(async()=>await steerOf(entry.turn.runId)===status,`${entry.text}: steer ${status}`);await inPageUntil(`${entry.text}: no stage label`,words=>Array.from(document.querySelectorAll('[data-role=user]')).some(el=>el.textContent.includes(words))&&Array.from(document.querySelectorAll('[data-role=user]')).filter(el=>el.textContent.includes(words)).every(el=>!el.querySelector('[data-message-delivery]')),entry.text);check(`${entry.text}: steer ${status}, no stage label`,true);};
   const go=async id=>{await browser.send("Page.navigate",{url:`${base}/chat/${id}`});await pageUntil("document.querySelector('#composer')&&document.readyState==='complete'");};
   const shot=async name=>writeFileSync(join(output,name),Buffer.from((await browser.send("Page.captureScreenshot",{format:"png",captureBeyondViewport:false})).data,"base64"));
   await go(chat);
@@ -76,17 +86,20 @@ try {
   await call("codex:setCodexTurn",{token,id:initialTurn,codexTurnId:"synthetic-native-turn"}); await stage(initial.text,"sent");
   check("turn stage changes retain the same server message id",(await messages()).page.find(message=>message.runId===initial.turn.runId).id===beforeId);
   const follow=await prepare("Follow-up message");await stage(follow.text,"preparing");
-  const steer=await enqueue(follow);await stage(follow.text,"waiting");
-  check("waiting follow-up stays after the active reply",await browser.evaluate(`(()=>{const row=${row(follow.text)},reply=document.querySelector('[data-role=assistant][data-thinking], [data-role=assistant][data-streaming]');return !!row&&!!reply&&Boolean(reply.compareDocumentPosition(row)&Node.DOCUMENT_POSITION_FOLLOWING);})()`));
-  check("waiting stage never claims a read receipt",await browser.evaluate(`${row(follow.text)}.querySelector('[data-message-delivery]').textContent.includes('Queued for Codex')`));
-  await shot("desktop-waiting-follow-up.png");
-  await call("codex:ackSteer",{token,id:steer,applied:true});await stage(follow.text,"sent");
+  const steer=await enqueue(follow);await steered(follow,"pending");
+  check("a follow-up sent into the reply sits above its continuation, with no label",JSON.stringify(await placed(follow.text))==='["above"]'&&await unlabelled(follow.text));
+  await shot("desktop-follow-up-in-reply.png");
+  await call("codex:ackSteer",{token,id:steer,applied:true});await steered(follow,"applied");
+  check("a joined follow-up stays where it was sent, with no label",JSON.stringify(await placed(follow.text))==='["above"]'&&await unlabelled(follow.text));
   const duplicate=await prepare(follow.text);const duplicateSteer=await enqueue(duplicate);
   await pageUntil(`Array.from(document.querySelectorAll('[data-role=user]')).filter(el=>el.textContent.includes(${JSON.stringify(follow.text)})).length===2`);
-  check("identical follow-ups retain independent delivery states",await browser.evaluate(`(()=>{const rows=Array.from(document.querySelectorAll('[data-role=user]')).filter(el=>el.textContent.includes(${JSON.stringify(follow.text)}));return rows.some(el=>el.querySelector('[data-message-delivery=sent]'))&&rows.some(el=>el.querySelector('[data-message-delivery=waiting]'));})()`));
-  await call("codex:ackSteer",{token,id:duplicateSteer,applied:true});
-  const fallback=await prepare("Fallback message"); const fallbackId=await enqueue(fallback);await stage(fallback.text,"waiting");
+  // Claude Code showed it read it only after the reply it was sent into: it goes below that reply, the first stays above.
+  await call("codex:ackSteer",{token,id:duplicateSteer,applied:true,late:true});
+  await inPageUntil("identical follow-up read late: below the reply",words=>{const reply=document.querySelector('[data-role=assistant][data-thinking], [data-role=assistant][data-streaming]');const rows=Array.from(document.querySelectorAll('[data-role=user]')).filter(el=>el.textContent.includes(words));return Boolean(reply)&&rows.length===2&&rows.some(el=>reply.compareDocumentPosition(el)&Node.DOCUMENT_POSITION_PRECEDING)&&rows.some(el=>reply.compareDocumentPosition(el)&Node.DOCUMENT_POSITION_FOLLOWING);},follow.text);
+  check("identical follow-ups keep independent places: one in the reply, one read after it",JSON.stringify(await placed(follow.text))==='["above","below"]'&&await unlabelled(follow.text));
+  const fallback=await prepare("Fallback message"); const fallbackId=await enqueue(fallback);await steered(fallback,"pending");
   const fallbackMessageId=(await messages()).page.find(message=>message.runId===fallback.turn.runId).id;
+  // An engine that cannot take it now: the message becomes its own next turn and says so like any queued message.
   await call("codex:ackSteer",{token,id:fallbackId,applied:false,error:"Synthetic engine busy"});await stage(fallback.text,"queued");
   check("fallback keeps one message and the same identity",(await messages()).page.filter(message=>message.runId===fallback.turn.runId).length===1&&(await messages()).page.find(message=>message.runId===fallback.turn.runId).id===fallbackMessageId);
   await browser.send("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:1,mobile:true});
