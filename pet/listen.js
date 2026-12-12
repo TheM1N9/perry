@@ -36,6 +36,7 @@ import { join } from "node:path";
 import { accumulator } from "./diarize.js";
 import { readVoices, rememberOwner, saveMeeting } from "./voices.js";
 import { throttle } from "./throttle.js";
+import { stopSpeechWorker } from "./transcriber.js";
 
 /** With this much sound waiting to be written down, the others' chunks are not cut into turns until the worker has caught up. */
 const TURNS_WHILE_BEHIND_MS = 45_000;
@@ -247,8 +248,7 @@ export function listener({ here, models, voices = join(models, "..", "voices"), 
       session.crashes += 1;
       // The cloud writes the words down; this worker only tells the voices apart. Without it the words are the same, undivided.
       if (session.speech?.provider === "groq") {
-        if (session.crashes <= MOST_CRASHES) forkWorker(session);
-        else session.cluster = false;
+        if (session.crashes > MOST_CRASHES) session.cluster = false;
         return;
       }
       // Fallen over, with a chunk in its hands: that one goes back first, and it starts again.
@@ -301,7 +301,7 @@ export function listener({ here, models, voices = join(models, "..", "voices"), 
         session.queue.length = 0;
         const worker = session.worker;
         session.worker = null;
-        worker?.kill();
+        stopSpeechWorker(worker);
         void end(session, `Perry couldn't start writing things down: ${message.error}`);
         return;
       }
@@ -389,6 +389,7 @@ export function listener({ here, models, voices = join(models, "..", "voices"), 
   async function writeInCloud(session, chunk) {
     chunk.plan ??= await planTurns(session, chunk);
     for (const part of chunk.plan) {
+      if (session.released) return "";
       if (part.text !== undefined) continue;
       const audio = Buffer.alloc(part.samples.length * 2);
       for (let i = 0; i < part.samples.length; i++) audio.writeInt16LE(Math.round(Math.max(-1, Math.min(1, part.samples[i])) * 32767), i * 2);
@@ -401,7 +402,15 @@ export function listener({ here, models, voices = join(models, "..", "voices"), 
   /** A chunk's turns, each with its sound, time and speaker; the chunk whole, with none, when the voices cannot be told. */
   async function planTurns(session, chunk) {
     const whole = [{ seq: chunk.seq * 1000, startMs: chunk.startMs, endMs: chunk.endMs, samples: chunk.samples }];
-    if (chunk.source !== "them" || !session.cluster || !session.worker) return whole;
+    if (chunk.source !== "them" || !session.cluster) return whole;
+    // A cloud meeting only needs a local worker once there are other voices.
+    if (!session.worker) {
+      try { forkWorker(session); } catch (error) {
+        session.cluster = false;
+        onError?.(`Could not start speaker detection: ${error}`);
+        return whole;
+      }
+    }
     const answer = await new Promise((resolve) => {
       const timer = setTimeout(() => { session.splits.delete(chunk.seq); resolve(null); }, SPLIT_MS);
       session.splits.set(chunk.seq, (message) => { clearTimeout(timer); resolve(message); });
@@ -549,7 +558,7 @@ export function listener({ here, models, voices = join(models, "..", "voices"), 
     closeWindow(session);
     const { worker } = session;
     session.worker = null;
-    worker?.kill();
+    stopSpeechWorker(worker);
     session.queue.length = 0;
     session.unsent.length = 0;
     session.files.clear();
@@ -832,7 +841,7 @@ export function listener({ here, models, voices = join(models, "..", "voices"), 
           session.people = session.memory ? remembered() : [];
           if (session.memory) session.owner = accumulator();
         }
-        if (session.speech?.provider !== "groq" || session.cluster) forkWorker(session);
+        if (session.speech?.provider !== "groq") forkWorker(session);
         if (opened.status === "rejected") throw opened.reason;
         if (current !== session || session.released) return view();
         micAnswer(session, opened.value);
