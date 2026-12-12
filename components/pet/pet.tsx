@@ -110,6 +110,8 @@ const STILL = { y: 0, rotate: 0, scale: 1, scaleY: 1, transition: { duration: 0.
 
 /** Idle this long and the owner has gone from the computer (convex/lib/petLiveness.ts, PET_ACTIVE_MS). */
 const PET_ACTIVE_SECONDS = 120;
+/** What a locked screen or a sleeping computer reports as idle: well past the server's away time. */
+const LOCKED_IDLE_SECONDS = 600;
 
 /** Nothing going on for this long (nothing to say, his panel shut, no work, no listening), and he takes his hat off and naps. */
 const NAP_AFTER_MS = 30_000;
@@ -604,6 +606,9 @@ function Pet() {
   const report = useRef<() => void>(() => {});
   /** Whether the owner was active (idle under PET_ACTIVE_SECONDS) at the last report. */
   const wasActive = useRef<boolean | null>(null);
+  /** Locked or asleep: the owner is away whatever the keyboard last said, and no poll runs to find it out. */
+  const awayNow = useRef(false);
+  awayNow.current = deviceAway;
   useEffect(() => {
     const bridge = window.perryPet;
     if (!bridge) return;
@@ -615,9 +620,10 @@ function Pet() {
       lastReport = Date.now();
       void bridge.idleSeconds().catch(() => 0).then((seconds) => {
         if (gone) return;
-        idleNow.current = seconds;
-        wasActive.current = seconds < PET_ACTIVE_SECONDS;
-        return presence({ key, idleSeconds: seconds, talking: busy.current, ...reported(hotkeyNow.current, lookKeyNow.current, listenKeyNow.current, pasteKeyNow.current) });
+        const idle = awayNow.current ? Math.max(seconds, LOCKED_IDLE_SECONDS) : seconds;
+        idleNow.current = idle;
+        wasActive.current = idle < PET_ACTIVE_SECONDS;
+        return presence({ key, idleSeconds: idle, talking: busy.current, ...reported(hotkeyNow.current, lookKeyNow.current, listenKeyNow.current, pasteKeyNow.current) });
       }).catch((error: unknown) => {
         if (/dashboard key|removed from Perry/i.test(errorText(error))) setRefused(errorText(error));
       });

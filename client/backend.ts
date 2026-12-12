@@ -123,13 +123,6 @@ const IDLE_QUERY_TTL = 60_000;
 /** `keepShown`: how often a read may meet a gateway's error while the change stream is open before it fails; about half a minute. */
 const AWAY_TRIES = 10;
 
-/**
- * A page hidden this long lets go of its change stream, so a tab left open for days is not woken every 15 s by its
- * keep-alive. Shown again it opens the stream, which asks everything once (the one catch-up read). Not the desktop
- * pet's page, whose open stream is what says it is running (authorize).
- */
-const HIDDEN_STREAM_MS = 5 * 60_000;
-
 /** A change asks again the queries kept only in the background this long after it, or after their last round. */
 const BACKGROUND_PAUSE_MS = 2_000;
 
@@ -955,23 +948,12 @@ export class BackendClient {
    */
   private watchVisibility() {
     if (this.stopWatchingVisibility || this.closed || typeof document === "undefined" || typeof document.addEventListener !== "function") return;
-    let sleep: ReturnType<typeof setTimeout> | undefined;
-    let slept = false;
     const shown = () => {
-      if (this.closed) return;
-      if (document.visibilityState !== "visible") {
-        if (sleep === undefined && !this.petStream) sleep = setTimeout(() => { sleep = undefined; if (!this.closed && this.hidden()) { slept = true; this.suspend(); } }, HIDDEN_STREAM_MS);
-        return;
-      }
-      clearTimeout(sleep);
-      sleep = undefined;
-      if (slept) { slept = false; this.resume(); return; }
+      if (document.visibilityState !== "visible" || this.closed) return;
       if (!this.reviveStaleStream?.()) this.askHiddenDue();
     };
     document.addEventListener("visibilitychange", shown);
-    // Opened hidden (a tab restored in the background) it sleeps in time too.
-    shown();
-    this.stopWatchingVisibility = () => { clearTimeout(sleep); document.removeEventListener("visibilitychange", shown); };
+    this.stopWatchingVisibility = () => document.removeEventListener("visibilitychange", shown);
   }
 
   /** What changed while the page was hidden, asked now that it is shown. */

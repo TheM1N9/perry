@@ -250,12 +250,15 @@ function superviseDuties(runtime: Runtime, engine: SyncEngine) {
   const unsubscribe = engine.onRole(() => void evaluate());
   // A role change comes by onRole. What is left to look at is another computer taking WhatsApp (synced only) and a failed
   // upkeep trying again after five minutes, so unsynced there is almost nothing to wake for.
-  const timer = setInterval(() => void evaluate(), runtime.sync.enabled ? 5_000 : 60_000);
+  // Read each time: a computer joining a group changes it without a restart.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const again = () => { timer = setTimeout(() => { void evaluate().finally(() => { if (!closed) again(); }); }, runtime.sync.enabled ? 5_000 : 60_000); };
+  again();
   void evaluate();
   return async () => {
     closed = true;
     unsubscribe();
-    clearInterval(timer);
+    clearTimeout(timer);
     for (const duty of Object.values(duties)) if (duty.stop) { const stop = duty.stop; duty.stop = null; await stop(); }
     if (whatsapp) { const stop = whatsapp; whatsapp = null; await stop(); }
   };

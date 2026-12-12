@@ -1726,10 +1726,11 @@ export const getShortcuts = query({
     const install = await ctx.db.query("installation").first();
     // The pet on Perry's own computer while it runs; otherwise the one heard from last, on another computer.
     const pets = (await ctx.db.query("petPresence").collect()).sort((a, b) => b.seenAt - a.seenAt);
-    const pet = pets.find((row) => !row.device && petRunning(row, Date.now())) ?? pets[0];
+    const now = Date.now();
+    const pet = pets.find((row) => !row.device && petRunning(row, now)) ?? pets.find((row) => petRunning(row, now)) ?? pets[0];
     return {
       shortcuts: resolveShortcuts(install?.shortcuts),
-      pet: { running: Boolean(pet && petRunning(pet, Date.now())), keys: { talk: { hotkey: pet?.hotkey, error: pet?.hotkeyError, hold: pet?.hotkeyHold }, ...pet?.keys } },
+      pet: { running: Boolean(pet && petRunning(pet, now)), keys: { talk: { hotkey: pet?.hotkey, error: pet?.hotkeyError, hold: pet?.hotkeyHold }, ...pet?.keys } },
     };
   },
 });

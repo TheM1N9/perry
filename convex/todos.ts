@@ -6,6 +6,7 @@ import { internalAction, internalMutation, internalQuery, mutation, query, type 
 import { targetOf, type Target } from "./channels";
 import { nextRun, ownerClock, timezoneOf } from "./jobs";
 import { assertDashboardKey } from "./lib/auth";
+import { sync } from "./lib/sync";
 import { PET_ACTIVE_MS, petActiveAt, petRunning } from "./lib/petLiveness";
 import { editButtons } from "./lib/telegram";
 import { recipientsFor } from "./push";
@@ -24,7 +25,6 @@ import { followTodo, linkNotes, notesOf, onClock } from "./memories";
  * is ticked off.
  */
 
-/** The pet checks in every minute; one that has not for this long is gone. */
 /** No keyboard or mouse for this long, and the owner has stepped away. */
 const AWAY_MS = 3 * 60_000;
 /** After the reminder at its time, how long until each further one on the phone. Then it stops asking. */
@@ -474,20 +474,31 @@ export const link = internalMutation({
   args: { device: v.optional(v.id("petDevices")), linked: v.boolean() },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const existing = (await ctx.db.query("petPresence").collect()).find((pet) => pet.device === args.device);
+    // Synced, a row made before the group (no device) was given this computer's own pet (sync.ts), which is whose stream it is.
+    const local = sync()?.localPet() ?? undefined;
+    const rows = await ctx.db.query("petPresence").collect();
+    const existing = rows.find((pet) => pet.device === args.device) ?? (args.device === undefined && local ? rows.find((pet) => pet.device === local) : undefined);
     if (existing) {
-      if (Boolean(existing.linked) !== args.linked) await ctx.db.patch(existing._id, { linked: args.linked });
+      if (existing.linked !== args.linked) await ctx.db.patch(existing._id, { linked: args.linked });
     } else if (args.linked) await ctx.db.insert("petPresence", { device: args.device, seenAt: 0, activeAt: 0, linked: true });
     return null;
   },
 });
 
-/** At start, before any stream is open: a server that stopped without closing them (a crash, a power cut) must not leave pets running. */
+/**
+ * At start, before any stream is open: a server that stopped without closing them (a crash, a power cut) must not leave
+ * pets running. Synced, the table is every computer's, so only this computer's own pet's row is let go: another
+ * computer's streams are still open there.
+ */
 export const unlinkAll = internalMutation({
   args: {},
   returns: v.null(),
   handler: async (ctx) => {
-    for (const pet of await ctx.db.query("petPresence").collect()) if (pet.linked) await ctx.db.patch(pet._id, { linked: false });
+    const handle = sync();
+    const local = handle?.enabled() ? handle.localPet() : null;
+    for (const pet of await ctx.db.query("petPresence").collect()) {
+      if (pet.linked && (!handle?.enabled() || !pet.device || pet.device === local)) await ctx.db.patch(pet._id, { linked: false });
+    }
     return null;
   },
 });
