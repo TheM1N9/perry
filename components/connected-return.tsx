@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef } from "react";
-import { PerryFigure } from "@/components/dashboard/perry-image";
+import { PerryStill } from "@/components/dashboard/perry-image";
 import { Button } from "@/components/ui/button";
 
 /**
@@ -20,7 +20,7 @@ export function ConnectedReturn({ slug, failed, link, again }: { slug: string; f
   return (
     <main className="grid min-h-dvh place-items-center px-6 py-16 text-center">
       <div className="flex max-w-sm flex-col items-center">
-        <PerryFigure pose={failed ? "failed" : "cheer"} className="w-28" />
+        <PerryStill pose={failed ? "failed" : "cheer"} className="w-28" />
         <h1 className="mt-6 text-2xl font-semibold tracking-[-0.02em]">{failed ? "Sign-in didn’t finish" : "Connected"}</h1>
         <p className="mt-1.5 text-md text-muted-foreground">
           {failed ? `Signing in to ${slug} didn’t go through. You can try again in Perry.` : `${slug} is connected. You can go back to Perry.`}

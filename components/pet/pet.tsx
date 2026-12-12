@@ -1,8 +1,7 @@
 "use client";
 
 import {
-  BookOpenIcon, BrainIcon, CheckIcon, ChevronDownIcon, ExternalLinkIcon, HourglassIcon, ListTodoIcon, MessageCircleIcon, MoonIcon, NotebookPenIcon,
-  PaletteIcon, PencilIcon, SearchIcon, TerminalIcon, XIcon, type LucideIcon,
+  CheckIcon, ChevronDownIcon, ClockIcon, ExternalLinkIcon, ListTodoIcon, MessageCircleIcon, MoonIcon, XIcon,
 } from "lucide-react";
 import { AnimatePresence, motion, useAnimationControls, useReducedMotion } from "motion/react";
 import { catchError, type ErrorInfo } from "next/error";
@@ -15,6 +14,7 @@ import { shownStep, type Pose } from "@/convex/lib/activity";
 import { limitWarning } from "@/convex/lib/usage";
 import type { Board, TodoView } from "@/convex/todos";
 import { errorText, plural, tickText } from "@/lib/format";
+import { askTitle, chatName, noticeWords, oneLine } from "@/components/pet/bubble-words";
 import { NOTICE_HEADING, noticePath } from "@/lib/notice-actions";
 import { KEY_STORAGE, SessionContext, useDashboardKey } from "@/lib/session";
 import { cn } from "@/lib/utils";
@@ -26,7 +26,7 @@ import { Kbd } from "@/components/ui/kbd";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { PerryFigure, PerryHead, type PerryPose } from "@/components/dashboard/perry-image";
+import { PerryFigure, PerryHead, type PerryFigureHandle, type PerryPose } from "@/components/dashboard/perry-image";
 import { useUpdates } from "@/components/dashboard/updates";
 import { useUpdateFailure } from "@/components/dashboard/update-run";
 import { updateWords } from "@/lib/update-text";
@@ -623,7 +623,7 @@ function Pet() {
         const titles = ids.map((id) => chats.find((chat) => chat.id === id)?.title ?? "a chat");
         const first = fresh[0].id;
         news.current = { ids, until: Date.now() + 8000 };
-        say(ids.length === 1 ? `New in ${titles[0]}` : `New in ${ids.length} chats`, ids.length > 1 ? titles.join(", ") : undefined, 8000, () => openChat(first), { ambient: true });
+        say(ids.length === 1 ? `New in ${chatName(titles[0])}` : `New in ${ids.length} chats`, ids.length > 1 ? oneLine(titles.map(chatName).join(", "), 90) : undefined, 8000, () => openChat(first), { ambient: true });
       }
     }
     unseen.current = current;
@@ -972,8 +972,8 @@ function Pet() {
     const ask = asking[asking.length - 1];
     urgent = true;
     bubble = (
-      <Bubble tone="ask" title={`${ask.runner} wants to ${ASKS[ask.kind]}`} code={ask.title}
-        detail={[ask.chat && `In ${ask.chat.title}`, asking.length > 1 && `${asking.length - 1} more waiting`].filter(Boolean).join(" · ") || undefined}>
+      <Bubble tone="ask" title={askTitle(ask.runner, ask.kind, ASKS[ask.kind], ask.title)} code={oneLine(ask.title, 120)}
+        detail={[ask.chat && `In ${oneLine(ask.chat.title, 40)}`, asking.length > 1 && `${asking.length - 1} more waiting`].filter(Boolean).join(" · ") || undefined}>
         <BubbleButton primary onClick={() => attempt(decide({ key, id: ask.id, approved: true }))}>Allow once</BubbleButton>
         <BubbleButton onClick={() => attempt(decide({ key, id: ask.id, approved: false }))}>Decline</BubbleButton>
         <BubbleButton onClick={() => { setBellOpen(true); setOpen(true); }}>More</BubbleButton>
@@ -1055,7 +1055,7 @@ function Pet() {
     ambient = true;
     urgent = noticeShown.kind === "health";
     bubble = (
-      <Bubble id="notice" title={NOTICE_HEADING[noticeShown.kind]} detail={excerpt(noticeShown.text)} onClose={() => setNoticeUp(null)}>
+      <Bubble id="notice" title={NOTICE_HEADING[noticeShown.kind]} detail={noticeWords(noticeShown.text)} onClose={() => setNoticeUp(null)}>
         {noticeShown.actions.map((action, index) => (
           <BubbleButton key={action.label} primary={index === 0} onClick={() => {
             if (action.kind === "open") { setNoticeUp(null); openPath(noticePath(action)); }
@@ -1082,6 +1082,9 @@ function Pet() {
   const briefEvent: BellMeeting | undefined = nativeNotes && meeting.state.phase === "off" ? meeting.calendar?.find((event) => now >= event.startsAt - BRIEF_BEFORE_MS && now < event.endsAt) : undefined;
   const ready = meeting.written && meeting.written.id !== readySeen && !(notesOpen && viewId === meeting.written.id) ? meeting.written : undefined;
   const waiting = needs + (notices?.length ?? 0) + (briefEvent ? 1 : 0) + (ready ? 1 : 0);
+  // The chip beside him, most pressing first. Failed: he could not listen, or the computer does not answer.
+  const failed = Boolean(meeting.state.error) || (step ?? awayStep)?.pose === "waiting";
+  const status: Status | undefined = failed ? "failed" : urgent || needs > 0 ? "needs" : reply || chats?.some((chat) => chat.unseen) ? "done" : undefined;
   if (ambient && quiet) { bubble = null; replyUp = null; }
 
   // The reply goes by itself once it has been up a while, counted while it shows and the pointer is not on it; it stays in
@@ -1117,7 +1120,7 @@ function Pet() {
   const idleMs = open ? 1000 : working || away || meeting.state.phase !== "off" ? BUSY_TICK_MS : IDLE_TICK_MS;
   useWakeAt(Math.min(wakeAt + 20, now + idleMs), setNow);
   // Under his name: what he is doing, what waits on you, or a new version of him, a click away.
-  const status: ReactNode = offline ? "Can't reach Perry. Trying again…" : pausedAt ? (
+  const statusLine: ReactNode = offline ? "Can't reach Perry. Trying again…" : pausedAt ? (
     <>Paused ·{" "}
       <Button variant="link" className="h-auto p-0 text-xs" onClick={resume}>Resume</Button>
     </>
@@ -1154,7 +1157,7 @@ function Pet() {
   };
   const panel = (
     <Panel tab={tab} onTab={setTab} onClose={() => setOpen(false)}
-      status={meeting.state.phase === "listening" ? "Listening" : status}
+      status={meeting.state.phase === "listening" ? "Listening" : statusLine}
       notes={nativeNotes && !page ? (
         <NotesButton state={meeting.state} hotkey={meeting.hotkey.hotkey} clock={elapsed} onOpen={() => openNotes()} />
       ) : undefined}
@@ -1185,6 +1188,7 @@ function Pet() {
     <Stage bubble={open ? panel : bubble}>
       <Body mood={meeting.state.phase === "listening" || voice.state === "listening" ? "listening" : urgent ? "urgent" : petChat?.isRunning || voice.state === "transcribing" ? "thinking" : "idle"}
         asleep={asleep} cheer={cheer} glance={glance} nod={nod} badge={open ? 0 : waiting} onTouch={wake}
+        status={status}
         recording={!open && meeting.state.phase === "listening" && window.perryPet?.startMeeting ? elapsed : undefined}
         pose={voice.state === "idle" ? (step ?? awayStep)?.pose : undefined}
         onClick={() => setOpen((value) => !value)} />
@@ -1342,10 +1346,12 @@ function BubbleButton({ primary, onClick, children }: { primary?: boolean; onCli
  * moves him, and dropped on the circle that shows at the bottom middle of the
  * screen while he is dragged, he hides.
  */
-function Body({ mood, pose, level = 0, asleep, cheer = 0, glance = false, nod = 0, badge = 0, recording, onClick, onTouch }: {
+function Body({ mood, pose, status, level = 0, asleep, cheer = 0, glance = false, nod = 0, badge = 0, recording, onClick, onTouch }: {
   mood: "idle" | "urgent" | "thinking" | "listening";
-  /** What he is doing, shown by the prop beside him. */
+  /** Whether a step is going on (he is at work); what it is is in his bubble. */
   pose?: Pose;
+  /** What is waiting on the owner, as the chip beside him: something needs them, a reply is ready, something failed. */
+  status?: Status;
   level?: number;
   /** Off duty: hat off, napping. */
   asleep: boolean;
@@ -1361,7 +1367,8 @@ function Body({ mood, pose, level = 0, asleep, cheer = 0, glance = false, nod = 
   const reduced = useReducedMotion();
   const controls = useAnimationControls();
   const [tip, setTip] = useState(false);
-  const drag = useRef<{ x: number; y: number; left: number; top: number; moved: boolean } | null>(null);
+  const figure = useRef<PerryFigureHandle>(null);
+  const drag = useRef<{ x: number; y: number; lastX: number; lastY: number; left: number; top: number; moved: boolean } | null>(null);
   const dragEvents = useRef<AbortController | null>(null);
   const dragged = useRef(false);
   useEffect(() => () => {
@@ -1412,7 +1419,7 @@ function Body({ mood, pose, level = 0, asleep, cheer = 0, glance = false, nod = 
     onTouch?.();
     event.currentTarget.setPointerCapture(event.pointerId);
     const spot = place.spot ?? place;
-    drag.current = { x: event.screenX, y: event.screenY, left: window.screenX + spot.x, top: window.screenY + spot.y, moved: false };
+    drag.current = { x: event.screenX, y: event.screenY, lastX: event.screenX, lastY: event.screenY, left: window.screenX + spot.x, top: window.screenY + spot.y, moved: false };
     // Letting go ends the drag wherever the pointer is, even if something took the capture from him on the way.
     const controller = new AbortController();
     dragEvents.current = controller;
@@ -1428,29 +1435,35 @@ function Body({ mood, pose, level = 0, asleep, cheer = 0, glance = false, nod = 
     if (!start.moved) {
       const box = ref.current?.getBoundingClientRect();
       if (box) window.perryPet?.dragStart(Math.round(box.left + box.width / 2), Math.round(box.top + box.height / 2));
+      figure.current?.dragStart();
+      start.lastX = start.x;
+      start.lastY = start.y;
     }
     start.moved = true;
     window.perryPet?.moveTo(Math.round(start.left + dx), Math.round(start.top + dy));
+    // He swings from the hat by how far the pointer went since the last move.
+    figure.current?.dragMove(event.screenX - start.lastX, event.screenY - start.lastY);
+    start.lastX = event.screenX;
+    start.lastY = event.screenY;
   };
   const up = () => {
     dragEvents.current?.abort();
     dragEvents.current = null;
     const start = drag.current;
     drag.current = null;
-    if (start?.moved) { dragged.current = true; window.perryPet?.dragEnd(); }
+    if (start?.moved) { dragged.current = true; window.perryPet?.dragEnd(); figure.current?.dragEnd(); }
   };
   const cancelDrag = () => {
     dragEvents.current?.abort();
     dragEvents.current = null;
-    if (drag.current?.moved) window.perryPet?.dragEnd();
+    if (drag.current?.moved) { window.perryPet?.dragEnd(); figure.current?.dragEnd(); }
     drag.current = null;
   };
 
-  // What he is doing, as the pose he stands in.
-  const working = pose === "running" || pose === "typing" || pose === "drawing";
-  const figure: PerryPose = asleep ? "sleepy" : tip ? "cheer" : armed ? "failed" : glance ? "detective"
-    : mood === "listening" ? "listen" : mood === "urgent" ? "key"
-      : mood === "thinking" ? (working ? "laptop" : pose === "searching" || pose === "reading" ? "detective" : "think") : "idle";
+  // What he is doing, as the animation he plays: off duty, something failed, something needs the owner, a reply is
+  // ready, at work, or just standing there. Dragged and waving are his own (figure).
+  const rigPose: PerryPose = asleep ? "asleep" : status === "failed" ? "failed" : mood === "urgent" || glance || status === "needs" ? "needs-you"
+    : tip || status === "done" ? "done" : mood === "thinking" || pose ? "working" : "idle";
   // Asleep, he breathes, even with less motion asked for; awake, the bob and fidgets stop then.
   const bob = asleep ? { y: [0, 2, 0], scaleY: [1, 0.97, 1], transition: { duration: 4.5, repeat: Infinity, ease: "easeInOut" as const } }
     : reduced ? undefined
@@ -1476,19 +1489,19 @@ function Body({ mood, pose, level = 0, asleep, cheer = 0, glance = false, nod = 
         onPointerCancel={cancelDrag}
         onClick={(event) => {
           if (event.detail > 0 && dragged.current) { dragged.current = false; return; }
+          // Three quick clicks: the easter egg, Perry on all fours (the third does not also open or close his panel).
+          if (event.detail === 3) { figure.current?.pet(); return; }
+          if (event.detail === 1) figure.current?.wave();
           onClick();
         }}
         className="block w-[104px] cursor-pointer touch-none rounded-3xl outline-none focus-visible:ring-3 focus-visible:ring-ring/40"
         animate={bob}
         style={{ transformOrigin: "50% 100%" }}
       >
-        <PerryFigure pose={figure} dim={asleep} className="pointer-events-none h-auto w-full drop-shadow-mascot" />
+        <PerryFigure ref={figure} pose={rigPose} dim={asleep} className="pointer-events-none h-auto w-full drop-shadow-mascot" />
       </motion.button>
       </motion.div>
-      <AnimatePresence>
-        {pose && !asleep && <Prop key={pose} pose={pose} reduced={Boolean(reduced)} />}
-      </AnimatePresence>
-      {asleep && <span aria-hidden className="pointer-events-none absolute top-3 right-2 text-xs font-bold tracking-widest text-muted-foreground motion-safe:animate-pulse">z z</span>}
+      <StatusBadge status={asleep ? undefined : status} />
       {recording && (
         <>
           <span aria-hidden className="pointer-events-none absolute top-3 left-3 grid size-5 place-items-center rounded-full border-2 border-background bg-destructive shadow">
@@ -1509,35 +1522,30 @@ function Body({ mood, pose, level = 0, asleep, cheer = 0, glance = false, nod = 
   );
 }
 
-/** The prop for each kind of step, so what he is doing reads at a glance without the bubble. */
-const PROPS: Record<Pose, { icon: LucideIcon; label: string; move: "tilt" | "scan" | "pulse" | "scribble" }> = {
-  thinking: { icon: BrainIcon, label: "Thinking", move: "pulse" },
-  reading: { icon: BookOpenIcon, label: "Reading", move: "tilt" },
-  typing: { icon: PencilIcon, label: "Writing", move: "scribble" },
-  searching: { icon: SearchIcon, label: "Searching", move: "scan" },
-  running: { icon: TerminalIcon, label: "Working on the computer", move: "pulse" },
-  drawing: { icon: PaletteIcon, label: "Drawing", move: "scribble" },
-  remembering: { icon: NotebookPenIcon, label: "Checking his notes", move: "tilt" },
-  waiting: { icon: HourglassIcon, label: "Waiting for you", move: "tilt" },
-};
+/** What waits on the owner: something needs them (a red clock), a reply is ready and unread (a green check), something failed (a red "!"). Nothing while he only works: his animation says that. */
+type Status = "needs" | "done" | "failed";
+const STATUS = {
+  needs: { label: "Needs you", tone: "bg-destructive", icon: <ClockIcon className="size-3.5" strokeWidth={3} aria-hidden /> },
+  done: { label: "Reply ready", tone: "bg-success", icon: <CheckIcon className="size-3.5" strokeWidth={3.5} aria-hidden /> },
+  failed: { label: "Something failed", tone: "bg-destructive", icon: <span className="text-sm leading-none font-black" aria-hidden>!</span> },
+} as const;
 
-/** Beside him, low on his left: a small round chip with the prop, moving the way the step does. */
-function Prop({ pose, reduced }: { pose: Pose; reduced: boolean }) {
-  const { icon: Icon, label, move } = PROPS[pose];
-  const loop = reduced ? undefined
-    : move === "scan" ? { x: [0, 5, -3, 0], transition: { duration: 1.6, repeat: Infinity, ease: "easeInOut" as const } }
-      : move === "scribble" ? { rotate: [0, -12, 8, -6, 0], transition: { duration: 0.9, repeat: Infinity } }
-        : move === "tilt" ? { rotate: [0, 6, 0, -6, 0], transition: { duration: 2.4, repeat: Infinity, ease: "easeInOut" as const } }
-          : { scale: [1, 1.12, 1], transition: { duration: 1.4, repeat: Infinity, ease: "easeInOut" as const } };
+/** Beside him, low on his left: a small round chip, popped in, with the status. */
+function StatusBadge({ status }: { status?: Status }) {
+  const shown = status && STATUS[status];
   return (
-    <motion.span
-      role="img" aria-label={label} data-pose={pose}
-      initial={{ opacity: 0, scale: 0.4, y: 6 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: 0.4 }}
-      transition={{ type: "spring", stiffness: 500, damping: 26 }}
-      className="pointer-events-none absolute bottom-6 -left-1 grid size-8 place-items-center rounded-full border bg-popover text-primary shadow-md"
-    >
-      <motion.span animate={loop} className="grid place-items-center"><Icon className="size-4" aria-hidden /></motion.span>
-    </motion.span>
+    <AnimatePresence>
+      {shown && (
+        <motion.span
+          key={status} role="img" aria-label={shown.label} data-status={status}
+          initial={{ opacity: 0, scale: 0.4 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.4 }}
+          transition={{ type: "spring", stiffness: 500, damping: 26 }}
+          className={cn("pointer-events-none absolute bottom-6 -left-1 grid size-6 place-items-center rounded-full border-2 border-background text-white shadow-md", shown.tone)}
+        >
+          {shown.icon}
+        </motion.span>
+      )}
+    </AnimatePresence>
   );
 }
 

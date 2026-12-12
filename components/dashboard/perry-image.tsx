@@ -1,24 +1,97 @@
+"use client";
+
+import { useCallback, useEffect, useImperativeHandle, useRef, type Ref } from "react";
+import type { Rig, RigState } from "@/components/pet/perry-rig/rig";
 import { cn } from "@/lib/utils";
 
 /*
- * Perry as he is drawn everywhere in the app: Perry the Platypus, flat cartoon, one still image per pose (public/perry).
- * Every pose is cut to the same square so they stand at one size on one floor, and shrunk to what they are drawn at
- * (224px for the full figure, which is drawn at most 112px wide; heads at 32, 72 and 112px).
- *
- * THIS IS THE ONE PLACE the pet's figure is chosen: `PerryFigure` is the only thing that draws him in the pet window
- * (components/pet/pet.tsx passes it a `pose`). An animated rig replaces him by replacing the body of `PerryFigure`;
- * the pose names are the states it has to cover.
+ * Perry as he is drawn: Perry the Platypus, flat cartoon. The dashboard, onboarding and the site use still images
+ * (public/perry; heads at 32, 72 and 112px). The pet's figure is animated: THIS IS THE ONE PLACE it is drawn
+ * (`PerryFigure`, used only by components/pet/pet.tsx).
  */
 
-/** What he is doing: arms folded (idle), a hand to his ear (listening), a hand to his chin (thinking), a hop (done), behind the laptop (working on the computer), the magnifier (looking), the key (needs your yes), worried (about to be hidden), eyes shut (napping). */
-export type PerryPose = "idle" | "listen" | "think" | "cheer" | "laptop" | "detective" | "key" | "failed" | "sleepy";
+/** A still pose: arms folded (idle), a hop (cheer), the magnifier (detective), worried (failed). For the 404 and connected pages. */
+export type PerryStillPose = "idle" | "cheer" | "detective" | "failed";
 
-/** The whole of him. `dim` is off duty, as he is when napping. */
-export function PerryFigure({ pose = "idle", dim, lazy, className }: { pose?: PerryPose; dim?: boolean; lazy?: boolean; className?: string }) {
+/** The whole of him, as one still image (public/perry, 224px for the 112px he is drawn at most). */
+export function PerryStill({ pose = "idle", lazy, className }: { pose?: PerryStillPose; lazy?: boolean; className?: string }) {
   return (
+    // eslint-disable-next-line @next/next/no-img-element -- a small still from public/perry, drawn as is
     <img src={`/perry/${pose}.webp`} alt="" width={224} height={224} decoding="async" draggable={false} loading={lazy ? "lazy" : undefined}
-      data-pose={pose} className={cn("select-none", dim && "opacity-60 saturate-50", className)} />
+      data-pose={pose} className={cn("select-none", className)} />
   );
+}
+
+/** What he is doing, in the animated rig's words: working on something, needs the owner's yes, a reply is ready, something failed, off duty. */
+export type PerryPose = RigState;
+
+/** What the pet drives on the figure besides its state: a wave, the drag, the easter egg. */
+export type PerryFigureHandle = {
+  wave: () => void;
+  dragStart: () => void;
+  dragMove: (dx: number, dy: number) => void;
+  dragEnd: () => void;
+  /** The pet-Perry walk, for a few seconds. */
+  pet: () => void;
+};
+
+/** How long the pet-Perry walk lasts before he is himself again. */
+const PET_MS = 6000;
+
+/**
+ * The whole of him, animated (components/pet/perry-rig): the one place the pet draws Perry. `pose` is what he is doing;
+ * `ref` gives the pet the figure's own moves. Loaded when the pet first shows him, and taken down with the component,
+ * even mid-animation. The rig pauses itself while the window is hidden or the system asks for less motion.
+ */
+export function PerryFigure({ pose = "idle", dim, className, ref }: { pose?: PerryPose; dim?: boolean; className?: string; ref?: Ref<PerryFigureHandle> }) {
+  const host = useRef<HTMLSpanElement>(null);
+  const rig = useRef<Rig | null>(null);
+  const latest = useRef(pose);
+  const hold = useRef<number | undefined>(undefined);
+  const settle = useCallback(() => {
+    window.clearTimeout(hold.current);
+    hold.current = undefined;
+    rig.current?.setState(latest.current);
+  }, []);
+
+  useEffect(() => {
+    latest.current = pose;
+    // What he is really doing wins over a wave or the walk.
+    settle();
+  }, [pose, settle]);
+
+  useEffect(() => {
+    let gone = false;
+    let mounted: Rig | undefined;
+    void import("@/components/pet/perry-rig/rig").then(({ mount }) => {
+      if (gone || !host.current) return;
+      mounted = mount(host.current);
+      rig.current = mounted;
+      mounted.setState(latest.current);
+    });
+    return () => {
+      gone = true;
+      window.clearTimeout(hold.current);
+      rig.current = null;
+      mounted?.destroy();
+    };
+  }, []);
+
+  useImperativeHandle(ref, () => ({
+    // Only while idle: another state is already moving, and returns to itself.
+    wave: () => { if (latest.current === "idle" && hold.current === undefined) rig.current?.wave(); },
+    dragStart: () => { window.clearTimeout(hold.current); hold.current = undefined; rig.current?.dragStart(); },
+    dragMove: (dx, dy) => rig.current?.dragMove(dx, dy),
+    dragEnd: settle,
+    pet: () => {
+      window.clearTimeout(hold.current);
+      rig.current?.setState("pet-perry");
+      hold.current = window.setTimeout(settle, PET_MS);
+    },
+  }), [settle]);
+
+  // The drawing is a square; he is a tall, slim figure in it, so it is drawn a little larger, from his feet.
+  return <span ref={host} aria-hidden data-pose={pose} className={cn("block aspect-square select-none origin-[60%_95%] scale-[1.2]", dim && "opacity-75", className)} />;
 }
 
 const HEAD = { xs: 32, sm: 72, md: 112 } as const;
