@@ -203,7 +203,7 @@ git checkout main && perry update
 
 Enter each service key beside the feature that uses it: the bot token in
 **Settings → Telegram**, the Gemini API key in **Settings → Engines**, and the
-Composio key in **Apps & skills**. Changes apply on the next turn; a new bot
+Composio key in **Settings › Connected apps**. Changes apply on the next turn; a new bot
 token takes effect within a few seconds.
 
 Service keys entered there are write-only. The control shows whether one is set, where it
@@ -468,7 +468,7 @@ puts everything else in sections down its left: General, Engines, Devices,
 Access & approvals, Notifications, Telegram, WhatsApp, Desktop pet,
 People, Logins & secrets, Dashboard key, Internet and Activity log. Each key is entered
 beside what it unlocks: the Telegram bot token in Telegram, the Gemini API key
-in Engines, and the Composio key in Apps & skills. Engines shows the default engine,
+in Engines, and the Composio key in Settings › Connected apps. Engines shows the default engine,
 and each engine's account on each connected machine with how much of its plan is used; Devices holds paired phones and desktop apps, connected computers and sync; the activity log lists every run with session filters,
 tools, tokens, errors, and a link back to each web chat.
 
