@@ -59,7 +59,7 @@ export function usePush(): Push {
  * The push functions are called by name: a server without them answers 404,
  * which is how an older Perry is told apart.
  */
-const call = <T,>(client: BackendClient, path: "push:register" | "push:unregister" | "push:setPrefs", args: object) => client.call<T>(path, args, { timeoutMs: 15_000 }).then((result) => result.value);
+const call = <T,>(client: BackendClient, path: "push:register" | "push:unregister" | "push:forgetActivity" | "push:setPrefs", args: object) => client.call<T>(path, args, { timeoutMs: 15_000 }).then((result) => result.value);
 
 type Prefs = { notify?: { previews?: boolean } } | null;
 
@@ -76,7 +76,7 @@ function refusal(error: unknown): PushStatus {
 function forgetToken(server: Server) {
   const client = new BackendClient(server.url, { fetch: perryFetch(server.key, { calls: true, stream: false }, () => {}) });
   // A phone already removed from Perry had its token deleted there.
-  void call(client, "push:unregister", { key: server.key }).catch(() => {}).finally(() => client.close());
+  void call(client, "push:unregister", { key: server.key }).then(() => call(client, "push:forgetActivity", { key: server.key })).catch(() => {}).finally(() => client.close());
 }
 
 /** Done or Snoozed pressed on a to-do's notification: the same calls the To-dos tab makes (convex/todos.ts). */

@@ -13,6 +13,7 @@ import { presenceOf } from "./todos";
 import { readPersona } from "./persona";
 import { posix, win32 } from "node:path";
 import { pausedAt } from "./pause";
+import { touchActivity } from "./liveActivity";
 
 /**
  * Approvals for what a runner is asked to do on the owner's machine: a command
@@ -331,6 +332,8 @@ async function settleRow(ctx: MutationCtx, row: Doc<"approvals">, answer: { appr
     }
   }
   if (row.telegramMessageId) await ctx.scheduler.runAfter(0, internal.approvals.showOutcomeOnTelegram, { id: row._id });
+  // And that it goes on, or does not.
+  if (row.conversationId) await touchActivity(ctx, row.conversationId);
   if (answer.by === "timeout") await ctx.scheduler.runAfter(0, internal.notify.appExpired, { id: row._id });
 }
 
@@ -580,6 +583,8 @@ async function ask(ctx: MutationCtx, id: Id<"approvals">) {
   await ctx.scheduler.runAfter(0, internal.approvals.escalate, { id });
   // The phone app, which says when it may go itself (notify.ts).
   await ctx.scheduler.runAfter(0, internal.notify.app, { kind: "approval", id, askedAt: Date.now() });
+  // Its Live Activity says the reply needs the owner.
+  if (row?.conversationId) await touchActivity(ctx, row.conversationId);
 }
 
 /** The deadline survives an offline runner; a late answer can only request a fresh recheck. */

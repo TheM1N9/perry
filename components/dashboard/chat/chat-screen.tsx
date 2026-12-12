@@ -505,8 +505,9 @@ export function ChatScreen() {
     };
     for (const message of conversation) {
       if (replying && message.steer && (!liveWork || liveWork.runIds.includes(message.steer.runId))) {
-        // Keep activity from before an accepted follow-up above it. The continuation goes below it.
-        if (message.steer.status === "applied") {
+        // A message sent into the reply stays where it was sent: what the reply did before it above, what it does
+        // after below, whether Claude has taken it yet or not. Only one read after the reply (late) goes below it.
+        if (message.steer.status !== "late") {
           if (liveWork) entries.push({ key: `work-before:${message.id}`, work: liveWork, from, before: message.createdAt });
           from = message.createdAt;
         } else insertReply();

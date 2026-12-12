@@ -1,5 +1,5 @@
 import AppIntents
-import PerryLiveActivity
+internal import PerryLiveActivity
 
 /// The recording's Pause, Continue and Stop buttons on the lock screen (RecordingShared.swift) are App Intents in the
 /// PerryLiveActivity library, a static framework. The system learns of an intent from the metadata Xcode extracts for the

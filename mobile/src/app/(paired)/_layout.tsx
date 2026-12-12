@@ -10,6 +10,8 @@ import { useEffect } from "react";
 import { BackendProvider, useConvex } from "@/client/react";
 import { clearCachedBoard } from "~/board/cache";
 import { clearCachedChats } from "~/chats/cache";
+import { ChatLiveActivity } from "~/chats/live-activity-watch";
+import { endChatActivity } from "~/chats/live-activity";
 import { clearKeptLibrary } from "~/library/cache";
 import { clearFiles } from "~/library/files";
 import { clearDrafts } from "~/chats/drafts";
@@ -49,6 +51,7 @@ export default function PairedLayout() {
         <Switched />
         <NotifyPrimer />
         <Outbox />
+        <ChatLiveActivity />
         <ShareInbox />
         <AppUpdates />
         <PairLinkWhilePaired />
@@ -88,9 +91,10 @@ function Outbox() {
   useEffect(() => outbox.attach(client), [outbox, client]);
   useKeepMessages(server);
   // Unpairing ends the session: so do the messages being sent, the drafts, a new chat's picks, the projects' names, where the app was, the chat list, the messages kept, Board, to-dos and Library kept
-  // for offline, the Library's downloads, the pictures kept on disk, where the app's updates come from, and that Perry was updating.
+  // for offline, the running reply on the lock screen, the Library's downloads, the pictures kept on disk, where the app's updates come from, and that Perry was updating.
   useEffect(() => () => {
     outbox.close();
+    void endChatActivity();
     clearDrafts();
     clearPicks();
     clearProjects();

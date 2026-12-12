@@ -17,7 +17,7 @@ import { createHash, randomBytes } from "node:crypto";
 export const LOCAL_TABLES: ReadonlySet<string> = new Set([
   "updates", "petSetup", "petOpen", "petPairing", "scheduledFailures", "whatsappInbox", "whatsappProtocol", "syncLinks",
   // Push tokens: a phone registers with one computer, and only that one pushes to it.
-  "pushTokens",
+  "pushTokens", "liveActivities",
   // This computer's own private key for being reached from anywhere, and whether it is on here.
   "anywhere",
 ]);

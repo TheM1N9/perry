@@ -708,6 +708,28 @@ export default defineSchema({
   }).index("by_device", ["device"]).index("by_token", ["token"]),
 
   /**
+   * What a phone's Live Activity for a running reply needs from this computer (convex/liveActivity.ts): one row a phone,
+   * changed in place and deleted with the phone. `startToken`: the system's token for starting an activity by push (iOS 17.2
+   * on), good for any chat. `follows`: the chat the owner last sent a message in from the phone, and `token` the system's
+   * token for the activity shown for it, cleared when that ends. `away`: the app is not showing that chat. Local to the
+   * computer the phone registered with, as the tokens above are.
+   */
+  liveActivities: defineTable({
+    device: v.id("petDevices"),
+    startToken: v.optional(v.string()),
+    follows: v.optional(v.id("conversations")),
+    token: v.optional(v.string()),
+    away: v.optional(v.boolean()),
+    /** When this computer started the activity by push, so the same reply is not started twice. */
+    startedAt: v.optional(v.number()),
+    /** When the last push was decided on, and what it said, so one saying the same is not sent again. */
+    lastPushAt: v.optional(v.number()),
+    lastSaid: v.optional(v.string()),
+    /** A push is already waiting its turn. */
+    scheduled: v.optional(v.boolean()),
+  }).index("by_device", ["device"]).index("by_chat", ["follows"]),
+
+  /**
    * One row: the pairing code last made in Settings → Desktop pet, good once
    * and for a few minutes (pet.ts). Only its hash is kept; too many wrong
    * codes tried while it is open close it.
@@ -2276,6 +2298,8 @@ export default defineSchema({
     queuedTurnId: v.optional(v.id("codexTurns")),
     createdAt: v.number(),
     appliedAt: v.optional(v.number()),
+    /** The engine showed it read it only after the reply it was sent into (its result), so the chat shows it below that reply. */
+    late: v.optional(v.boolean()),
   })
     .index("by_runner_status", ["runnerId", "status"])
     .index("by_turn_status", ["turnId", "status"])

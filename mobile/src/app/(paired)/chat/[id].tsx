@@ -199,7 +199,7 @@ export default function Thread() {
     const asking = goesOn ? [] : messages.filter((message) => message.pending && message.role === "user");
     const answered = asking.find((message) => !message.queued && !message.steer) ?? asking.find((message) => message.queued?.now) ?? asking[0];
     for (const message of messages) {
-      const behind = live && message !== answered && message.pending && (message.queued || message.steer?.status === "pending" || message.steer?.status === "preparing");
+      const behind = live && message !== answered && message.pending && (message.queued || message.steer?.status === "late");
       const runId = message.role === "assistant" ? message.runId : undefined;
       const work = runId ? works.get(runId) : undefined;
       if (runId && !folded.has(runId) && hasFold(work)) {

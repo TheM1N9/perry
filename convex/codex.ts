@@ -7,6 +7,7 @@ import { ArgumentError } from "../server/validate";
 import { ACK, DONE, REACTION_ONLY } from "./reactions";
 import { discardPending } from "./phoneInbox";
 import { deleteStream, snapshotStream, streamBody, streamState } from "./lib/turn-stream";
+import { lineOf, touchActivity } from "./liveActivity";
 import { turnErrorCode, turnErrorDetail, turnErrorText } from "../lib/turn-errors";
 import { ConvexError, v, type Infer } from "convex/values";
 import { markUsed } from "./archive";
@@ -594,13 +595,13 @@ export const pendingSteers = query({
  * could not ("no active turn", a turn id mismatch), and it is queued instead.
  */
 export const ackSteer = mutation({
-  args: { token: v.string(), id: v.id("codexSteers"), applied: v.boolean(), error: v.optional(v.string()) },
+  args: { token: v.string(), id: v.id("codexSteers"), applied: v.boolean(), late: v.optional(v.boolean()), error: v.optional(v.string()) },
   returns: v.null(),
   handler: async (ctx, args) => {
     const runner = await authenticate(ctx, args.token);
     const steer = await ctx.db.get(args.id);
     if (!steer || steer.runnerId !== runner._id || steer.status !== "pending") return null;
-    if (args.applied) await ctx.db.patch(steer._id, { status: "applied", appliedAt: Date.now() });
+    if (args.applied) await ctx.db.patch(steer._id, { status: "applied", appliedAt: Date.now(), ...(args.late ? { late: true } : {}) });
     else await queueSteer(ctx, steer, { error: args.error });
     return null;
   },
@@ -1097,6 +1098,8 @@ async function recordTrace(ctx: MutationCtx, job: Doc<"codexTurns">, trace: Infe
     ...(trace.usage ? { usage: trace.usage } : {}),
     ...(trace.steps !== undefined ? { steps: trace.steps } : {}),
   });
+  // The step it is on, for a phone's Live Activity (liveActivity.ts).
+  await touchActivity(ctx, job.conversationId);
 }
 
 /** Where a runner uploads media a Codex turn produced, while that turn runs. */
@@ -1584,6 +1587,12 @@ export const markFinalized = internalMutation({
     // Its agent settled the chat during this reply (settle_chat): it settles now, if the reply ended well and nothing waits.
     if (conversation?.settleAtTurnEnd) await settleAfterTurn(ctx, conversation._id, job);
     await settleTrackedTasks(ctx, job._id);
+    // A phone's Live Activity for this reply says how it ended, once (liveActivity.ts). Not for a turn that is no message of the owner's.
+    if (conversation && !job.flush && !job.hidden && !job.reactionOnly) {
+      await touchActivity(ctx, job.conversationId, async () => job.stopped ? { state: "stopped", step: "Stopped" }
+        : job.error ? { state: "failed", step: lineOf(hide(job.error, await savedValues(ctx))) || "Something went wrong" }
+          : { state: "done", step: lineOf(hide(job.response ?? "", await savedValues(ctx))) });
+    }
     // A slow reply in a web chat may be one the owner stopped watching: pushed to their phone unless a page has
     // shown it a moment later (C11, notify.app). Other chats already reach them, or are not theirs.
     if (conversation?.channel === "web" && !conversation.jobId && !conversation.taskId && !conversation.contactId

@@ -313,7 +313,43 @@ const modelOf = (model: ModelInfo): EngineModel => ({
 });
 
 /** A message the owner sent while the turn runs, until Claude has read it or the turn ended without. */
-type Steer = { uuid: string; taken: () => void; missed: (error: Error) => void };
+type Steer = { uuid: string; taken: (late?: "late") => void; missed: (error: Error) => void };
+
+/** The states with which Claude Code drops a queued message without reading it. */
+const STEER_DROPPED = new Set(["cancelled", "discarded", "refused"]);
+
+/**
+ * Settle the turn's steers as soon as Claude Code shows it read one, not when the turn's result lists them
+ * (minutes later). A command_lifecycle frame says so outright: started is taken; cancelled, discarded and
+ * refused are missed, so the runner queues the message as the next turn (completed alone proves nothing: Claude
+ * also completes prompts it never started). Otherwise a frame of the turn itself that echoes the uuid is
+ * taken: the first frame after a mid-turn fold carries it. A sub-agent's frames never count. The result's own
+ * echo is read where the result is handled, which stays the fallback for a CLI that echoes nothing earlier.
+ * A steer leaves the list as it settles, so it settles once.
+ */
+function settleSteers(turn: Turn, event: SDKMessage) {
+  // command_lifecycle is not in the SDK's types yet.
+  const frame = event as { type: string; command_uuid?: unknown; state?: unknown; parent_tool_use_id?: unknown; user_message_uuids?: unknown; user_message_uuid?: unknown };
+  if (frame.type === "command_lifecycle") {
+    const steer = turn.steers.find((one) => one.uuid === frame.command_uuid);
+    if (!steer) return;
+    const dropped = typeof frame.state === "string" && STEER_DROPPED.has(frame.state);
+    if (frame.state !== "started" && !dropped) return;
+    turn.steers = turn.steers.filter((one) => one !== steer);
+    if (dropped) steer.missed(new Error("Claude Code dropped the message before reading it."));
+    // After a result the turn stays open for a message that came too late to join: read after the reply.
+    else steer.taken(turn.results > 0 ? "late" : undefined);
+    return;
+  }
+  if (frame.type === "result" || frame.parent_tool_use_id) return;
+  const echoed = Array.isArray(frame.user_message_uuids) ? frame.user_message_uuids : typeof frame.user_message_uuid === "string" ? [frame.user_message_uuid] : [];
+  if (!echoed.length) return;
+  turn.steers = turn.steers.filter((steer) => {
+    if (!echoed.includes(steer.uuid)) return true;
+    steer.taken(turn.results > 0 ? "late" : undefined);
+    return false;
+  });
+}
 
 /** A turn of a chat's live `claude`: what it has streamed and said, until its result. */
 type Turn = {
@@ -997,6 +1033,7 @@ export class ClaudeEngine implements Engine {
         }
         if (!turn) continue;
         turn.heard = true;
+        if (turn.steers.length) settleSteers(turn, event);
         if (event.type === "system" && event.subtype === "compact_boundary") {
           turn.compacted = true;
           turn.sink.onEvent?.({ type: "item", phase: "completed", item: { id: event.uuid, type: "context_compaction", status: "completed", title: "context compaction", raw: event }, atMs: Date.now() });
@@ -1091,7 +1128,8 @@ export class ClaudeEngine implements Engine {
           const read = event.user_message_uuids ?? (event.user_message_uuid ? [event.user_message_uuid] : undefined);
           turn.steers = turn.steers.filter((steer) => {
             if (read ? !read.includes(steer.uuid) : turn.interrupted) return true;
-            steer.taken();
+            // Only now: Claude Code read it after the reply it was sent into, so it belongs below that reply.
+            steer.taken("late");
             return false;
           });
           turn.sink.onEvent?.({ type: "usage", state: "partial", usage: usageOf(event) });
@@ -1220,11 +1258,11 @@ export class ClaudeEngine implements Engine {
   /**
    * The message joins the running turn at its next step (priority "next",
    * which neither stops what runs nor waits for the turn to end), as the
-   * owner's words. It settles once the turn's result says Claude read it, and
-   * fails when the turn ended first or is ending, so the runner queues it as
+   * owner's words. It settles as soon as Claude Code shows it read the message
+   * (settleSteers; the turn's result is the fallback), and fails when the turn ended first or is ending, so the runner queues it as
    * the next turn instead.
    */
-  async steer(handle: TurnHandle, steer: { prompt: string; attachments: EngineAttachment[] }): Promise<void> {
+  async steer(handle: TurnHandle, steer: { prompt: string; attachments: EngineAttachment[] }): Promise<void | "late"> {
     // Waiting to try again: it tries now, and the message becomes the chat's next turn, as when it is missed.
     const retry = this.retries.get(handle.cursor);
     if (retry?.ids.has(handle.turnId) && retry.wake) {
@@ -1235,9 +1273,9 @@ export class ClaudeEngine implements Engine {
     const turn = live?.turn;
     if (!live || !turn || turn.id !== handle.turnId || turn.ending || live.inbox.closed) throw new Error("no active turn to steer");
     const uuid = randomUUID();
-    const read = new Promise<void>((taken, missed) => turn.steers.push({ uuid, taken, missed }));
+    const read = new Promise<void | "late">((taken, missed) => turn.steers.push({ uuid, taken, missed }));
     live.inbox.push({ ...(await userMessage(steer.prompt, steer.attachments)), uuid, priority: "next" });
-    await read;
+    return await read;
   }
 
   /**
