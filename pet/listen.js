@@ -283,6 +283,12 @@ export function listener({ here, models, voices = join(models, "..", "voices"), 
       asked?.(message.type === "done" ? message : null);
       return;
     }
+    onTranscript(session, message);
+  }
+
+  /** Local Whisper and the cloud both complete a chunk here. A speaker split alone never advances the queue. */
+  function onTranscript(session, message) {
+    if (current !== session || session.released) return;
     const chunk = session.writing;
     session.writing = null;
     if (message.type === "failed") {
@@ -337,8 +343,7 @@ export function listener({ here, models, voices = join(models, "..", "voices"), 
       const chunk = session.writing = session.queue.shift();
       const started = Date.now();
       void writeInCloud(session, chunk).then((text) => {
-        session.speechError = null;
-        onWorker(session, { type: "done", text, ms: Date.now() - started, segments: chunk.plan.filter((part) => part.text).map(({ seq, startMs, endMs, text, speaker }) => ({ seq, source: chunk.source, startMs, endMs, text, ...(speaker ? { speaker } : {}) })) });
+        onTranscript(session, { type: "done", text, ms: Date.now() - started, segments: chunk.plan.filter((part) => part.text).map(({ seq, startMs, endMs, text, speaker }) => ({ seq, source: chunk.source, startMs, endMs, text, ...(speaker ? { speaker } : {}) })) });
       }, (error) => {
         if (session.released || current !== session) return;
         session.writing = null;
