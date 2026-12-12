@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import {
-  BlocksIcon, BrainIcon, CheckCircle2Icon, GaugeIcon, LayoutDashboardIcon, LibraryIcon, LockIcon, HeadphonesIcon,
+  BlocksIcon, BrainIcon, CheckCircle2Icon, GaugeIcon, LayoutDashboardIcon, LibraryIcon, LockIcon, HeadphonesIcon, UsersIcon,
   LifeBuoyIcon, MoreHorizontalIcon, PencilIcon, PinIcon, PinOffIcon, PowerIcon, PowerOffIcon, SearchIcon, SettingsIcon, SquarePenIcon, SunMoonIcon, Trash2Icon,
   RotateCcwIcon, TimerOffIcon, TimerIcon,
 } from "lucide-react";
@@ -133,6 +133,12 @@ export function AppSidebar() {
                 <SidebarMenuButton render={<WarmLink href="/meetings" />} isActive={pathname.startsWith("/meetings")} tooltip="Meetings">
                   <HeadphonesIcon />
                   <span>Meetings</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarMenuButton render={<Link href="/people" />} isActive={pathname.startsWith("/people")} tooltip="People">
+                  <UsersIcon />
+                  <span>People</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
               <SidebarMenuItem>

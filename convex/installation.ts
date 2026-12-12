@@ -1,3 +1,4 @@
+import { learnChat } from "./people";
 import { v } from "convex/values";
 import { ArgumentError } from "../server/validate";
 import type { Doc } from "./_generated/dataModel";
@@ -393,10 +394,11 @@ export const setDefaultAccess = internalMutation({
 
 /** The owner wrote to Perry, anywhere: what Perry sent before now is not being ignored (notify.ts). */
 export const ownerWrote = internalMutation({
-  args: {},
+  args: { text: v.optional(v.string()) },
   returns: v.null(),
-  handler: async (ctx) => {
+  handler: async (ctx, args) => {
     const install = await read(ctx);
+    if (install?.learnPeople !== false && args.text) await learnChat(ctx, args.text);
     if (install) await ctx.db.patch(install._id, { ownerWroteAt: Date.now() });
     return null;
   },

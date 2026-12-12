@@ -827,7 +827,7 @@ export const resolveCompletionFromDashboard = mutation({
         const reserved = await ctx.db.get(next);
         await ctx.db.patch(task._id, { status: "running", completion: undefined, originRunId: reserved!.runId, updatedAt: Date.now() });
         await ctx.db.patch(chat._id, { pendingTurns: (chat.pendingTurns ?? 0) + 1 });
-        await ctx.scheduler.runAfter(0, internal.brain.handleTurn, { channel: chat.channel, externalId: chat.externalId, text: prompt, preparingId: next, ...(task.outsideAt !== undefined ? { outside: true } : {}) });
+        await ctx.scheduler.runAfter(0, internal.brain.handleTurn, { channel: chat.channel, externalId: chat.externalId, text: prompt, composed: true, preparingId: next, ...(task.outsideAt !== undefined ? { outside: true } : {}) });
       }
     }
     return null;

@@ -526,6 +526,8 @@ export async function loadConversation(
 
 export const handleTurn = internalAction({
   args: {
+    /** Task continuations contain Perry’s own summary, not just the owner’s words. */
+    composed: v.optional(v.boolean()),
     reactionEvent: v.optional(v.boolean()),
     preparingId: v.optional(v.string()),
     channel: vChannel,
@@ -586,7 +588,7 @@ export const handleTurn = internalAction({
       }
       // The owner wrote: what Perry sent them on its own is not being ignored (notify.ts).
       if (!guest && !conversation.jobId && !conversation.taskId && !args.hidden) {
-        await ctx.runMutation(internal.installation.ownerWrote, {});
+        await ctx.runMutation(internal.installation.ownerWrote, args.outside || args.reactionEvent || args.composed ? {} : { text: args.text.slice(0, 4000) });
         await ctx.runMutation(internal.tasks.resumeHandoffs, { conversationId: conversation._id });
       }
       const telegramToken = channel === "telegram"

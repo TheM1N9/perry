@@ -131,3 +131,44 @@ export function quietNote(collected: Collected[]): string {
   const read = collected.length - problems.length;
   return `Quiet check, no model turn: nothing new in ${read} account${read === 1 ? "" : "s"}${problems.length ? `. Not checked: ${problems.join("; ")}` : ""}`.slice(0, 500);
 }
+
+/** Only envelope fields cross into People. Never hand it an arbitrary provider
+ * reply, the Heartbeat's line, a snippet, a body or attachment contents. */
+function addresses(value: unknown) {
+  return (Array.isArray(value) ? value.slice(0, 20) : [value]).flatMap(entry => {
+    const address = record(record(entry)?.emailAddress) ?? record(entry);
+    const raw = text(address?.address ?? address?.email ?? entry, 2000);
+    return [...raw.matchAll(/(?:^|[,;])\s*(?:(?:"([^"]{1,120})"|([^<,;]{1,120}))?\s*<)?([^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+)>?/g)].map(match => {
+      const email = match[3].toLowerCase();
+      return { name: text(address?.name ?? match[1] ?? match[2], 120) || email, email };
+    });
+  }).slice(0, 20);
+}
+
+export function mailEnvelopes(data: unknown) {
+  const outer = record(data);
+  const body = record(outer?.data) ?? outer;
+  if (!body) return [];
+  const list = body.messages ?? body.emails ?? body.value ?? body.threads;
+  const entries = Array.isArray(list) ? list : [body];
+  return entries.slice(0, 30).flatMap(item => {
+    const messages = record(item)?.messages;
+    return Array.isArray(messages) ? messages.slice(0, 30) : [item];
+  }).slice(0, 30).flatMap(item => {
+    const entry = record(item);
+    if (!entry) return [];
+    const id = first(entry, ["messageId", "id"]);
+    if (!id) return [];
+    const headers = record(entry.payload)?.headers ?? entry.headers;
+    const header = (name: string) => Array.isArray(headers) ? record(headers.find(h => text(record(h)?.name).toLowerCase() === name))?.value : record(headers)?.[name];
+    const from = addresses(entry.from ?? entry.sender ?? header("from"));
+    const to = [...addresses(entry.toRecipients ?? entry.to ?? entry.recipient ?? header("to")), ...addresses(entry.ccRecipients ?? entry.cc ?? header("cc"))];
+    const date = String(entry.internalDate ?? entry.messageTimestamp ?? entry.receivedDateTime ?? entry.sentDateTime ?? entry.date ?? header("date") ?? "");
+    const at = /^\d{10,13}$/.test(date) ? Number(date) * (date.length === 10 ? 1000 : 1) : Date.parse(date);
+    if (!Number.isFinite(at) || at <= 0 || at > Date.now() + 60_000 || !from.length) return [];
+    const subject = text(entry.subject ?? record(entry.preview)?.subject ?? header("subject"), 140);
+    const sent = Array.isArray(entry.labelIds) && entry.labelIds.includes("SENT");
+    const inbox = Array.isArray(entry.labelIds) && entry.labelIds.includes("INBOX");
+    return [{ id, thread: first(entry, ["threadId", "conversationId"]) || id, at, sent, inbox, subject, from, to }];
+  });
+}
