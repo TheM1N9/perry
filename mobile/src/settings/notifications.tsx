@@ -44,7 +44,7 @@ const NOTICES: ReadonlyArray<{ kind: NoticeClass; pref: "health" | "briefs" | "h
 ];
 
 type Name = (typeof SETTINGS)[number]["name"];
-type Prefs = Partial<Record<Name, boolean>>;
+type Prefs = Partial<Record<Name | (typeof NOTICES)[number]["pref"], boolean>>;
 
 /** Why this phone has no notification settings, as the owner should hear it. */
 function reason(error: unknown): string {
@@ -78,7 +78,13 @@ export function NotificationSettings() {
     const before = saves.current;
     const fresh = () => current && saves.current === before;
     send({}).then(
-      (all) => { if (fresh()) { setPrefs(all); setProblem(null); } },
+      async (all) => {
+        // A phone-only "off" for one of Perry's notices (kept by an earlier version of this screen) would mute it here while the
+        // switch below says on: the server's switch is the only one, so the phone's own is put back on.
+        const stale = NOTICES.filter((item) => all[item.pref] === false);
+        if (stale.length) all = await send(Object.fromEntries(stale.map((item) => [item.pref, true])) as Prefs).catch(() => all);
+        if (fresh()) { setPrefs(all); setProblem(null); }
+      },
       (error: unknown) => { if (fresh()) setProblem(reason(error)); },
     );
     return () => { current = false; };
@@ -133,8 +139,8 @@ function MessagesFromPerry({ send }: { send: (notify: Prefs) => Promise<Prefs> }
     setSaving(true);
     setProblem(null);
     setNotices({ key, ...next })
-      .then(() => phonePref ? send(phonePref).then(() => undefined, () => undefined) : undefined)
-      .catch((error: unknown) => setProblem(`Couldn't save that: ${errorText(error)}`))
+      .then(() => phonePref ? send(phonePref).then(() => undefined, () => { throw new Error("Saved on Perry, but this phone's own setting couldn't be updated; open this screen again."); }) : undefined)
+      .catch((error: unknown) => setProblem(error instanceof Error && /^Saved on Perry/.test(error.message) ? error.message : `Couldn't save that: ${errorText(error)}`))
       .finally(() => setSaving(false));
   };
   return (
