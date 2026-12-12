@@ -1,0 +1,48 @@
+.orb {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  isolation: isolate;
+  border-radius: 50%;
+  background: linear-gradient(140deg, #c9fff2 5%, #2addc9 36%, #016467 72%, #72f7cf);
+  box-shadow: 0 6px 32px -9px #18bba84d;
+  transition: transform 110ms ease-out, filter 240ms;
+}
+
+/* Overlapping currents move independently under a stationary glass rim. */
+.orb::before, .orb::after {
+  content: "";
+  position: absolute;
+  inset: -22%;
+  border-radius: 50%;
+  background:
+    radial-gradient(ellipse 53% 30% at 30% 33%, transparent 48%, #abffecaa 72%, #f3fffacc 77%, transparent 81%),
+    radial-gradient(ellipse 51% 37% at 71% 69%, #003444 10%, #007784 43%, #13b2a8 59%, #a2ffe9 68%, transparent 75%),
+    radial-gradient(ellipse at 70% 28%, #fff4c9 3%, #62ebc9 24%, transparent 49%);
+  filter: blur(2px);
+  animation: swirl 13s linear infinite;
+}
+.orb::after {
+  inset: 0;
+  background:
+    radial-gradient(ellipse 65% 36% at 36% 12%, #ffffffb3, transparent 72%),
+    radial-gradient(ellipse 76% 45% at 22% 69%, transparent 48%, #95fce66e 58%, #e1fff7ac 62%, transparent 68%),
+    radial-gradient(ellipse 65% 50% at 76% 97%, #ffd892, transparent 52%),
+    radial-gradient(circle, transparent 53%, #0fcabb55 63%, #cefff5a1 68%, #fffc 70%);
+  filter: none;
+  animation: swirl 9s ease-in-out infinite alternate-reverse;
+}
+.orb[data-speaking="true"]::before { animation-duration: 3s; }
+.orb[data-muted="true"] { filter: grayscale(1); opacity: .55; }
+.orb[data-muted="true"]::before, .orb[data-muted="true"]::after { animation-play-state: paused; }
+@keyframes swirl {
+  to { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .orb { transform: scale(calc(.94 + var(--voice-level, 0) * .12)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .orb::before, .orb::after { animation: none; }
+}

@@ -261,14 +261,14 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
   const newChatRequest = useRef(new Map<string, string>());
   const { setPaused, paused } = usePause();
   // The first send replaces /chat with its new id. Only that transition keeps voice mode active.
-  const [voiceSession, setVoiceSession] = useState<{ scope: string; created?: string } | null>(null);
+  const [voiceSession, setVoiceSession] = useState<{ scope: string; created?: string; typing?: boolean } | null>(null);
   const carryVoiceSession = (scope: string, created: ChatId) => {
     setVoiceSession(current => current?.scope === scope ? { ...current, created } : current);
   };
   const live = voiceSession && (voiceSession.scope === draftScope || voiceSession.created === draftScope) && !paused && connection === "connected";
   useEffect(() => {
     if (!live) setVoiceSession(null);
-    else if (voiceSession.scope !== draftScope) setVoiceSession({ scope: draftScope });
+    else if (voiceSession.scope !== draftScope) setVoiceSession({ scope: draftScope, typing: voiceSession.typing });
   }, [live, draftScope, voiceSession]);
   const stopChat = useMutation(api.dashboard.stopChat);
   const compactChat = useAction(api.dashboard.compactChat);
@@ -1265,7 +1265,7 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
               {/* No chat yet, so nothing streams: the reply's working row until the chat is made and opens. */}
               {replyHead && <ReplyInProgress since={replySince} stage={replyHead.delivery} engine={engine} />}
             </div>
-          ) : embed ? <p className="py-6 text-center text-sm text-muted-foreground text-balance">{embed.empty}</p> : (
+          ) : live ? null : embed ? <p className="py-6 text-center text-sm text-muted-foreground text-balance">{embed.empty}</p> : (
             <div className="flex flex-col items-center gap-2 py-6 text-center">
               <p className="text-sm text-muted-foreground">{greeting(status?.displayName)}</p>
               <h2 className="text-2xl font-semibold tracking-tight text-balance">{project ? `What should we work on in ${project.name}?` : first ? "What’s first?" : "What would you like to get done?"}</h2>
@@ -1439,11 +1439,15 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
             assistant={assistant}
             scope={draftScope}
             onLive={!app && !queueEdit && !paused && connection === "connected" && !summary?.isAgent ? () => setVoiceSession({ scope: draftScope }) : undefined}
-            live={live && !app && !queueEdit && <PerryLive
+            voiceOnly={!!live && !voiceSession.typing}
+            live={live && !app && !queueEdit ? options => <PerryLive
+              options={options} typing={!!voiceSession.typing}
+              onTyping={() => setVoiceSession(current => current && { ...current, typing: !current.typing })}
+              onStop={selectedId ? stop : undefined}
               chatId={selectedId} messages={messages} waiting={waiting} access={access}
-              busy={busy || changingComputer || Boolean(uploading) || Boolean(selectedId ? !chat : voiceSession.created)}
+              busy={busy || changingComputer || Boolean(uploading) || Boolean(selectedId ? !chat : voiceSession.created || defaultAccess === undefined)}
               engine={engine ?? defaultEngine ?? undefined} model={modelInfo} models={models} onModel={applyModel}
-              onSend={sendSpeech} onEnd={() => setVoiceSession(null)} />}
+              onSend={sendSpeech} onEnd={() => setVoiceSession(null)} /> : undefined}
             draft={draft}
             citations={queueEdit ? [] : citations}
             onCitationsChange={setCitations}
@@ -1496,12 +1500,12 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
               {selectedId && <UpNext key={selectedId} items={upNext} editing={queueEdit?.id ?? null} onEdit={startQueueEdit} onCancelEdit={endQueueEdit} />}
             </>}
           />
-          <p className="mt-2 text-center text-xs text-muted-foreground">
+          {!live && <p className="mt-2 text-center text-xs text-muted-foreground">
             {app
               ? <>Your {app} chat. What you write here, and {assistant}&apos;s reply, also go to {app}.</>
               : <>Type <Kbd className="font-mono">/</Kbd> for commands, <Kbd className="font-mono">$</Kbd> for skills.</>}
-          </p>
-          {!selectedId && !embed && suggested !== undefined && (
+          </p>}
+          {!live && !selectedId && !embed && suggested !== undefined && (
             <div className={cn("mt-3 flex flex-wrap justify-center gap-1.5", (Boolean(draft) || files.length > 0) && "invisible")} aria-hidden={Boolean(draft) || files.length > 0}>
               {(suggested.length ? suggested : STARTERS).map((text, index) => (
                 // Straight after the welcome page the chips arrive in an uneven wave, once; each delay is its own.

@@ -142,7 +142,10 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
     if (piece) finish(piece, keep && piece.speech);
     for (const track of current.stream.getTracks()) { track.onended = null; track.stop(); }
     void current.context.close().catch(() => { /* already closed */ });
-    if (meter?.current) meter.current.style.transform = "";
+    if (meter?.current) {
+      meter.current.style.transform = "";
+      meter.current.style.removeProperty("--voice-level");
+    }
     settle();
   };
 
@@ -259,7 +262,10 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
     piece.peak = Math.max(piece.peak, level);
     // The room's noise follows the quiet moments, slowly, so a fan or a hum is not taken for speech.
     if (!speaking) current.noise = current.noise * 0.95 + level * 0.05;
-    if (meter?.current) meter.current.style.transform = `scale(${1 + Math.min(0.35, level * 6)})`;
+    if (meter?.current) {
+      if (voice.current) meter.current.style.setProperty("--voice-level", String(Math.min(1, level * 14)));
+      else meter.current.style.transform = `scale(${1 + Math.min(0.35, level * 6)})`;
+    }
     const age = now - piece.startedAt;
     if (speaking) {
       if (!piece.speech) voice.current?.();

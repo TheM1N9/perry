@@ -1,21 +1,27 @@
 "use client";
 
-import { AudioLinesIcon, MicIcon, MicOffIcon, VideoIcon, VideoOffIcon, VolumeXIcon, XIcon } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { KeyboardIcon, MicIcon, MicOffIcon, SlidersHorizontalIcon, SquareIcon, VideoIcon, VideoOffIcon, VolumeXIcon, XIcon } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@/client/react";
 import { useLiveSpeech } from "@/components/notes/live-speech";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Button } from "@/components/ui/button";
 import { api } from "@/convex/_generated/api";
 import type { ChatMessage } from "@/convex/dashboard";
-import { ACCESS_LABELS, modelKey, type Access, type ModelOption } from "@/convex/lib/commands";
+import { modelKey, type Access, type ModelOption } from "@/convex/lib/commands";
 import type { EngineKind } from "@/convex/lib/engines";
 import { modelFor } from "@/convex/lib/routing";
 import { LIVE_AUDIO_FILE, speechWav } from "@/lib/voice-note";
 import { useSession } from "@/lib/session";
 import { DictationNote } from "./dictation";
 import { useChatEvent } from "./render-isolation";
+import styles from "./perry-live.module.css";
 
 type Props = {
+  typing: boolean;
+  onTyping: () => void;
+  options: ReactNode;
+  onStop?: () => void;
   chatId: string | null;
   messages: ChatMessage[];
   waiting: boolean;
@@ -106,7 +112,7 @@ function stopCamera(stream: MediaStream) {
   for (const track of stream.getTracks()) { track.onended = null; track.stop(); }
 }
 
-export default function PerryLive({ chatId, messages, busy, waiting, access, engine, models, model, onModel, onSend, onEnd }: Props) {
+export default function PerryLive({ typing, onTyping, options, onStop, chatId, messages, busy, waiting, access, engine, models, model, onModel, onSend, onEnd }: Props) {
   const reply = useSpokenReply(chatId, messages);
   const meter = useRef<HTMLSpanElement>(null);
   const preview = useRef<HTMLVideoElement>(null);
@@ -142,6 +148,14 @@ export default function PerryLive({ chatId, messages, busy, waiting, access, eng
   }, [outgoing]);
   const listening = speech.phase === "listening" || speech.phase === "starting";
   const available = speech.supported && Boolean(window.speechSynthesis && window.SpeechSynthesisUtterance);
+  const start = useChatEvent(() => {
+    setStarted(true);
+    setInputError("");
+    void speech.start();
+  });
+  useEffect(() => {
+    if (!started && available && engine && !busy && access !== "full" && !document.hidden) start();
+  }, [started, available, engine, busy, access, start]);
   const recommended = engine && modelFor(models ?? [], engine, "quick");
   const end = useChatEvent(onEnd);
   useEffect(() => {
@@ -197,53 +211,63 @@ export default function PerryLive({ chatId, messages, busy, waiting, access, eng
     return () => { cancelled = true; };
   }, [message, direct, audioModel, busy, camera, model?.images, onSend, reply.follow]);
 
-  const status = speech.phase === "starting" ? "Opening microphone…" : reply.speaking ? "Speaking" : !listening ? "Mic off"
-    : speech.writing && !direct ? "Transcribing…" : message ? "Sending…" : waiting ? "Listening while working" : "Listening";
+  const status = !started && available && engine && access === "full" ? "Tap the mic to start" : speech.phase === "starting" ? "Connecting…" : reply.speaking ? "Speaking" : !listening ? "Mic off"
+    : speech.writing && !direct ? "Transcribing…" : message ? "Sending…" : waiting ? "Working" : "Listening";
+  const keyboardLabel = typing ? "Hide keyboard" : "Show keyboard";
+  const cameraLabel = camera ? "Turn camera off" : "Share a snapshot with each spoken message";
+  const micLabel = listening ? "Mute microphone" : started ? "Resume microphone" : "Start talking";
+  const compact = typing || !!chatId;
+  const control = "size-10 rounded-full [&_svg]:size-[18px]";
 
-  return <section aria-label="Perry Live" className="m-2 rounded-2xl bg-primary/5 p-3">
-    <div className="flex flex-wrap items-center gap-2">
-      <div className="flex min-w-0 flex-1 items-center gap-3">
-        <span className="relative grid size-9 shrink-0 place-items-center rounded-full bg-primary/10 text-primary">
-          <span ref={meter} className="absolute inset-0 rounded-full bg-primary/10" />
-          <AudioLinesIcon className="size-5" />
-        </span>
-        <div><p className="text-sm font-medium">Perry Live</p>
-          <p role="status" className="text-xs text-muted-foreground">{started ? status : "Voice conversation"}</p>
+  return <section aria-label="Perry Live" className="flex flex-col items-center gap-4 py-4">
+    <div className="flex flex-col items-center gap-3">
+      <div className="flex items-center gap-3">
+        <div className={compact || camera ? "size-16" : "size-32"}>
+          <span ref={meter} className={styles.orb} data-speaking={reply.speaking} data-muted={!listening && !reply.speaking} aria-hidden />
         </div>
+        {camera && <video ref={preview} muted playsInline className="h-20 max-w-40 rounded-xl bg-black object-contain" />}
       </div>
-      <div className="flex flex-wrap items-center gap-1">
-        {reply.speaking && <Button size="icon" variant="ghost" aria-label="Skip spoken reply" title="Skip spoken reply" onClick={reply.interrupt}><VolumeXIcon /></Button>}
-        {listening && <Button size="icon" variant={camera ? "secondary" : "ghost"} aria-pressed={camera} aria-label={camera ? "Turn camera off" : "Share a snapshot with each spoken message"}
-          title={camera ? "Turn camera off" : "Share a snapshot with each spoken message"} disabled={!camera && !model?.images}
-          onClick={() => { setCameraError(""); setCamera(!camera); }}>{camera ? <VideoIcon /> : <VideoOffIcon />}</Button>}
-        {listening ? <Button size="icon" variant="ghost" aria-label="Mute microphone" title="Mute microphone" onClick={mute}><MicIcon /></Button> :
-          <Button size="sm" className="rounded-full" disabled={!available || !engine || busy || speech.writing || speech.failed > 0}
-            onClick={() => { setStarted(true); setInputError(""); void speech.start(); }}>{started ? <><MicOffIcon />Resume</> : "Start talking"}</Button>}
-        <Button size="icon" className="rounded-full" variant="ghost" aria-label="Exit voice mode" title="Exit voice mode" onClick={end}>
-          <XIcon />
-        </Button>
+      <div className="flex items-center gap-2 text-sm font-medium">
+        <span role="status">{status}</span>
+        {reply.speaking && <Button size="icon" className="rounded-full" variant="secondary" aria-label="Skip spoken reply" title="Skip spoken reply" onClick={reply.interrupt}><VolumeXIcon /></Button>}
+        {waiting && onStop && !typing && <Button size="icon" className="rounded-full" variant="secondary" aria-label="Stop the reply" title="Stop the reply" onClick={onStop}><SquareIcon className="size-3 fill-current" /></Button>}
       </div>
     </div>
-    {!started && <div className="mt-2 space-y-1 text-xs text-muted-foreground">
-      <p>Pauses send your words to this chat. Speak to interrupt playback. {access === "full" ? <strong className="text-warning">Full access lets Perry act without asking.</strong> : <>Actions follow your <strong className="text-foreground">{ACCESS_LABELS[access]}</strong> setting.</>}</p>
-      {!available ? <p>Voice needs a microphone and speech playback on localhost, HTTPS or the desktop app.</p>
-        : !engine ? <p>Choose a model in Reply options below.</p>
-        : recommended && <p>{recommended.id === model?.id ? `${recommended.name} is the quick pick for voice.` :
-          <button className="link" onClick={() => onModel(modelKey(recommended.engine, recommended.id))}>Use {recommended.name} for faster replies</button>} Change models in Reply options.</p>}
-    </div>}
-    {!listening && audioModel && <label className="mt-2 flex items-start gap-2 text-xs">
-      <input type="checkbox" checked={direct === audioModel} disabled={speech.writing || !!message || !!speech.failed}
-        onChange={event => setDirect(event.target.checked ? audioModel : undefined)} />
-      <span>Send audio directly to {model?.name}. Each recording is saved in this chat and sent to the engine instead of a transcript.</span>
-    </label>}
-    {listening && direct && <p className="mt-2 text-xs text-muted-foreground">Direct audio on · Recordings are saved in this chat.</p>}
-    {inputError && <p className="mt-2 text-xs text-destructive" role="alert">{inputError}</p>}
-    {listening && !model?.images && <p className="mt-2 text-xs text-muted-foreground">For camera access, choose an engine that accepts images.</p>}
-    {camera && <div className="mt-2 flex items-center gap-3">
-      <video ref={preview} muted playsInline className="aspect-video w-28 rounded-lg bg-black object-contain" />
-      <p className="text-xs">Camera on. Each spoken message saves one snapshot in this chat and shares it with the model.</p>
-    </div>}
-    {(cameraError || reply.error) && <p className="mt-2 text-xs text-destructive" role="alert">{cameraError || reply.error}</p>}
+    {!available ? <p className="text-xs text-muted-foreground">Voice needs a microphone and speech playback.</p>
+      : !engine ? <p className="text-xs text-muted-foreground">Choose a model in voice settings.</p>
+      : !started && access === "full" && <p className="text-xs text-warning">Full access lets Perry act without asking.</p>}
+    {listening && (camera || direct) && <p className="-mt-3 text-xs text-muted-foreground">
+      {camera && "One photo saved per message"}{camera && direct && " · "}{direct && "Audio saved in chat"}
+    </p>}
+    <div role="group" aria-label="Voice controls" className="flex items-center gap-1 rounded-full bg-card p-1.5 shadow-float ring-1 ring-border">
+      <Button size="icon" variant="ghost" className={control} aria-label={keyboardLabel} title={keyboardLabel} aria-pressed={typing} onClick={onTyping}><KeyboardIcon /></Button>
+      <Button size="icon" variant={camera ? "secondary" : "ghost"} className={control} aria-pressed={camera} aria-label={cameraLabel}
+        title={model?.images ? cameraLabel : "This model doesn’t accept photos"} disabled={!listening || !model?.images}
+        onClick={() => { setCameraError(""); setCamera(!camera); }}>{camera ? <VideoIcon /> : <VideoOffIcon />}</Button>
+      <Button size="icon" variant={listening ? "default" : "secondary"} className="mx-1 size-12 rounded-full" aria-label={micLabel} title={micLabel}
+        disabled={!listening && (!available || !engine || busy || speech.writing || speech.failed > 0)} onClick={listening ? mute : start}>
+        {listening ? <MicIcon className="size-5" /> : <MicOffIcon className="size-5" />}
+      </Button>
+      <Popover>
+        <PopoverTrigger render={<Button size="icon" variant="ghost" className={control} aria-label="Voice settings" title="Voice settings" />}>
+          <SlidersHorizontalIcon />
+        </PopoverTrigger>
+        <PopoverContent side="top" sideOffset={14} className="w-72 rounded-2xl" aria-label="Voice settings">
+          {options}
+          {recommended && recommended.id !== model?.id &&
+            <button className="link text-left text-xs" onClick={() => onModel(modelKey(recommended.engine, recommended.id))}>Use {recommended.name} for faster replies</button>}
+          {audioModel && <label className="flex items-start gap-2 border-t pt-3 text-xs">
+            <input type="checkbox" checked={direct === audioModel} disabled={busy || speech.writing || !!message || !!speech.failed}
+              onChange={event => { mute(); speech.clearModel(); setDirect(event.target.checked ? audioModel : undefined); }} />
+            <span>Save recordings in chat and send them to {model?.name}. Resume the mic to apply.</span>
+          </label>}
+          <p className="text-xs text-muted-foreground">Pause to send. Speak to interrupt.</p>
+        </PopoverContent>
+      </Popover>
+      <Button size="icon" className={control} variant="secondary" aria-label="Exit voice mode" title="Exit voice mode" onClick={end}><XIcon /></Button>
+    </div>
+    {inputError && <p className="text-xs text-destructive" role="alert">{inputError}</p>}
+    {(cameraError || reply.error) && <p className="text-xs text-destructive" role="alert">{cameraError || reply.error}</p>}
     <DictationNote dictation={{ speech, listening }} />
   </section>;
 }
