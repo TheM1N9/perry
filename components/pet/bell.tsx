@@ -82,7 +82,7 @@ export function PetBell({ count, now, brief, ready, notices, onChat, open, onTak
         {count > 0 && <span aria-hidden className="pointer-events-none absolute top-px -right-px grid h-[15px] min-w-[15px] place-items-center rounded-full bg-warning px-1 text-[10px] leading-none font-bold text-background nums">{count}</span>}
       </PopoverTrigger>
       <PopoverContent data-solid anchor={headerOf} align="end" alignOffset={10} side="bottom" sideOffset={-2} aria-label="Needs you" className="max-h-[min(420px,var(--available-height))] w-[min(320px,calc(100vw-2rem))] gap-0 overflow-hidden rounded-2xl p-1">
-        {shown && <PetNeedsYou now={now} onChat={onChat} open={(path) => { onShown(false); open(path); }} before={items} extra={extra} />}
+        {shown && <PetNeedsYou now={now} onChat={(id, draft) => { onShown(false); onChat(id, draft); }} open={(path) => { onShown(false); open(path); }} before={items} extra={extra} />}
       </PopoverContent>
     </Popover>
   );

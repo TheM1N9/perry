@@ -78,11 +78,12 @@ export function PetNotesPage({ state, viewId, backLabel, onBack, pad, onPad, cal
   const [title, setTitle] = useState("");
   const keys = hotkey ? describe(hotkey, /Mac/.test(navigator.platform)) : null;
   // A finished or still-written-up meeting is the page; while listening, the page is what is being heard.
-  const stopped = Boolean(shownId) && !listening;
+  // A meeting that is gone (abandoned, deleted) is no write-up to wait for: the page is a fresh pad again.
+  const stopped = Boolean(shownId) && !listening && meeting !== null;
   const written = stopped && meeting?.status === "done";
   const failed = stopped && meeting?.status === "failed";
   const writing = stopped && !written && !failed;
-  const start = () => onStart(title.trim() ? { title: title.trim() } : event ? { title: event.title, eventId: event.eventId } : {});
+  const start = () => onStart(title.trim() ? { title: title.trim(), ...(event ? { eventId: event.eventId } : {}) } : event ? { title: event.title, eventId: event.eventId } : {});
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="notes-page">
@@ -104,7 +105,7 @@ export function PetNotesPage({ state, viewId, backLabel, onBack, pad, onPad, cal
       {!stopped && !listening && <p className="min-h-5 flex-none px-4 pb-1 text-[12.5px] text-muted-foreground">{nextLine(calendar, now) ?? ""}</p>}
       {stopped && meeting && <p className="min-h-5 flex-none px-4 pb-1 text-[12.5px] text-muted-foreground">{writing ? "Writing up…" : metaOf(meeting)}</p>}
 
-      {!stopped && (listening && shownId && meeting?.noteId
+      {!stopped && (state.phase === "listening" && shownId && meeting?.noteId
         ? <LivePad meetingId={meeting.id} noteId={meeting.noteId} pad={pad} onPad={onPad} />
         : <Pad value={pad} onChange={onPad} />)}
       {listening && <Heard id={state.id ?? null} />}
@@ -178,6 +179,10 @@ function TitleField({ id, saved, editable }: { id: MeetingView["id"]; saved: str
     if (!was || !next || next === saved) { setTitle(saved); return; }
     void rename({ key, id, title: next }).catch(() => setTitle(saved));
   };
+  // Leaving the page with a rename not yet committed (Esc in the title) commits it: blur does not fire on unmount.
+  const leaving = useRef(commit);
+  leaving.current = commit;
+  useEffect(() => () => leaving.current(), []);
   return (
     <input ref={field} value={title} readOnly={!editable} onChange={(event) => { edited.current = true; setTitle(event.target.value); }} onBlur={commit}
       onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}
