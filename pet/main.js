@@ -416,7 +416,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
    * quickly while it is in his window or just by it, slowly elsewhere. In his window, and not on something to click,
    * his page is asked what is under it. On something to click, his window takes the pointer, and it is his page that
    * hears when it leaves; this only notices the pointer having left his window without his page hearing, and says so
-   * (not while he is being dragged, when his window trails the pointer).
+   * (not while he is being dragged or his panel resized, when his window trails the pointer).
    */
   let cursorTimer = null;
   /** Whether his page answers probes (pet:probing): one from before does not, and has his window forward the pointer's moves instead. */
@@ -436,7 +436,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     const near = dx >= -CURSOR_NEAR && dy >= -CURSOR_NEAR && dx < box.width + CURSOR_NEAR && dy < box.height + CURSOR_NEAR;
     if (inside && !solid) {
       if (probed?.x !== dx || probed?.y !== dy) { probed = { x: dx, y: dy }; sendToPet("pet:probe", dx, dy); }
-    } else if (solid && !near && !dragging) {
+    } else if (solid && !near && !dragging && !resizing) {
       // The pointer is gone and his page did not hear it: it is told, or it would think it is still on him and not say so when it comes back.
       solid = false;
       sendToPet("pet:probe", null, null);
