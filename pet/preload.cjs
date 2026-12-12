@@ -48,6 +48,7 @@ contextBridge.exposeInMainWorld("perryPet", {
     return () => ipcRenderer.off("pet:hotkey-state", handler);
   },
   openDashboard: (path) => ipcRenderer.send("pet:open", typeof path === "string" ? path : "/"),
+  openInApp: (path) => ipcRenderer.invoke("pet:open-in-app", String(path)),
   reportRenderError: () => ipcRenderer.send("pet:render-error"),
   // Talking to him: the hotkey, which keys it is on and moving it; its start, stop and cancel; what the page recorded, as text; how the model's first download goes.
   hotkey: () => ipcRenderer.invoke("pet:hotkey"),
@@ -64,6 +65,7 @@ contextBridge.exposeInMainWorld("perryPet", {
     ipcRenderer.on("pet:voice-progress", handler);
     return () => ipcRenderer.off("pet:voice-progress", handler);
   },
+  warmVoice: () => ipcRenderer.send("pet:voice-warm"),
   transcribe: (samples, options) => ipcRenderer.invoke("pet:transcribe", samples, options),
   voiceDone: () => ipcRenderer.send("pet:voice-done"),
   // Showing him the screen: a picture of the window you are in and of the screen, from his chat's button (byOwner) or for Perry, or from the Look hotkey; and which keys that is on.

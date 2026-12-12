@@ -16,7 +16,7 @@ const NAMES: Record<Platform, string> = { web: "Web", github: "GitHub", youtube:
 /** Configuration and successful reads are separate facts; unprobed sources never get a ready badge. */
 export function Internet() {
   const { dashboardKey } = useSession();
-  const getStatus = useAction(api.dashboard.getInternetStatus);
+  const getStatus = useAction(api.dashboard.getInternetStatus, { refresh: false });
   const [rows, setRows] = useState<ReturnType<typeof diagnostics>>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();

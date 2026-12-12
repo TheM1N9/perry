@@ -93,8 +93,8 @@ export function CommandPaletteDialog({ open, onOpenChange }: { open: boolean; on
   const notes = useQuery(api.notes.list, open ? { key: dashboardKey } : "skip");
   const projects = useQuery(api.projects.list, open ? { key: dashboardKey } : "skip");
   const createNote = useMutation(api.notes.create);
-  const searchChats = useAction(api.dashboard.searchChats);
-  const searchBrain = useAction(api.pages.search);
+  const searchChats = useAction(api.dashboard.searchChats, { refresh: false });
+  const searchBrain = useAction(api.pages.search, { refresh: false });
   const [search, setSearch] = useState("");
   const [found, setFound] = useState<{ term: string; results: Found[] } | null>(null);
   const [recalled, setRecalled] = useState<Recalled | null>(null);

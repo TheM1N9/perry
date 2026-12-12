@@ -1,4 +1,5 @@
 import { readdirSync, rmSync, statSync } from "node:fs";
+import { scheduler } from "node:timers/promises";
 import { fileHere, handle as anySyncHandle, sync as syncHandle } from "./lib/sync";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { v } from "convex/values";
@@ -377,14 +378,21 @@ function walk(dir: string, depth = 0, found: Array<typeof vFound.type> = []): Ar
   return found;
 }
 
+let refreshedAt = 0;
 /** Bring the Library up to date with the files folder, and let go of what is gone. */
 export const sync = internalAction({
-  args: {},
+  args: { startup: v.optional(v.boolean()) },
   returns: v.object({ added: v.number(), dropped: v.number() }),
-  handler: async (ctx): Promise<{ added: number; dropped: number }> => {
+  handler: async (ctx, args): Promise<{ added: number; dropped: number }> => {
+    // Opening the Library during launch may already have started this scan.
+    if (args.startup && Date.now() - refreshedAt < 30_000) return { added: 0, dropped: 0 };
     const files = walk(PATHS.files);
     let added = 0;
-    for (let at = 0; at < files.length; at += 250) added += await ctx.runMutation(internal.library.addFound, { files: files.slice(at, at + 250) });
+    for (let at = 0; at < files.length; at += 250) {
+      // Let pending dashboard requests run between transactions on a large folder.
+      if (at) await scheduler.yield();
+      added += await ctx.runMutation(internal.library.addFound, { files: files.slice(at, at + 250) });
+    }
     // An external path or missing storage record can be a reference imported from another computer.
     const items: Array<{ id: Id<"library">; localPath: string }> = await ctx.runQuery(internal.library.syncItems, {});
     const missing = items.filter(({ localPath }) => sizeHere(localPath) === null);
@@ -393,7 +401,6 @@ export const sync = internalAction({
   },
 });
 
-let refreshedAt = 0;
 /** The Library was opened: bring it up to date, at most every half a minute. */
 export const refresh = action({
   args: { key: v.string() },

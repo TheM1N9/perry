@@ -34,7 +34,7 @@ type Problem = { problem: string; fix?: string; detail?: string; command?: strin
  */
 export function NetworkAccess({ compact = false, onChange }: { compact?: boolean; onChange?: (network: boolean) => void }) {
   const { dashboardKey } = useSession();
-  const read = useAction(api.network.status);
+  const read = useAction(api.network.status, { refresh: false });
   const setAccess = useAction(api.network.setAccess);
   const [view, setView] = useState<NetworkView | null>(null);
   /** Turning it on or off, and since when: the switch shows what was asked for until Perry is back on it. */
@@ -86,12 +86,11 @@ export function NetworkAccess({ compact = false, onChange }: { compact?: boolean
     }
   };
 
-  // As tall as what comes, so the sections under it stay put.
-  if (!view) return <div className={cn("flex items-start gap-2 text-sm text-muted-foreground", !compact && "min-h-44")} data-network-access="loading"><Spinner />Checking access…</div>;
-  const on = wanted ? wanted.on : view.network;
+  // The local address, Tailscale and the phone relay can all be checked independently.
+  const on = wanted ? wanted.on : view?.network;
   return (
-    <div className="grid gap-4" data-network-access={view.network ? "network" : "local"}>
-      <div>
+    <div className="grid gap-4" data-network-access={!view ? "loading" : view.network ? "network" : "local"}>
+      {!view ? <div className={cn("flex items-start gap-2 text-sm text-muted-foreground", !compact && "min-h-14")}><Spinner />Checking access…</div> : <div>
         <label className="flex cursor-pointer items-start justify-between gap-4">
           <span className="min-w-0">
             <span className="block text-sm font-medium">Let other devices reach Perry</span>
@@ -119,7 +118,7 @@ export function NetworkAccess({ compact = false, onChange }: { compact?: boolean
         {!compact && view.network && view.addresses.length > 0 && (
           <p className="mt-2 text-xs break-all text-muted-foreground" data-network-addresses>Also at {view.addresses.join(", ")}</p>
         )}
-      </div>
+      </div>}
       {!compact && <RemoteAccess />}
       {!compact && <Anywhere />}
       <AlertDialog open={asking} onOpenChange={setAsking}>
@@ -143,7 +142,7 @@ export function NetworkAccess({ compact = false, onChange }: { compact?: boolean
 /** "Reach Perry from anywhere": an https address on the owner's tailnet (lib/tailscale-serve.ts). */
 function RemoteAccess() {
   const { dashboardKey } = useSession();
-  const read = useAction(api.network.remoteStatus);
+  const read = useAction(api.network.remoteStatus, { refresh: false });
   const set = useAction(api.network.setRemote);
   const [state, setState] = useState<RemoteState | null>(null);
   const [busy, setBusy] = useState(false);

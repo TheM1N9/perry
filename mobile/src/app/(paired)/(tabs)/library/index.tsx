@@ -76,7 +76,8 @@ export default function Library() {
   const ahead = useMemo(() => view === "meetings" && meetings.value ? meetings.value.slice(0, AHEAD).map((meeting) => ({ name: MEETING, args: { key, id: meeting.id } })) : [], [view, meetings.value, key]);
   usePrefetch(ahead, focused && !offline);
   // Opened: what Perry wrote into his folder since, and what is gone from it, is caught up with (as the desktop does).
-  const refresh = useAction(api.library.refresh);
+  // The change stream reports any files the scan added or removed.
+  const refresh = useAction(api.library.refresh, { refresh: false });
   useEffect(() => {
     if (focused && view === "files" && !offline) void refresh({ key }).catch(() => {});
   }, [focused, view, offline, key, refresh]);

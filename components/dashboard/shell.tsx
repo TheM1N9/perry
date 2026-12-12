@@ -3,11 +3,11 @@
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
-import { useConvex, useMutation, useQuery } from "@/client/react";
+import { useConnection, useConvex, useMutation, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import { matches } from "@/convex/lib/shortcuts";
 import { useShortcuts } from "@/hooks/use-shortcuts";
-import { DEVICE_REMOVED, endSession, KEY_STORAGE, SESSION_KEY, SessionContext, sessionState, startSession, useSession, type Session, type SessionDevice } from "@/lib/session";
+import { ACTIVE_CHAT, DEVICE_REMOVED, endSession, KEY_STORAGE, SESSION_KEY, SessionContext, sessionState, startSession, useSession, type Session, type SessionDevice } from "@/lib/session";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { AppSidebar } from "./app-sidebar";
 import { ChatsAnnouncer } from "./chat-announcer";
@@ -16,7 +16,7 @@ import { OfflineNotice } from "./offline-notice";
 import { Notices } from "./notices";
 import { WhileAway } from "./while-away";
 import { noteVisit } from "./recent";
-import { releaseAll } from "./warm";
+import { releaseScreen, warmScreen } from "./warm";
 import { navigationKey } from "./shortcuts-nav";
 import { Gate } from "./gate";
 import { PageErrorBoundary } from "./page-error";
@@ -43,6 +43,15 @@ export function DashboardShell({ children }: { children: ReactNode }) {
    * is over: the device was removed, or it signed out here.
    */
   const [state, setState] = useState<{ unlocked: boolean; device?: SessionDevice; ended?: "removed" | "signed-out" } | null>(null);
+
+  const open = useCallback((now: Awaited<ReturnType<typeof sessionState>>, removed = false) => {
+    // Only a verified cookie can start reads. Give the requested page the first slots before
+    // mounting the sidebar and its badges. Filtered pages choose their own arguments on mount.
+    if (now.unlocked && !window.location.search && !window.location.pathname.startsWith("/chat/")) {
+      warmScreen(client, SESSION_KEY, window.location.pathname);
+    }
+    setState({ unlocked: now.unlocked, ...(now.device ? { device: now.device } : {}), ...(!now.unlocked && (removed || now.removed) ? { ended: "removed" as const } : {}) });
+  }, [client]);
 
   useEffect(() => {
     client.clearChatCache();
@@ -74,25 +83,36 @@ export function DashboardShell({ children }: { children: ReactNode }) {
           if (result === "ok" || result === "wrong" || result === "removed") { try { window.localStorage.removeItem(KEY_STORAGE); } catch { /* storage blocked: nothing was kept there to remove */ } }
         }
         // Asked even after a key was taken: a device's session says which device it is.
-        const now = await sessionState();
+        const validation = sessionState();
+        // A remembered chat makes its editor bundle likely. Overlap just the public code with
+        // cookie validation. Home will check the chat against this session's list before opening it.
+        if (live && window.location.pathname === "/") {
+          try {
+            if (window.localStorage.getItem(ACTIVE_CHAT)) void import("./chat/chat-screen").catch(() => {});
+          } catch { /* Storage is blocked. The destination still loads normally. */ }
+        }
+        const now = await validation;
         if (!live) return;
         if (now.unlocked && fromLink) trackDashboardEvent("Dashboard unlocked");
-        setState({ unlocked: now.unlocked, ...(now.device ? { device: now.device } : {}), ...(!now.unlocked && (removed || now.removed) ? { ended: "removed" as const } : {}) });
+        open(now, removed);
       } catch {
         if (live) retry = window.setTimeout(() => void check(), SESSION_RETRY_MS);
       }
     };
     void check();
-    return () => { live = false; window.clearTimeout(retry); client.clearChatCache(); };
-  }, [client]);
+    return () => { live = false; window.clearTimeout(retry); releaseScreen(); client.clearChatCache(); };
+  }, [client, open]);
 
   // Asking which session the key the owner just typed opened (onUnlock below), again until the server answers.
-  const confirming = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(confirming.current), []);
+  const confirming = useRef<{ timer?: number } | null>(null);
+  useEffect(() => () => {
+    window.clearTimeout(confirming.current?.timer);
+    confirming.current = null;
+  }, []);
 
   const lock = useCallback(() => {
     client.clearChatCache();
-    releaseAll();
+    releaseScreen();
     trackDashboardEvent("Dashboard locked");
     // A device signed out here is told how to come back, never offered the owner's unlock form (E78).
     setState((now) => ({ unlocked: false, ...(now?.device ? { ended: "signed-out" as const } : {}) }));
@@ -110,11 +130,13 @@ export function DashboardShell({ children }: { children: ReactNode }) {
       trackDashboardEvent("Dashboard unlocked");
       // A paired device's own key typed here is a device session too: asked which, as on load. Until the server
       // answers, the form stays: a device is never shown the owner's controls, nor a removed one the dashboard.
+      window.clearTimeout(confirming.current?.timer);
+      const attempt: { timer?: number } = {};
+      confirming.current = attempt;
       const confirm = () => {
-        window.clearTimeout(confirming.current);
         void sessionState().then(
-          (now) => setState({ unlocked: now.unlocked, ...(now.device ? { device: now.device } : {}), ...(!now.unlocked && now.removed ? { ended: "removed" as const } : {}) }),
-          () => { confirming.current = window.setTimeout(confirm, SESSION_RETRY_MS); },
+          (now) => { if (confirming.current === attempt) open(now); },
+          () => { if (confirming.current === attempt) attempt.timer = window.setTimeout(confirm, SESSION_RETRY_MS); },
         );
       };
       confirm();
@@ -151,6 +173,16 @@ function Unlocked({ children }: { children: ReactNode }) {
   // Scheduled jobs run in the owner's timezone, which only the browser knows.
   const setTimezone = useMutation(api.jobs.setTimezone);
   const { dashboardKey, lock } = useSession();
+  const client = useConvex();
+  const connection = useConnection();
+  // A direct chat link can still be waiting for its editor bundle. The initial event stream
+  // discards any unseen history read before it connected, so start this read once connected.
+  useEffect(() => {
+    const id = pathname.match(/^\/chat\/([^/]+)$/)?.[1];
+    if (id && connection === "connected" && !client.snapshot("dashboard:getChat", { key: dashboardKey, id }).loaded) {
+      client.prefetchChat(dashboardKey, id);
+    }
+  }, [client, connection, dashboardKey, pathname]);
   useEffect(() => {
     void setTimezone({ key: dashboardKey, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }).catch(() => {});
   }, [dashboardKey, setTimezone]);
@@ -227,7 +259,7 @@ function Unlocked({ children }: { children: ReactNode }) {
         <SidebarInset className="min-w-0">
           <OfflineNotice banner={!pathname.startsWith("/chat")} />
           <WhileAway className="mx-auto mt-3 w-[calc(100%-2rem)] max-w-3xl shrink-0" />
-          <Notices className="mx-auto mt-3 grid w-[calc(100%-2rem)] max-w-3xl shrink-0 gap-2" />
+          {pathname !== "/" && <Notices className="mx-auto mt-3 grid w-[calc(100%-2rem)] max-w-3xl shrink-0 gap-2" />}
           <PageErrorBoundary onLock={lock}>{children}</PageErrorBoundary>
         </SidebarInset>
         <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />

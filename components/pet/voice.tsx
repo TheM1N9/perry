@@ -29,6 +29,7 @@ export type VoiceBridge = {
   setHotkey: (accelerator: string) => Promise<HotkeyState>;
   onVoice: (listener: (type: "start" | "stop" | "cancel") => void) => () => void;
   onVoiceProgress: (listener: (progress: Progress) => void) => () => void;
+  warmVoice?: () => void;
   transcribe: (samples: Float32Array, options?: { language?: string }) => Promise<Transcribed>;
   voiceDone: () => void;
 };
@@ -398,6 +399,7 @@ export function useVoice(bridge: VoiceBridge | undefined, onAutoStop?: (text: Pr
           autoStop(current, current.failure);
         };
         recorder.start(250);
+        bridge?.warmVoice?.();
         live.current = current;
         if (options.current.sounds) chime(true);
         meter();
@@ -425,7 +427,7 @@ export function useVoice(bridge: VoiceBridge | undefined, onAutoStop?: (text: Pr
       settle();
     });
     return open;
-  }, [close, settle]);
+  }, [bridge, close, settle]);
 
   const cancel = useCallback(() => {
     if (opening.current) {

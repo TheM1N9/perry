@@ -13,7 +13,7 @@ import { router, Stack, useIsFocused, useLocalSearchParams, useNavigation } from
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import Animated, { LayoutAnimationConfig } from "react-native-reanimated";
-import { functionName } from "@/client/backend";
+import { functionName, reuseUnchanged } from "@/client/backend";
 import { useOptionalQuery, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { PendingApproval } from "@/convex/approvals";
@@ -86,12 +86,11 @@ export default function Board() {
     void readCachedBoard(serverId).then((saved) => { if (current) setKept(saved); });
     return () => { current = false; };
   }, [serverId]);
-  const keptKey = live ? JSON.stringify(live) : null;
   useEffect(() => {
-    if (!keptKey) return;
-    const timer = setTimeout(() => writeCachedBoard(serverId, JSON.parse(keptKey) as Lanes), KEEP_AFTER_MS);
+    if (!live) return;
+    const timer = setTimeout(() => writeCachedBoard(serverId, live), KEEP_AFTER_MS);
     return () => clearTimeout(timer);
-  }, [serverId, keptKey]);
+  }, [serverId, live]);
   const lanes = live ?? last ?? kept;
   // The pages the owner is likely to open, asked ahead so they open at once: what needs them first, then the work
   // going on, then what is done.
@@ -301,17 +300,7 @@ function useStable(lanes: Lanes | null): [live: Lanes | null, last: Lanes | null
   const [held, setHeld] = useState<{ from: Lanes | null; stable: Lanes | null }>({ from: null, stable: null });
   if (!lanes) return [null, held.stable];
   if (lanes === held.from) return [held.stable, held.stable];
-  const before = new Map<string, { json: string; value: unknown }>();
-  if (held.stable) {
-    for (const item of [...held.stable.needs, ...held.stable.working, ...held.stable.next, ...held.stable.done, ...held.stable.failed]) {
-      before.set(item.id, { json: JSON.stringify(item), value: item });
-    }
-  }
-  const keep = <T extends { id: string }>(item: T): T => {
-    const seen = before.get(item.id);
-    return seen && seen.json === JSON.stringify(item) ? seen.value as T : item;
-  };
-  const stable: Lanes = { needs: lanes.needs.map(keep), working: lanes.working.map(keep), next: lanes.next.map(keep), done: lanes.done.map(keep), failed: lanes.failed.map(keep) };
+  const stable = reuseUnchanged(held.stable, lanes);
   // Derived from the last render's lanes, as React's "storing information from previous renders" does.
   setHeld({ from: lanes, stable });
   return [stable, stable];

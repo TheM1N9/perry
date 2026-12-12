@@ -1,10 +1,11 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect } from "react";
-import { useQuery } from "@/client/react";
+import { useEffect, useState } from "react";
+import { useConvex, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import { ACTIVE_CHAT, useSession } from "@/lib/session";
+import { useChatSummary } from "./chat-list";
 
 /**
  * The root opens where you are needed: a new install on the welcome page, a
@@ -14,18 +15,27 @@ import { ACTIVE_CHAT, useSession } from "@/lib/session";
 export function Home() {
   const { dashboardKey } = useSession();
   const router = useRouter();
+  const client = useConvex();
   const status = useQuery(api.dashboard.getStatus, { key: dashboardKey });
-  const chats = useQuery(api.dashboard.listChats, { key: dashboardKey });
+  const [last] = useState(() => {
+    try { return window.localStorage.getItem(ACTIVE_CHAT); }
+    catch { return null; }
+  });
+  const found = useChatSummary(last);
+  const restore = last && found === undefined ? undefined : found?.id ?? null;
 
   useEffect(() => {
-    if (!status || !chats) return;
+    if (!status) return;
     if (status.onboarding === "pending") return router.replace("/welcome");
     if (status.telegramConfigured && !status.claimed) return router.replace("/settings/telegram");
-    let last: string | null = null;
-    try { last = window.localStorage.getItem(ACTIVE_CHAT); }
-    catch { /* Open a new chat when browser storage is unavailable. */ }
-    router.replace(last && chats.some((chat) => chat.id === last) ? `/chat/${last}` : "/chat");
-  }, [status, chats, router]);
+    // Only restoring a previous chat needs the list. Load its first page while Next fetches the route.
+    if (restore === undefined) return;
+    if (restore) {
+      client.prefetchChat(dashboardKey, restore);
+      return router.replace(`/chat/${restore}`);
+    }
+    router.replace("/chat");
+  }, [status, restore, router, client, dashboardKey]);
 
   return null;
 }

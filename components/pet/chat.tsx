@@ -5,6 +5,7 @@ import { randomUUID } from "@/lib/uuid";
 import { ArrowUpIcon, ChevronDownIcon, FilePlusIcon, PlusIcon, ScanEyeIcon, SquareIcon, XIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useMutation, usePaginatedQuery, useQuery } from "@/client/react";
+import { PET_CHAT_PAGE_SIZE } from "@/client/recent-chat";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { noteHref } from "@/convex/lib/notes";
@@ -99,8 +100,11 @@ export function PetChat({ chatId, choosing = null, onChatId, draft, onDraft, ope
   const chat = useQuery(api.dashboard.getChat, chatId ? { key, id: chatId } : "skip");
   const stream = useQuery(api.turnStreams.getChatStream, chatId ? { key, id: chatId } : "skip");
   const streaming = useTypewriter(stream ?? "", chatId);
-  const { results } = usePaginatedQuery(api.dashboard.getChatMessages, chatId ? { key, id: chatId } : "skip", { initialNumItems: 30 });
-  const messages = useMemo(() => [...results].sort((a, b) => a.createdAt - b.createdAt), [results]);
+  // Load the first page alongside validation of a saved selection. getChatMessages returns an empty
+  // page for a missing chat. Keep both the content and sending gated on the confirmed id.
+  const requested = chatId ?? choosing;
+  const { results } = usePaginatedQuery(api.dashboard.getChatMessages, requested ? { key, id: requested } : "skip", { initialNumItems: PET_CHAT_PAGE_SIZE });
+  const messages = useMemo(() => chatId ? [...results].sort((a, b) => a.createdAt - b.createdAt) : [], [chatId, results]);
   const createChat = useMutation(api.dashboard.createChat);
   const sendChat = useMutation(api.dashboard.sendChat);
   const stopChat = useMutation(api.dashboard.stopChat);

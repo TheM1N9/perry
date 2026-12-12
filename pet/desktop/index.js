@@ -161,6 +161,11 @@ export function createDesktop(host) {
   const replying = new Set();
   /** A look at Perry begun as the pointer came onto the tray icon (WARM_MS), for the open that may follow. */
   let warm = null;
+  // A paired Perry reports its frame support in locate. Locally the health and version checks are independent.
+  const probeWindow = (target) => ({
+    found: (watcher?.locating() ?? locate(fetch, target)).catch(() => ({ state: "down", base: target.base })),
+    version: hasTray !== false && !target.serverId ? serverVersion(fetch, target.base) : null,
+  });
 
   const originOf = (url) => { try { return new URL(url).origin; } catch { return null; } };
   const onDashboard = () => {
@@ -225,9 +230,9 @@ export function createDesktop(host) {
       tidied = true;
       void removeOldSetup(home);
     }
-    const fresh = warm && warm.connection === connection && Date.now() - warm.at < WARM_MS ? warm.found : null;
+    const probe = warm && warm.connection === connection && Date.now() - warm.at < WARM_MS ? warm : probeWindow(connection);
     warm = null;
-    const found = await (fresh ?? locate(fetch, connection));
+    const found = await probe.found;
     if (ask !== loads || window.isDestroyed()) return;
     // Opened while the Quit before is still stopping him: the Perry who answers is going, and the next is started.
     if (found.state === "ok" && runsPerry() && !again && quitPending()) return bringBack();
@@ -249,7 +254,7 @@ export function createDesktop(host) {
     if (connection.mode === "local") leaveSetup();
     // No title bar of its own when this Perry's dashboard makes room for the window's buttons (an older one does
     // not). Window-only, its menu is in the title bar, which keeps it.
-    const own = hasTray !== false && (await serverVersion(fetch, connection.base))?.desktopFrame === 1;
+    const own = hasTray !== false && (found.desktopFrame ?? (await probe.version)?.desktopFrame) === 1;
     if (ask !== loads || window.isDestroyed()) return;
     const before = window;
     window = win.frame(own);
@@ -554,6 +559,7 @@ export function createDesktop(host) {
     if (next === "other") host.otherPerry();
     looked = true;
     if (next === "connected") {
+      host.perryReady?.(connection.base, connection.serverId);
       // Brought back, he is shown by onKept.
       if (keeper.state() !== "up") keeper.up();
       else if (screenState && ["down", "other"].includes(screenState.view) && win.window() && !onDashboard()) void load(wantedRoute);
@@ -1321,7 +1327,7 @@ export function createDesktop(host) {
       // window that opens skips that wait. Only a look, and only with no window up.
       tray.on("mouse-enter", () => {
         if (win?.window() || connection.mode === "unpaired" || (warm && Date.now() - warm.at < WARM_MS)) return;
-        warm = { at: Date.now(), connection, found: locate(fetch, connection).catch(() => ({ state: "down", base: connection.base })) };
+        warm = { at: Date.now(), connection, ...probeWindow(connection) };
       });
     }
     // With a tray, the app's menu is the application's (macOS's menu bar; Alt on the others). Window-only, it is the window's.
@@ -1408,6 +1414,8 @@ export function createDesktop(host) {
     enabled: () => enabled,
     /** Whether its window shows the Perry at this address. */
     serves: (base) => enabled && connection.mode !== "unpaired" && originOf(base) === originOf(connection.base),
+    /** The pet may have a separate pairing. Share only a pending check for the exact same address and identity. */
+    locating: (base, id) => connection?.base === base && (connection.serverId ?? null) === (id ?? null) ? watcher?.locating() : null,
     /**
      * `--reload`, after `perry update`: the page is loaded again, on the new build, a new key or not. With `newKey` (`perry pet reload`,
      * which Settings' Rotate key runs) it is left alone while its session works, whether this or the watch of

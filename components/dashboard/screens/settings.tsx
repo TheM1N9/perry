@@ -98,14 +98,14 @@ function EnginesSection() {
   return <><DefaultEngine /><GuestEngine /><Engines /><PerryUsed /></>;
 }
 
-/** Settings → Devices: what is paired, the computers Perry works on, and sync. Shown together, as Engines is, so a jump to Sync lands on it. */
+/** Start the network checks alongside the device list. Wait for the lists before placing the Sync jump target. */
 function DevicesSection() {
   const { dashboardKey } = useSession();
   const devices = useQuery(api.devices.list, { key: dashboardKey });
   const compute = useQuery(api.dashboard.getCompute, { key: dashboardKey });
   const sync = useQuery(api.sync.status, { key: dashboardKey });
-  if (devices === undefined || compute === undefined || sync === undefined) return <div aria-busy data-section-loading><ListSkeleton rows={4} /></div>;
-  return <><Devices /><Computers /><SyncDevices /></>;
+  const loading = devices === undefined || compute === undefined || sync === undefined;
+  return <><Devices />{loading ? <div aria-busy data-section-loading><ListSkeleton rows={4} /></div> : <><Computers /><SyncDevices /></>}</>;
 }
 
 /**

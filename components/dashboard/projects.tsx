@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { WarmLink } from "./warm-link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   CheckIcon, FolderIcon, FolderInputIcon, FolderOpenIcon, FolderOutputIcon, FolderPlusIcon, MoreHorizontalIcon, PencilIcon, PlusIcon, SquarePenIcon, Trash2Icon,
@@ -101,7 +101,7 @@ function Folder({ project, chats, row, onRename, onDelete }: {
           className="-mr-6 transition-opacity group-hover/menu-item:opacity-0 group-has-focus-visible/menu-item:opacity-0 motion-reduce:transition-none" />}
       </CollapsibleTrigger>
       <Tooltip>
-        <TooltipTrigger render={<SidebarMenuAction showOnHover className="right-7 after:inset-x-0" aria-label={`New chat in ${project.name}`} render={<Link href={`/chat?project=${project.id}`} />} />}>
+        <TooltipTrigger render={<SidebarMenuAction showOnHover className="right-7 after:inset-x-0" aria-label={`New chat in ${project.name}`} render={<WarmLink href={`/chat?project=${project.id}`} />} />}>
           <SquarePenIcon />
         </TooltipTrigger>
         <TooltipContent side="right">New chat in {project.name}</TooltipContent>
@@ -121,7 +121,7 @@ function Folder({ project, chats, row, onRename, onDelete }: {
       <CollapsibleContent>
         <SidebarMenuSub aria-label={`Chats in ${project.name}`} className="mr-0 gap-0.5 pr-0">
           <SidebarMenuItem>
-            <SidebarMenuButton size="sm" render={<Link href={`/chat?project=${project.id}`} />} className="text-sidebar-foreground/70">
+            <SidebarMenuButton size="sm" render={<WarmLink href={`/chat?project=${project.id}`} />} className="text-sidebar-foreground/70">
               <PlusIcon />New chat
             </SidebarMenuButton>
           </SidebarMenuItem>

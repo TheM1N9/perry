@@ -89,6 +89,7 @@ type Bridge = VoiceBridge & MeetingBridge & {
   onHotkeyState?: (listener: (state: HotkeyState) => void) => () => void;
   /** A page of the dashboard (a path), opened unlocked in the browser. */
   openDashboard: (path?: string) => void;
+  openInApp?: (path: string) => Promise<boolean>;
   reportRenderError?: () => void;
   /** A note's save, for the window to wait on before it closes (quit, update): registered by note id, the last wins; the returned function takes it back. Absent in a pet window from before. */
   setNotesFlush?: (id: string, flush: () => Promise<unknown>) => () => void;
@@ -389,9 +390,9 @@ function Pet() {
     setPadState(text);
     if (text) preferences.setItem(PAD_STORAGE, text); else preferences.removeItem(PAD_STORAGE);
   }, [preferences]);
-  const [selectedChatId, setChatIdState] = useState<PetChatId>(null);
+  const [selectedChatId, setChatIdState] = useState<PetChatId>(() => preferences.getItem(CHAT_STORAGE) as PetChatId);
   // A saved selection can belong to a deleted chat or a previous install. getChat answers null for those (an id
-  // of another install too), and only a chat it found goes to the other queries and the panel. Not the chat
+  // of another install too), and only a chat it found is shown in the panel. Not the chat
   // list: his chat can be older than its newest page.
   const petChat = useQuery(api.dashboard.getChat, selectedChatId ? { key, id: selectedChatId } : "skip");
   // While it is asked, one in the list (just picked from the menu) is trusted, so the panel does not blink; one
@@ -486,29 +487,40 @@ function Pet() {
     if (id) preferences.setItem(CHAT_STORAGE, id);
     else preferences.removeItem(CHAT_STORAGE);
   }, [preferences]);
-  useEffect(() => { setChatIdState(preferences.getItem(CHAT_STORAGE) as PetChatId); }, [preferences]);
   useEffect(() => {
     if (selectedChatId && petChat === null) setChatId(null);
   }, [selectedChatId, petChat, setChatId]);
   const askToOpen = useMutation(api.pet.askToOpen);
   const claimOpen = useMutation(api.pet.claimOpen);
+  const opening = useRef<{ timer?: number } | null>(null);
+  useEffect(() => () => {
+    window.clearTimeout(opening.current?.timer);
+    opening.current = null;
+  }, [key]);
   /**
-   * A page of the dashboard, in the browser, unlocked: in a dashboard tab
+   * The desktop app can take the link immediately. Otherwise, in a dashboard tab
    * already open, which takes it (components/dashboard/shell.tsx), or, when
    * none does in a moment, a new one. He claims it himself to open it, so it
    * is one or the other, never both. On another computer, always a new one there:
    * the tabs open elsewhere may be on Perry's computer, across the room.
    */
   const openPath = useCallback((path: string) => {
+    window.clearTimeout(opening.current?.timer);
+    const pending: { timer?: number } = {};
+    opening.current = pending;
     const openNew = () => {
+      if (opening.current !== pending) return;
       if (window.perryPet) window.perryPet.openDashboard(path);
       else window.open(path, "_blank");
     };
     if (paired) return openNew();
     void (async () => {
+      if (await window.perryPet?.openInApp?.(path) || opening.current !== pending) return;
       const request = await askToOpen({ key, path });
-      await new Promise((resolve) => window.setTimeout(resolve, TAB_CLAIMS_MS));
-      if (await claimOpen({ key, request })) openNew();
+      if (opening.current !== pending) return;
+      pending.timer = window.setTimeout(() => {
+        void claimOpen({ key, request }).then((won) => { if (won) openNew(); }, openNew);
+      }, TAB_CLAIMS_MS);
     })().catch(openNew);
   }, [key, paired, askToOpen, claimOpen]);
   /** A chat in his panel, maybe with something already typed. */
@@ -1532,14 +1544,12 @@ function Body({ mood, pose, status, level = 0, asleep, cheer = 0, glance = false
   // ready, at work, or just standing there. Dragged and waving are his own (figure).
   const rigPose: PerryPose = asleep ? "asleep" : status === "failed" ? "failed" : mood === "urgent" || glance || status === "needs" ? "needs-you"
     : tip || status === "done" ? "done" : mood === "thinking" || pose ? "working" : "idle";
-  // Asleep, he breathes, even with less motion asked for; awake, the bob and fidgets stop then.
-  const bob = asleep ? { y: [0, 2, 0], scaleY: [1, 0.97, 1], transition: { duration: 4.5, repeat: Infinity, ease: "easeInOut" as const } }
-    : reduced ? undefined
+  // At rest only the rig's occasional gestures move. A second perpetual bob would keep the whole window drawing.
+  const bob = asleep || reduced || mood === "idle" ? { rotate: 0, y: 0, scale: 1 }
       // A few fidgets, then still: his bubble and badge go on saying it, and motion that never stops stops being seen.
       : mood === "urgent" ? { rotate: [0, -5, 5, -3, 0, 0, 0], y: [0, -4, 0, 0, 0, 0, 0], transition: { duration: 2.4, repeat: 2 } }
         : mood === "thinking" ? { rotate: [0, 3, 0, -3, 0], transition: { duration: 2.8, repeat: Infinity, ease: "easeInOut" as const } }
-          : mood === "listening" ? { y: -2, scale: 1 + level * 0.06, transition: { duration: 0.08 } }
-          : { y: [0, -3, 0], transition: { duration: 3.2, repeat: Infinity, ease: "easeInOut" as const } };
+          : { y: -2, scale: 1 + level * 0.06, transition: { duration: 0.08 } };
 
   // The pointer over him, his bubble or his panel, a key, or anything new for him to say.
   useEffect(() => {

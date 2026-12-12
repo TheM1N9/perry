@@ -120,6 +120,9 @@ function anySignal(sources: AbortSignal[]) {
  * while it is asked again (stale-while-revalidate). Nothing is fetched for it meanwhile.
  */
 const IDLE_QUERY_TTL = 60_000;
+const IDLE_QUERY_LIMIT = 64;
+// Budget for ordinary inactive answers, separate from the short-lived transcript budget.
+const IDLE_QUERY_BYTES = 8 * 1024 * 1024;
 /** `keepShown`: how often a read may meet a gateway's error while the change stream is open before it fails; about half a minute. */
 const AWAY_TRIES = 10;
 
@@ -141,8 +144,8 @@ const STREAM_CHECK_MS = 5_000;
 const STREAM_STALE_MS = 20_000;
 /** A gap between two silence checks this much longer than asked for means the clock jumped. */
 const CLOCK_JUMP_MS = 10_000;
-/** How long a chat's state read ahead on hover (scheduleChatPrefetch) is held for the click, once it has come. */
-const CHAT_PREFETCH_HOLD_MS = 10_000;
+/** Maximum time to keep a single chat live while navigating to it. */
+const CHAT_PREFETCH_HOLD_MS = 5_000;
 
 /**
  * Kept current while the page is hidden. Everything else a change touches waits until the page is shown again, so a
@@ -234,10 +237,8 @@ export class BackendClient {
   private readonly keepShown: boolean;
   /** What the change stream is opened with; the dashboard needs none, its cookie goes along. */
   private streamKey?: string;
-  private hoverTimer?: ReturnType<typeof setTimeout>;
-  private prefetching = false;
   private activeQueries = 0;
-  private queryWaiters = new Set<() => void>();
+  private queryWaiters = new Map<Subscription, () => void>();
   /** Background queries a change left to ask again, and the round that asks them (askInBackground). */
   private backgroundDue = new Set<Subscription>();
   private backgroundTimer?: ReturnType<typeof setTimeout>;
@@ -249,8 +250,8 @@ export class BackendClient {
   private stopWatchingVisibility?: () => void;
   /** While the change stream is open or waiting to be: opens it again now if it has gone quiet, and says whether it did. */
   private reviveStaleStream?: () => boolean;
-  /** A hovered chat's state, held a moment for the click (scheduleChatPrefetch): one chat at a time. */
-  private chatHold?: { stop: () => void; timer?: ReturnType<typeof setTimeout> };
+  /** A hovered chat's state, held a moment for the click (prefetchChat): one chat at a time. */
+  private chatHold?: { key: string; id: string; stop: () => void; timer: ReturnType<typeof setTimeout> };
   /** Lets pagination discard its load-more fallback on redaction/session changes. */
   chatCacheGeneration = 0;
   /**
@@ -302,7 +303,7 @@ export class BackendClient {
   constructor(base = "", options: { adminKey?: string; key?: string; fetch?: BackendFetch; idle?: { ttlMs: number; limit: number }; keepShown?: boolean } = {}) {
     this.base = base.replace(/\/+$/, "");
     this.idleTtl = options.idle?.ttlMs ?? IDLE_QUERY_TTL;
-    this.idleLimit = options.idle?.limit ?? Infinity;
+    this.idleLimit = options.idle?.limit ?? IDLE_QUERY_LIMIT;
     this.keepShown = options.keepShown ?? false;
     this.adminKey = options.adminKey;
     this.streamKey = options.key ?? options.adminKey;
@@ -474,10 +475,20 @@ export class BackendClient {
 
   // --- Live queries ---------------------------------------------------------------
 
+  /** Expiry timers can run late after sleep. Check just the requested entry on React's snapshot path. */
+  private lookup(key: string) {
+    const sub = this.subscriptions.get(key);
+    if (sub?.idleAt !== undefined && Date.now() - sub.idleAt >= (isChatHistory(sub.name) ? RECENT_CHAT_TTL : this.idleTtl)) {
+      clearTimeout(sub.expiry);
+      this.subscriptions.delete(key);
+      return undefined;
+    }
+    return sub;
+  }
+
   /** The current state of a live query; subscribe() keeps it current. */
   snapshot(name: string, args: unknown): { value?: unknown; error?: Error; loaded: boolean } {
-    this.pruneRecentChats();
-    const sub = this.subscriptions.get(keyOf(name, args));
+    const sub = this.lookup(keyOf(name, args));
     if (!sub) return { loaded: false };
     if (sub.override) return { value: sub.override.value, loaded: true };
     return { value: sub.value, error: sub.error, loaded: sub.loaded };
@@ -499,10 +510,9 @@ export class BackendClient {
    */
   subscribe(name: string, args: unknown, listener: Listener, options: { background?: boolean } = {}): () => void {
     if (this.closed) return () => {};
-    this.pruneRecentChats();
     const stableArgs: unknown = JSON.parse(JSON.stringify(args ?? {}));
     const key = keyOf(name, stableArgs);
-    let sub = this.subscriptions.get(key);
+    let sub = this.lookup(key);
     if (!sub) {
       sub = { name, args: stableArgs, reads: null, loaded: false, listeners: new Set(), inFlight: null, again: false, revision: 0 };
       this.subscriptions.set(key, sub);
@@ -565,6 +575,10 @@ export class BackendClient {
 
   private keepIdle(key: string, sub: Subscription) {
     if (this.subscriptions.get(key) !== sub) return;
+    // A change may be waiting for the next background batch when a hover ends. Don't
+    // turn a transcript due for replacement into an idle copy of a deleted message.
+    const keepHistory = sub.retainedBytes && !sub.missed && !sub.deferred && !sub.again
+      && !this.refreshPending?.due.has(sub) && !this.backgroundDue.has(sub);
     clearTimeout(sub.expiry);
     clearTimeout(sub.retry);
     sub.retry = undefined;
@@ -580,9 +594,10 @@ export class BackendClient {
     // Map insertion order is the LRU order, including visits in the same millisecond.
     this.subscriptions.delete(key);
     this.subscriptions.set(key, sub);
-    const retained = !sub.error && sub.retainedBytes;
     // A failed snapshot would throw before a retry can mount and subscribe.
-    const ttl = sub.error || this.outlived(sub) ? 0 : isChatHistory(sub.name) ? (retained ? RECENT_CHAT_TTL : 0) : isChatPayload(sub.name) ? 0 : this.idleTtl;
+    const ttl = !sub.loaded || sub.error || this.outlived(sub) ? 0
+      : isChatHistory(sub.name) ? (keepHistory ? RECENT_CHAT_TTL : 0)
+      : isChatPayload(sub.name) ? 0 : this.idleTtl;
     if (!ttl) {
       if (this.subscriptions.get(key) === sub) this.subscriptions.delete(key);
       return;
@@ -590,31 +605,23 @@ export class BackendClient {
     sub.expiry = setTimeout(() => {
       if (sub.listeners.size === 0 && this.subscriptions.get(key) === sub) this.subscriptions.delete(key);
     }, ttl);
-    this.pruneRecentChats();
-    if (Number.isFinite(this.idleLimit)) this.pruneIdle();
+    this.pruneIdle(isChatHistory(sub.name));
   }
 
-  /** Past `idle.limit` idle queries (chat history has its own bound), the least recently shown go. */
-  private pruneIdle() {
-    const idle = [...this.subscriptions.entries()].filter(([, sub]) => sub.idleAt !== undefined && !sub.listeners.size && !isChatHistory(sub.name) && !sub.inFlight);
-    for (const [key, sub] of idle.slice(0, Math.max(0, idle.length - this.idleLimit))) {
-      clearTimeout(sub.expiry);
-      this.subscriptions.delete(key);
-    }
-  }
-
-  private pruneRecentChats() {
-    let bytes = 0;
-    let count = 0;
-    const idle = [...this.subscriptions.entries()].filter(([, sub]) => sub.idleAt !== undefined && isChatHistory(sub.name)).reverse();
-    for (const [key, sub] of idle) {
-      const size = !sub.error && sub.retainedBytes;
-      // In-flight prefetches have no value yet; they are bounded separately.
-      if (sub.inFlight && !sub.loaded) continue;
-      if (!size || Date.now() - sub.idleAt! >= RECENT_CHAT_TTL || ++count > RECENT_CHAT_LIMIT || bytes + size > RECENT_CHAT_BYTES) {
+  /** Only adding an idle answer can exceed its pool's budget. Keep the most recent answers that fit. */
+  private pruneIdle(history: boolean) {
+    let bytes = history ? RECENT_CHAT_BYTES : IDLE_QUERY_BYTES;
+    let count = history ? RECENT_CHAT_LIMIT : this.idleLimit;
+    for (const [key, sub] of [...this.subscriptions].reverse()) {
+      if (sub.idleAt === undefined || isChatHistory(sub.name) !== history) continue;
+      const size = (sub.retainedBytes ?? 0) + key.length * 2;
+      if (count <= 0 || size > bytes) {
         clearTimeout(sub.expiry);
         this.subscriptions.delete(key);
-      } else bytes += size;
+      } else {
+        bytes -= size;
+        count--;
+      }
     }
   }
 
@@ -636,38 +643,21 @@ export class BackendClient {
     }
   }
 
-  /** One shared intent timer, one request at a time; no background transcript sweep. */
-  scheduleChatPrefetch(key: string, id: string): () => void {
-    clearTimeout(this.hoverTimer);
-    const timer = setTimeout(() => {
-      if (this.closed || this.prefetching) return;
-      this.holdChat(key, id);
-      const args = { key, id, paginationOpts: { numItems: CHAT_PAGE_SIZE, cursor: null } };
-      if (this.snapshot("dashboard:getChatMessages", args).loaded) return;
-      this.prefetching = true;
-      const stop = this.subscribe("dashboard:getChatMessages", args, () => {});
-      const sub = this.subscriptions.get(keyOf("dashboard:getChatMessages", args));
-      const done = () => { stop(); this.prefetching = false; };
-      if (sub?.inFlight) void sub.inFlight.finally(done);
-      else done();
-    }, 140);
-    this.hoverTimer = timer;
-    return () => clearTimeout(timer);
-  }
-
-  /**
-   * The chat itself and its runs, by the arguments the chat screen asks with (components/dashboard/chat/chat-screen.tsx),
-   * held a moment for the click. Unlike its first page of messages, nothing of a chat is kept once no screen shows it
-   * (recent-chat.ts), so these are held by a listener of their own, in the background (subscribe), and let go after
-   * CHAT_PREFETCH_HOLD_MS or when another chat is hovered: one chat is held at a time.
-   */
-  private holdChat(key: string, id: string) {
+  /** Keep one intended chat through navigation, so mounting the screen joins even a completed read. */
+  prefetchChat(key: string, id: string) {
+    if (this.closed || (this.chatHold?.key === key && this.chatHold.id === id)) return;
     this.releaseChatHold();
     const args = { key, id };
-    const stops = ["dashboard:getChat", "dashboard:getChatRuns"].map((name) => this.subscribe(name, args, () => {}, { background: true }));
-    const hold: NonNullable<BackendClient["chatHold"]> = { stop: () => { for (const stop of stops) stop(); } };
-    hold.timer = setTimeout(() => { if (this.chatHold === hold) this.releaseChatHold(); }, CHAT_PREFETCH_HOLD_MS);
-    this.chatHold = hold;
+    const page = { ...args, paginationOpts: { numItems: CHAT_PAGE_SIZE, cursor: null } };
+    const reads: [string, unknown][] = [
+      ["dashboard:getChatMessages", page], ["dashboard:getChat", args], ["dashboard:getChatRuns", args],
+    ];
+    const stops = reads.map(([name, input]) => this.subscribe(name, input, () => {
+      const result = this.snapshot(name, input);
+      if (result.error || (name === "dashboard:getChat" && result.value === null)) this.releaseChatHold();
+    }, { background: true }));
+    this.chatHold = { key, id, stop: () => { for (const stop of stops) stop(); },
+      timer: setTimeout(() => this.releaseChatHold(), CHAT_PREFETCH_HOLD_MS) };
   }
 
   private releaseChatHold() {
@@ -680,7 +670,6 @@ export class BackendClient {
   /** Call synchronously on lock/unlock, before another session can render. */
   clearChatCache(error?: Error) {
     this.chatCacheGeneration++;
-    clearTimeout(this.hoverTimer);
     this.releaseChatHold();
     const optimistic = this.discardOptimisticUpdates();
     for (const [key, sub] of this.subscriptions) {
@@ -728,11 +717,22 @@ export class BackendClient {
     for (const listener of [...sub.listeners]) listener();
   }
 
+  /** Pick at dispatch time: a prefetched query may now have a screen waiting for it. FIFO within each class. */
+  private nextQuery() {
+    let visible: (() => void) | undefined;
+    for (const [sub, grant] of this.queryWaiters) {
+      if (this.inBackground(sub)) continue;
+      if (!sub.loaded) return grant;
+      visible ??= grant;
+    }
+    return visible ?? this.queryWaiters.values().next().value;
+  }
+
   /** Bound reconnect/refresh bursts while leaving admission for writes and the other clients. */
-  private querySlot(signal: AbortSignal): Promise<() => void> {
+  private querySlot(sub: Subscription, signal: AbortSignal): Promise<() => void> {
     return new Promise((resolve, reject) => {
       const grant = () => {
-        this.queryWaiters.delete(grant);
+        this.queryWaiters.delete(sub);
         signal.removeEventListener("abort", abort);
         this.activeQueries++;
         let released = false;
@@ -740,13 +740,13 @@ export class BackendClient {
           if (released) return;
           released = true;
           this.activeQueries--;
-          this.queryWaiters.values().next().value?.();
+          this.nextQuery()?.();
         });
       };
-      const abort = () => { this.queryWaiters.delete(grant); signal.removeEventListener("abort", abort); reject(signal.reason); };
+      const abort = () => { this.queryWaiters.delete(sub); signal.removeEventListener("abort", abort); reject(signal.reason); };
       if (signal.aborted) { abort(); return; }
       if (this.activeQueries < 4) grant();
-      else { this.queryWaiters.add(grant); signal.addEventListener("abort", abort, { once: true }); }
+      else { this.queryWaiters.set(sub, grant); signal.addEventListener("abort", abort, { once: true }); }
     });
   }
 
@@ -762,13 +762,16 @@ export class BackendClient {
         // Asked now, so no longer left for the page being shown.
         this.hiddenDue.delete(sub);
         const revision = sub.revision;
-        const generation = this.unshownGeneration;
         const controller = new AbortController();
         sub.controller = controller;
         let release: (() => void) | undefined;
         const waiting = anySignal([this.lifetime.signal, controller.signal]);
         try {
-          release = await this.querySlot(waiting.signal);
+          release = await this.querySlot(sub, waiting.signal);
+          if (this.closed || revision !== sub.revision || controller.signal.aborted) continue;
+          // Changes received while queued are covered by this request. Only changes after dispatch need a rerun.
+          sub.again = false;
+          const generation = this.unshownGeneration;
           const have = sub.loaded && !sub.error && sub.etag && sub.text !== undefined ? { etag: sub.etag, text: sub.text } : undefined;
           let result: Answer<unknown>;
           try { result = await this.call(sub.name, sub.args, { signal: controller.signal, have }); }
@@ -795,10 +798,12 @@ export class BackendClient {
           sub.at = result.at;
           // What says the same as before keeps its objects, so only the rows that changed draw again.
           if (changed) sub.value = reuseUnchanged(sub.value, result.same ? JSON.parse(text) : result.value);
-          sub.retainedBytes = retainedChatBytes(sub.name, sub.args, sub.value);
-          const optimistic = this.replayOptimisticUpdates();
+          // Reuse the wire text to estimate the decoded result and (when present) its patch base.
+          sub.retainedBytes = isChatHistory(sub.name) ? retainedChatBytes(sub.name, sub.args, sub.value, text)
+            : (text?.length ?? 0) * (sub.etag ? 4 : 2) + 1024;
+          const optimistic = this.optimisticUpdates.size ? this.replayOptimisticUpdates() : undefined;
           // The same answer as the one kept is told too: it is now the current one (isCurrent, isOutlived).
-          if ((changed || confirmed) && !optimistic.has(sub)) this.notify(sub);
+          if ((changed || confirmed) && !optimistic?.has(sub)) this.notify(sub);
         } catch (error) {
           if (revision !== sub.revision || this.closed) continue;
           if (controller.signal.aborted) continue;
@@ -930,7 +935,7 @@ export class BackendClient {
         return false;
       });
     }
-    return this.ask(changed, scrubbed);
+    return this.ask(changed, scrubbed, reopened);
   }
 
   /** The page is hidden in a browser: not the phone app, the runner or a script, which have no document. */
@@ -957,17 +962,20 @@ export class BackendClient {
     if (!this.hiddenDue.size || this.closed) return;
     const due = [...this.hiddenDue].filter((sub) => sub.listeners.size > 0 && this.subscriptions.get(keyOf(sub.name, sub.args)) === sub);
     this.hiddenDue.clear();
-    void this.ask(due, () => false);
+    void this.ask(due, () => false, true);
   }
 
   /** Ask these again: what a screen shows together after a moment (batched), what only the background keeps later. */
-  private ask(changed: Subscription[], scrubbed: (sub: Subscription) => boolean): Promise<unknown> {
+  private ask(changed: Subscription[], scrubbed: (sub: Subscription) => boolean, immediate = false): Promise<unknown> {
     // Kept only in the background: asked again later, unless emptied above, which is asked now, after what is on screen.
     const later = changed.filter((sub) => this.inBackground(sub) && !scrubbed(sub));
     if (later.length) this.askInBackground(later);
     const now = changed.filter((sub) => !later.includes(sub));
     const due = [...now.filter((sub) => !this.inBackground(sub)), ...now.filter((sub) => this.inBackground(sub))];
     if (!due.length) return Promise.resolve();
+    // A reconnect or a tab becoming visible is already one batch. Start now so queued first reads cover
+    // the gap, instead of sending a second wave after those reads have left.
+    if (immediate) return Promise.all(due.map(sub => this.fetch(sub)));
     if (this.refreshPending) { for (const sub of due) this.refreshPending.due.set(sub, sub.revision); return this.refreshPending.promise; }
     let resolve!: (value: unknown) => void;
     const promise = new Promise<unknown>(done => { resolve = done; });
@@ -1185,7 +1193,6 @@ export class BackendClient {
   close() {
     this.closed = true;
     this.lifetime.abort();
-    clearTimeout(this.hoverTimer);
     clearTimeout(this.backgroundTimer);
     this.releaseChatHold();
     this.stopWatchingVisibility?.();
