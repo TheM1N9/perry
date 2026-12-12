@@ -14,6 +14,7 @@ const path = require("node:path");
  * @property {string} name The target and its folder under ios/.
  * @property {string} bundleSuffix Appended to the app's bundle id, with a dot.
  * @property {string[]} sources Absolute paths of the Swift files to compile into it.
+ * @property {string[]} [resources] Absolute paths of files (an image) to bundle with it.
  * @property {Record<string, unknown>} info The extension's Info.plist, besides the usual keys.
  * @property {string[]} frameworks
  * @property {Record<string, unknown>} [entitlements] Written as `<name>.entitlements` when given.
@@ -42,6 +43,10 @@ const withIosExtension = (config, options) => withXcodeProject(config, (config) 
     fs.copyFileSync(source, path.join(folder, path.basename(source)));
     return path.basename(source);
   });
+  const resources = (options.resources ?? []).map((source) => {
+    fs.copyFileSync(source, path.join(folder, path.basename(source)));
+    return path.basename(source);
+  });
   const entitlements = options.entitlements ? `${name}.entitlements` : undefined;
   if (entitlements) fs.writeFileSync(path.join(folder, entitlements), plist(options.entitlements));
   fs.writeFileSync(path.join(folder, "Info.plist"), plist({
@@ -67,11 +72,11 @@ const withIosExtension = (config, options) => withXcodeProject(config, (config) 
   objects.PBXTargetDependency ??= {};
   objects.PBXContainerItemProxy ??= {};
   const target = project.addTarget(name, "app_extension", name, bundleId);
-  const group = project.addPbxGroup([...files, "Info.plist", ...(entitlements ? [entitlements] : [])], name, name);
+  const group = project.addPbxGroup([...files, ...resources, "Info.plist", ...(entitlements ? [entitlements] : [])], name, name);
   const mainGroup = project.getFirstProject().firstProject.mainGroup;
   project.addToPbxGroup(group.uuid, mainGroup);
   project.addBuildPhase(files.filter((file) => file.endsWith(".swift")), "PBXSourcesBuildPhase", "Sources", target.uuid);
-  project.addBuildPhase([], "PBXResourcesBuildPhase", "Resources", target.uuid);
+  project.addBuildPhase(resources, "PBXResourcesBuildPhase", "Resources", target.uuid);
   project.addBuildPhase(options.frameworks.map((framework) => `${framework}.framework`), "PBXFrameworksBuildPhase", "Frameworks", target.uuid);
 
   // Build settings, on both configurations.

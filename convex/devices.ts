@@ -81,6 +81,7 @@ export async function forgetDevice(ctx: MutationCtx, id: Id<"petDevices">, why: 
   await ctx.db.delete(id);
   for (const row of await ctx.db.query("petPresence").collect()) if (row.device === id) await ctx.db.delete(row._id);
   for (const row of await ctx.db.query("pushTokens").withIndex("by_device", (q) => q.eq("device", id)).collect()) await ctx.db.delete(row._id);
+  for (const row of await ctx.db.query("liveActivities").withIndex("by_device", (q) => q.eq("device", id)).collect()) await ctx.db.delete(row._id);
   for (const row of await ctx.db.query("screenLooks").withIndex("by_status", (q) => q.eq("status", "asked")).collect()) {
     if (row.device === id) await ctx.db.patch(row._id, { status: "failed", error: why });
   }

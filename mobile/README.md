@@ -309,6 +309,37 @@ To check on a phone: start a recording and lock the phone (lock screen and Dynam
 there, then Stop (the notes open when the app is next shown); also with Live Activities switched off in Settings → Perry (recording
 still works), and after force-quitting the app mid-recording (the activity goes when a button is pressed or the app next opens).
 
+### A running reply on the lock screen and in the Dynamic Island
+
+While Perry works on a message you sent from this phone, and the app goes to the background (or you leave that chat), iPhone shows
+a second Live Activity, in the same widget extension and module as the recording's (`plugins/live-activity/ChatWidget.swift`,
+`modules/perry-live-activity/ios/Chat*.swift`). Compact: Perry's avatar, and a working dot with the time; minimal: the avatar
+with a dot. Expanded and on the lock screen: the chat's title, the step in the chat's own words ("Reading the topics doc"), the
+time and one Stop button. States: working; **Needs you** (an approval or question waits; a tap opens the chat); **Reply ready**
+with the reply's first line, kept a few minutes; failed or stopped, one line. The clock is the system's timer view. A tap opens
+the chat (`perry:///chat/<id>`); Stop is a `LiveActivityIntent` that runs in the app's process and calls `dashboard.stopChat`, the
+chat's own Stop. One chat at a time: the newest replaces the older. Unpairing, or Perry's vault changing, ends it at once; with
+Perry's notification previews off it says only "Perry" and "Working".
+
+Two ways to keep it current (`src/chats/live-activity.ts` and `live-activity-watch.tsx`; `convex/liveActivity.ts`):
+
+- **Push (builds with push, the main path).** The phone gives Perry the system's token for starting an activity (iOS 17.2+) and one
+  for the activity, tells it which chat it follows and whether the app is away; on each step, question, approval and the end of the
+  reply the computer sends an ActivityKit push (`apns-push-type: liveactivity`, topic `<bundle id>.push-type.liveactivity`), at most
+  one every 8 seconds, and starts the activity itself when the app is asleep. Straight to Apple (Expo's push service cannot send
+  these), so it needs an APNs key on the computer: `PERRY_APNS_KEY_FILE` (the `.p8`), `PERRY_APNS_KEY_ID`, `PERRY_APNS_TEAM_ID`,
+  and `PERRY_APNS_ENV=development` for an app built from Xcode (default: production); `PERRY_APNS_TOPIC` if the bundle id isn't
+  `app.perry.mobile`. Without the key nothing is sent. One row a phone (`liveActivities`), replaced in place, cleared when the
+  activity ends, deleted with the phone.
+- **The app's own updates (always, and all a `PERRY_IOS_PUSH=off` build has).** While the app is awake it updates the activity when
+  the step or state changes, at most every 4 seconds, with a 60 s stale date it renews every 45 s; asleep, the activity goes stale
+  and says "Open Perry to see progress". Starting it needs the app in front, so it starts as the app goes to the background.
+
+To check on a phone: send a message, lock the phone, and watch the Dynamic Island and lock screen change step; a command that needs
+approval says "Needs you" and a tap opens that chat; Stop on the lock screen stops the reply; "Reply ready" and its first line
+stay a few minutes; unpair (or change the vault) mid-reply and it goes; with push, force-quit the app mid-reply and the computer
+keeps it moving; with `PERRY_IOS_PUSH=off`, the same with the app awake, and "Open Perry to see progress" once it sleeps.
+
 ### The share sheet
 
 Share a link, photo, PDF, file or text from any app to **Perry**: a small sheet asks where it goes (New chat, Add as to-do, or one

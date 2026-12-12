@@ -840,46 +840,50 @@ export type Activity = {
  * of this chat, or with no chat given, whatever turn is running anywhere (a
  * job, a Telegram message). Null when there is nothing to say.
  */
+export async function readActivity(ctx: QueryCtx, id?: Id<"conversations">): Promise<Activity | null> {
+  const run = id
+    ? await ctx.db.query("runs").withIndex("by_conversation", (q) => q.eq("conversationId", id!)).order("desc").first()
+    : await ctx.db.query("runs").withIndex("by_status_started", (q) => q.eq("status", "running")).order("desc").first();
+  if (!run) return null;
+  const running = run.status === "running";
+  const spans = (await ctx.db.query("runSpans").withIndex("by_run", (q) => q.eq("runId", run._id)).collect())
+    .filter((span) => span.kind !== "commentary")
+    .sort((a, b) => a.startedAt - b.startedAt);
+  let step: Activity["step"];
+  let recent: Activity["recent"];
+  if (running) {
+    const asking = (await ctx.db.query("approvals")
+      .withIndex("by_status", (q) => q.eq("status", "pending").gt("createdAt", Date.now() - APPROVAL_TTL_MS))
+      .collect()).find((row) => row.conversationId === run.conversationId);
+    const live = [...spans].reverse().find((span) => span.status === "running");
+    const last = spans.at(-1);
+    const turn = await ctx.db.query("codexTurns").withIndex("by_conversation_status", (q) => q.eq("conversationId", run.conversationId).eq("status", "running")).first();
+    const ended = last ? last.startedAt + (last.durationMs ?? 0) : run.startedAt;
+    const runner = turn?.runnerId ? await ctx.db.get(turn.runnerId) : null;
+    const health = turn ? turnHealth(turn, runner, Date.now()) : null;
+    if (health?.unresponsive) step = { label: "Computer unresponsive", pose: "waiting", since: health.lastAliveAt, live: false };
+    else if (asking) step = { ...WAITING, since: asking.createdAt, live: true };
+    else if (live) step = { ...describeStep(live), since: live.startedAt, live: true };
+    else step = { ...(turn && streaming(turn) ? WRITING : STARTING), since: ended, live: false };
+    if (last && last.status !== "running" && last.kind !== "reasoning") recent = { ...describeStep(last), since: last.startedAt, endedAt: ended };
+  }
+  const chat = id ? null : await ctx.db.get(run.conversationId);
+  return {
+    conversationId: run.conversationId,
+    ...(chat ? { chat: titleOf(chat) } : {}),
+    running,
+    startedAt: run.startedAt,
+    ...(step ? { step } : {}),
+    ...(recent ? { recent } : {}),
+    summary: running ? "" : summarize(spans),
+  };
+}
+
 export const getActivity = query({
   args: { key: vKey, id: v.optional(v.id("conversations")) },
   handler: async (ctx, args): Promise<Activity | null> => {
     assertDashboardKey(args.key);
-    const run = args.id
-      ? await ctx.db.query("runs").withIndex("by_conversation", (q) => q.eq("conversationId", args.id!)).order("desc").first()
-      : await ctx.db.query("runs").withIndex("by_status_started", (q) => q.eq("status", "running")).order("desc").first();
-    if (!run) return null;
-    const running = run.status === "running";
-    const spans = (await ctx.db.query("runSpans").withIndex("by_run", (q) => q.eq("runId", run._id)).collect())
-      .filter((span) => span.kind !== "commentary")
-      .sort((a, b) => a.startedAt - b.startedAt);
-    let step: Activity["step"];
-    let recent: Activity["recent"];
-    if (running) {
-      const asking = (await ctx.db.query("approvals")
-        .withIndex("by_status", (q) => q.eq("status", "pending").gt("createdAt", Date.now() - APPROVAL_TTL_MS))
-        .collect()).find((row) => row.conversationId === run.conversationId);
-      const live = [...spans].reverse().find((span) => span.status === "running");
-      const last = spans.at(-1);
-      const turn = await ctx.db.query("codexTurns").withIndex("by_conversation_status", (q) => q.eq("conversationId", run.conversationId).eq("status", "running")).first();
-      const ended = last ? last.startedAt + (last.durationMs ?? 0) : run.startedAt;
-      const runner = turn?.runnerId ? await ctx.db.get(turn.runnerId) : null;
-      const health = turn ? turnHealth(turn, runner, Date.now()) : null;
-      if (health?.unresponsive) step = { label: "Computer unresponsive", pose: "waiting", since: health.lastAliveAt, live: false };
-      else if (asking) step = { ...WAITING, since: asking.createdAt, live: true };
-      else if (live) step = { ...describeStep(live), since: live.startedAt, live: true };
-      else step = { ...(turn && streaming(turn) ? WRITING : STARTING), since: ended, live: false };
-      if (last && last.status !== "running" && last.kind !== "reasoning") recent = { ...describeStep(last), since: last.startedAt, endedAt: ended };
-    }
-    const chat = args.id ? null : await ctx.db.get(run.conversationId);
-    return {
-      conversationId: run.conversationId,
-      ...(chat ? { chat: titleOf(chat) } : {}),
-      running,
-      startedAt: run.startedAt,
-      ...(step ? { step } : {}),
-      ...(recent ? { recent } : {}),
-      summary: running ? "" : summarize(spans),
-    };
+    return await readActivity(ctx, args.id);
   },
 });
 

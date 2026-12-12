@@ -1,7 +1,7 @@
 Pod::Spec.new do |s|
   s.name           = 'PerryLiveActivity'
   s.version        = '1.0.0'
-  s.summary        = "Shows the phone's meeting recording on the lock screen and in the Dynamic Island."
+  s.summary        = "Shows the phone's meeting recording and a running chat reply on the lock screen and in the Dynamic Island."
   s.author         = 'Perry'
   s.license        = 'MIT'
   s.homepage       = 'https://github.com/TheM1N9/perry'

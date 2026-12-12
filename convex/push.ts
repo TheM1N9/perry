@@ -123,6 +123,91 @@ export const unregister = mutation({
     assertDashboardKey(args.key);
     const device = await phone(ctx, args.device);
     for (const row of await tokensOf(ctx, device._id)) await ctx.db.delete(row._id);
+    for (const row of await ctx.db.query("liveActivities").withIndex("by_device", (q) => q.eq("device", device._id)).collect()) await ctx.db.delete(row._id);
+    return null;
+  },
+});
+
+// --- The Live Activity of a running reply (liveActivity.ts) --------------------------------------------
+
+const HEX = /^[0-9a-f]{32,400}$/i;
+
+/** This phone's row for it, made when it has none. */
+async function activityRow(ctx: MutationCtx, device: Id<"petDevices">): Promise<Doc<"liveActivities">> {
+  const found = await ctx.db.query("liveActivities").withIndex("by_device", (q) => q.eq("device", device)).collect();
+  // One a phone: any other is left from a race and goes.
+  for (const extra of found.slice(1)) await ctx.db.delete(extra._id);
+  if (found[0]) return found[0];
+  return (await ctx.db.get(await ctx.db.insert("liveActivities", { device })))!;
+}
+
+/** The system's token for starting the activity by push, once it has one and whenever it changes: one a phone. */
+export const setActivityStartToken = mutation({
+  args: { key: v.string(), device: v.optional(v.id("petDevices")), token: v.string() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    assertDashboardKey(args.key);
+    const device = await phone(ctx, args.device);
+    if (!HEX.test(args.token)) throw new ArgumentError("That is not a Live Activity token.");
+    await ctx.db.patch((await activityRow(ctx, device._id))._id, { startToken: args.token });
+    return null;
+  },
+});
+
+/** The chat the owner just sent a message in from this phone: the one whose reply the activity follows. A new one replaces the old. */
+export const followActivityChat = mutation({
+  args: { key: v.string(), device: v.optional(v.id("petDevices")), chatId: v.string() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    assertDashboardKey(args.key);
+    const device = await phone(ctx, args.device);
+    const chat = ctx.db.normalizeId("conversations", args.chatId);
+    if (!chat) throw new ArgumentError("That is not a chat.");
+    const row = await activityRow(ctx, device._id);
+    if (row.follows !== chat) await ctx.db.patch(row._id, { follows: chat, token: undefined, startedAt: undefined, lastPushAt: undefined, lastSaid: undefined, scheduled: undefined });
+    return null;
+  },
+});
+
+/** Whether the app is away from that chat (in the background, or on another screen). Back at it, the activity is taken down. */
+export const setActivityAway = mutation({
+  args: { key: v.string(), device: v.optional(v.id("petDevices")), away: v.boolean() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    assertDashboardKey(args.key);
+    const device = await phone(ctx, args.device);
+    const row = await activityRow(ctx, device._id);
+    if (row.away === args.away) return null;
+    await ctx.db.patch(row._id, { away: args.away });
+    if (!args.away && row.token) await ctx.scheduler.runAfter(0, internal.liveActivity.deliver, { id: row._id, end: { state: "gone", step: "" } });
+    return null;
+  },
+});
+
+/** The system's token for the activity shown for a chat's reply; a new one replaces what was there. */
+export const setActivityToken = mutation({
+  args: { key: v.string(), device: v.optional(v.id("petDevices")), chatId: v.string(), token: v.string() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    assertDashboardKey(args.key);
+    const device = await phone(ctx, args.device);
+    const chat = ctx.db.normalizeId("conversations", args.chatId);
+    if (!chat || !HEX.test(args.token)) throw new ArgumentError("That is not a Live Activity token.");
+    const row = await activityRow(ctx, device._id);
+    await ctx.db.patch(row._id, { follows: chat, token: args.token, ...(row.token === args.token ? {} : { lastSaid: undefined }) });
+    return null;
+  },
+});
+
+/** The activity ended on the phone: its token goes, and the chat is no longer followed. */
+export const clearActivityToken = mutation({
+  args: { key: v.string(), device: v.optional(v.id("petDevices")) },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    assertDashboardKey(args.key);
+    const device = await phone(ctx, args.device);
+    const row = await activityRow(ctx, device._id);
+    await ctx.db.patch(row._id, { follows: undefined, token: undefined, startedAt: undefined, lastPushAt: undefined, lastSaid: undefined, scheduled: undefined });
     return null;
   },
 });
