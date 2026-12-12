@@ -53,7 +53,8 @@ function load(): Account | null {
     };
   } catch (error) {
     // Said once a minute at most (the next check): never the key.
-    console.warn(`[perry] Android push is off: the FCM service account is unusable (${error instanceof Error ? error.message.slice(0, 120) : "unreadable"}).`);
+    // Never the error's own text: a JSON parse error can quote the key.
+    console.warn(`[perry] Android push is off: the FCM service account is unusable (${error instanceof SyntaxError ? "it is not valid JSON" : error instanceof Error && error.message.startsWith("it lacks") ? error.message : "it could not be read"}).`);
   }
   return account;
 }
@@ -120,7 +121,11 @@ const resultOf = async (response: Response): Promise<PushResult> => {
     backoffUntil = Date.now() + BACKOFF_MS;
     return { status: "retry", error: `FCM answered ${response.status} ${status}.` };
   }
-  if (response.status === 401 || response.status === 403) access = undefined;
+  // The access token was refused (revoked, or expired early): a new one is asked for, and the message tried again.
+  if (response.status === 401) {
+    access = undefined;
+    return { status: "retry", error: "FCM did not accept the access token." };
+  }
   // convex/push.ts drops a token whose error is "DeviceNotRegistered". INVALID_ARGUMENT is the token's own fault only when it says so.
   if (status === "UNREGISTERED" || response.status === 404 || status === "INVALID_ARGUMENT" && /registration token|not a valid FCM/i.test(failure.error?.message ?? "")) {
     return { status: "error", error: "DeviceNotRegistered" };

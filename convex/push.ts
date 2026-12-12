@@ -111,6 +111,11 @@ export const register = mutation({
     // An Android phone's own token goes straight to Firebase; any other is Expo's.
     const provider = platform === "android" && FCM_TOKEN.test(args.token) && !TOKEN.test(args.token) ? "fcm" as const : "expo" as const;
     if (provider === "expo" && !TOKEN.test(args.token)) throw new ArgumentError("That is not a push token.");
+    // Nothing to push an Android phone with: no token is kept (it would stand in for Telegram or WhatsApp), and the phone is told.
+    if (provider === "fcm" && !fcmConfigured()) {
+      for (const row of await tokensOf(ctx, device._id)) await ctx.db.delete(row._id);
+      return { notify: prefsOf(device), sending: false };
+    }
     const same = await ctx.db.query("pushTokens").withIndex("by_token", (q) => q.eq("token", args.token)).collect();
     const kept = same.find((row) => row.device === device._id);
     for (const row of [...same, ...await tokensOf(ctx, device._id)]) {
