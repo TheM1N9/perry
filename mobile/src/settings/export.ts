@@ -2,6 +2,15 @@ import { Platform } from "react-native";
 import { Directory, File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
 
+/** A share may outlive the chooser on Android, but must not outlive the pairing. */
+export function clearExports() {
+  if (Platform.OS === "web") return;
+  try {
+    const dir = new Directory(Paths.cache, "exports");
+    if (dir.exists) dir.delete();
+  } catch { /* The cache may already be gone. */ }
+}
+
 /** Native download goes straight to disk, including over Anywhere. */
 export async function exportData(server: { url: string; key: string }, signal: AbortSignal) {
   const dir = new Directory(Paths.cache, "exports");

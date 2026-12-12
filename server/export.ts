@@ -44,7 +44,8 @@ function redactor(db: DatabaseSync) {
   const short = new Set<string>();
   function remember(value?: string) {
     if (!value) return;
-    if (value.length >= 6) values.push({ value, label: "" });
+    if (/^\d{6,11}$/.test(value)) short.add(value);
+    else if (value.length >= 6) values.push({ value, label: "" });
     else if (value.length >= 4 && /\d/.test(value) && /[a-z]/i.test(value)) short.add(value);
   }
   for (const table of ["vault", "secrets"] as const) {

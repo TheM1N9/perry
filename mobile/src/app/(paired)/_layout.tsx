@@ -24,6 +24,7 @@ import { PairLinkWhilePaired } from "~/perry/pair-link-sheet";
 import { clearPlace, Place } from "~/perry/place";
 import { usePerry } from "~/perry/provider";
 import { forgetKeptRetention } from "~/settings/chats";
+import { clearExports } from "~/settings/export";
 import { clearPictureCaches } from "~/ui/picture";
 import { clearCachedTodos } from "~/todos/cache";
 import { TodoNotices } from "~/todos/undo";
@@ -105,6 +106,7 @@ function Outbox() {
     clearCachedTodos();
     clearKeptLibrary();
     clearFiles();
+    clearExports();
     forgetKeptRetention();
     forgetUpdates();
     clearNote();

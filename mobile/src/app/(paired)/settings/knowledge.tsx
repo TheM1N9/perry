@@ -26,7 +26,8 @@ function KnowledgePage() {
   const [ask, sheet] = useAsk();
   const [busy, setBusy] = useState(false);
   const current = useRef<AbortController | null>(null);
-  useEffect(() => () => current.current?.abort(), [server.key, server.url]);
+  // A switch of address for the same pairing needn't interrupt a working download.
+  useEffect(() => () => current.current?.abort(), [server.key]);
   async function download() {
     if (current.current) return;
     const controller = current.current = new AbortController();
