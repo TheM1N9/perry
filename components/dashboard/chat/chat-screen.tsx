@@ -187,8 +187,6 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
   // A blink of the connection is nothing; a few seconds out of reach is worth saying.
   const connection = useConnection();
   const updating = useUpdateRestarting();
-  const connectionNow = useRef(connection);
-  useLayoutEffect(() => { connectionNow.current = connection; }, [connection]);
   // When it was last in touch, said with "Offline": what is on screen is what Perry had then.
   const [offline, setOffline] = useState<number | null>(null);
   useEffect(() => {
@@ -262,15 +260,14 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
   const { setPaused, paused } = usePause();
   // The first send replaces /chat with its new id. Only that transition keeps voice mode active.
   const [voiceSession, setVoiceSession] = useState<{ scope: string; created?: string; typing?: boolean } | null>(null);
-  const carryVoiceSession = (scope: string, created: ChatId) => {
-    setVoiceSession(current => current?.scope === scope ? { ...current, created } : current);
-  };
   // A quiet event stream reconnects routinely. Hold new turns until connected and end voice only on sustained outages.
-  const live = voiceSession && (voiceSession.scope === draftScope || voiceSession.created === draftScope) && !paused && offline === null;
-  useEffect(() => {
-    if (!live) setVoiceSession(null);
-    else if (voiceSession.scope !== draftScope) setVoiceSession({ scope: draftScope, typing: voiceSession.typing });
-  }, [live, draftScope, voiceSession]);
+  // A meeting's query can publish its first chat id before createChat resolves. Its request id
+  // identifies that particular meeting even while the draft scope changes.
+  const openingMeeting = embed?.chatId && voiceSession?.scope === `new:${embed.requestId}`;
+  const live = voiceSession && !paused && offline === null &&
+    (voiceSession.scope === draftScope || voiceSession.created === draftScope || !!openingMeeting);
+  if (voiceSession && !live) setVoiceSession(null);
+  else if (live && voiceSession.scope !== draftScope) setVoiceSession({ scope: draftScope, typing: voiceSession.typing });
   const stopChat = useMutation(api.dashboard.stopChat);
   const compactChat = useAction(api.dashboard.compactChat);
   const registerAttachment = useMutation(api.dashboard.registerAttachment);
@@ -854,7 +851,7 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
     };
     setPending(items => items.some(item => item.requestId === requestId) ? items.map(item => item.requestId === requestId ? row : item) : [...items, row]);
     // Out of reach, it waits in the chat and goes the moment Perry is back, rather than hang on "Sending…".
-    if (connectionNow.current !== "connected") {
+    if (backendClient.connectionSnapshot() !== "connected") {
       submitting.current = null;
       Object.assign(job, { error: "Perry isn't reachable.", retryable: true });
       void saveOutboxJob(job);
@@ -868,10 +865,7 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
         id = await createChat({ key: dashboardKey, requestId: job.createRequestId, ...(job.projectId ? { projectId: job.projectId as Id<"projects"> } : {}) });
         job.chatId = id;
         submission.id = id;
-        if (embed && job.createRequestId === embed.requestId) {
-          carryVoiceSession(job.scope, id);
-          embed.onCreated(id);
-        }
+        if (embed && job.createRequestId === embed.requestId) embed.onCreated(id);
         void saveOutboxJob(job);
       }
       setPending(items => items.map(item => item.requestId === requestId ? { ...item, id } : item));
@@ -915,7 +909,8 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
       if (job.scope !== draftScopeNow.current) setPending(items => items.filter(item => item.requestId !== requestId));
       const project = job.scope.startsWith("new:") ? job.scope.slice(4) || null : undefined;
       if (job.picks && window.location.pathname === "/chat" && new URL(window.location.href).searchParams.get("project") === project) {
-        carryVoiceSession(job.scope, id);
+        const created = id;
+        setVoiceSession(current => current?.scope === job.scope ? { ...current, created } : current);
         router.replace(`/chat/${id}`);
       }
       // A send already crossing the network must acknowledge before Stop can cover it.

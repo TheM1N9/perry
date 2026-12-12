@@ -101,8 +101,10 @@ function useSpokenReply(chatId: string | null, messages: ChatMessage[]) {
     catch { interrupt(); setError("Speech playback is unavailable on this device."); }
   }, [request, prompt, answer, stream, speaking, interrupt]);
 
+  // Background noise while a turn is pending must never cancel its future spoken answer.
+  const onVoice = useChatEvent(() => { if (talkOver && utterance.current) interrupt(); });
   const follow = useChatEvent((id: string) => { interrupt(); setError(""); setRequest(id); });
-  return { speaking, error, interrupt, follow, talkOver, setTalkOver, pauseCapture };
+  return { speaking, error, interrupt, onVoice, follow, talkOver, setTalkOver, pauseCapture };
 }
 
 function snapshot(video: HTMLVideoElement): Promise<File | undefined> {
@@ -136,7 +138,7 @@ export default function PerryLive({ typing, onTyping, options, onStop, chatId, m
     setOutgoing(items => items.length < 4 ? [...items, { text, audio }] : items);
   };
   const speech = useLiveSpeech(text => enqueue(text), meter, {
-    onVoice: reply.interrupt,
+    onVoice: reply.onVoice,
     pauseCapture: reply.pauseCapture,
     onAudio: direct ? pcm => enqueue("", new File([speechWav(pcm)], LIVE_AUDIO_FILE, { type: "audio/wav" })) : undefined,
   });
