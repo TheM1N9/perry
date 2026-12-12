@@ -808,9 +808,10 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
         } catch (error) { reportPetError("Could not open the log folder", error); }
       } },
       { label: "Put him back in the corner", click: () => {
-        const area = screen.getPrimaryDisplay().workArea;
-        standAt({ x: area.x + area.width - SIZE.width, y: area.y + area.height - SIZE.height });
-        saveState({ x: undefined, y: undefined, corner: "bottom-right" });
+        clearTimeout(saveTimer);
+        saveTimer = null;
+        saveState({ x: undefined, y: undefined });
+        standAt(startingPlace());
       } },
       { type: "separator" },
       // Starting again is what a permission given on a Mac (Screen Recording, for looking at the screen) needs.

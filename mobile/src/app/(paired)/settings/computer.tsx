@@ -32,7 +32,7 @@ const DESKTOP_AREAS: ReadonlyArray<{ title?: string; areas: readonly Area[] }> =
   ] },
   { title: "Preferences", areas: [
     { label: "Notifications", line: "Quiet hours, a daily limit, and where messages go", icon: "bell.badge" },
-    { label: "Desktop pet", line: "The pet on your screen, and its keyboard shortcuts", icon: "face.smiling" },
+    { label: "Perry", line: "Name, personality, voice, desktop pet and keyboard shortcuts", icon: "face.smiling" },
   ] },
   { title: "Connections", areas: [
     { label: "Telegram", line: "Talking to Perry in Telegram", icon: "bubble.left" },

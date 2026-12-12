@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { useMutation, useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
@@ -16,15 +16,15 @@ const DEFAULT_VOICE: LocalVoice = { sounds: true, sendsAtOnce: true };
 export function useCharacter(key: string, paired: boolean, preferences: Pick<Storage, "getItem" | "setItem">) {
   const character = useOptionalQuery(api.pet.character, { key }, { missingOk: true }).value;
   const saveCharacter = useMutation(api.pet.setCharacter);
-  const [storedVoice, setLocalVoice] = useState<LocalVoice>(DEFAULT_VOICE);
+  const [storedVoice, setLocalVoice] = useState<LocalVoice>(() => {
+    try { return { ...DEFAULT_VOICE, ...JSON.parse(preferences.getItem(VOICE_STORAGE) ?? "{}") as Partial<LocalVoice> }; }
+    catch { return DEFAULT_VOICE; }
+  });
   const localVoice = paired ? storedVoice : {
     ...storedVoice, sounds: character?.sounds ?? storedVoice.sounds, sendsAtOnce: character?.sendsAtOnce ?? storedVoice.sendsAtOnce,
   };
   const localVoiceNow = useRef(localVoice);
-  localVoiceNow.current = localVoice;
-  useEffect(() => {
-    try { setLocalVoice({ ...DEFAULT_VOICE, ...JSON.parse(preferences.getItem(VOICE_STORAGE) ?? "{}") as Partial<LocalVoice> }); } catch { /* The defaults will do. */ }
-  }, [preferences]);
+  useLayoutEffect(() => { localVoiceNow.current = localVoice; }, [localVoice]);
   useEffect(() => {
     if (!paired && character) {
       for (const setting of ["sounds", "sendsAtOnce"] as const) {

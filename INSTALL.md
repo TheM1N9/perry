@@ -465,7 +465,7 @@ avatar, which opens the account menu (Pause, the theme, Report a problem and Sig
 out), icons for Settings, Brain, Apps & skills and Usage, and the update button.
 With the sidebar folded to icons, the avatar's menu also holds those four. Settings
 puts everything else in sections down its left: General, Engines, Devices,
-Access & approvals, Notifications, Telegram, WhatsApp, Desktop pet,
+Access & approvals, Notifications, Telegram, WhatsApp, Perry,
 People, Logins & secrets, Dashboard key, Internet and Activity log. Each key is entered
 beside what it unlocks: the Telegram bot token in Telegram, the Gemini API key
 in Engines, and the Composio key in Apps & skills. Engines shows the default engine,

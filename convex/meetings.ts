@@ -415,6 +415,13 @@ export const phoneContext = internalQuery({
   },
 });
 
+/** A promise stays open until the owner ticks off or removes its linked to-do. */
+async function promiseOpen(ctx: QueryCtx, todoId?: Id<"todos">): Promise<boolean> {
+  if (!todoId) return true;
+  const todo = await ctx.db.get(todoId);
+  return todo !== null && todo.doneAt === undefined;
+}
+
 /** What the pet's page watches: small, because he stays mounted for days. No transcripts. */
 export const pet = query({
   args: { key: vKey, device: vDevice },
@@ -433,7 +440,7 @@ export const pet = query({
     // An untracked promise is still open. A rewrite can retain a to-do that is already done.
     let clear = true;
     for (const action of written?.actions ?? []) {
-      if (!action.todoId || (await ctx.db.get(action.todoId))?.doneAt === undefined) { clear = false; break; }
+      if (await promiseOpen(ctx, action.todoId)) { clear = false; break; }
     }
     return {
       ...(asked ? { asked: { id: asked._id, title: asked.title } } : {}),
@@ -1417,9 +1424,7 @@ async function briefOf(ctx: QueryCtx, event: Doc<"upcomingMeetings">, headsUp = 
       const note = meeting.noteId ? await ctx.db.get(meeting.noteId) : null;
       before.push({ id: meeting._id, title: meeting.title, startedAt: meeting.startedAt, decisions: note ? decisionsIn(note.content) : [] });
       for (const action of meeting.actions ?? []) {
-        const todo = action.todoId ? await ctx.db.get(action.todoId) : null;
-        // Ticked off, or a to-do the owner deleted: not open.
-        if (action.todoId && (!todo || todo.doneAt !== undefined)) continue;
+        if (!await promiseOpen(ctx, action.todoId)) continue;
         if (open.length < 8) open.push({ text: action.text, ...(action.owner ? { owner: action.owner } : {}), meeting: meeting._id, title: meeting.title });
       }
     }
