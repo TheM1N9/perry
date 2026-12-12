@@ -1445,7 +1445,12 @@ export function createDesktop(host) {
       const next = resolveConnection({ repo, home });
       if (changed(next)) use(next, { reload: !newKey });
       else if (newKey) void signInAgain();
-      else if (win.window()) void load(currentRoute(), { again: true });
+      else if (win.window()) {
+        // A link arriving during the probe must load the new build at that
+        // destination, even if the old dashboard could still handle the link.
+        signedIn = false;
+        void load(currentRoute(), { again: true });
+      }
     },
     /** For the end-to-end check (artifacts/desktop-app): what the tray offers and what is up, as the owner would see them. */
     inspect: () => ({
