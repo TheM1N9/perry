@@ -46,7 +46,7 @@ export const forNewChat = query({
     }
 
     const chat = await ctx.db.query("conversations").withIndex("by_channel_last", (q) => q.eq("channel", "web")).order("desc").first();
-    if (chat?.title && !chat.jobId && !chat.taskId && chat.lastMessageAt > now - 3 * DAY) out.push(`Pick up: ${clip(chat.title, 40)}`);
+    if (chat?.title && !chat.jobId && !chat.taskId && !chat.parentConversationId && chat.lastMessageAt > now - 3 * DAY) out.push(`Pick up: ${clip(chat.title, 40)}`);
 
     return out.slice(0, MAX);
   },

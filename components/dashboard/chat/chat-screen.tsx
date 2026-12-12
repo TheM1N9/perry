@@ -264,7 +264,11 @@ export function ChatScreen() {
     const timer = setInterval(() => setSuggestClock(Math.floor(Date.now() / SUGGESTION_REFRESH_MS)), SUGGESTION_REFRESH_MS);
     return () => clearInterval(timer);
   }, [selectedId]);
-  const suggested = useQuery(api.suggestions.forNewChat, selectedId ? "skip" : { key: dashboardKey, at: suggestClock });
+  const suggestedNow = useQuery(api.suggestions.forNewChat, selectedId ? "skip" : { key: dashboardKey, at: suggestClock });
+  // The clock's tick is a new query that answers a moment later; the last answer stays up until it does, so the chips do not blink.
+  const lastSuggested = useRef<string[] | undefined>(undefined);
+  if (suggestedNow !== undefined) lastSuggested.current = suggestedNow;
+  const suggested = suggestedNow ?? lastSuggested.current;
   const defaultAccess = useQuery(api.dashboard.getDefaultAccess, { key: dashboardKey });
   const lastPicks = useQuery(api.dashboard.getLastPicks, { key: dashboardKey });
   const defaultEngine = useQuery(api.dashboard.getDefaultEngine, { key: dashboardKey });
@@ -1440,7 +1444,7 @@ export function ChatScreen() {
             <div className={cn("mt-3 flex flex-wrap justify-center gap-1.5", (Boolean(draft) || files.length > 0) && "invisible")} aria-hidden={Boolean(draft) || files.length > 0}>
               {(suggested.length ? suggested : STARTERS).map((text, index) => (
                 // Straight after the welcome page the chips arrive in an uneven wave, once; each delay is its own.
-                <Button key={text} variant="outline" className={cn("h-7 rounded-full px-3 text-xs font-normal text-muted-foreground/80 hover:text-foreground", first && "onb-wave")} style={first ? { "--d": `${180 + index * 45 - index * index * 5}ms` } as React.CSSProperties : undefined} onClick={() => { setDraft(text); composer.current?.focus(); }}>
+                <Button key={`${index}:${text}`} variant="outline" className={cn("h-7 rounded-full px-3 text-xs font-normal text-muted-foreground/80 hover:text-foreground", first && "onb-wave")} style={first ? { "--d": `${180 + index * 45 - index * index * 5}ms` } as React.CSSProperties : undefined} onClick={() => { setDraft(text); composer.current?.focus(); }}>
                   {text}
                 </Button>
               ))}
