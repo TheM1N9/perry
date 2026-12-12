@@ -1409,6 +1409,7 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
             ref={composer}
             assistant={assistant}
             scope={draftScope}
+            followUp={lastMessage?.role === "assistant" && !lastMessage.failure && chat?.followUp?.runId === lastMessage.runId ? chat?.followUp : undefined}
             draft={draft}
             citations={queueEdit ? [] : citations}
             onCitationsChange={setCitations}

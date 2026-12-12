@@ -763,7 +763,7 @@ export const getChat = query({
   handler: async (
     ctx,
     args,
-  ): Promise<{ channel: ChatSummary["channel"]; engine?: EngineKind; moved?: Doc<"conversations">["moved"]; waiting?: { until: number; why: string }; project?: { id: Id<"projects">; name: string }; model?: string; effort?: string; access: Access; title: string; isRunning: boolean; unresponsive?: boolean; lastAliveAt?: number; lastError?: string; lastErrorCode?: TurnErrorCode; lastErrorRunId?: Id<"runs">; contact?: { id: Id<"contacts">; name: string; group: boolean; avatar?: AvatarView }; context?: { fill: number; window: number }; taskPlan?: Pick<Doc<"tasks">, "status" | "plan">; settledAt?: number; deletesAt?: number } | null> => {
+  ): Promise<{ channel: ChatSummary["channel"]; followUp?: Doc<"conversations">["followUp"]; engine?: EngineKind; moved?: Doc<"conversations">["moved"]; waiting?: { until: number; why: string }; project?: { id: Id<"projects">; name: string }; model?: string; effort?: string; access: Access; title: string; isRunning: boolean; unresponsive?: boolean; lastAliveAt?: number; lastError?: string; lastErrorCode?: TurnErrorCode; lastErrorRunId?: Id<"runs">; contact?: { id: Id<"contacts">; name: string; group: boolean; avatar?: AvatarView }; context?: { fill: number; window: number }; taskPlan?: Pick<Doc<"tasks">, "status" | "plan">; settledAt?: number; deletesAt?: number } | null> => {
     assertDashboardKey(args.key);
     const id = ctx.db.normalizeId("conversations", args.id);
     const conversation = id ? await ctx.db.get(id) : null;
@@ -792,6 +792,8 @@ export const getChat = query({
     return {
       ...(task ? { taskPlan: { status: task.status, plan: task.plan } } : {}),
       channel: conversation.channel,
+      ...(!isRunning && conversation.followUp && conversation.followUp.since === (await ctx.db.query("installation").unique())?.suggestSince
+        ? { followUp: conversation.followUp } : {}),
       // Its own, else the default it follows; unset while there is neither.
       engine: taskChoice?.engine ?? await engineFor(ctx, conversation),
       // Perry moved it to this engine because its own had no room (routing.moveChat).
@@ -1374,6 +1376,7 @@ export const sendChat = mutation({
     const web = chat.channel === WEB_CHANNEL;
     await ctx.db.patch(args.id, {
       lastMessageAt: Date.now(),
+      followUp: undefined,
       // Writing in it, the owner has seen what is there; the reply is unseen until they look.
       seenAt: Date.now(),
       title,

@@ -73,6 +73,7 @@ import { createEngines } from "./engines";
 import { readable } from "./readable";
 import { review } from "./review";
 import { draftFollowUp, writeUpMeeting } from "./meeting-notes";
+import { suggestFollowUp } from "./suggestion";
 import { nameChat } from "./title";
 import { asNode, ensureHome, HOME, isPrebuilt, PATHS, perryFile, readRunnerConfig, steady, writeRunnerConfig, type RunnerConfig } from "./home";
 import { installCoreSkills } from "./core-skills";
@@ -1357,6 +1358,16 @@ ${text}` } : asked;
     await settleSteers(job._id);
     await client.mutation(api.codex.finishTurn, { token, id: job._id, ...result });
     clearSteers(job._id);
+    // Keep this optional turn off the delivery path. Never move the conversation to another provider for a hint.
+    const helper = engines.get(job.engine);
+    if (job.suggest && result.response && !result.error && !result.stopped && helper && stillQuick(helper)) {
+      void (async () => {
+        const context = await client.query(api.suggestions.context, { token, id: job._id });
+        if (!context || !stillQuick(helper)) return;
+        const text = await quickly(helper, () => suggestFollowUp(helper, context, quickPick(helper)));
+        if (text) await client.mutation(api.suggestions.save, { token, id: job._id, text });
+      })().catch(error => quickFailed(helper, error));
+    }
   };
 
   /** How many turns run at once on this computer (PERRY_MAX_TURNS). */

@@ -64,7 +64,7 @@ const SECTIONS: Record<Exclude<SettingsSection, "people">, () => ReactNode> = {
   engines: () => <EnginesSection />,
   devices: () => <DevicesSection />,
   access: () => <><NewChatAccess /><ApprovalRules /><RecentRequests /></>,
-  chats: () => <ChatRetention />,
+  chats: () => <><FollowUpSettings /><ChatRetention /></>,
   notifications: () => <Manners />,
   telegram: () => <Telegram />,
   whatsapp: () => <WhatsApp />,
@@ -495,6 +495,20 @@ function ChoiceCards<T extends string>({ label, value, options, onChange, disabl
       ))}
     </RadioGroup>
   );
+}
+
+function FollowUpSettings() {
+  const { dashboardKey: key } = useSession();
+  const enabled = useQuery(api.suggestions.enabled, { key });
+  const save = useMutation(api.suggestions.setEnabled);
+  return <Section title="Prompt suggestions">
+    <SettingRows>
+      <SettingRow label="Suggest my next message" htmlFor="suggest-prompt"
+        description="After each reply in your own chats, a quick model on the same engine can suggest one follow-up. This uses your plan. Press Tab to edit it or Esc to dismiss."
+        control={<Switch id="suggest-prompt" aria-label="Suggest my next message" checked={enabled === true} disabled={enabled === undefined}
+          onCheckedChange={on => void save({ key, enabled: on }).catch(cause => toast.error(errorText(cause)))} />} />
+    </SettingRows>
+  </Section>;
 }
 
 /** The access a new chat starts with. Each chat keeps its own after that; a schedule's chat starts supervised. */

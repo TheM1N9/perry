@@ -777,6 +777,8 @@ export const claimTurn = mutation({
       // What a runner from before engines resumes Codex with.
       codexThreadId: engine === "codex" ? resumeCursor : undefined,
       channel: conversation.channel,
+      // No extra runner request while suggestions are off. suggestions.context rechecks eligibility after delivery.
+      suggest: conversation.channel === "web" && Boolean((await ctx.db.query("installation").unique())?.suggestSince),
       // Relative: the runner reaches the server at its own address for it, which may be over Tailscale.
       mcpUrl: "/api/backend/http/mcp",
     };
