@@ -12,6 +12,10 @@ export type ListeningState = {
   behindMs?: number; droppedMs?: number; progress?: number; error?: string;
   callActive?: boolean | null;
   speech?: string;
+  /** How loud it is hearing, 0 to 1. */
+  level?: number;
+  /** The meeting that just ended, until the next begins. */
+  ended?: { id: string; words?: number; at: number };
 };
 type ListenAsk = { title?: string; eventId?: string; joinUrl?: string; askedId?: string };
 export type MeetingBridge = {
@@ -123,6 +127,10 @@ export function useMeetings(key: string, now: number, paused: boolean) {
 
   return {
     state, upcoming, edges, notice, start, stop, hotkey, nativeControls: bridge?.meetingControls === true,
+    /** Calendar meetings still to come or just started, soonest first: what the notes page names a new note for. */
+    calendar: data?.upcoming,
+    /** This pet's meeting whose notes were just written: "ready" in the bell. */
+    written: data?.written,
     /** The language speech is written down in; "auto" only the cloud model can do, so talking falls back to the default. */
     language: data?.language && data.language !== "auto" ? data.language : undefined,
     dismiss: () => {

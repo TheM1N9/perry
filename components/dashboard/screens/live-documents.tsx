@@ -39,7 +39,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { EmptyState, ListSkeleton, Page, TopBar } from "../common";
-import { useNoteSaves } from "./notes";
+import { useNoteSaves } from "@/components/notes/use-note-saves";
 import { ModelMenu, shortModelName } from "../chat/model-menu";
 import { ProviderIcon } from "../provider-icon";
 import { Markdown } from "../chat/markdown";

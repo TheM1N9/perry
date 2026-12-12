@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  BookOpenIcon, BrainIcon, CheckIcon, EllipsisIcon, ExternalLinkIcon, HourglassIcon, InboxIcon, ListTodoIcon, MessageCircleIcon, MoonIcon, NotebookPenIcon,
+  BookOpenIcon, BrainIcon, CheckIcon, ChevronDownIcon, ExternalLinkIcon, HourglassIcon, ListTodoIcon, MessageCircleIcon, MoonIcon, NotebookPenIcon,
   PaletteIcon, PencilIcon, SearchIcon, TerminalIcon, XIcon, type LucideIcon,
 } from "lucide-react";
 import { AnimatePresence, motion, useAnimationControls, useReducedMotion } from "motion/react";
@@ -36,11 +36,13 @@ import { QuickAdd, StreakBadge, TodoRows } from "@/components/todos/todos";
 import { PetChat, keepPicture, type PetChatId, type Shot, type TakenShot } from "./chat";
 import { Empty } from "./empty";
 import { useRecentChats } from "./recent-chats";
-import { PetNeedsYou } from "./needs-you";
+import type { OpenNotice as OpenNoticeView } from "@/convex/notices";
+import { PetBell, type BellMeeting } from "./bell";
 import { PetTip } from "./tip";
 import { useVoice, type HotkeyState, type VoiceBridge } from "./voice";
 import { useMeetings, type MeetingBridge } from "./meetings";
-import { NotesPill } from "./notes-pill";
+import { NotesButton } from "./notes-button";
+import { PetNotesPage, type NotesAsk } from "./notes-page";
 import { applyWords, corrections, readWords, writeWords } from "./voice-words";
 import { clockOf } from "@/convex/lib/meetings";
 
@@ -122,6 +124,10 @@ const DEFAULT_VOICE: LocalVoice = { sounds: true, sendsAtOnce: true };
 const TRIED_STORAGE = "perry.pet.voiceTried";
 const OFFERS_STORAGE = "perry.pet.voiceOffers";
 const MOST_OFFERS = 3;
+/** What was jotted on the notes page before listening started, kept on this computer until it goes into the meeting. */
+const PAD_STORAGE = "perry.pet.notesPad";
+/** A meeting about to start (or just started) is in the bell from this long before. */
+const BRIEF_BEFORE_MS = 15 * 60_000;
 /** Quiet for an hour: until when he keeps what can wait to himself. */
 const QUIET_STORAGE = "perry.pet.quietUntil";
 const QUIET_MS = 60 * 60_000;
@@ -250,7 +256,7 @@ function useClickThrough() {
   }, []);
 }
 
-type Tab = "chat" | "todos" | "needs";
+type Tab = "chat" | "todos";
 type Said = { title: string; detail?: string; until: number; onOpen?: () => void; undo?: () => void; ambient?: boolean };
 /** The chat the pet last had open, so he picks up where you left off. */
 const CHAT_STORAGE = "perry.pet.chat";
@@ -358,6 +364,17 @@ function Pet() {
   listenKeyNow.current = meeting.hotkey;
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<Tab>("chat");
+  // The bell's list, and the notes page over the tabs: which meeting it shows (the one heard, just ended, or opened from the bell), and what was jotted before listening.
+  const [bellOpen, setBellOpen] = useState(false);
+  const [notesOpen, setNotesOpen] = useState(false);
+  const [viewId, setViewId] = useState<string | null>(null);
+  const [pad, setPadState] = useState("");
+  const [readySeen, setReadySeen] = useState<string | null>(null);
+  useEffect(() => { setPadState(preferences.getItem(PAD_STORAGE) ?? ""); }, [preferences]);
+  const setPad = useCallback((text: string) => {
+    setPadState(text);
+    if (text) preferences.setItem(PAD_STORAGE, text); else preferences.removeItem(PAD_STORAGE);
+  }, [preferences]);
   const [selectedChatId, setChatIdState] = useState<PetChatId>(null);
   // A saved selection can belong to a deleted chat or a previous install. getChat answers null for those (an id
   // of another install too), and only a chat it found goes to the other queries and the panel. Not the chat
@@ -521,6 +538,7 @@ function Pet() {
   // once); here only the id of the one bubble is kept, so a pet started again within minutes of a notice says it once more.
   const notices = useOptionalQuery(api.notices.open, { key }, { missingOk: true }).value;
   const dismissNotice = useMutation(api.notices.dismiss);
+  const dismissUpcoming = useMutation(api.meetings.dismissUpcoming);
   const [noticeUp, setNoticeUp] = useState<{ id: Id<"sent">; until: number } | null>(null);
   const freshNotice = notices?.find((notice) => now - notice.at < NOTICE_FRESH_MS)?.id;
   useEffect(() => {
@@ -840,11 +858,38 @@ function Pet() {
     if (taken) showShot(taken);
   }, [showShot]);
 
+  // The notes page. Listening starting anywhere (its round button, the Listen keys, the dashboard) brings him to it, so
+  // the stop is where he looks; the header's Notes button only opens it.
+  const listenPhase = meeting.state.phase;
+  const heardId = meeting.state.id ?? null;
+  useEffect(() => {
+    if (listenPhase === "starting" || listenPhase === "listening") { setNotesOpen(true); setBellOpen(false); }
+  }, [listenPhase]);
+  useEffect(() => { if (heardId) setViewId(heardId); }, [heardId]);
+  const bellNow = useRef(bellOpen);
+  bellNow.current = bellOpen;
+  const notesNow = useRef(notesOpen);
+  notesNow.current = notesOpen;
+  const openNotes = useCallback((id?: string) => {
+    setBellOpen(false);
+    if (id) setViewId(id);
+    setNotesOpen(true);
+  }, []);
+  /** The one way back: a finished write-up is left behind, so the next visit is a fresh pad; one being heard stays. */
+  const leaveNotes = useRef(() => {});
+  leaveNotes.current = () => {
+    setNotesOpen(false);
+    if (listenPhase === "off") setViewId(null);
+  };
+  const startNotes = useCallback((ask: NotesAsk) => { void meeting.start(ask); }, [meeting.start]);
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      // An Esc that closed a menu or a tip in his panel did only that.
+      // An Esc that closed a menu or a tip in his panel did only that; one on the notes page goes back from it.
       if (event.key !== "Escape" || event.defaultPrevented) return;
       if (busy.current) stopTalking();
+      else if (bellNow.current) setBellOpen(false);
+      else if (notesNow.current) leaveNotes.current();
       else setOpen(false);
     };
     // Clicking anywhere else closes the panel, as a menu does; what you were writing stays. Not while he listens.
@@ -926,7 +971,7 @@ function Pet() {
         detail={[ask.chat && `In ${ask.chat.title}`, asking.length > 1 && `${asking.length - 1} more waiting`].filter(Boolean).join(" · ") || undefined}>
         <BubbleButton primary onClick={() => attempt(decide({ key, id: ask.id, approved: true }))}>Allow once</BubbleButton>
         <BubbleButton onClick={() => attempt(decide({ key, id: ask.id, approved: false }))}>Decline</BubbleButton>
-        <BubbleButton onClick={() => { setTab("needs"); setOpen(true); }}>More</BubbleButton>
+        <BubbleButton onClick={() => { setBellOpen(true); setOpen(true); }}>More</BubbleButton>
       </Bubble>
     );
   } else if (late.length) {
@@ -1027,6 +1072,11 @@ function Pet() {
     );
   }
   const quiet = quietUntil > now;
+  // What the bell holds: decisions waiting, Perry's own notices, the meeting about to start, notes just written.
+  const nativeNotes = Boolean(window.perryPet?.startMeeting);
+  const briefEvent: BellMeeting | undefined = nativeNotes && meeting.state.phase === "off" ? meeting.calendar?.find((event) => now >= event.startsAt - BRIEF_BEFORE_MS && now < event.endsAt) : undefined;
+  const ready = meeting.written && meeting.written.id !== readySeen && !(notesOpen && viewId === meeting.written.id) ? meeting.written : undefined;
+  const waiting = needs + (notices?.length ?? 0) + (briefEvent ? 1 : 0) + (ready ? 1 : 0);
   if (ambient && quiet) { bubble = null; replyUp = null; }
 
   // The reply goes by itself once it has been up a while, counted while it shows and the pointer is not on it; it stays in
@@ -1056,7 +1106,7 @@ function Pet() {
     for (const shownAt of headsUp.current.get(todo.id)?.steps.values() ?? []) if (shownAt) moments.push(shownAt + HEADS_UP_SHOWS_MS);
   }
   if (awaySeen) moments.push(awaySeen.since + AWAY_SHOWS_MS);
-  moments.push(...meeting.edges);
+  moments.push(...meeting.edges, ...(meeting.calendar ?? []).flatMap((event) => [event.startsAt - BRIEF_BEFORE_MS, event.endsAt]));
   for (const since of [step?.since, awayStep?.since]) if (since !== undefined) moments.push(since + STEP_TIMER_MS);
   const wakeAt = Math.min(Number.POSITIVE_INFINITY, ...moments.filter((at) => at > now));
   const idleMs = open ? 1000 : working || away || meeting.state.phase !== "off" ? BUSY_TICK_MS : IDLE_TICK_MS;
@@ -1067,7 +1117,7 @@ function Pet() {
       <Button variant="link" className="h-auto p-0 text-xs" onClick={resume}>Resume</Button>
     </>
   ) : petChat?.isRunning ? `${step?.label ?? "Working on it"}…`
-    : needs ? `${plural(needs, "thing")} waiting on you`
+    : waiting ? `${plural(waiting, "thing")} waiting on you`
       : limit ? (
         <Button variant="link" className={cn("h-auto p-0 text-xs font-normal", limit.level === "out" ? "text-destructive" : "text-warning")} onClick={() => openPath("/settings/engines?find=Engines")}>
           {limit.title}
@@ -1083,21 +1133,38 @@ function Pet() {
               <Button variant="link" className="h-auto p-0 text-xs" onClick={() => quietFor(0)}>Undo</Button>
             </>
           ) : unreadUpdates ? (
-            <Button variant="link" className="h-auto p-0 text-xs font-normal" onClick={() => { setTab("needs"); setOpen(true); }}>{plural(unreadUpdates, "update")} to read</Button>
+            <Button variant="link" className="h-auto p-0 text-xs font-normal" onClick={() => { setBellOpen(true); setOpen(true); }}>{plural(unreadUpdates, "update")} to read</Button>
           ) : "Here when you need him";
-  // The time notes have been taken, as the pill and the mascot's tag write it.
+  // The time notes have been taken, as the header's button, the page and the mascot's tag write it.
   const notesSince = meeting.state.startedAt;
   const elapsed = <Ticking format={(at) => clockOf(at - (notesSince ?? at))} />;
+  const page = notesOpen && nativeNotes ? (
+    <PetNotesPage state={meeting.state} viewId={viewId} backLabel={tab === "todos" ? "To-dos" : "Chat"} onBack={() => leaveNotes.current()}
+      pad={pad} onPad={setPad} calendar={meeting.calendar} now={now} hotkey={meeting.hotkey.hotkey} clock={elapsed}
+      onStart={startNotes} onStop={meeting.stop} onOpenApp={openPath} />
+  ) : null;
+  const runNotice = (notice: OpenNoticeView, action: OpenNoticeView["actions"][number]) => {
+    if (action.kind === "open") openPath(noticePath(action));
+    else attempt(action.kind === "done" ? setDone({ key, id: action.todoId, done: true }) : pushBack({ key, id: action.todoId, minutes: action.minutes }));
+  };
   const panel = (
-    <Panel tab={tab} onTab={setTab} needs={needs} onClose={() => setOpen(false)} onOpenApp={() => openPath("/")}
+    <Panel tab={tab} onTab={setTab} onClose={() => setOpen(false)}
       status={meeting.state.phase === "listening" ? "Listening" : status}
-      notes={window.perryPet?.startMeeting ? (
-        <NotesPill state={meeting.state} hotkey={meeting.hotkey.hotkey} clock={elapsed}
-          onStart={() => void meeting.start()} onStop={meeting.stop}
-          onOpenNotes={() => { if (meeting.state.id) openPath(`/meetings/${meeting.state.id}`); }} />
+      notes={nativeNotes && !page ? (
+        <NotesButton state={meeting.state} hotkey={meeting.hotkey.hotkey} clock={elapsed} onOpen={() => openNotes()} />
       ) : undefined}
+      bell={
+        <PetBell count={waiting} now={now} brief={briefEvent} ready={ready} notices={notices ?? []} onChat={openChat} open={openPath}
+          onTakeNotes={(event) => { openNotes(); void meeting.start({ title: event.title, eventId: event.eventId }); }}
+          onNotNow={(event) => void dismissUpcoming({ key, eventId: event.eventId }).catch(() => {})}
+          onOpenReady={(id) => { setReadySeen(id); openNotes(id); }}
+          onNotice={runNotice} onDismissNotice={(notice) => void dismissNotice({ key, id: notice.id }).catch(() => {})}
+          shown={bellOpen} onShown={setBellOpen} />
+      }
       mode={meeting.state.phase === "listening" ? "call" : voice.state === "listening" ? "you" : petChat?.isRunning || voice.state === "transcribing" ? "busy" : "idle"}
-      menu={window.perryPet ? <PetMenu voice={localVoice} onVoice={changeVoice} quiet={quiet} onQuiet={() => quietFor(quiet ? 0 : Date.now() + QUIET_MS)} /> : undefined}>
+      menu={<PerryMenu voice={localVoice} onVoice={changeVoice} quiet={quiet} onQuiet={() => quietFor(quiet ? 0 : Date.now() + QUIET_MS)}
+        chat={tab === "chat" && !page ? chatId : null} onOpenPath={openPath} />}
+      page={page}>
       {tab === "chat" ? (
         <PetChat chatId={chatId} choosing={choosing} onChatId={setChatId} draft={draft} onDraft={setDraft} open={openPath}
           voice={window.perryPet ? voice : undefined} hotkey={hotkey.hotkey} hold={hotkey.hold ?? null} byHotkey={talkSends.current} sendSignal={sendSignal}
@@ -1106,14 +1173,13 @@ function Pet() {
           learned={learned ? { text: learned.words.map(([, to]) => to).join(", "), undo: unlearn, dismiss: () => setLearned(null) } : null}
           shot={shot} onShot={setShot} onLook={window.perryPet?.look ? () => void lookNow() : undefined} lookKeys={lookKey.hotkey} />
       )
-        : tab === "needs" ? <PetNeedsYou now={now} onChat={openChat} open={openPath} />
-          : <PetTodos board={board} now={now} onDone={celebrateDone} onAdded={(title, dueAt) => say(`Got it: ${title}`, dueAt ? dueLabel(dueAt) : undefined, 2500)} />}
+        : <PetTodos board={board} now={now} onDone={celebrateDone} onAdded={(title, dueAt) => say(`Got it: ${title}`, dueAt ? dueLabel(dueAt) : undefined, 2500)} />}
     </Panel>
   );
   return (
     <Stage bubble={open ? panel : bubble}>
       <Body mood={meeting.state.phase === "listening" || voice.state === "listening" ? "listening" : urgent ? "urgent" : petChat?.isRunning || voice.state === "transcribing" ? "thinking" : "idle"}
-        asleep={asleep} cheer={cheer} glance={glance} nod={nod} badge={open ? 0 : needs} onTouch={wake}
+        asleep={asleep} cheer={cheer} glance={glance} nod={nod} badge={open ? 0 : waiting} onTouch={wake}
         recording={!open && meeting.state.phase === "listening" && window.perryPet?.startMeeting ? elapsed : undefined}
         pose={voice.state === "idle" ? (step ?? awayStep)?.pose : undefined}
         onClick={() => setOpen((value) => !value)} />
@@ -1499,19 +1565,24 @@ function Prop({ pose, reduced }: { pose: Pose; reduced: boolean }) {
   );
 }
 
-/** His panel: a small Perry, with your chats, your to-dos, and what is waiting on you. */
-function Panel({ tab, onTab, needs, status, notes, mode, menu, onClose, onOpenApp, children }: {
-  tab: Tab; onTab: (tab: Tab) => void; needs: number;
+/**
+ * His panel: a small Perry, with your chats and your to-dos. His menu is his name, the bell holds what waits on you, and
+ * the Notes button opens the notes page, which covers the tabs (`page`) and is left by its own way back.
+ */
+function Panel({ tab, onTab, status, notes, bell, mode, menu, page, onClose, children }: {
+  tab: Tab; onTab: (tab: Tab) => void;
   /** What he is up to, under his name. */
   status: ReactNode;
-  /** Take notes, start to stop, beside the menu. */
+  /** The Notes button, beside the bell. */
   notes?: ReactNode;
+  bell: ReactNode;
   /** What he is doing, as the colour of his dot: listening to you, to a call, working on something, or nothing. */
   mode: "you" | "call" | "busy" | "idle";
-  menu?: ReactNode;
-  onClose: () => void; onOpenApp: () => void; children: ReactNode;
+  menu: ReactNode;
+  page: ReactNode;
+  onClose: () => void; children: ReactNode;
 }) {
-  const tabs: Array<[Tab, string, typeof MessageCircleIcon]> = [["chat", "Chat", MessageCircleIcon], ["todos", "To-dos", ListTodoIcon], ["needs", "Needs you", InboxIcon]];
+  const tabs: Array<[Tab, string, typeof MessageCircleIcon]> = [["chat", "Chat", MessageCircleIcon], ["todos", "To-dos", ListTodoIcon]];
   // Above him, or below him near the top of the screen; shorter where there is less room.
   const { below, panel = PANEL_START } = useContext(PlaceContext);
   return (
@@ -1527,36 +1598,34 @@ function Panel({ tab, onTab, needs, status, notes, mode, menu, onClose, onOpenAp
       className="relative flex max-h-full max-w-[calc(100vw-1.5rem)] shrink-0 flex-col overflow-hidden rounded-[20px] border bg-background text-foreground shadow-overlay"
     >
       <ResizeGrips size={panel} />
-      <header className="@container/head flex items-center gap-2 px-4 pt-3 pb-3">
-        <span className="relative shrink-0">
+      <header className="@container/head flex items-center gap-1.5 py-3 pr-3 pl-4">
+        <span className="relative mr-0.5 shrink-0">
           <PlatypusArt head className="size-9 rounded-full bg-brand-soft" />
           <span className={cn("absolute right-0 bottom-0 size-2.5 rounded-full border-2 border-background", mode === "call" ? "bg-destructive" : mode === "you" ? "animate-status-pulse bg-primary" : mode === "busy" ? "animate-status-pulse bg-muted-foreground" : "bg-success")} aria-hidden />
         </span>
         <div className="min-w-0 flex-1">
-          <p className="text-sm leading-tight font-semibold tracking-[-0.01em]">Perry</p>
-          <p className="truncate text-xs leading-tight text-muted-foreground" aria-live="polite">{status}</p>
+          {menu}
+          <p className="line-clamp-2 text-xs leading-tight text-muted-foreground" aria-live="polite">{status}</p>
         </div>
+        {bell}
         {notes}
-        {menu}
-        <PetTip label="Open Perry" side="bottom">
-          <Button variant="ghost" size="icon" className="text-muted-foreground" aria-label="Open Perry" onClick={onOpenApp}><ExternalLinkIcon /></Button>
-        </PetTip>
         <PetTip label="Close" side="bottom">
           <Button variant="ghost" size="icon" className="text-muted-foreground" aria-label="Close" onClick={onClose}><XIcon /></Button>
         </PetTip>
       </header>
-      <Tabs value={tab} onValueChange={(value) => onTab(value as Tab)} className="min-h-0 flex-1 gap-0">
-        <TabsList aria-label="Perry" className="mx-3 mb-2.5 grid h-9! w-auto grid-cols-3 rounded-xl">
-          {tabs.map(([value, label, Icon]) => (
-            <TabsTrigger key={value} value={value} className="rounded-[9px] text-xs">
-              <Icon className="size-3.5" aria-hidden />
-              {label}
-              {value === "needs" && needs > 0 && <span className="grid h-4 min-w-4 place-items-center rounded-full bg-warning px-1 text-2xs font-bold text-background nums">{needs}</span>}
-            </TabsTrigger>
-          ))}
-        </TabsList>
-        <TabsContent value={tab} className="flex min-h-0 flex-col">{children}</TabsContent>
-      </Tabs>
+      {page ?? (
+        <Tabs value={tab} onValueChange={(value) => onTab(value as Tab)} className="min-h-0 flex-1 gap-0">
+          <TabsList aria-label="Perry" className="mx-3 mb-2.5 grid h-9! w-auto grid-cols-2 rounded-xl">
+            {tabs.map(([value, label, Icon]) => (
+              <TabsTrigger key={value} value={value} className="rounded-[9px] text-xs">
+                <Icon className="size-3.5" aria-hidden />
+                {label}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+          <TabsContent value={tab} className="flex min-h-0 flex-col">{children}</TabsContent>
+        </Tabs>
+      )}
     </motion.section>
   );
 }
@@ -1644,32 +1713,42 @@ function ResizeGrips({ size }: { size: Size }) {
   );
 }
 
-/** His menu: how talking works on this computer, and keeping quiet for a while. */
-function PetMenu({ voice, onVoice, quiet, onQuiet }: { voice: LocalVoice; onVoice: (change: Partial<LocalVoice>) => void; quiet: boolean; onQuiet: () => void }) {
+/** His menu, his name: how talking works on this computer, keeping quiet for a while, and the way on to Perry himself. */
+function PerryMenu({ voice, onVoice, quiet, onQuiet, chat, onOpenPath }: { voice: LocalVoice; onVoice: (change: Partial<LocalVoice>) => void; quiet: boolean; onQuiet: () => void; chat: PetChatId; onOpenPath: (path: string) => void }) {
   const [microphones, setMicrophones] = useState<MediaDeviceInfo[]>([]);
   const load = () => void navigator.mediaDevices.enumerateDevices().then((devices) => setMicrophones(devices.filter((device) => device.kind === "audioinput" && device.deviceId !== "default" && device.deviceId !== "communications")), () => {});
+  const here = Boolean(window.perryPet);
   return (
-    <DropdownMenu onOpenChange={(open) => { if (open) load(); }}>
-      <DropdownMenuTrigger render={<Button variant="ghost" size="icon" className="text-muted-foreground" aria-label="Perry's menu" />}><EllipsisIcon /></DropdownMenuTrigger>
-      <DropdownMenuContent data-solid align="end" className="w-[252px]">
-        <DropdownMenuGroup>
-          <DropdownMenuLabel>Microphone</DropdownMenuLabel>
-          <DropdownMenuRadioGroup value={voice.microphone ?? ""} onValueChange={(value) => {
-            onVoice({ microphone: (value as string) || undefined });
-            // Meetings hear the same microphone; the listening window knows it by name, as its device ids differ.
-            // A microphone with no name yet (no permission given) is left out rather than saved as the default.
-            const label = value ? microphones.find((device) => device.deviceId === value)?.label : "";
-            if (label !== undefined && (label || !value)) window.perryPet?.setMicrophone?.(label);
-          }}>
-            <DropdownMenuRadioItem value="">Computer's default</DropdownMenuRadioItem>
-            {microphones.map((device, index) => <DropdownMenuRadioItem key={device.deviceId} value={device.deviceId}><span className="truncate">{device.label || `Microphone ${index + 1}`}</span></DropdownMenuRadioItem>)}
-          </DropdownMenuRadioGroup>
-        </DropdownMenuGroup>
-        <DropdownMenuSeparator />
-        <DropdownMenuCheckboxItem checked={voice.sounds} onCheckedChange={(checked) => onVoice({ sounds: Boolean(checked) })}>Sounds when listening</DropdownMenuCheckboxItem>
-        <DropdownMenuCheckboxItem checked={voice.sendsAtOnce} onCheckedChange={(checked) => onVoice({ sendsAtOnce: Boolean(checked) })}>Send what I say right away</DropdownMenuCheckboxItem>
-        <DropdownMenuSeparator />
+    <DropdownMenu onOpenChange={(open) => { if (open && here) load(); }}>
+      <DropdownMenuTrigger render={<button type="button" aria-label="Perry's menu" title="Voice, quiet for an hour, open Perry"
+        className="-my-0.5 -ml-1.5 inline-flex items-center gap-px rounded-lg py-px pr-1 pl-1.5 text-sm font-semibold tracking-[-0.01em] outline-none hover:bg-accent aria-expanded:bg-accent focus-visible:ring-3 focus-visible:ring-ring/40" />}>
+        Perry<ChevronDownIcon className="size-3.5 text-muted-foreground" aria-hidden />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent data-solid align="start" className="w-[252px]">
+        {here && (
+          <>
+            <DropdownMenuGroup>
+              <DropdownMenuLabel>Voice · microphone</DropdownMenuLabel>
+              <DropdownMenuRadioGroup value={voice.microphone ?? ""} onValueChange={(value) => {
+                onVoice({ microphone: (value as string) || undefined });
+                // Meetings hear the same microphone; the listening window knows it by name, as its device ids differ.
+                // A microphone with no name yet (no permission given) is left out rather than saved as the default.
+                const label = value ? microphones.find((device) => device.deviceId === value)?.label : "";
+                if (label !== undefined && (label || !value)) window.perryPet?.setMicrophone?.(label);
+              }}>
+                <DropdownMenuRadioItem value="">Computer's default</DropdownMenuRadioItem>
+                {microphones.map((device, index) => <DropdownMenuRadioItem key={device.deviceId} value={device.deviceId}><span className="truncate">{device.label || `Microphone ${index + 1}`}</span></DropdownMenuRadioItem>)}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuGroup>
+            <DropdownMenuSeparator />
+            <DropdownMenuCheckboxItem checked={voice.sounds} onCheckedChange={(checked) => onVoice({ sounds: Boolean(checked) })}>Sounds when listening</DropdownMenuCheckboxItem>
+            <DropdownMenuCheckboxItem checked={voice.sendsAtOnce} onCheckedChange={(checked) => onVoice({ sendsAtOnce: Boolean(checked) })}>Send what I say right away</DropdownMenuCheckboxItem>
+            <DropdownMenuSeparator />
+          </>
+        )}
         <DropdownMenuItem onClick={onQuiet}>{quiet ? "Stop being quiet" : "Quiet for an hour"}</DropdownMenuItem>
+        {chat && <DropdownMenuItem onClick={() => onOpenPath(`/chat/${chat}`)}>Open this chat in Perry<ExternalLinkIcon className="ml-auto size-3.5 text-muted-foreground" aria-hidden /></DropdownMenuItem>}
+        <DropdownMenuItem onClick={() => onOpenPath("/")}>Open Perry<ExternalLinkIcon className="ml-auto size-3.5 text-muted-foreground" aria-hidden /></DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );

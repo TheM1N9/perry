@@ -669,3 +669,9 @@ html:is([data-desktop="windows"], [data-desktop="linux"]) [data-sonner-toaster] 
 @media (prefers-reduced-motion: reduce) { .onb-wave { animation: onb-wave-fade 200ms ease both; animation-delay: 0ms; } }
 @keyframes onb-wave-in { from { opacity: 0; transform: translate3d(0, 8px, 0); filter: blur(4px); } }
 @keyframes onb-wave-fade { from { opacity: 0; } }
+
+/* The small grey meter on the pet's notes page: bars that breathe while it is listening. */
+@keyframes pet-wave {
+  0%, 100% { transform: scaleY(0.25); }
+  50% { transform: scaleY(1); }
+}
