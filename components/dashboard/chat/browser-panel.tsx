@@ -192,7 +192,7 @@ export function BrowserPanel({ conversationId, onClose }: { conversationId: stri
             <DropdownMenuItem disabled={!paused} onClick={() => void act({ action: "viewport", identity: activeIdentity, width: 1280, height: 900 })}>Desktop viewport (1280 × 900)</DropdownMenuItem>
             <DropdownMenuItem disabled={!paused} onClick={() => void act({ action: "viewport", identity: activeIdentity, width: 390, height: 844 })}>Phone viewport (390 × 844)</DropdownMenuItem>
           </>}
-          {state?.importEnabled && !runningChrome && <DropdownMenuItem onClick={() => setImportOpen(true)}>Import from browser</DropdownMenuItem>}
+          {state?.importEnabled && !runningChrome && <DropdownMenuItem onClick={() => setImportOpen(true)}>Import from your browser</DropdownMenuItem>}
           <DropdownMenuItem onClick={() => void openSettings()}>Profiles & connections</DropdownMenuItem>
           {open && <DropdownMenuItem disabled={!paused} onClick={() => activeIdentity && void act({ action: "close", identity: activeIdentity })}>{state?.source === "chrome" ? "Disconnect Chrome" : "Close browser"}</DropdownMenuItem>}
           {onClose && <DropdownMenuItem onClick={onClose}>Return to chat</DropdownMenuItem>}
@@ -227,10 +227,9 @@ export function BrowserPanel({ conversationId, onClose }: { conversationId: stri
       {!open && state ? <div className="flex flex-col items-center px-6 py-14 text-center" data-browser-empty>
         <span className="grid size-11 place-items-center rounded-full bg-muted text-muted-foreground"><GlobeIcon className="size-5" /></span>
         <p className="mt-3 text-sm font-medium">Perry's browser</p>
-        <p className="mt-1 max-w-64 text-xs leading-relaxed text-muted-foreground">Sign in once and reuse your browser profile across chats. Watch Perry work, or take over to browse yourself.</p>
+        <p className="mt-1 max-w-64 text-xs leading-relaxed text-muted-foreground">Perry browses here while you watch. Pause to take over and sign in yourself.</p>
         <Button size="sm" className="mt-4" disabled={busy} onClick={() => void run(() => act({ action: "start" }))}>{busy ? "Opening…" : "Open browser"}</Button>
-        {state.importEnabled && <Button size="sm" variant="ghost" className="mt-2" disabled={busy} onClick={() => void run(() => act({ action: "start", nativeWindow: false }))}>Open in panel only</Button>}
-        {state.importEnabled && <Button size="sm" variant="ghost" className="mt-1 min-h-11 sm:min-h-10" disabled={busy} onClick={() => { setError(""); setChromeOpen(true); }}>Use running Chrome</Button>}
+        {state.importEnabled && <Button size="sm" variant="ghost" className="mt-2" disabled={busy} onClick={() => setImportOpen(true)}>Import from your browser</Button>}
       </div> : visibleFrame && state ? <BrowserPage key={JSON.stringify(state.identity)} image={visibleFrame.image} imageRef={imageRef} title={currentTab?.title || "Browser"} paused={paused} viewport={state.viewport} onInput={manual} onZoom={zoomPage} />
         : <div className="grid w-full place-items-center bg-muted/40 text-xs text-muted-foreground" style={{ aspectRatio: `${state?.viewport.width ?? 1280}/${state?.viewport.height ?? 900}` }}><p className="flex items-center gap-2"><Spinner />{connection !== "Connected" ? `${connection}...` : "Loading page..."}</p></div>}
       {paused && <Collapsible className="px-3 py-1">
@@ -248,7 +247,6 @@ export function BrowserPanel({ conversationId, onClose }: { conversationId: stri
         <div className="flex items-center justify-between"><p className="font-medium">Connections</p><Button size="icon-sm" variant="ghost" aria-label="Close connections" onClick={() => setSettings(false)}><XIcon /></Button></div>
         {state?.identity && <label className="flex items-center gap-2 text-xs"><Checkbox checked={state.private} disabled={!paused} onCheckedChange={(checked) => activeIdentity && void act({ action: "privacy", identity: activeIdentity, private: checked })} /><span>Hide agent screenshots<InfoTip>Perry can still read page text after you resume.</InfoTip></span></label>}
         {!state?.importEnabled ? <p className="text-xs text-muted-foreground">Open Perry locally to connect your browser.</p> : <>
-          {!runningChrome && <Button size="sm" variant="outline" onClick={() => setImportOpen(true)}>Import from browser</Button>}
           <div className="space-y-2 rounded-lg border p-3">
             <p className="text-xs font-medium">Use running Chrome</p>
             {runningChrome ? <>

@@ -237,10 +237,12 @@ function EventBrief({ eventId }: { eventId: string }) {
   const brief = useQuery(api.meetings.brief, { key, eventId });
   if (brief === undefined) return <Skeleton className="mt-3 h-20 w-full rounded-xl" />;
   if (brief === null) return null;
-  const empty = !brief.agenda && !brief.before.length && !brief.open.length;
+  const empty = !brief.agenda && !brief.people.length && !brief.before.length && !brief.open.length;
   return <section aria-label="Brief" className="mt-3 rounded-xl border bg-card p-3.5 text-sm">
     {empty && <p className="text-muted-foreground">Nothing from earlier meetings with these people.</p>}
     {brief.agenda && <div><h3 className="text-xs font-medium text-muted-foreground">About</h3><p className="mt-0.5">{brief.agenda}</p></div>}
+    {brief.people.length > 0 && <div className="mt-3 first:mt-0"><h3 className="text-xs font-medium text-muted-foreground">People</h3>
+      {brief.people.map((line, i) => <p className="mt-1" key={i}>{line}</p>)}</div>}
     {brief.before.length > 0 && <div className="mt-3 first:mt-0"><h3 className="text-xs font-medium text-muted-foreground">Last time</h3>
       <ul className="mt-0.5 grid gap-1.5">{brief.before.map((meeting) => <li key={meeting.id}>
         <Link href={`/meetings/${meeting.id}`} className="font-medium underline-offset-2 hover:underline">{meeting.title}</Link>

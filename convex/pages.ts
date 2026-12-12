@@ -474,7 +474,8 @@ export async function latestJourneys(ctx: Reader, limit = 10): Promise<Array<{ p
 
 /** The one contact with this name, if exactly one person is called so; groups never. */
 async function contactNamed(ctx: Reader, name: string): Promise<Id<"contacts"> | undefined> {
-  const matches = (await ctx.db.query("contacts").collect()).filter((contact) => contact.kind === "person" && personKey(contact.name) === personKey(name));
+  const { messagingContacts } = await import("./contacts");
+  const matches = (await messagingContacts(ctx)).filter((contact) => contact.kind === "person" && personKey(contact.name) === personKey(name));
   return matches.length === 1 ? matches[0]._id : undefined;
 }
 

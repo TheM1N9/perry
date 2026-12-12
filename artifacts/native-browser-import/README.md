@@ -86,5 +86,7 @@ keeps encrypted backups and a bounded recovery journal for the next browser star
 
 Extensions are opt-in and limited to compatible Manifest V3 extensions whose
 public key preserves their original ID. Extension storage, browser sync, saved
-cards, passkeys, and enterprise-controlled data are not migrated. Mac/Linux keep
-the dedicated browser and manual sign-in; native Windows import is not offered.
+cards, passkeys, and enterprise-controlled data are not migrated. On macOS, Perry
+lists Chrome, Arc, Edge, Brave and Chromium profiles and copies cookies, history
+and extensions (the browser's Keychain key, approved by the owner, decrypts
+cookies; saved passwords are not copied). Linux lists profiles but does not import.

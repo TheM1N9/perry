@@ -68,8 +68,8 @@ try {
   check("personal Chrome attachment is disabled", !(await route({ action: "connectChrome" })).ok);
   check("wrong owner key denied", (await route({ action: "nativeProfiles" }, chat, "http://localhost:7377", "wrong")).status === 401);
   check("remote native import denied", !(await route({ action: "nativeProfiles" }, chat, "https://example.test")).ok);
-  const profiles = await (await route({ action: "nativeProfiles" })).json();
-  check("profile picker exposes metadata without credentials", profiles.length === 1 && !JSON.stringify(profiles).includes(secret) && !JSON.stringify(profiles).includes(password));
+  const listing = await (await route({ action: "nativeProfiles" })).json(), profiles = listing.profiles;
+  check("profile picker exposes metadata without credentials", profiles.length === 1 && !JSON.stringify(listing).includes(secret) && !JSON.stringify(listing).includes(password));
   let state = browserState.parse(await controlBrowser(chat, { action: "start" }, true));
   check("own browser starts paused and private", state.state === "paused" && state.source === "perry" && state.private);
   const choices = { cookies: true, passwords: true, history: false, extensions: false };
