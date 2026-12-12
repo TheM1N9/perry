@@ -277,7 +277,8 @@ export const askToOpen = mutation({
     // A caller that understands null can open immediately. Leave no pending request
     // for that new tab and supersede any earlier unclaimed click.
     const existing = await ctx.db.query("petOpen").first();
-    if (args.ifWatching && !backend().dashboardStreams) {
+    const runtime = backend();
+    if (args.ifWatching && !runtime.dashboardStreams && Date.now() >= runtime.dashboardReconnectUntil) {
       if (existing && existing.claimedAt === undefined) await ctx.db.patch(existing._id, { claimedAt: Date.now() });
       return null;
     }

@@ -84,6 +84,7 @@ export class Runtime {
   readonly events = new EventEmitter();
   /** Connected owner dashboards eligible to claim a page from the local pet. */
   dashboardStreams = 0;
+  dashboardReconnectUntil = 0;
   readonly store: Store;
   readonly sync: Tracker;
   /** The data's shape: every table's fields, their validators and its indexes. Two computers sync only while theirs match. */

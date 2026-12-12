@@ -101,7 +101,9 @@ export async function GET(request: Request) {
         closed = true;
         clearInterval(keepAlive);
         hub.remove(enqueue);
-        if (dashboard) runtime.dashboardStreams--;
+        // A broken stream retries after one second. Give that tab a chance
+        // without keeping a timer or a reference to the disconnected client.
+        if (dashboard && --runtime.dashboardStreams === 0) runtime.dashboardReconnectUntil = Date.now() + 1_100;
         signal.removeEventListener("abort", abort);
       };
       signal.addEventListener("abort", abort, { once: true });

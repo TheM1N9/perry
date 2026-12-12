@@ -356,6 +356,14 @@ export function createDesktop(host) {
   };
   const watchRoute = (window) => {
     window.webContents.on("before-input-event", onKey);
+    // A deep link can arrive after the page loads but before it has traded
+    // the key for its session. Only retry the destination we actually sent.
+    const ipc = window.webContents.ipc;
+    const fallback = (_event, route) => {
+      if (win?.window() === window && onDashboard() && route === wantedRoute) void load(wantedRoute);
+    };
+    ipc.on("desktop:load-route", fallback);
+    window.once("closed", () => ipc.off("desktop:load-route", fallback));
     const keep = () => {
       if (win?.window() !== window || !onDashboard()) return;
       const route = wantedRoute = currentRoute();
@@ -386,6 +394,7 @@ export function createDesktop(host) {
     const window = open(existing ? undefined : route);
     if (!window || !existing) return;
     if (onDashboard() && signedIn && !window.webContents.isLoadingMainFrame()) {
+      wantedRoute = route;
       window.webContents.send("desktop:navigate", route);
       return;
     }

@@ -151,7 +151,7 @@ if (/^https?:$/.test(location.protocol)) {
     if (!window.dispatchEvent(new CustomEvent("perry:navigate", { detail: route, cancelable: true }))) return;
     const link = [...document.querySelectorAll("a[href]")].find((a) => a.getAttribute("href") === route);
     if (link) link.click();
-    else location.assign(target.href);
+    else ipcRenderer.send("desktop:load-route", route);
   });
   // `data-desktop-links`: this app opens perry:// links (links.js), so a sign-in in the browser can come back to it
   // (components/dashboard/screens/connectors.tsx). An older app has the first mark and not this one.
