@@ -24,3 +24,8 @@ film/*.mp4
 film/*.wav
 film/stills/
 film/.render-cache/
+
+# Firebase files for the Android app and its push (mobile/README.md): kept in ~/.perry-android, never in the repository.
+google-services.json
+*-service-account*.json
+.perry-android/

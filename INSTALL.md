@@ -394,6 +394,21 @@ both.
   `PERRY_CLAUDE_MCP=stdio` hands Perry's tools to Claude Code through
   `runner/mcp-bridge.ts` instead of over HTTP.
 
+## Push to an Android phone
+
+The iPhone app is pushed to through Expo's push service. An Android phone is pushed to by
+Perry itself, straight to Firebase Cloud Messaging, with a Firebase service-account key that
+stays on this computer:
+
+| Variable | What |
+|---|---|
+| `PERRY_FCM_SERVICE_ACCOUNT` | Path of the Firebase Admin service-account key (JSON). Default `~/.perry-android/fcm-service-account.json`. |
+| `PERRY_FCM_SERVICE_ACCOUNT_JSON` | The key's text, instead of a path. |
+
+Without a key nothing is sent to Android phones, and the app says so in Settings →
+Notifications; add it and Perry finds it within a minute. Keep the key outside any repository
+(`chmod 600`). The app's side, and how to get both files, is in `mobile/README.md`.
+
 ## Perry's folder on your machine
 
 Perry's server and the runner create `~/.perry`, the way Claude Code has `~/.claude`

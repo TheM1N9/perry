@@ -409,17 +409,59 @@ with what it named, or to the To-dos tab for a to-do.
 
 | Where the app runs | Push |
 |---|---|
-| Development build, Android | Needs a project id and Firebase (FCM). |
-| Development build, iPhone | Needs a project id and a paid Apple Developer account. |
+| Development or release build, Android | Straight from Perry to Firebase (FCM). Needs the Firebase files below; no Expo project. |
+| Development build, iPhone | Through Expo's push service. Needs a project id and a paid Apple Developer account. |
 
-For a push token:
+**iPhone.** For a push token:
 
 1. `pnpm --dir mobile dlx eas-cli init` once, signed in to Expo: it writes
    `extra.eas.projectId` into `app.json`.
-2. Android: add the Firebase `google-services.json` as `android.googleServicesFile`
-   and give EAS the FCM service account key
-   ([Expo's guide](https://docs.expo.dev/push-notifications/fcm-credentials/)).
-3. iPhone with a paid account: EAS or Xcode creates the push key.
+2. A paid account: EAS or Xcode creates the push key.
+
+**Android: Perry sends to Firebase itself** (`server/fcm.ts`, FCM HTTP v1), the way it
+sends Live Activities to Apple (`server/live-activity.ts`): no Expo push service, no
+Google library, nothing leaves the computer but the request to Google. The phone gives
+Perry its own Firebase token (`getDevicePushTokenAsync`, kept as the device's one token
+in place of an Expo one; renewed and re-registered on each connection, forgotten on
+unpair and when the device is removed). Two files from the Firebase console (project
+settings), kept **outside the repository** in `~/.perry-android/` (mode 600; the paths are in
+`.gitignore` as a guard, and a public repository must never hold either):
+
+| File | Used by | Where it is read |
+|---|---|---|
+| `google-services.json` (the Android app, package `app.perry.mobile`) | the app build | `PERRY_ANDROID_GOOGLE_SERVICES` (a path; `off` builds without), default `~/.perry-android/google-services.json` |
+| `fcm-service-account.json` (a Firebase Admin service-account key, for the Cloud Messaging API) | Perry on the computer | `PERRY_FCM_SERVICE_ACCOUNT` (a path) or `PERRY_FCM_SERVICE_ACCOUNT_JSON` (its text), default `~/.perry-android/fcm-service-account.json` |
+
+Without the first, the Android app still builds and works with push off: Settings →
+Notifications says so, and no permission is asked (as `PERRY_IOS_PUSH=off` on the iPhone).
+Without the second, the app registers and says "Perry on your computer isn't set up to push to
+Android phones yet"; the key is looked for again every minute, so it needs no restart.
+Rebuild the app after adding the first (`pnpm exec expo prebuild --platform android --clean`
+then `expo run:android`, or Gradle); the fingerprint then changes, as for any native change.
+
+What the phone gets is a *data-only* high-priority message (`server/fcm.ts`): expo-notifications
+shows it even with the app asleep or killed, in its channel, with its buttons, and a tap reads
+the same `data` as on an iPhone. (A message with a `notification` part would be shown by the
+system without buttons.) Each kind has its own Android channel, which can be turned down in
+the phone's settings (`CHANNELS` in `src/push/payload.ts`, named by `channelFor` on the
+server): Approvals, Questions, Finished replies and To-do reminders and Problems are high;
+Meeting notes, Heads-ups and the Daily brief default; Good news, a replaced (expired) approval,
+and Live progress low. Approve and Deny, and a to-do's Done and Snooze, are the same actions
+as on an iPhone.
+
+Errors: a token Google reports `UNREGISTERED`, or `INVALID_ARGUMENT` naming the registration
+token, is dropped (the phone registers a new one when it next connects); a 429 or 5xx pauses
+sending for 30 seconds and the message is retried after 30 s, 2 min and 10 min, as with Expo.
+The access token (a service-account JWT signed with RS256 in Node's crypto, traded for a
+one-hour token) is kept until five minutes before it runs out; neither key nor tokens are ever
+logged.
+
+For the Android chat and recording live notifications, `internal.push.sendData` (convex/push.ts;
+`sendAndroidData` in `server/fcm.ts`) sends a data-only message to a device's token: a
+`collapseKey` keeps only the newest while the phone is off, `high` wakes it and should be for a
+change of state, not each step. A data-only message with no title or text is not shown by
+expo-notifications; the app reads it in the foreground, or through `expo-task-manager`'s
+remote-notification task while it sleeps (the live notification's side, not part of push itself).
 
 **iPhone without a paid Apple account:** Xcode refuses to sign an app that asks
 for push. Build with `PERRY_IOS_PUSH=off` in the environment (`app.config.ts`

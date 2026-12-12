@@ -17,6 +17,26 @@ export const DONE = "done";
 export const SNOOZE = "snooze";
 export const SNOOZE_MINUTES = 60;
 
+/**
+ * Android's notification channels, one for each kind of notification so each can be turned down in the phone's own settings,
+ * and a quiet one for a notification that only replaces another. The server names one in each message (server/fcm.ts, channelFor:
+ * `perry_<kind>`), and a channel must exist on the phone before then, so device.ts makes them all when the app starts.
+ * `perry_live` is for the live notification of a running chat or recording, which updates in place and never sounds.
+ */
+export const CHANNELS = [
+  { id: "perry_approval", name: "Approvals", importance: "high" },
+  { id: "perry_question", name: "Questions", importance: "high" },
+  { id: "perry_reply", name: "Finished replies", importance: "high" },
+  { id: "perry_todo", name: "To-do reminders", importance: "high" },
+  { id: "perry_meeting", name: "Meeting notes", importance: "default" },
+  { id: "perry_health", name: "Problems", importance: "high" },
+  { id: "perry_headsup", name: "Heads-ups", importance: "default" },
+  { id: "perry_brief", name: "Daily brief", importance: "default" },
+  { id: "perry_news", name: "Good news", importance: "low" },
+  { id: "perry_quiet", name: "Updates", importance: "low" },
+  { id: "perry_live", name: "Live progress", importance: "low" },
+] as const;
+
 const KINDS = ["approval", "question", "reply", "todo", "meeting", "health", "news", "headsup", "brief"] as const;
 
 export type Payload = {

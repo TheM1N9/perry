@@ -61,12 +61,15 @@ export function usePush(): Push {
  */
 const call = <T,>(client: BackendClient, path: "push:register" | "push:unregister" | "push:forgetActivity" | "push:setPrefs", args: object) => client.call<T>(path, args, { timeoutMs: 15_000 }).then((result) => result.value);
 
-type Prefs = { notify?: { previews?: boolean } } | null;
+/** `sending` is false when Perry on the computer has nothing to push to this phone with (no Firebase key for an Android phone). */
+type Prefs = { notify?: { previews?: boolean }; sending?: boolean } | null;
 
 /** Why registering failed, as the owner should hear it. */
 function refusal(error: unknown): PushStatus {
   if (error instanceof PushUnavailable) return { kind: "unavailable", reason: error.message };
   if (error instanceof BackendError && error.status === 404) return { kind: "server", reason: "Perry on your computer can't send push notifications yet. Update it from its dashboard: Updates, in Settings." };
+  // An older Perry takes only Expo's tokens, which an Android phone no longer gives.
+  if (error instanceof BackendError && /Expo push token/i.test(error.message)) return { kind: "server", reason: "Perry on your computer is too old to push to Android phones. Update it from its dashboard: Updates, in Settings." };
   // The dashboard key is not a phone: push goes to paired devices.
   if (error instanceof BackendError && /paired phone/i.test(error.message)) return { kind: "server", reason: "Pair this phone with a code from Settings → Devices on your computer to get push notifications." };
   return { kind: "error", reason: errorText(error) };
@@ -142,7 +145,8 @@ export function PushProvider({ children }: { children: ReactNode }) {
         const token = await device.pushToken();
         if (!current) return;
         const registered = await call<Prefs>(client, "push:register", { key, token, platform: Platform.OS });
-        report({ kind: "on", previews: registered?.notify?.previews });
+        if (registered?.sending === false) report({ kind: "server", reason: "Perry on your computer isn't set up to push to Android phones yet." });
+        else report({ kind: "on", previews: registered?.notify?.previews });
       } catch (error) {
         report(refusal(error));
       }
