@@ -34,6 +34,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "no
 import { homedir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { computer } from "./computer/index.js";
 import { SCREEN_RECORDING_SETTINGS, capture, lookKey } from "./look.js";
 import { DEFAULT_HOTKEY, hotkeys } from "./voice.js";
 import { transcriber } from "./transcriber.js";
@@ -503,11 +504,11 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
   let stopNoticing = null;
   let presenceNow = () => ({ idleSeconds: 0 });
   let meetingPrompt = null;
-  const callMeeting = async (path, args) => {
-    if (await whoAnswers() !== "ok") throw new Error("The Perry this computer paired with didn't answer.");
+  const callBackend = async (path, args, signal = AbortSignal.timeout(30_000)) => {
+    if (await whoAnswers(signal) !== "ok") throw new Error("The Perry this computer paired with didn't answer.");
     const response = await net.fetch(`${BASE}/api/backend/call`, {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ path, args: { ...args, key: KEY } }), signal: AbortSignal.timeout(30_000),
+      body: JSON.stringify({ path, args: { ...args, key: KEY } }), signal,
     });
     const answer = await response.json();
     if (!response.ok) throw new Error(answer.error ?? `Perry's server answered ${response.status}`);
@@ -565,6 +566,8 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     return shot;
   };
 
+  const desktopActions = computer(HOME, callBackend, shoot);
+
   /** A picture of the window the owner is in and of the screen, into his chat to ask about; he comes up, ready for the question. */
   const lookNow = async () => {
     const target = win;
@@ -586,6 +589,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
    * Hidden until its page is there; the one before goes.
    */
   function makeWindow() {
+    desktopActions.stop();
     const old = win;
     solid = false;
     // A page that was resizing his panel is gone: its end will not come.
@@ -644,12 +648,14 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     });
     self.webContents.on("render-process-gone", (_event, { reason }) => {
       if (quitting || liveWindow() !== self) return;
+      desktopActions.stop();
       reportPetError(`Pet window renderer exited (${reason})`);
       self.hide();
       loadLater(1000);
     });
     self.on("closed", () => {
       if (win !== self) return;
+      desktopActions.stop();
       win = null;
       solid = false;
       clearDrag();
@@ -929,7 +935,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
   function startDuties() {
     if (duties || !meetings || !meetingPrompt || !listenKeys || quitting) return;
     duties = appDuties({
-      call: callMeeting, meetings, notice: meetingPrompt, start: listenNow, listenKeys, onError: reportPetError,
+      call: callBackend, meetings, notice: meetingPrompt, start: listenNow, listenKeys, onError: reportPetError,
       // The tray shows the shortcut beside Take meeting notes.
       saveListenHotkey: (hotkey) => { saveState({ listenHotkey: hotkey }); refreshMenu(); },
       // His page checks in itself while it is up, and says when the owner is talking to him.
@@ -1196,7 +1202,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     voiceModel = transcriber({ here: HERE, models: MODELS, onStalled: () => reportPetError("The voice worker stalled") });
     if (!petAway) warmVoice();
     ipcMain.on("pet:open", (_event, path) => openDashboard(path));
-    meetings = listener({ here: HERE, models: MODELS, voices: join(HOME, "voices"), call: callMeeting, onError: reportPetError, tell: (state) => {
+    meetings = listener({ here: HERE, models: MODELS, voices: join(HOME, "voices"), call: callBackend, onError: reportPetError, tell: (state) => {
       sendToPet("pet:meeting", state);
       meetingPrompt?.listening(state);
       duties?.calling();
@@ -1210,12 +1216,12 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       keepGoing: () => meetings.keepGoing(), holdEnding: (held) => meetings.holdEnding(held), forget: () => meetings.forgetEnded(),
       microphones: () => meetings.microphones(), useMicrophone: (name) => meetings.useMicrophone(name),
       fix: (problem) => { const page = settingsPage(problem); if (page) openExternal(page); },
-      discard: (id) => callMeeting("meetings:discard", { id }),
+      discard: (id) => callBackend("meetings:discard", { id }),
       // The pill is at the top of the screen; he looks up at its questions and nods when notes are ready.
       react: (kind) => sendToPet("pet:meeting-notice", kind),
       // Wherever the owner drags it, until dragged back home.
       place: { read: () => readState().noticeSpot, save: (spot) => saveState({ noticeSpot: spot ?? undefined }) },
-      dismiss: (eventId) => callMeeting("meetings:dismissUpcoming", { eventId }), open: openDashboard });
+      dismiss: (eventId) => callBackend("meetings:dismissUpcoming", { eventId }), open: openDashboard });
     listenKeys = lookKey(() => {
       // With a question up, the shortcut answers it, keeping the calendar meeting's title.
       if (meetings.state().phase === "off") { if (!meetingPrompt.answer()) void listenNow(); }
@@ -1267,7 +1273,10 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       duties?.calling();
       sendToPet("pet:call-active", call.active);
     });
-    // Looking at the screen: his chat's button and Perry's look_at_screen ask for the picture; the Look hotkey sends it to the page.
+    const fromPet = event => ownPage(event) && event.senderFrame === event.sender.mainFrame;
+    const cancelDesktop = (event, id) => { if (fromPet(event)) desktopActions.stop(id); };
+    ipcMain.on("pet:cancel-desktop", cancelDesktop);
+    ipcMain.handle("pet:desktop", (event, id) => fromPet(event) ? desktopActions.perform(id) : null);
     ipcMain.handle("pet:look", async (_event, byOwner) => await shoot(byOwner === true));
     look = lookKey(() => void lookNow());
     ipcMain.handle("pet:set-look-hotkey", (_event, accelerator) => {
@@ -1320,6 +1329,9 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       themeWatch?.close();
       themeWatch = null;
       try { clearHolder(HOME); } catch { /* Quitting anyway; a stale record names a process that is gone, which holderOf ignores. */ }
+      desktopActions.stop();
+      ipcMain.removeHandler("pet:desktop");
+      ipcMain.off("pet:cancel-desktop", cancelDesktop);
       ipcMain.off("pet:render-error", renderError);
       screen.off("display-added", applyMouse);
       screen.off("display-removed", restand);

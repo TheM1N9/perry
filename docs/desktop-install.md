@@ -249,3 +249,31 @@ reputation.
 
 Neither format is signed here, and neither system asks. Publishing an apt
 repository, which would need a GPG key, is a separate piece of work.
+
+## Desktop control in chats
+
+Turn **Settings → Desktop pet → Screen access in chats** off to disable desktop
+tools. The Look shortcut still lets you share a picture yourself. Ask and Auto
+show each step for approval in Perry. Full acts directly. Stop in the chat
+withdraws the request. A click or text already delivered cannot be undone.
+
+On macOS 14 or later, grant Perry Screen Recording for screenshots and
+Accessibility to read and operate apps. Launching an app needs neither.
+The pet runs a short-lived Swift child under the existing desktop app's
+permission identity. The installer builds it before signing. A source checkout
+uses Xcode Command Line Tools on first use and runs under Electron's permissions.
+Developer ID builds retain the app identity across updates. Ad hoc builds can
+need the permissions granted again.
+
+Windows and Linux keep the pet's existing screenshot support. Additional native
+actions are experimental and off by default. For a development checkout set
+`PERRY_EXPERIMENTAL_DESKTOP=1` in the pet process only after preparing the host.
+
+- Windows 10 2004 or later, x64, with the .NET 8 Desktop Runtime. Build with
+  `dotnet publish pet/computer/windows -o pet/computer/windows/publish`.
+  New launches are limited to system apps and existing windows can be activated.
+- Linux needs system Python 3 with PyGObject, GTK 3 and pyatspi. X11 needs
+  python-xlib and Pillow. Wayland needs dbus-python, xdg-desktop-portal,
+  PipeWire and GStreamer with pipewire, png and appsink. The compositor
+  prompts per action and the owner chooses the shared source. Persistent
+  portal grants and reliable targeting across compositors remain unverified.

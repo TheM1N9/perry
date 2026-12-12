@@ -93,6 +93,8 @@ type Bridge = VoiceBridge & MeetingBridge & {
   /** A note's save, for the window to wait on before it closes (quit, update): registered by note id, the last wins; the returned function takes it back. Absent in a pet window from before. */
   setNotesFlush?: (id: string, flush: () => Promise<unknown>) => () => void;
   /** Showing him the screen (pet/look.js): a picture now, for the owner (`byOwner`) or for Perry; one taken with the Look hotkey; which keys that is on. Absent in a pet window from before. */
+  desktop?: (id: string) => Promise<{ result: string; image?: string } | null>;
+  cancelDesktop?: (id: string) => void;
   look?: (byOwner?: boolean) => Promise<TakenShot>;
   onLook?: (listener: (shot: TakenShot) => void) => () => void;
   setLookHotkey?: (accelerator: string) => Promise<HotkeyState>;
@@ -877,31 +879,30 @@ function Pet() {
   }, [say]);
   useEffect(() => window.perryPet?.onLook?.(showShot), [showShot]);
 
-  // Perry asking to see the screen in a chat (convex/screen.ts): the picture is taken here, kept, and handed back.
-  const lookRequests = useQuery(api.screen.asked, window.perryPet ? { key } : "skip");
+  // Stop, pause, a lost turn and the desktop switch all withdraw this ID.
+  const desktopId = useQuery(api.screen.pending, window.perryPet ? { key } : "skip");
   const fulfilLook = useMutation(api.screen.fulfil);
-  const looking = useRef(new Set<string>());
   useEffect(() => {
-    for (const request of lookRequests ?? []) {
-      if (looking.current.has(request.id)) continue;
-      looking.current.add(request.id);
-      void (async () => {
-        try {
-          if (!window.perryPet?.look) throw new Error("This desktop pet is from before Perry could look at the screen; ask the owner to restart it (Quit from its tray icon, then turn it on again).");
-          const taken = await window.perryPet.look();
-          const picture = taken[request.which] ?? taken.screen ?? taken.window;
-          // Perry is told, and says so in the chat; the owner may be looking at him instead, so he says it too.
-          if (!picture && taken.needs) say("I couldn't see the screen", taken.error, 30_000);
-          if (!picture) throw new Error(taken.error ?? "The desktop pet could not take the picture.");
-          const kept = await keepPicture(picture.image);
-          await fulfilLook({ key, id: request.id, path: kept.path, name: picture.name });
-          if (mayRemark("looked")) say("I looked at your screen", request.why, 6000, undefined, { ambient: true });
-        } catch (error) {
-          await fulfilLook({ key, id: request.id, error: error instanceof Error ? error.message : String(error) }).catch(() => {});
-        }
-      })();
-    }
-  }, [lookRequests, key, fulfilLook, say, mayRemark]);
+    const pet = window.perryPet;
+    if (!desktopId || !pet) return;
+    let cancelled = false;
+    const id = desktopId;
+    void (async () => {
+      try {
+        if (!pet.desktop) throw new Error("Restart or update the desktop pet to use this computer.");
+        const reply = await pet.desktop(id);
+        if (cancelled || !reply) return;
+        const kept = reply.image ? await keepPicture(reply.image) : null;
+        if (!cancelled) await fulfilLook({ key, id, result: reply.result, path: kept?.path });
+      } catch (error) {
+        if (cancelled) return;
+        const message = error instanceof Error ? error.message : String(error);
+        if (message.includes("System Settings")) say("Perry needs permission", message, 30000);
+        await fulfilLook({ key, id, error: message }).catch(() => {});
+      }
+    })();
+    return () => { cancelled = true; pet.cancelDesktop?.(id); };
+  }, [desktopId, key, fulfilLook, say]);
   const lookNow = useCallback(async () => {
     const taken = await window.perryPet?.look?.(true).catch((error: unknown) => ({ error: String(error) }));
     if (taken) showShot(taken);

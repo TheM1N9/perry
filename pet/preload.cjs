@@ -67,6 +67,8 @@ contextBridge.exposeInMainWorld("perryPet", {
   transcribe: (samples, options) => ipcRenderer.invoke("pet:transcribe", samples, options),
   voiceDone: () => ipcRenderer.send("pet:voice-done"),
   // Showing him the screen: a picture of the window you are in and of the screen, from his chat's button (byOwner) or for Perry, or from the Look hotkey; and which keys that is on.
+  desktop: (id) => ipcRenderer.invoke("pet:desktop", id),
+  cancelDesktop: (id) => ipcRenderer.send("pet:cancel-desktop", id),
   look: (byOwner) => ipcRenderer.invoke("pet:look", byOwner === true),
   onLook: (listener) => {
     const handler = (_event, shot) => listener(shot);

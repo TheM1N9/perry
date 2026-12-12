@@ -54,6 +54,7 @@ import type * as lib_commands from "../lib/commands.js";
 import type * as lib_connected_error from "../lib/connected-error.js";
 import type * as lib_connection_health from "../lib/connection-health.js";
 import type * as lib_credential_encryption from "../lib/credential-encryption.js";
+import type * as lib_desktop from "../lib/desktop.js";
 import type * as lib_devices from "../lib/devices.js";
 import type * as lib_embed from "../lib/embed.js";
 import type * as lib_engines from "../lib/engines.js";
@@ -217,6 +218,7 @@ declare const fullApi: ApiFromModules<{
   "lib/connected-error": typeof lib_connected_error;
   "lib/connection-health": typeof lib_connection_health;
   "lib/credential-encryption": typeof lib_credential_encryption;
+  "lib/desktop": typeof lib_desktop;
   "lib/devices": typeof lib_devices;
   "lib/embed": typeof lib_embed;
   "lib/engines": typeof lib_engines;

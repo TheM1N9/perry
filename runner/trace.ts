@@ -65,12 +65,15 @@ const STATUS: Record<ItemStatus, Span["status"]> = { running: "running", complet
 function describe(item: EngineItem): Omit<Span, "callId" | "startedAt" | "endedAt" | "durationMs"> | null {
   const kind = KINDS[item.type];
   if (!kind) return null;
+  // The step is visible in Activity. Keep typed text, screen contents and image bytes out of its preview.
+  const privateInput = kind === "mcpToolCall" && item.title === "type";
+  const privateOutput = kind === "mcpToolCall" && ["read_ui", "screenshot", "look_at_screen"].includes(item.title);
   return {
     kind,
     name: item.title,
     status: STATUS[item.status],
-    input: item.input === undefined ? undefined : truncate(item.input),
-    output: item.output === undefined ? undefined : item.type === "command_execution" ? truncateTail(item.output) : truncate(item.output, item.type === "plan" ? 16_384 : SPAN_BYTES),
+    input: privateInput || item.input === undefined ? undefined : truncate(item.input),
+    output: privateOutput || item.output === undefined ? undefined : item.type === "command_execution" ? truncateTail(item.output) : truncate(item.output, item.type === "plan" ? 16_384 : SPAN_BYTES),
     ...(item.agent ? { agent: item.agent } : {}),
   };
 }
