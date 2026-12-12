@@ -398,7 +398,7 @@ export function Connectors({ composioKey = "" }: { composioKey?: string } = {}) 
 
   return (
     <Page wide title="Connectors" actions={<div className="flex items-center gap-2">{searchBox}{refreshButton}</div>}>
-      {state.error && <Alert variant="destructive" className="mb-6"><TriangleAlertIcon /><AlertTitle>Couldn&apos;t reach Composio</AlertTitle><AlertDescription>{state.error}</AlertDescription></Alert>}
+      {state.error && <Alert variant="destructive" className="mb-6"><TriangleAlertIcon /><AlertTitle>Couldn&apos;t reach Composio</AlertTitle><AlertDescription>{state.error} <Link href="/settings/composio" className="link">Check the Composio key</Link></AlertDescription></Alert>}
 
       <Section title="Connected" tip="Sign-ins happen on each app's own page and stay with Composio. Perry checks what's connected each time it acts.">
         {state.accounts.length === 0
