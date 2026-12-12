@@ -603,7 +603,7 @@ function Pet() {
   const deviceAway = power.locked || power.suspended;
   const report = useRef<() => void>(() => {});
   /** Whether the owner was active (idle under PET_ACTIVE_SECONDS) at the last report. */
-  const said = useRef<boolean | null>(null);
+  const wasActive = useRef<boolean | null>(null);
   useEffect(() => {
     const bridge = window.perryPet;
     if (!bridge) return;
@@ -616,7 +616,7 @@ function Pet() {
       void bridge.idleSeconds().catch(() => 0).then((seconds) => {
         if (gone) return;
         idleNow.current = seconds;
-        said.current = seconds < PET_ACTIVE_SECONDS;
+        wasActive.current = seconds < PET_ACTIVE_SECONDS;
         return presence({ key, idleSeconds: seconds, talking: busy.current, ...reported(hotkeyNow.current, lookKeyNow.current, listenKeyNow.current, pasteKeyNow.current) });
       }).catch((error: unknown) => {
         if (/dashboard key|removed from Perry/i.test(errorText(error))) setRefused(errorText(error));
@@ -651,7 +651,7 @@ function Pet() {
     let gone = false;
     const timer = window.setInterval(() => {
       void Promise.resolve(window.perryPet?.idleSeconds() ?? 0).catch(() => 0).then((seconds) => {
-        if (!gone && (seconds < PET_ACTIVE_SECONDS) !== said.current) report.current();
+        if (!gone && (seconds < PET_ACTIVE_SECONDS) !== wasActive.current) report.current();
       });
     }, power.heartbeatMs);
     return () => { gone = true; window.clearInterval(timer); };
