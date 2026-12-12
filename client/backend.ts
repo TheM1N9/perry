@@ -647,7 +647,11 @@ export class BackendClient {
   prefetchChat(key: string, id: string, opening = false) {
     if (this.closed) return;
     if (this.chatHold?.key === key && this.chatHold.id === id) {
-      this.chatHold.opening ||= opening;
+      if (opening) {
+        this.chatHold.opening = true;
+        clearTimeout(this.chatHold.timer);
+        this.chatHold.timer = setTimeout(() => this.releaseChatHold(), CHAT_PREFETCH_HOLD_MS);
+      }
       return;
     }
     this.releaseChatHold();
@@ -664,7 +668,7 @@ export class BackendClient {
       timer: setTimeout(() => this.releaseChatHold(), CHAT_PREFETCH_HOLD_MS) };
   }
 
-  private releaseChatHold() {
+  releaseChatHold() {
     const hold = this.chatHold;
     this.chatHold = undefined;
     clearTimeout(hold?.timer);
@@ -950,6 +954,15 @@ export class BackendClient {
         sub.deferred = true;
         return false;
       });
+    }
+    // A pet click is a navigation request. Let the dashboard claim it without
+    // waiting for the ordinary write batch, even if the dashboard is hidden.
+    if (heard && wanted?.has("petOpen")) {
+      const requests = changed.filter(sub => sub.name === "pet:openRequest");
+      if (requests.length) return Promise.all([
+        this.ask(requests, scrubbed, true),
+        this.ask(changed.filter(sub => sub.name !== "pet:openRequest"), scrubbed, reopened),
+      ]);
     }
     return this.ask(changed, scrubbed, reopened);
   }

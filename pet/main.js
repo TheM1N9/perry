@@ -735,7 +735,10 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
   const openInApp = (path) => {
     // Its window only for the Perry he is on (or with no key of his own): paired apart, the page is on his.
     if (!desktop.enabled() || (KEY && !desktop.serves(BASE))) return false;
-    desktop.open(dashboardPath(path));
+    // Reveal an open dashboard or restore the last page. Navigating to "/" instead
+    // would reload the app and repeat the session exchange.
+    const page = dashboardPath(path);
+    desktop.open(page === "/" ? undefined : page);
     return true;
   };
   const openDashboard = (path) => {

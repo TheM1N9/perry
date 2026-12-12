@@ -23,7 +23,7 @@ import { PageErrorBoundary } from "./page-error";
 import { trackDashboardEvent } from "@/lib/analytics";
 
 /** How long a hidden tab waits before claiming a page the pet asked for, so a tab in view gets it first. */
-const HIDDEN_TAB_WAITS_MS = 400;
+const HIDDEN_TAB_WAITS_MS = 120;
 const DESK_EVERY_MS = 30_000;
 
 /** While Perry's server can't be reached as the page opens (it is restarting, say), how often it is asked again. */
@@ -222,16 +222,29 @@ function Unlocked({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [router, shortcuts, mac]);
 
+  // An unlocked desktop window takes even a deep link without another key exchange.
+  useEffect(() => {
+    if (!document.documentElement.hasAttribute("data-desktop-app")) return;
+    const navigate = (event: Event) => {
+      const path = (event as CustomEvent).detail;
+      if (typeof path !== "string" || !/^\/(?![/\\])/.test(path) || new URL(path, location.href).origin !== location.origin) return;
+      router.push(path);
+      event.preventDefault();
+    };
+    window.addEventListener("perry:navigate", navigate);
+    return () => window.removeEventListener("perry:navigate", navigate);
+  }, [router]);
+
   // A page the desktop pet asked for (convex/pet.ts) opens here rather than in a new tab, in whichever open tab claims it first.
   // One the owner can see claims at once; a hidden one waits a moment, so it only wins when no tab is in view.
   const openRequest = useQuery(api.pet.openRequest, { key: dashboardKey });
-  const claimOpen = useMutation(api.pet.claimOpen);
+  const client = useConvex();
   const request = openRequest && !openRequest.claimed ? openRequest.request : null;
   const requestPath = openRequest?.path;
   useEffect(() => {
     if (!request || !requestPath) return;
     const timer = window.setTimeout(() => {
-      void claimOpen({ key: dashboardKey, request }).then((won) => {
+      void client.mutation(api.pet.claimOpen, { key: dashboardKey, request }, { waitForQueries: false }).then((won) => {
         if (!won) return;
         router.push(requestPath);
         // Browsers mostly ignore this; the tab changes either way, in front or not.
@@ -240,7 +253,7 @@ function Unlocked({ children }: { children: ReactNode }) {
     }, document.visibilityState === "visible" ? 0 : HIDDEN_TAB_WAITS_MS);
     // Claimed by another tab meanwhile: this one stands down.
     return () => window.clearTimeout(timer);
-  }, [request, requestPath, dashboardKey, claimOpen, router]);
+  }, [request, requestPath, dashboardKey, client, router]);
 
   const palette = useMemo(() => ({ open: () => setPaletteOpen(true) }), []);
   // Where the owner goes, for the palette's Recent group (recent.ts).

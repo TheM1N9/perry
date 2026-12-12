@@ -377,8 +377,8 @@ export function createDesktop(host) {
   };
 
   /**
-   * To a page of the dashboard as its own links go, without loading it all again: through the sidebar's link to
-   * it where there is one. Otherwise (or on the app's own screen) it is loaded.
+   * Prefer the dashboard router, including for chats outside the sidebar. Older
+   * dashboards can still follow a visible link or load the requested page.
    */
   async function go(route) {
     // No window yet: it opens on that page, with one look for Perry (the tray hover's, when there was one).
@@ -387,7 +387,9 @@ export function createDesktop(host) {
     if (!window || !existing) return;
     if (onDashboard() && signedIn) {
       const followed = await window.webContents.executeJavaScript(`(() => {
-        const link = [...document.querySelectorAll("a[href]")].find((a) => a.getAttribute("href") === ${JSON.stringify(route)});
+        const route = ${JSON.stringify(route)};
+        if (!window.dispatchEvent(new CustomEvent("perry:navigate", { detail: route, cancelable: true }))) return true;
+        const link = [...document.querySelectorAll("a[href]")].find((a) => a.getAttribute("href") === route);
         if (!link) return false;
         link.click();
         return true;

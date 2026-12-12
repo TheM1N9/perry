@@ -490,8 +490,7 @@ function Pet() {
   useEffect(() => {
     if (selectedChatId && petChat === null) setChatId(null);
   }, [selectedChatId, petChat, setChatId]);
-  const askToOpen = useMutation(api.pet.askToOpen);
-  const claimOpen = useMutation(api.pet.claimOpen);
+  const client = useConvex();
   const opening = useRef<{ timer?: number } | null>(null);
   useEffect(() => () => {
     window.clearTimeout(opening.current?.timer);
@@ -516,13 +515,14 @@ function Pet() {
     if (paired) return openNew();
     void (async () => {
       if (await window.perryPet?.openInApp?.(path) || opening.current !== pending) return;
-      const request = await askToOpen({ key, path });
+      const request = await client.mutation(api.pet.askToOpen, { key, path, ifWatching: true }, { waitForQueries: false });
       if (opening.current !== pending) return;
+      if (request === null) return openNew();
       pending.timer = window.setTimeout(() => {
-        void claimOpen({ key, request }).then((won) => { if (won) openNew(); }, openNew);
+        void client.mutation(api.pet.claimOpen, { key, request }, { waitForQueries: false }).then((won) => { if (won) openNew(); }, openNew);
       }, TAB_CLAIMS_MS);
     })().catch(openNew);
-  }, [key, paired, askToOpen, claimOpen]);
+  }, [key, paired, client]);
   /** A chat in his panel, maybe with something already typed. */
   const openChat = useCallback((id: PetChatId, text?: string) => {
     setChatId(id);

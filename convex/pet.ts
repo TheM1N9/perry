@@ -12,6 +12,7 @@ import { assertDashboardKey } from "./lib/auth";
 import { hashOf, listensOnNetwork, newCode, newKey, PAIRING_MISSES, PAIRING_MS, perryPort, PET_KEY_PREFIX, reachableAddresses } from "./lib/devices";
 import { presenceOf } from "./todos";
 import { sync } from "./lib/sync";
+import { backend } from "../server/live";
 import { ArgumentError } from "../server/validate";
 
 /**
@@ -269,14 +270,20 @@ export const turnOff = action({
  * open, and it opens a new tab as before.
  */
 export const askToOpen = mutation({
-  args: { key: v.string(), path: v.string() },
-  returns: v.string(),
+  args: { key: v.string(), path: v.string(), ifWatching: v.optional(v.boolean()) },
+  returns: v.union(v.string(), v.null()),
   handler: async (ctx, args) => {
     assertDashboardKey(args.key);
+    // A caller that understands null can open immediately. Leave no pending request
+    // for that new tab and supersede any earlier unclaimed click.
+    const existing = await ctx.db.query("petOpen").first();
+    if (args.ifWatching && !backend().dashboardStreams) {
+      if (existing && existing.claimedAt === undefined) await ctx.db.patch(existing._id, { claimedAt: Date.now() });
+      return null;
+    }
     // A page of this app, never a link elsewhere (`//host`, `/\host`) or a script.
     const path = /^\/(?![/\\])/.test(args.path) ? args.path.slice(0, 2000) : "/";
     const row = { request: crypto.randomUUID(), path, at: Date.now(), claimedAt: undefined };
-    const existing = await ctx.db.query("petOpen").first();
     if (existing) await ctx.db.patch(existing._id, row);
     else await ctx.db.insert("petOpen", row);
     return row.request;

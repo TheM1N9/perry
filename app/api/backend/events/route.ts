@@ -1,7 +1,7 @@
 import { backend, dashboardShutdownSignal } from "@/server/live";
 import { authorizeDeviceKey, bearerOf, keyIsTheirs } from "@/server/devices";
 import { requestOriginAllowed } from "@/server/request-limits";
-import { deviceSessionToken, ownerKey } from "@/server/session";
+import { deviceSessionToken, hasSession, ownerKey } from "@/server/session";
 import type { Runtime } from "@/server/runtime";
 
 /**
@@ -70,7 +70,10 @@ export async function GET(request: Request) {
   if (!await mayWatch(request)) return new Response("Sign in to follow Perry's changes.", { status: 401, headers: { "cache-control": "no-store" } });
   if (request.signal.aborted) return new Response(null, { status: 499 });
   const signal = shutdown ? AbortSignal.any([request.signal, shutdown]) : request.signal;
-  const hub = hubOf(backend());
+  const runtime = backend();
+  const hub = hubOf(runtime);
+  // The pet uses a bearer key even when its Electron session also has the dashboard cookie.
+  const dashboard = !bearerOf(request) && hasSession(request);
   if (hub.streams.size >= STREAM_LIMIT) {
     return new Response("Too many open change streams.", { status: 429, headers: { "Retry-After": "5" } });
   }
@@ -86,6 +89,7 @@ export async function GET(request: Request) {
       const send = (text: string) => enqueue(encoder.encode(text));
       const abort = () => { cleanup(); try { controller.close(); } catch { /* already closed by the client going away */ } };
       hub.add(enqueue);
+      if (dashboard) runtime.dashboardStreams++;
       // A comment every 15 seconds keeps proxies and the browser from closing an idle stream.
       // Each time, who opened it is looked at again, so a removed device or revoked token loses it.
       const keepAlive = setInterval(() => {
@@ -97,6 +101,7 @@ export async function GET(request: Request) {
         closed = true;
         clearInterval(keepAlive);
         hub.remove(enqueue);
+        if (dashboard) runtime.dashboardStreams--;
         signal.removeEventListener("abort", abort);
       };
       signal.addEventListener("abort", abort, { once: true });

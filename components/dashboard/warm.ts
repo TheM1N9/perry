@@ -50,7 +50,9 @@ export function startNavigation(client: BackendClient, key: string) {
 export function warmNavigation(href: string) {
   if (!dashboard) return;
   const url = new URL(href, window.location.href);
-  if (url.origin !== window.location.origin || url.search) return;
+  if (url.origin !== window.location.origin) return;
+  if (!url.pathname.startsWith("/chat/")) dashboard.client.releaseChatHold();
+  if (url.search) return;
   warmScreen(dashboard.client, dashboard.key, url.pathname, true);
 }
 
