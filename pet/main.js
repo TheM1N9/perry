@@ -45,6 +45,7 @@ import { appDuties } from "./duties.js";
 import { desktopState, reachable, readSettings, settingsFile } from "./desktop/server.js";
 import { watchPath } from "./desktop/watch.js";
 import { clearHolder, holderOf, recordHolder, recordInstalled } from "./holder.js";
+import { throttle } from "./throttle.js";
 import { keepHomePrivate } from "./private.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -409,6 +410,12 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
   const bodyPoint = () => ({ x: spot.x + SIZE.width - BODY.width / 2, y: spot.y + SIZE.height - BODY.height / 2 });
   /** While he is dragged: the circle to drop him on, whether he is over it, where he came from, and where his body is from his spot. */
   let dismiss = null;
+  /** Its page redraws the moment he is over it, so it runs at full speed while he is dragged and a moment after. */
+  let dismissRest = null;
+  const restDismiss = () => {
+    clearTimeout(dismissRest);
+    dismissRest = setTimeout(() => { if (dismiss && !dismiss.isDestroyed()) throttle(dismiss).release("dragging"); }, 400);
+  };
   let dragging = false;
   let armed = false;
   let dragFrom = null;
@@ -418,7 +425,10 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     armed = false;
     dragFrom = null;
     body = null;
-    if (dismiss && !dismiss.isDestroyed()) void dismiss.webContents.executeJavaScript("arm(false); shown(false)").catch(() => {});
+    if (dismiss && !dismiss.isDestroyed()) {
+      void dismiss.webContents.executeJavaScript("arm(false); shown(false)").catch(() => {});
+      restDismiss();
+    }
   };
   /** Whether the owner wants him on screen; the tray's Hide says no. */
   let wanted = true;
@@ -544,14 +554,13 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
         preload: join(HERE, "preload.cjs"),
         contextIsolation: true,
         sandbox: true,
-        // He keeps counting down while nothing else is on screen.
-        backgroundThrottling: false,
       },
     });
     win = self;
-    // His timers run only while he is on screen, and he hears the pointer only then (applyMouse).
-    self.on("show", () => { watchPet(); applyMouse(); });
-    self.on("hide", () => { watchPet(); applyMouse(); });
+    // His timers run only while he is on screen, and he hears the pointer only then (applyMouse). While he is on
+    // screen his page keeps counting down at full speed, and the system slows it again once he is hidden.
+    self.on("show", () => { throttle(self).hold("on-screen"); watchPet(); applyMouse(); });
+    self.on("hide", () => { throttle(self).release("on-screen"); watchPet(); applyMouse(); });
     self.setAlwaysOnTop(true, "floating");
     // skipTransformProcessType: otherwise macOS turns him back into a regular app for this, and his Dock icon comes back.
     self.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: false, skipTransformProcessType: true });
@@ -676,6 +685,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     clearTimeout(loadTimer);
     forgetTalk();
     dropWindow();
+    clearTimeout(dismissRest);
     dismiss?.destroy();
     dismiss = null;
   };
@@ -686,8 +696,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       x: Math.round(area.x + (area.width - DISMISS.size) / 2), y: area.y + area.height - DISMISS.size - 8,
       width: DISMISS.size, height: DISMISS.size, frame: false, transparent: true, backgroundColor: "#00000000", hasShadow: false,
       resizable: false, movable: false, focusable: false, skipTaskbar: true, alwaysOnTop: true, show: false,
-      // It must redraw the moment he is over it, though it was hidden a moment ago.
-      webPreferences: { sandbox: true, contextIsolation: true, backgroundThrottling: false },
+      webPreferences: { sandbox: true, contextIsolation: true },
     });
     target.setAlwaysOnTop(true, "floating");
     target.setIgnoreMouseEvents(true);
@@ -1016,6 +1025,8 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
         dismiss.setBounds({ x: Math.round(area.x + (area.width - DISMISS.size) / 2), y: area.y + area.height - DISMISS.size - 8, width: DISMISS.size, height: DISMISS.size });
         armed = false;
         // Its window is always there, see-through; it fades in, above whatever else is on top, and he above it.
+        clearTimeout(dismissRest);
+        throttle(dismiss).hold("dragging");
         void dismiss.webContents.executeJavaScript("arm(false); shown(true)").catch(() => {});
         dragging = true;
         dismiss.moveTop();
@@ -1024,6 +1035,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       }
       dragging = false;
       void dismiss?.webContents.executeJavaScript("shown(false)").catch(() => {});
+      restDismiss();
       if (armed && dragFrom) {
         armed = false;
         sendToPet("pet:armed", false);
@@ -1094,6 +1106,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     meetings = listener({ here: HERE, models: MODELS, voices: join(HOME, "voices"), call: callMeeting, onError: reportPetError, tell: (state) => {
       sendToPet("pet:meeting", state);
       meetingPrompt?.listening(state);
+      duties?.calling();
       refreshMenu();
     },
     // The microphone chosen in his menu or on the card, by name: device ids differ between his page and the listening one.

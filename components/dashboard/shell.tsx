@@ -13,6 +13,7 @@ import { AppSidebar } from "./app-sidebar";
 import { ChatsAnnouncer } from "./chat-announcer";
 import { CommandPalette, PaletteContext } from "./command-palette";
 import { OfflineNotice } from "./offline-notice";
+import { WhileAway } from "./while-away";
 import { noteVisit } from "./recent";
 import { releaseAll } from "./warm";
 import { navigationKey } from "./shortcuts-nav";
@@ -224,6 +225,7 @@ function Unlocked({ children }: { children: ReactNode }) {
         <AppSidebar />
         <SidebarInset className="min-w-0">
           <OfflineNotice banner={!pathname.startsWith("/chat")} />
+          <WhileAway className="mx-auto mt-3 w-[calc(100%-2rem)] max-w-3xl shrink-0" />
           <PageErrorBoundary onLock={lock}>{children}</PageErrorBoundary>
         </SidebarInset>
         <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />

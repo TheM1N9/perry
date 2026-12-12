@@ -1,0 +1,5 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": { "modules": ["ShareModule"] },
+  "android": { "modules": ["app.perry.share.ShareModule"] }
+}

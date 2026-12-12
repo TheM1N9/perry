@@ -293,6 +293,27 @@ it needs Perry. The notes and transcripts of the last 20 meetings opened (once
 written up) are kept too, so their pages paint at once and read offline, with
 Rename, Delete, Add to to-dos and Ask off until Perry is back.
 
+### The share sheet
+
+Share a link, photo, PDF, file or text from any app to **Perry**: a small sheet asks where it goes (New chat, Add as to-do, or one
+of the recent chats) and takes an optional note. iPhone: a share extension (`plugins/share/`, plain SwiftUI, no React Native,
+bundle id `app.perry.mobile.share`) copies what was shared into an App Group folder (`group.app.perry.mobile`; files are
+cloned on disk, never read into memory, so a large video costs the extension no more than a small photo) and the app sends it
+from `src/share/inbox.tsx`: into the chat outbox (uploads, waiting without a connection and retry are the outbox's) or as a
+to-do; a to-do that can't be added for want of a connection stays queued until the app is next in front. iOS gives an extension
+no background time to reach the computer, and none to start the app, so with Perry closed the share waits in the folder and a
+notification says "Open Perry to send it"; with the app running (even in the background) it goes at once. The extension lists the
+recent chats the app last wrote for it. Android: an `ACTION_SEND` filter on the main activity; the app opens New chat with the
+text and files in the box (`modules/perry-share/android`).
+
+The extension needs the **App Group**, which Xcode registers for the team that signs the app and the extension (set it on the
+`Perry` and `PerryShareExtension` targets): a paid Apple Developer account. With a free Apple ID build with
+`PERRY_IOS_SHARE=off` (as `PERRY_IOS_PUSH=off`), which leaves the extension out.
+
+To check on a phone: share a link from Safari, a photo from Photos and a PDF from Files, to a new chat, a recent chat and as a
+to-do, with and without a note; with the computer off (the share is kept and goes when it is back), with the app closed and
+open; and from an Android share menu.
+
 ## Notifications
 
 Push needs a phone paired with a key of its own (not the dashboard key) and a
@@ -417,7 +438,7 @@ share sheet need a simulator or a phone.
 | `src/library/` | The Library tab's parts: filters, recency groups and meeting words (`list.ts`), tiles and rows, the kept lists, the downloads with their cap and share (`files.ts`, `files.web.ts` in a browser), and the meeting's header menu |
 | `src/push/` | Registering for push, taps and notification buttons |
 | `src/updates/` | The iPhone app's own updates: the check, the rows in Settings, and the notice when one was taken back. Updating Perry on his computer: the row (`perry.tsx`) and what is kept of it over his restart (`perry-note.ts`) |
-| `src/ui/` | The shared building blocks, the thin progress line and the steady status (`progress-line.tsx`, `steady.ts`) |
+| `src/ui/` | The shared building blocks, the thin progress line and the steady status (`progress-line.tsx`, `steady.ts`), and `Picture` (`picture.tsx`), expo-image with a disk cache for photos, thumbnails and web pictures, cleared on unpairing |
 | `src/theme.ts` | Colours, fonts, radius and spacing from the dashboard |
 | `metro.config.js` | Lets the app import `../client`, `../lib`, `../convex/_generated` and `../convex/lib` |
 

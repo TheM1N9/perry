@@ -43,6 +43,7 @@ import { fileURLToPath } from "node:url";
 import type { Readable } from "node:stream";
 import { z } from "zod";
 import { releaseFeed, standing, type UpdateRequest, type UpdateResult } from "../convex/lib/checkout";
+import { compileCacheDir, trimCompileCache } from "../pet/compile-cache.js";
 import { downloadRelease, releaseInUse, releaseProgram, releasesDir, releaseVersion, useRelease } from "../pet/desktop/release.js";
 import { listensOnNetwork, networkAccessHint, reachableAddresses } from "../convex/lib/devices";
 import { HOME, isPrebuilt, noteStopped, PATHS, perryFile, readRunnerConfig, runtimeBins, steady, writeRunnerConfig } from "../runner/home";
@@ -504,6 +505,12 @@ async function runForeground(background = false) {
   // The Windows service stops this process by the PID it notes here; the runner must not note its own.
   const childEnv = { ...process.env };
   delete childEnv.PERRY_SERVICE_PID_FILE;
+  // Node 22.1 and later keeps what it compiles of the runner here, so a restart parses none of it again (Bun and older
+  // Nodes ignore it). The dashboard turns its own on (instrumentation.ts); only the runner's start is given it, and the
+  // runner takes it from its environment before it starts anything, so the engines it runs do not cache into it too.
+  // Emptied when it grows past a size (pet/compile-cache.js).
+  const compileCache = compileCacheDir(HOME);
+  trimCompileCache(compileCache);
   // The native Windows launcher records both PID and process creation time before this script starts.
   if (pidFile && !background) {
     mkdirSync(dirname(pidFile), { recursive: true });
@@ -540,7 +547,7 @@ async function runForeground(background = false) {
   // A request left from before this start is already done: this start reads .env.local afresh.
   rmSync(PATHS.restartRequest, { force: true });
   const children: Managed[] = [
-    { name: "runner", argv: [process.execPath, perryFile("runner", "index", REPO)], env: () => withSettings(childEnv), failures: 0, startedAt: 0 },
+    { name: "runner", argv: [process.execPath, perryFile("runner", "index", REPO)], env: () => ({ ...withSettings(childEnv), NODE_COMPILE_CACHE: compileCache }), failures: 0, startedAt: 0 },
     dashboard,
   ];
   let stopping = false;

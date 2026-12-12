@@ -66,6 +66,26 @@ export const setOnboarding = internalMutation({
   },
 });
 
+/** The welcome page ended (done or skipped): the Get started checklist begins, and what it keeps of the owner's own moves is kept. */
+export const setGetStarted = internalMutation({
+  args: { begin: v.optional(v.boolean()), dismissed: v.optional(v.boolean()), appConnected: v.optional(v.boolean()) },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const install = await read(ctx);
+    if (!install) return null;
+    const current = install.getStarted;
+    if (!current && !args.begin && !args.appConnected) return null;
+    await ctx.db.patch(install._id, {
+      getStarted: {
+        startedAt: current?.startedAt ?? Date.now(),
+        dismissed: args.dismissed ?? current?.dismissed,
+        appConnected: args.appConnected ?? current?.appConnected,
+      },
+    });
+    return null;
+  },
+});
+
 export const get = internalQuery({
   args: {},
   handler: async (ctx): Promise<Doc<"installation"> | null> => {
@@ -97,6 +117,8 @@ export const status = internalQuery({
     pairingCode?: string;
     pairingExpiresAt?: number;
     onboarding: Onboarding;
+    /** The Get started checklist: unset on an install that never went through the welcome page. */
+    getStarted?: { dismissed: boolean; appConnected: boolean };
     /** The engine Perry uses by default, unset until the owner chooses one. */
     defaultEngine?: EngineKind;
     /** The engine for chats with other people, unset until chosen. */
@@ -116,6 +138,7 @@ export const status = internalQuery({
       pairingCode: open ? install.pairingCode : undefined,
       pairingExpiresAt: open ? install.pairingExpiresAt : undefined,
       onboarding: install.onboarding ?? (await neverUsed(ctx) ? "pending" : "offer"),
+      ...(install.getStarted ? { getStarted: { dismissed: install.getStarted.dismissed === true, appConnected: install.getStarted.appConnected === true } } : {}),
       ...(install.defaultEngine ? { defaultEngine: install.defaultEngine } : {}),
       ...(install.guestEngine ? { guestEngine: install.guestEngine } : {}),
     };
@@ -401,12 +424,14 @@ export const setManners = internalMutation({
 
 /** Which of Perry's own notices may speak, and whether quiet hours let an urgent one through (lib/notices.ts). Those named change; the rest stay. */
 export const setNotices = internalMutation({
-  args: { notices: v.optional(vNotices), quietImportant: v.optional(v.boolean()) },
+  args: { notices: v.optional(vNotices), quietImportant: v.optional(v.boolean()), briefAt: v.optional(v.string()) },
   returns: v.null(),
   handler: async (ctx, args) => {
     const install = await read(ctx);
     if (!install) throw new ArgumentError("Run pnpm run setup first.");
+    if (args.briefAt !== undefined && !/^([01]\d|2[0-3]):[0-5]\d$/.test(args.briefAt)) throw new ArgumentError("The daily brief goes at a time like 08:00.");
     await ctx.db.patch(install._id, {
+      ...(args.briefAt !== undefined ? { briefAt: args.briefAt } : {}),
       ...(args.notices ? { notices: { ...install.notices, ...args.notices } } : {}),
       ...(args.quietImportant !== undefined ? { quietImportant: args.quietImportant } : {}),
     });
