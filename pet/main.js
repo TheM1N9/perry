@@ -1229,12 +1229,15 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     powerMonitor.on("shutdown", () => { endingAt = Date.now(); });
     if (process.platform !== "win32") for (const signal of ["SIGTERM", "SIGHUP", "SIGINT"]) process.on(signal, leave);
     const beforeQuit = (event) => {
-      if (!leaving && Date.now() - endingAt > 60_000 && !desktop.mayQuit(() => app.quit())) return event.preventDefault();
-      // Words not yet saved are saved first (a moment at most); then the quit goes on, with nothing asked again.
+      // Words not yet saved are saved first (a moment at most), while Perry is still up (mayQuit stops him); then the quit goes on.
       if (!notesSaved) {
         event.preventDefault();
         void saveNotes().then(() => app.quit());
         return;
+      }
+      if (!leaving && Date.now() - endingAt > 60_000 && !desktop.mayQuit(() => app.quit())) {
+        notesSaved = false; // Asked first, and maybe declined: a later quit saves again.
+        return event.preventDefault();
       }
       app.off("before-quit", beforeQuit);
       quitting = true;

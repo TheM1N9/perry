@@ -91,7 +91,6 @@ export class NoteAutosave {
       this.pending = undefined;
       const kept = this.kept(note);
       this.publish({ note, draft: kept ?? fields(note), remote: note, status: kept ? "dirty" : "saved", error: undefined });
-      if (kept) this.schedule();
       return;
     }
     if (note.revision <= (this.state.remote?.revision ?? 0)) return;

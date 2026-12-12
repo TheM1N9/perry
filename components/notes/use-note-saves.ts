@@ -20,6 +20,8 @@ export function useNoteSaves(note: NoteView) {
   });
   const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
   useEffect(() => controller.receive(note), [controller, note]);
+  // Words kept from a window that closed before they were saved (autosave.ts) are saved once the page is here (never while it is only rendering).
+  useEffect(() => { if (controller.dirty) void controller.flush(); }, [controller]);
   // Closing the tab with words still to save asks first, and saves them meanwhile.
   useEffect(() => {
     const leaving = (event: BeforeUnloadEvent) => {
