@@ -242,8 +242,10 @@ pnpm run connect -- --url <address> --token <token> --dir <folder> --service
 What Codex wants to do beyond its sandbox is asked in the runner's terminal, in
 the dashboard and, if you own Perry from Telegram, as a Telegram message with
 Approve, Decline and Always allow buttons. Turn Telegram prompts off in Settings
-→ Access & approvals, where the requests answered with Always allow are listed
-too.
+→ Approval rules. After 12 approvals of the same eligible action in the same
+place with no declines, Perry offers to remember it. Choose **No, keep asking**
+to dismiss the offer. Settings → Approval rules lists both learned and manual
+rules and lets you revoke either.
 
 Each machine has a policy, set when starting it:
 
@@ -465,7 +467,7 @@ avatar, which opens the account menu (Pause, the theme, Report a problem and Sig
 out), icons for Settings, Brain, Apps & skills and Usage, and the update button.
 With the sidebar folded to icons, the avatar's menu also holds those four. Settings
 puts everything else in sections down its left: General, Engines, Devices,
-Access & approvals, Notifications, Telegram, WhatsApp, Desktop pet,
+Access & approvals, Approval rules, Notifications, Telegram, WhatsApp, Desktop pet,
 People, Logins & secrets, Dashboard key, Internet and Activity log. Each key is entered
 beside what it unlocks: the Telegram bot token in Telegram, the Gemini API key
 in Engines, and the Composio key in Apps & skills. Engines shows the default engine,
