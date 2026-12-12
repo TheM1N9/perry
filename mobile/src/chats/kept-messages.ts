@@ -82,29 +82,44 @@ function keepMessages(client: BackendClient, { key, serverId }: { key: string; s
       stop();
     };
   };
-  let leave: (() => void) | undefined;
   let firstOpening = coldStart && client.droppedSnapshot() === 0;
   coldStart = false;
   const stops = [client.subscribeDropped(() => {
     if (firstOpening) firstOpening = false;
     else clearPrivate();
   })];
-  const mine = (id: string) => {
-    if (ids[0] !== id) {
-      ids = [id, ...ids.filter((other) => other !== id)];
+  /** The chats on screen, the one on top last: a chat opened over another is kept while it shows, and the one under it again when it closes. */
+  const screens: { id: string }[] = [];
+  let leave: (() => void) | undefined;
+  const show = () => {
+    leave?.();
+    leave = undefined;
+    const top = screens[screens.length - 1];
+    if (!top) return;
+    if (ids[0] !== top.id) {
+      ids = [top.id, ...ids.filter((other) => other !== top.id)];
       for (const old of ids.splice(MOST_CHATS)) removePrivate(old);
       writeKept(OPENED, { serverId, ids } satisfies Opened);
     }
-    leave?.();
-    const stop = watch(id);
-    const mineNow = () => { stop(); if (leave === mineNow) leave = undefined; };
-    leave = mineNow;
-    return mineNow;
+    leave = watch(top.id);
+  };
+  const mine = (id: string) => {
+    const screen = { id };
+    screens.push(screen);
+    show();
+    return () => {
+      const at = screens.indexOf(screen);
+      if (at < 0) return;
+      screens.splice(at, 1);
+      // One that was under another is already not watched.
+      if (at === screens.length) show();
+    };
   };
   opened = mine;
   return () => {
     closed = true;
     if (opened === mine) opened = null;
+    screens.length = 0;
     leave?.();
     for (const stop of stops) stop();
   };
