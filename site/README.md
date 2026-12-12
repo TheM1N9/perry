@@ -11,7 +11,7 @@ pnpm build && pnpm start
 
 ## Pictures
 
-`public/v7/` holds the page's pictures: painted backdrops and Perry in clay (generated), and `shot-*.png`, real dashboard screens taken from a throwaway Perry with made-up content by `bun artifacts/landing-shots/run.ts` (run from the repo root after `pnpm build`). Re-run it when those screens change.
+`public/v7/` holds the page's pictures: painted backdrops and Perry the Platypus (stills, cut out on transparent squares), and `shot-*.png`, real dashboard screens taken from a throwaway Perry with made-up content by `bun artifacts/landing-shots/run.ts` (run from the repo root after `pnpm build`). Re-run it when those screens change.
 
 ## Analytics, speed and logs
 

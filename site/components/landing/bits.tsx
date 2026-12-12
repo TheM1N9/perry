@@ -2,9 +2,10 @@ import Image from "next/image";
 import type { CSSProperties, ReactNode } from "react";
 import type { SimpleIcon } from "simple-icons";
 
-/** Perry in clay, in his fedora: the mascot, rendered from his original drawing. */
-export function Clay({ src = "/v7/perry-fedora.png", width, className = "", style, priority = false, alt = "" }: { src?: string; width: number; className?: string; style?: CSSProperties; priority?: boolean; alt?: string }) {
-  return <Image src={src} alt={alt} width={width} height={width} priority={priority} className={`shadow-clay h-auto select-none ${className}`} style={style} draggable={false} />;
+/** Perry the Platypus in his fedora: the mascot, as a still pose cut out on a transparent square. */
+export function PerryPic({ src = "/v7/perry-wave.webp", width, className = "", style, eager = false, alt = "" }: { src?: string; width: number; className?: string; style?: CSSProperties; eager?: boolean; alt?: string }) {
+  // Below the fold he loads lazily (next/image's default); in the hero he is fetched first.
+  return <Image src={src} alt={alt} width={width} height={width} {...(eager ? { loading: "eager" as const, fetchPriority: "high" as const } : {})} className={`shadow-clay h-auto select-none ${className}`} style={style} draggable={false} />;
 }
 
 /** Perry's app icon: the logo. */
@@ -12,7 +13,7 @@ export function AppLogo({ size = 32, className = "" }: { size?: number; classNam
   return <Image src="/v7/logo.png" alt="" width={size * 2} height={size * 2} className={`shrink-0 shadow-[0_2px_6px_rgb(0_0_0/0.18)] ${className}`} style={{ width: size, height: size, borderRadius: size * 0.23 }} />;
 }
 
-/** Perry's clay face in a circle: his avatar in chats and on cards. */
+/** Perry's app icon in a circle: his avatar in chats and on cards. */
 export function Face({ size = 24, className = "" }: { size?: number; className?: string }) {
   return (
     <span aria-hidden className={`inline-block shrink-0 overflow-hidden rounded-full bg-[#14213a] ${className}`} style={{ width: size, height: size }}>

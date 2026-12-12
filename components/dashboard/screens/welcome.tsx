@@ -24,7 +24,7 @@ import { YouStep } from "../onboarding/you-step";
 
 type Step = "brain" | "you" | "review" | "connect" | "phone" | "hello" | "done";
 
-/** Each step's Perry and backdrop: the clay pose that fits what is being asked, over a sunlit scene. */
+/** Each step's Perry and backdrop: the pose that fits what is being asked, over a sunlit scene. */
 const LOOK: Record<Step, { pose: Pose; bg: Backdrop }> = {
   brain: { pose: "think", bg: "wash" },
   you: { pose: "wave", bg: "wash" },

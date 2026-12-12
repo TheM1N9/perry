@@ -233,67 +233,22 @@ function drawItem(c, it, x, y, t, theme, colW) {
     });
   }
 }
-// Perry's mascot: the site's teal platypus in a fedora (site/components/mascot/Platypus.tsx),
-// drawn from the same paths in its 240 x 262 box. One ink outline, flat colour, one shadow tone.
-const PLAT = {
-  teal: '#26b5a9', tealDark: '#1b8e85', bill: '#f5a13a', billDark: '#d9822a', hat: '#4b3326', band: '#2a1c15', crease: '#6a4a37', line: '#123f3b',
-  tail: new Path2D('M160 208c34-10 64 2 66 18 2 17-26 24-62 14z'),
-  body: new Path2D('M58 152c0-46 28-70 62-70s62 24 62 70v50c0 30-26 42-62 42s-62-12-62-42z'),
-  shade: new Path2D('M150 92c20 12 32 32 32 60v50c0 30-26 42-62 42 34-6 44-30 44-60v-44c0-20-4-36-14-48z'),
-  armL: new Path2D('M62 164c-10 6-14 22-8 34 3 6 10 6 13 0'),
-  armR: new Path2D('M178 164c10 6 14 22 8 34-3 6-10 6-13 0'),
-  billShape: new Path2D('M70 148c0-12 24-17 50-17s50 5 50 17c0 15-22 21-50 21s-50-6-50-21z'),
-  billLine: new Path2D('M80 156c14 6 66 6 80 0'),
-  crown: new Path2D('M84 89c2-26 14-38 26-35 6 2 14 2 20 0 12-3 24 9 26 35z'),
-  crease: new Path2D('M100 62c6 2 34 2 40 0'),
-};
-// o: blink 0..1 (1 is shut), look [x, y] in -1..1, hatLift in box units
-function platypus(c, o = {}) {
-  const P_ = PLAT, lid = Math.max(.32, o.blink || 0), look = o.look || [0, 0], lift = o.hatLift || 0;
-  const ink = () => { c.strokeStyle = P_.line; c.lineWidth = 3.2; c.lineJoin = 'round'; c.lineCap = 'round'; c.stroke(); };
-  const inkPath = pth => { c.strokeStyle = P_.line; c.lineWidth = 3.2; c.lineJoin = 'round'; c.lineCap = 'round'; c.stroke(pth); };
-  c.save();
-  c.fillStyle = P_.billDark; c.fill(P_.tail); inkPath(P_.tail);
-  c.fillStyle = P_.teal; c.fill(P_.body);
-  c.save(); c.globalAlpha *= .55; c.fillStyle = P_.tealDark; c.fill(P_.shade); c.restore();
-  inkPath(P_.body);
-  c.fillStyle = P_.tealDark; c.fill(P_.armL); inkPath(P_.armL); c.fill(P_.armR); inkPath(P_.armR);
-  for (const fx of [94, 146]) { c.beginPath(); c.ellipse(fx, 246, 20, 8, 0, 0, TAU); c.fillStyle = P_.bill; c.fill(); ink(); }
-  for (const cx of [100, 140]) {
-    const eye = new Path2D(); eye.ellipse(cx, 116, 13, 15, 0, 0, TAU);
-    c.fillStyle = '#fff'; c.fill(eye); inkPath(eye);
-    c.fillStyle = '#101214'; circle(c, cx + look[0] * 4, 118 + look[1] * 4, 5.6); c.fill();
-    c.fillStyle = '#fff'; circle(c, cx + look[0] * 4 + 1.8, 116 + look[1] * 4, 1.6); c.fill();
-    // the lid: a little lowered is his usual unimpressed look; a blink brings it all the way down
-    c.save(); c.clip(eye); c.fillStyle = P_.tealDark; c.fillRect(cx - 15, 99, 30, 34 * lid);
-    c.strokeStyle = P_.line; c.lineWidth = 2.6; c.beginPath(); c.moveTo(cx - 15, 99 + 34 * lid); c.lineTo(cx + 15, 99 + 34 * lid); c.stroke(); c.restore();
-  }
-  c.fillStyle = P_.bill; c.fill(P_.billShape); inkPath(P_.billShape);
-  c.strokeStyle = P_.billDark; c.lineWidth = 2.6; c.lineCap = 'round'; c.stroke(P_.billLine);
-  c.fillStyle = P_.line; circle(c, 110, 141, 2.2); c.fill(); circle(c, 130, 141, 2.2); c.fill();
-  // the fedora, worn at an angle; it hops on the beat
-  c.save(); c.translate(120, 90 - lift); c.rotate((-7 - lift * .6) * Math.PI / 180); c.translate(-120, -90);
-  c.fillStyle = P_.hat; c.fill(P_.crown); inkPath(P_.crown);
-  c.fillStyle = P_.band; c.fillRect(85.5, 79, 69, 9);
-  c.beginPath(); c.ellipse(120, 89, 72, 11, 0, 0, TAU); c.fillStyle = P_.hat; c.fill(); ink();
-  c.strokeStyle = P_.crease; c.lineWidth = 2.4; c.lineCap = 'round'; c.stroke(P_.crease);
-  c.restore();
-  c.restore();
-}
-// The mascot centred on (x, y) with his body s wide. Options as before: bob, squash, blink, look, pulse (now a hat hop).
+// Perry the Platypus, as the still poses in assets/ (arms folded; his head for the avatars), cut out on a transparent square.
+const POSE = Object.assign(new Image(), { src: 'assets/perry-idle.webp' }), FACE = Object.assign(new Image(), { src: 'assets/perry-head.webp' });
+const posed = Promise.all([POSE, FACE].map(i => i.decode()));
+// The mascot centred on (x, y) with his body s wide. Options: bob, squash (a landing), pulse (a hop on the beat).
 function mascot(c, x, y, s, t = 0, o = {}) {
-  const k = s / 124, bob = o.bob ? Math.sin(t * 4.2) * s * .025 : 0, squash = o.squash || 0;
+  const k = s / 124, bob = o.bob ? Math.sin(t * 4.2) * s * .025 : 0, squash = o.squash || 0, D = 2.3 * s, hop = (o.pulse || 0) * s * .05;
   c.save(); c.translate(x, y + bob); c.scale(1 + squash * .12, 1 - squash * .12);
-  c.scale(k, k); c.translate(-120, -160);
-  platypus(c, { blink: o.blink, look: o.look, hatLift: (o.pulse || 0) * 7 });
+  c.drawImage(POSE, -D / 2, 95 * k - .97 * D - hop, D, D);
   c.restore();
 }
 const blinkAt = (t, every = 2.7, off = .6) => { const ph = ((t - off) % every + every) % every; return ph < .14 ? Math.sin(ph / .14 * Math.PI) : 0; };
-// Perry's avatar: his face in a soft teal disc, cropped like the site's PlatypusHead
+// Perry's avatar: his face in a soft teal disc
 function avatar(c, x, y, r, t = 0) {
   c.save(); circle(c, x, y, r); c.fillStyle = '#e3f4f2'; c.fill(); c.clip();
-  const k = (2 * r * .92) / 160; c.translate(x, y + 2 * r * .06); c.scale(k, k); c.translate(-120, -108);
-  platypus(c, { blink: blinkAt(t, 3.1, .4) });
+  const w = 2 * r * .92, h = w * FACE.naturalHeight / FACE.naturalWidth;
+  c.drawImage(FACE, x - w / 2, y - h / 2 + 2 * r * .06, w, h);
   c.restore();
 }
 function phone(c, x, y, w, h, o) {
@@ -856,6 +811,7 @@ function wavBase64(buf) {
 // ============================================================================
 window.ready = (async () => {
   await Promise.all(['400 20px InterTight', '500 20px InterTight', '600 20px InterTight', '400 20px JBMono', '500 20px JBMono'].map(f => document.fonts.load(f)));
+  await posed;
   await (PATTERN.complete ? Promise.resolve() : new Promise(r => { PATTERN.onload = r; PATTERN.onerror = r; }));
   window.renderFrame = renderFrame;
   window.frameDataURL = (t, sub) => { renderFrame(t, sub); return view.toDataURL('image/png'); };

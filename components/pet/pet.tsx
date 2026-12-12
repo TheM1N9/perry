@@ -1331,10 +1331,11 @@ function BubbleButton({ primary, onClick, children }: { primary?: boolean; onCli
 }
 
 /**
- * The platypus, in his clay artwork: what he is doing is the pose he stands in
- * (waving, a hand to his ear while he listens, the lightbulb while he thinks,
- * the laptop while he works on the computer, the magnifier while he looks, the
- * key when something needs your yes, a hop when a thing is done). He bobs, and
+ * The platypus, as a still image (PerryFigure): what he is doing is the pose he
+ * stands in (arms folded, a hand to his ear while he listens, a hand to his chin
+ * while he thinks, behind the laptop while he works on the computer, the
+ * magnifier while he looks, the key when something needs your yes, a hop when a
+ * thing is done, worried over the circle that hides him, eyes shut when off duty). He bobs, and
  * fidgets when something needs you. With nothing going on he is off duty,
  * dimmed, and dozing. A number on him is what is waiting in the bell; a red
  * dot and the time are notes being taken. A click opens his panel; a drag
@@ -1447,9 +1448,9 @@ function Body({ mood, pose, level = 0, asleep, cheer = 0, glance = false, nod = 
 
   // What he is doing, as the pose he stands in.
   const working = pose === "running" || pose === "typing" || pose === "drawing";
-  const figure: PerryPose = asleep ? "wave" : tip ? "cheer" : armed ? "think" : glance ? "detective"
+  const figure: PerryPose = asleep ? "sleepy" : tip ? "cheer" : armed ? "failed" : glance ? "detective"
     : mood === "listening" ? "listen" : mood === "urgent" ? "key"
-      : mood === "thinking" ? (working ? "laptop" : pose === "searching" || pose === "reading" ? "detective" : "think") : "wave";
+      : mood === "thinking" ? (working ? "laptop" : pose === "searching" || pose === "reading" ? "detective" : "think") : "idle";
   // Asleep, he breathes, even with less motion asked for; awake, the bob and fidgets stop then.
   const bob = asleep ? { y: [0, 2, 0], scaleY: [1, 0.97, 1], transition: { duration: 4.5, repeat: Infinity, ease: "easeInOut" as const } }
     : reduced ? undefined

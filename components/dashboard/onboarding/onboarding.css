@@ -27,7 +27,7 @@
 .onb .serif i { font-style: italic; color: var(--ink-3); }
 .onb .glass { background: rgb(255 255 255 / .74); backdrop-filter: blur(22px) saturate(1.6); -webkit-backdrop-filter: blur(22px) saturate(1.6);
   box-shadow: inset 0 1px 0 rgb(255 255 255 / .9), 0 0 0 1px rgb(0 0 0 / .06), 0 2px 6px rgb(0 0 0 / .04), 0 40px 80px -28px rgb(70 50 15 / .42); }
-.onb .clay { filter: drop-shadow(0 22px 20px rgb(70 50 15 / .22)); user-select: none; -webkit-user-drag: none; }
+.onb .perry-art { filter: drop-shadow(0 22px 20px rgb(70 50 15 / .22)); user-select: none; -webkit-user-drag: none; }
 .onb .small { font-size: 12.5px; color: var(--ink-3); line-height: 1.45; }
 .onb .label { font-size: 12px; font-weight: 600; color: var(--ink-2); margin: 0 0 7px; letter-spacing: .01em; }
 .onb .sub { color: var(--ink-3); font-size: 14.5px; line-height: 1.5; margin-top: 8px; max-width: 440px; text-wrap: pretty; }
