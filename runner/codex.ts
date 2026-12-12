@@ -215,7 +215,10 @@ export class CodexAppServer extends EventEmitter {
     sandboxMode();
     // Stdio is the default transport. Older Codex (0.106, for one) has no --stdio
     // flag and exits (2) on it, so it is left out rather than spelled out.
-    const child = spawnEngine("codex", ["app-server"]);
+    // A thread with no subscriber is unloaded after a minute (Codex's own default, said outright so a
+    // change of it upstream does not keep idle threads in memory), and the runner ends the process itself
+    // once it has been idle (runner/engines/codex.ts).
+    const child = spawnEngine("codex", ["app-server", "-c", "thread_unload_delay_secs=60"]);
     this.child = child;
     const output = createInterface({ input: child.stdout });
     // Output can close while the process lingers (a hung shutdown, a grandchild holding stderr), and the child's

@@ -427,8 +427,12 @@ const COMPACT = "/compact";
 const IDLE_COMPACT_AT = Number(process.env.PERRY_IDLE_COMPACT_AT) || 0.75;
 /** How long Perry's compaction of an idle session has to stop for the owner's turn before its process is ended. */
 const STOP_COMPACTING_MS = 5_000;
-/** How long a chat's `claude` waits for its next message before it is closed (PERRY_CLAUDE_IDLE_MIN). */
-const IDLE_MS = (Number(process.env.PERRY_CLAUDE_IDLE_MIN) || 10) * 60_000;
+/**
+ * How long a chat's `claude` waits for its next message before it is closed (PERRY_CLAUDE_IDLE_MIN, minutes).
+ * The session is kept by its id, so the next message resumes it (`--resume`) with the conversation kept; T3 Code
+ * closes at 2 minutes. 3 stays inside the 5-minute prompt cache, so a quick follow-up costs the same either way.
+ */
+const IDLE_MS = (Number(process.env.PERRY_CLAUDE_IDLE_MIN) || 3) * 60_000;
 /** How many chats' `claude` stay running at once, each a few hundred MB (PERRY_CLAUDE_LIVE): the one idle longest goes first. */
 const LIVE_MAX = Math.max(1, Math.floor(Number(process.env.PERRY_CLAUDE_LIVE)) || 4);
 
