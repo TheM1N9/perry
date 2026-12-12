@@ -1405,7 +1405,7 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
             onQueue={() => void submit(draft, "queue")}
             editingQueued={queueEdit ? { onCancel: endQueueEdit } : undefined}
             onStop={selectedId ? stop : undefined}
-            onEditLast={selectedId && lastUser && !app && !summary?.isAgent && !waiting && !busy ? () => setEditing(lastUser) : undefined}
+            onEditLast={selectedId && !embed && lastUser && !app && !summary?.isAgent && !waiting && !busy ? () => setEditing(lastUser) : undefined}
             waiting={waiting || Boolean(uploading)}
             busy={busy || changingComputer || Boolean(selectedId && chat === undefined)}
             uploading={uploading}
