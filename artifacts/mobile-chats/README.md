@@ -84,8 +84,32 @@ check reads attachments from Perry's tables instead.
 - With two computers, one's models include an engine that can't answer there, so a tap
   on them does nothing; or the choice of computer goes away with the other computer →
   `computerOffersOnlyWhatAnswersThere`.
+- A project can't be made on the phone, or isn't chosen once made → `projectMadeAndShown`
+  (its name and instructions in Perry's tables).
+- A chat started from a project's chats isn't in it, or the question doesn't name it →
+  `newChatStartsInTheProject`; the next one from elsewhere is in it too →
+  `projectIsNotCarriedOver`.
+- The pill shows other projects' chats, only filters what was loaded, or leaves the list
+  empty until Perry answers → `pillNarrowsChatsToTheProject` (the argument at the proxy),
+  `projectsChatsShowAtOnce` (Perry's list is held back).
+- A row doesn't say its project, or only once Perry has answered → `rowsSayTheirProject`.
+- A chat can't be moved, or Undo leaves it moved → `moveWithUndo`, or leaves it on the
+  project's computer → `undoGivesTheChatItsComputerBack`; renamed →
+  `renameFromTheMenu`; a name changed elsewhere meanwhile is overwritten →
+  `renameSaysItChangedMeanwhile`.
+- Settling from the menu leaves the settled chat open, or has no Undo →
+  `settleFromTheMenuGoesBackWithUndo`.
+- Instructions can't be changed, or typed ones go without a word →
+  `instructionsSavedAndAskedAbout`; deleting a project takes its chats along, or leaves
+  Chats empty on it → `deletedProjectKeepsItsChats`.
+- A project whose chats are all settled says it has none, shows no way to them, or lists other
+  projects' settled chats; a search in it says no chat has the words → `projectLeadsToItsSettledChats`.
+- A name refused once is refused again when saved on purpose → `savingTheNameAgainMeansIt`.
+- A new chat's project is deleted before its message goes, and the message is stuck →
+  `messageForADeletedProjectStillGoes`.
 - A Perry from before these settings shows a broken control, or refuses the message →
-  `olderPerryHidesWhatItCantServe` (the proxy answers 404 to the four reads).
+  `olderPerryHidesWhatItCantServe` (the proxy answers 404 to the four reads, and refuses
+  the list one project's chats).
 - A message written without a connection is lost, refused, sent twice, or overtakes the
   one before it → `offlineMessagesWaitAndGoInOrder` (two, with the app closed and
   opened again meanwhile).
@@ -116,7 +140,12 @@ check reads attachments from Perry's tables instead.
   hidden screens in the page keep their own).
 - A message's words stay on the phone after Perry's vault redacted them →
   `keptListHoldsNoMessageWords` (the kept list has no previews, and a copy an older
-  build kept with them shows none and is saved again without them), and
-  `noSavedMessageWordsOnTheDisk` (none of the chats' saved words, theirs or
-  Perry's, anywhere in the phone's kept storage after chats were made ready and opened).
+  build kept with them shows none and is saved again without them);
+  `vaultChangeDeletesWhatThePhoneKept` and `streamBackDeletesWhatThePhoneKept` (every copy
+  is gone while Perry's new answer is held back, then back without the hidden words).
+- The app opened again on a chat shows it blank until Perry answers →
+  `relaunchShowsTheChatsLastWordsAtOnce` (Perry's answers held 9 s).
+- The phone keeps more than it says: other chats, files, tools' output, whole histories →
+  `keepsOnlyTheLastFiveChatsNewestWords` (at most 20 messages and 30,000 letters of each, and
+  no words anywhere else in its storage); any of it after unpairing → `unpairingLeavesNoWords`.
 - Any uncaught error in the page → `noUncaughtPageErrors`.

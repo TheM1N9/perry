@@ -48,7 +48,7 @@ import { EvenPaceKey, Note, PerryUsed, PlanLeft, planNote, PlansRead, usedText, 
 import { evenLeft, FRESH_MS } from "@/convex/lib/usage";
 import type { EngineOverview } from "@/convex/usage";
 import { ProviderIcon } from "../provider-icon";
-import { DefaultEngine, isConnected } from "./engine-default";
+import { DefaultEngine, GuestEngine, isConnected } from "./engine-default";
 import { dashboardAnalyticsAllowed, setDashboardAnalyticsConsent } from "@/lib/analytics";
 import { ActionButton, attempt, CodeDisplay, CommandLine, EmptyState, InfoTip, List, ListSkeleton, SecretInput, Section, SettingRow, SettingRows, StatusBadge } from "../common";
 import { Internet } from "./internet";
@@ -89,12 +89,13 @@ function EnginesSection() {
   const { dashboardKey } = useSession();
   const computers = useQuery(api.engines.list, { key: dashboardKey });
   const current = useQuery(api.dashboard.getDefaultEngine, { key: dashboardKey });
+  const guest = useQuery(api.dashboard.getGuestEngine, { key: dashboardKey });
   const { value: plans, unavailable } = usePlans();
-  if (computers === undefined || current === undefined || (plans === undefined && !unavailable)) {
+  if (computers === undefined || current === undefined || guest === undefined || (plans === undefined && !unavailable)) {
     // Not a Section: a search jump (?find=Engines) would mark this and lose it when the real one mounts.
     return <div aria-busy data-section-loading><ListSkeleton rows={4} /></div>;
   }
-  return <><DefaultEngine /><Engines /><PerryUsed /></>;
+  return <><DefaultEngine /><GuestEngine /><Engines /><PerryUsed /></>;
 }
 
 /** Settings → Devices: what is paired, the computers Perry works on, and sync. Shown together, as Engines is, so a jump to Sync lands on it. */
@@ -172,7 +173,7 @@ function ComputerEngines({ name, engines, broken, none, row }: {
   if (joining.length && !open) setFirst([...first, ...joining]);
   const top = engines.filter((engine) => first.includes(engine.kind));
   const rest = engines.filter((engine) => !first.includes(engine.kind));
-  const list = (shown: EngineView[], label: string) => <ul aria-label={label}>{shown.map((engine) => <li key={engine.kind} className="py-3">{row(engine)}</li>)}</ul>;
+  const list = (shown: EngineView[], label: string) => <ul aria-label={label} className="mt-1 space-y-2">{shown.map((engine) => <li key={engine.kind} className="rounded-xl border bg-card px-3.5 py-3 sm:px-4">{row(engine)}</li>)}</ul>;
   if (!top.length && open === "whole") return list(rest, `Engines on ${name}`);
   return (
     <>
@@ -211,6 +212,11 @@ export function EngineRow({ runnerId, computer, online, engine, plan, now }: {
   // Not on that computer: Perry installs it there himself, into his own folder (runner/versions.ts, installPlan). One too old to start is there, and is updated.
   const installable = online && !engine.installed && !outdated && Boolean(engine.installable);
   const installFailed = installable && updating?.install && updating.status === "error";
+  // A newer one to update to: Update sits in the header, and what else there is to say beneath.
+  const offer = online && engine.update && !updatingNow && !installFailed ? engine.update : undefined;
+  // How the last try went, while it is still this version to update from.
+  const tried = offer && updating?.from === offer.version ? updating : undefined;
+  const elevate = tried?.status === "elevate" && tried.command ? tried.command : undefined;
   // A provider account or key is connected. OpenCode's free models answer without one.
   const connected = Boolean(engine.auth.type || engine.auth.label);
   const ready = online && engine.installed && !pending;
@@ -238,16 +244,18 @@ export function EngineRow({ runnerId, computer, online, engine, plan, now }: {
         </span>
         <div className="min-w-32 flex-1">
           <p className="text-sm font-medium">{engine.label}</p>
-          {(trouble || account || limits || experimental) && (
+          {(trouble || account || limits || experimental || (offer && !outdated)) && (
             <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground" data-engine-state>
               {experimental && <span>Experimental</span>}
               {trouble && (known || outdated || !online ? <Note tone="warning">{trouble}</Note> : <span>{trouble}</span>)}
+              {offer && !outdated && <span className="font-medium text-foreground">Update available</span>}
               {account && <span>{account}</span>}
               {limits && <span>{limits}</span>}
             </p>
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {offer && !elevate && <ActionButton size="sm" variant={outdated ? "default" : "outline"} action={() => requestUpdate({ key: dashboardKey, runnerId, engine: engine.kind })}>{tried?.status === "error" ? "Try again" : <>Update<span className="sr-only"> {engine.label}</span></>}</ActionButton>}
           {installable && !updatingNow
             ? <ActionButton size="sm" variant={installFailed || known ? "default" : "outline"} action={() => requestInstall({ key: dashboardKey, runnerId, engine: engine.kind })}>{installFailed ? "Try again" : <>Install<span className="sr-only"> {engine.label}</span></>}</ActionButton>
             // Signing in shows only when it can happen. An engine that answers without an account has it in its menu.
@@ -280,16 +288,13 @@ export function EngineRow({ runnerId, computer, online, engine, plan, now }: {
           ? <UpdateProgress engine={engine.label} computer={computer} updating={updating} />
           : installFailed
             ? (
-              <div className="mt-3 border-l-2 border-destructive pl-3" role="alert" data-engine-update="error">
+              <div className="mt-2 rounded-lg bg-destructive/5 px-3 py-2" role="alert" data-engine-update="error">
                 <p className="text-sm font-medium text-destructive">{engine.label} didn&apos;t install</p>
                 <p className="mt-0.5 text-xs text-pretty text-muted-foreground">Check the computer&apos;s internet, then try again.</p>
                 {(updating.error || updating.output) && <Folded label="Technical details"><Printed output={[updating.error, updating.output].filter(Boolean).join("\n\n")} /></Folded>}
               </div>
             )
-          : online && engine.update && (
-            <UpdateSteps engine={engine.label} computer={computer} update={engine.update} last={updating}
-              onUpdate={() => requestUpdate({ key: dashboardKey, runnerId, engine: engine.kind })} />
-          )}
+          : offer && <UpdateSteps engine={engine.label} update={offer} tried={tried} elevate={elevate} />}
         {updating?.status === "done" && <Updated engine={engine.label} updating={updating} />}
         {/* Not installed, its CLI's own "not found" says nothing the Install button doesn't. */}
         {engine.error && !installable && <p className="mt-2 text-sm text-destructive">{engine.error}</p>}
@@ -345,34 +350,23 @@ function EngineMenu({ label, computer, facts, signIn, signOut }: {
 }
 
 /**
- * An engine whose CLI should be updated. Too old for Perry, it takes no new
- * replies until it is; otherwise it is only a newer release. Update has that
- * computer's Perry run the command (convex/engineUpdates.ts); the command is
- * folded away beneath it, for the owner who would rather run it there, and
- * Perry notices that by himself too. One that needs admin rights Perry leaves
- * to the owner, with the command in plain sight; one that failed says what it
- * printed.
+ * What an engine's update needs said beside the Update button in its header. Too old for Perry, it takes no new
+ * replies until it is updated; otherwise it is only a newer release. Update has that computer's Perry run the
+ * command (convex/engineUpdates.ts); the command is folded away here, for the owner who would rather run it there,
+ * and Perry notices that by himself too. One that needs admin rights Perry leaves to the owner, with the command in
+ * plain sight; one that failed says what it printed.
  */
-function UpdateSteps({ engine, computer, update, last, onUpdate }: {
-  engine: string; computer: string; update: EngineUpdate; last?: EngineUpdating; onUpdate: () => Promise<unknown>;
-}) {
+function UpdateSteps({ engine, update, tried, elevate }: { engine: string; update: EngineUpdate; tried?: EngineUpdating; elevate?: string }) {
   const required = update.need === "required";
-  // How the last try went, while it is still this version to update from.
-  const tried = last?.from === update.version ? last : undefined;
-  const elevate = tried?.status === "elevate" && tried.command;
   const failed = tried?.status === "error";
   return (
-    <div className={cn("mt-3 border-l-2 pl-3", required && "border-destructive")} role={required ? "alert" : "status"} data-engine-update={tried?.status ?? "none"}>
-      <p className={cn("text-sm font-medium", required && "text-destructive")}>{required ? `Update ${engine} to keep using it` : `Update available for ${engine}`}</p>
-      {required && <p className="mt-0.5 text-sm text-muted-foreground">Perry needs {update.minimum} or newer.</p>}
-      {!elevate && (
-        <ActionButton size="sm" className="mt-2" variant={required ? "default" : "outline"} action={onUpdate}>{failed ? "Try again" : "Update"}</ActionButton>
-      )}
-      {elevate && <p className="mt-2 text-sm text-pretty text-muted-foreground">Needs administrator rights. Run this in a terminal as administrator:</p>}
-      {failed && <p className="mt-2 text-sm text-pretty text-destructive">The update couldn’t be installed. Try again.</p>}
+    <div className="mt-2" role={required || failed ? "alert" : elevate ? "status" : undefined} data-engine-update={tried?.status ?? "none"}>
+      {required && <p className="text-sm text-pretty text-destructive">Update {engine} to keep using it. Perry needs {update.minimum} or newer.</p>}
+      {elevate && <p className="text-sm text-pretty text-muted-foreground">Needs administrator rights. Run this in a terminal as administrator:</p>}
+      {failed && <p className="text-sm text-pretty text-destructive">The update couldn’t be installed. Try again.</p>}
       {failed && (tried?.error || tried?.output) && <Folded label="Technical details"><Printed output={[tried?.error, tried?.output].filter(Boolean).join("\n\n")} /></Folded>}
       {elevate
-        ? <div className="mt-3 max-w-md"><CommandLine>{elevate}</CommandLine></div>
+        ? <div className="mt-2 max-w-md"><CommandLine>{elevate}</CommandLine></div>
         : (
           <Folded label="Update manually">
             <div className="max-w-md"><CommandLine>{update.command}</CommandLine></div>
@@ -386,7 +380,7 @@ function UpdateSteps({ engine, computer, update, last, onUpdate }: {
 function UpdateProgress({ engine, computer, updating }: { engine: string; computer: string; updating: EngineUpdating }) {
   const output = updating.output?.trim() ?? "";
   return (
-    <div className="mt-3 border-l-2 border-primary/60 pl-3" role="status" data-engine-update={updating.status}>
+    <div className="mt-2 rounded-lg bg-muted/50 px-3 py-2" role="status" data-engine-update={updating.status}>
       <p className="flex items-center gap-2 text-sm font-medium"><Spinner className="size-3.5" />{updating.install ? `Installing ${engine}…` : updating.status === "waiting" ? "Update waiting" : `Updating ${engine}…`}</p>
       {updating.status !== "running" && (
         <p className="mt-0.5 text-sm text-pretty text-muted-foreground">
@@ -437,7 +431,7 @@ function Printed({ output }: { output: string }) {
 /** What the owner does to finish signing in: a code to enter, a page to open, or a command to run on the computer. */
 function LoginSteps({ engine, interaction }: { engine: string; interaction: LoginInteraction }) {
   return (
-    <div className="mt-3 border-l-2 border-primary/60 pl-3" role="status">
+    <div className="mt-2 rounded-lg bg-muted/50 px-3 py-2.5" role="status">
       <p className="text-sm font-medium">Finish signing in</p>
       {interaction.type === "deviceCode" && (
         <>
@@ -561,6 +555,14 @@ const LIMITS = [
   ...[3, 5, 8, 12].map((n) => ({ value: String(n), label: `${n} a day` })),
 ];
 
+/** Perry's own notices, each its own switch (convex/lib/notices.ts). None counts against the daily limit; a call holds all but the first. */
+const NOTICE_SWITCHES = [
+  { kind: "health", label: "Problems", tip: "When Perry can't work until you act: an engine signed out or out of plan, a connector to sign in again, your computer offline for long." },
+  { kind: "brief", label: "Daily brief", tip: "What is on today, once a day: meetings, overdue and undated to-dos, what waits on you. Nothing is sent on a day with nothing on." },
+  { kind: "headsUp", label: "Heads-ups", tip: "A meeting moved or cancelled, its brief a few minutes before it starts, what to follow up after one, and a to-do from a call that is overdue." },
+  { kind: "news", label: "Good news", tip: "A problem fixed, or a long task finished." },
+] as const;
+
 /**
  * When Perry's own messages (schedules, watches, the heartbeat) may reach
  * your phone. Due reminders always do, and web chats never buzz anything.
@@ -580,8 +582,15 @@ function Manners() {
   }, [manners]);
   const store = (next: { setting: "quietHours"; quietHours?: { start: string; end: string } } | { setting: "dailyLimit"; dailyLimit?: number }, success: string) =>
     void save({ key: dashboardKey, ...next }).then(() => toast.success(success), (cause) => toast.error(errorText(cause)));
+  // The brief's time, kept as it changes: a time field can still change as focus leaves it, in the same event as the blur that saves.
+  const [briefAt, setBriefAt] = useState("08:00");
+  const briefLatest = useRef(briefAt);
+  useEffect(() => { if (manners) { briefLatest.current = manners.briefAt; setBriefAt(manners.briefAt); } }, [manners?.briefAt]);
+  const setNotices = useMutation(api.dashboard.setNotices);
+  const notices = (next: { notices?: Partial<Record<"health" | "brief" | "headsUp" | "news", boolean>>; quietImportant?: boolean; briefAt?: string }, success: string) =>
+    void setNotices({ key: dashboardKey, ...next }).then(() => toast.success(success), (cause) => toast.error(errorText(cause)));
   const limit = manners?.dailyLimit;
-  const hours = (on: boolean, start = latest.current.start, end = latest.current.end) => on ? { quietHours: { start, end } } : {};
+  const hours =(on: boolean, start = latest.current.start, end = latest.current.end) => on ? { quietHours: { start, end } } : {};
   const saveHours = () => { const { on, start, end } = latest.current; if (on) store({ setting: "quietHours", ...hours(true, start, end) }, `Quiet from ${start} to ${end}.`); };
   return (
     <Section title="Messages from Perry" tip="Schedules, watches and check-ins. What quiet hours or the daily limit hold back arrives together later. Due reminders always arrive.">
@@ -607,6 +616,21 @@ function Manners() {
               <SelectContent>{LIMITS.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectContent>
             </Select>
           </>} />
+        <SettingRow label="Quiet hours: problems still come through" htmlFor="quiet-important"
+          tip="With this on, quiet hours hold everything except what Perry can't carry on without: an engine signed out, a computer offline, an approval or a question."
+          control={<Switch id="quiet-important" checked={manners?.quietImportant === true} disabled={!manners || !quiet.on} aria-label="Quiet hours: problems still come through"
+            onCheckedChange={(on) => notices({ quietImportant: on }, on ? "Problems come through quiet hours." : "Quiet hours hold everything.")} />} />
+        {NOTICE_SWITCHES.map((item) => (
+          <SettingRow key={item.kind} label={item.label} tip={item.tip} htmlFor={`notice-${item.kind}`}
+            control={<Switch id={`notice-${item.kind}`} checked={manners?.notices[item.kind] !== false} disabled={!manners} aria-label={item.label}
+              onCheckedChange={(on) => notices({ notices: { [item.kind]: on } }, `${item.label} ${on ? "on" : "off"}.`)} />}>
+            {item.kind === "brief" && manners && manners.notices.brief !== false && <div className="mt-3 flex flex-wrap items-center gap-3">
+              <span className="text-sm text-muted-foreground">Sent at</span>
+              <TimePicker aria-label="Daily brief time" value={briefAt} onValueChange={(next) => { briefLatest.current = next; setBriefAt(next); }}
+                onBlur={() => { if (briefLatest.current !== manners?.briefAt) notices({ briefAt: briefLatest.current }, `Daily brief at ${briefLatest.current}.`); }} />
+            </div>}
+          </SettingRow>
+        ))}
         <AwayChannel />
       </SettingRows>
     </Section>

@@ -36,7 +36,8 @@ on:
       - 'film/**'
       - '**/*.md'
   push:
-    branches: [main]
+    # qa: the Windows and Linux installers, once per push; main and tags: all three.
+    branches: [main, qa]
     # A stable release; path filters never apply to a tag.
     tags: ['v*']
     paths-ignore:
@@ -55,11 +56,36 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Whether a pull request into qa can change what the installers carry: the packaging, the runner, the scripts that
+  # install and start Perry, the desktop app, patches, dependencies, the Next config and these workflows. The app's own
+  # code is built and tested by CI. Pushes, pull requests into main (a release), tags and manual runs always build, and
+  # detection fails open (as CI's changes job).
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      pull-requests: read
+    outputs:
+      build: ${{ steps.detect.outputs.build }}
+    steps:
+      - id: detect
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.base_ref }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          build() { echo "build=$1" >> "$GITHUB_OUTPUT"; echo "build=$1"; exit 0; }
+          # A pull request into qa builds none: the push to qa that merges it builds them, once.
+          [ "$EVENT" = pull_request ] && [ "$BASE" = qa ] && build false
+          build true
+
   # Perry prebuilt and the perry command's release archives, which the installers carry and the nightly publishes.
   # On main they wait for the phone app's update, which Perry carries, and are built without it when there is none.
   prebuilt:
-    needs: phone-sign
-    if: ${{ !cancelled() }}
+    needs: [changes, phone-sign]
+    if: ${{ !cancelled() && needs.changes.outputs.build == 'true' }}
     uses: ./.github/workflows/prebuilt.yml
     with:
       phone-app: ${{ needs.phone-sign.result == 'success' }}
@@ -72,28 +98,25 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # What each carries: the perry command's release, for Apple Silicon Macs, for Windows, for Linux.
-          - { name: macOS, os: macos-latest, perry: perry-cli-darwin-arm64 }
-          - { name: Windows, os: windows-latest, perry: perry-cli-win32-x64 }
-          - { name: Linux, os: ubuntu-latest, perry: perry-cli-linux-x64 }
-    # The Mac build runs on the owner's own Mac (a self-hosted runner labelled perry-mac) for main, a tag, a manual run
-    # or a pull request from a branch of this repository: GitHub's macOS arm64 runners are often short. A pull request
-    # from a fork never does, so no outsider's code runs there; their PR workflows also wait for approval.
-    runs-on: ${{ matrix.os == 'macos-latest' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","macOS","ARM64","perry-mac"]') || matrix.os }}
+        # What each carries: the perry command's release, for Apple Silicon Macs, for Windows, for Linux. The Mac
+        # installer is built only for main, a tag or a manual run, never for a pull request (prebuilt.yml likewise).
+        include: ${{ fromJSON((github.event_name == 'pull_request' || github.ref == 'refs/heads/qa') && '[{"name":"Windows","os":"windows-latest","perry":"perry-cli-win32-x64"},{"name":"Linux","os":"ubuntu-latest","perry":"perry-cli-linux-x64"}]' || '[{"name":"macOS","os":"macos-latest","perry":"perry-cli-darwin-arm64"},{"name":"Windows","os":"windows-latest","perry":"perry-cli-win32-x64"},{"name":"Linux","os":"ubuntu-latest","perry":"perry-cli-linux-x64"}]') }}
+    # Every system runs on GitHub's hosted runners; the owner's Mac no longer runs CI.
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     env:
       # electron-builder skips all Mac signing on a pull request, the ad hoc one too, and an Apple Silicon Mac
       # calls an app without it damaged. There is no certificate here for a pull request to reach.
       CSC_FOR_PULL_REQUEST: 'true'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
+          # Not on the owner's Mac, which keeps pnpm's store between runs (ci.yml says why).
           cache: pnpm
           cache-dependency-path: |
             pet/pnpm-lock.yaml
@@ -155,7 +178,9 @@ jobs:
           dmg=$(ls pet/installer/dist/out/*-mac-arm64.dmg)
           mount=$(mktemp -d)
           hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$dmg"
-          trap 'hdiutil detach "$mount"' EXIT
+          # A busy volume (Spotlight indexing it, a Perry process still closing) makes a plain detach exit 16 and fail a step
+          # whose checks all passed: try again, then force it; the runner is thrown away afterwards anyway. The step keeps its own exit status, so a failed check still fails it.
+          trap 'rc=$?; for i in 1 2 3; do hdiutil detach "$mount" && exit $rc; sleep 2; done; hdiutil detach -force "$mount" || true; exit $rc' EXIT
           perry="$mount/Perry.app/Contents/Resources/perry"
           tr -d '\n ' < "$perry/perry-artifact.json"; echo
           if PATH=/usr/bin:/bin command -v node; then echo "node is on the bare PATH"; exit 1; fi
@@ -209,19 +234,20 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - run: pnpm --dir mobile install --frozen-lockfile
-      # Without push, as the app is built with a free Apple ID: an update is only for a build like it.
+      # Without push or the share sheet, as the app is built with a free Apple ID: an update is only for a build like it.
       - run: node scripts/app-update.mjs "$RUNNER_TEMP/phone-app"
         working-directory: mobile
         env:
           PERRY_IOS_PUSH: 'off'
+          PERRY_IOS_SHARE: 'off'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: phone-app-unsigned
@@ -238,10 +264,10 @@ jobs:
     timeout-minutes: 5
     environment: phone-app-signing
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4

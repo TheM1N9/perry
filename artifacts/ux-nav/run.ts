@@ -261,7 +261,7 @@ try {
   {
     await page.goto(`${BASE}/chat/${open.id}`); await page.locator(ROW()).first().waitFor(); await settle(2000);
     const shifts: Record<string, number> = {};
-    for (const href of ["/board", "/todos", "/live", "/meetings", "/library", `/chat/${unpinned[2].id}`, "/todos"]) {
+    for (const href of ["/board", "/todos", "/meetings", "/library", `/chat/${unpinned[2].id}`, "/todos"]) {
       const before = await page.evaluate(() => (window as any).__uxnavShift);
       const selector = href.startsWith("/chat/") ? ROW(href.slice(6)) : `[data-sidebar="sidebar"] a[href="${href}"]`;
       // A real click, as a person makes it: CLS leaves out shifts within 500 ms of input, and a script's click() is no input.

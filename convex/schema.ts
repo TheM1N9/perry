@@ -1,6 +1,7 @@
 import { TURN_ERROR_CODES } from "../lib/turn-errors";
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
+import { vNotices, vNoticeActions, vNoticeClass } from "./lib/notices";
 
 export const vTurnErrorCode = v.union(...TURN_ERROR_CODES.map((code) => v.literal(code)));
 
@@ -42,6 +43,8 @@ export const vLineBy = v.union(v.literal("owner"), v.literal("assistant"), v.lit
 export const vUsage = v.object({
   inputTokens: v.optional(v.number()),
   cachedInputTokens: v.optional(v.number()),
+  /** Tokens written to the prompt cache, also part of input; unset where the engine does not report them. */
+  cacheWriteTokens: v.optional(v.number()),
   outputTokens: v.optional(v.number()),
   reasoningTokens: v.optional(v.number()),
   totalTokens: v.optional(v.number()),
@@ -63,6 +66,9 @@ export const vTurnAttachment = v.object({
 });
 
 export const vFileDelivery = v.object({ caption: v.optional(v.string()), replyTo: v.optional(v.string()), voiceNote: v.optional(v.boolean()) });
+/** One connected account the Heartbeat reads: when it was last read in full, the ids it already showed, and why it could not be read (lib/mailwatch.ts). */
+export const vSource = v.object({ key: v.string(), label: v.string(), checkedAt: v.optional(v.number()), seen: v.array(v.string()), problem: v.optional(v.string()) });
+
 /**
  * An event that starts a job (jobs.ts, server/triggers.ts): one Composio sends
  * from a connected app (a new email, a pull request), by the trigger instance
@@ -101,6 +107,20 @@ export const vCodexModel = v.object({
   efforts: v.optional(v.array(v.string())),
   defaultEffort: v.optional(v.string()),
 });
+/** One voice on a call (convex/lib/meetings.ts SpeakerInfo). */
+export const vSpeaker = v.object({
+  name: v.optional(v.string()),
+  /** "you" is the owner: their microphone, or a voice on a phone recording that matched theirs. */
+  source: v.union(v.literal("you"), v.literal("them")),
+  /** A name the write-up heard said to them ("Thanks, Priya"), for the owner to confirm; never used until they do. */
+  suggested: v.optional(v.string()),
+  /** The name came from a voice Perry remembers rather than from the owner this time. */
+  recognised: v.optional(v.boolean()),
+  /** The owner said "Not them" to a recognised name: it is not given again. */
+  rejected: v.optional(v.boolean()),
+  /** A suggested name the owner turned down: a later write-up does not offer it again. */
+  dismissed: v.optional(v.string()),
+});
 /** The engine a chat, turn or job runs on (lib/engines.ts). */
 export const vEngine = v.union(
   v.literal("codex"), v.literal("claude"), v.literal("grok"), v.literal("cursor"), v.literal("antigravity"), v.literal("opencode"),
@@ -109,7 +129,7 @@ export const vEngine = v.union(
 );
 /** What the owner does to finish signing an engine in (lib/engines.ts, LoginInteraction). */
 export const vLoginInteraction = v.union(
-  v.object({ type: v.literal("browser"), url: v.string() }),
+  v.object({ type: v.literal("browser"), url: v.string(), needsCode: v.optional(v.boolean()) }),
   v.object({ type: v.literal("deviceCode"), verificationUrl: v.string(), userCode: v.string() }),
   v.object({ type: v.literal("terminal"), command: v.string() }),
   v.object({ type: v.literal("credentials"), message: v.string() }),
@@ -137,6 +157,8 @@ export const vEngineStatus = v.object({
   guestLockdown: v.optional(v.boolean()),
   /** The ways in, for an engine with more than one (fx's providers, Gemini's key or Google): Settings shows a button each. */
   methods: v.optional(v.array(v.object({ id: v.string(), label: v.string() }))),
+  /** The engine's desktop app is on that computer (runner/apps.ts): a sign-in there is usually the one its CLI takes. */
+  app: v.optional(v.object({ name: v.string() })),
 });
 /** An engine's plan limits, as it reports them (lib/usage.ts, PlanLimits). */
 export const vPlanLimits = v.object({
@@ -188,6 +210,8 @@ export const vEngineAuth = v.object({
   method: v.optional(v.string()),
   status: v.union(v.literal("queued"), v.literal("running"), v.literal("done"), v.literal("error")),
   interaction: v.optional(vLoginInteraction),
+  /** A code the owner pasted for a sign-in that waits for one (engines.submitAuthCode), until the runner takes it. */
+  code: v.optional(v.string()),
   error: v.optional(v.string()),
 });
 
@@ -287,15 +311,22 @@ export default defineSchema({
      */
     defaultEngine: v.optional(vEngine),
     /**
-     * Made since Perry asks for the default engine, and not chosen yet. An
-     * install with neither this nor defaultEngine is from before, when Codex
-     * was the default without asking: starting the server writes that down as
-     * its choice (installation.ensure), so nothing changes for it.
+     * The engine for chats with other people and the work that reads without
+     * shell or files (the heartbeat, preparation), chosen among the engines
+     * that can be locked down (Settings → Engines). Unset, the default engine
+     * serves when it can be locked down; otherwise Perry asks, and picks none.
+     */
+    guestEngine: v.optional(vEngine),
+    /**
+     * Not chosen yet: Perry asks for the default engine before any turn. An
+     * install from before it asked (neither this nor defaultEngine) is set to
+     * this when the server starts (installation.ensure): nothing is picked
+     * for it, and what it already ran is kept on the engine it ran on.
      */
     askEngine: v.optional(v.boolean()),
     /**
      * Why chats with other people get no reply: no engine that can be locked
-     * down for them is signed in, or has room (brain.ts, guest turns). Said to
+     * down for them is chosen, signed in, or has room (brain.ts, guest turns). Said to
      * the owner once, when it starts; cleared once one can run again.
      */
     guestsStuck: v.optional(v.object({ why: v.string(), at: v.number() })),
@@ -303,6 +334,18 @@ export default defineSchema({
     quietHours: v.optional(v.object({ start: v.string(), end: v.string() })),
     /** How many of Perry's own messages may reach the phone in a day; the rest wait for tomorrow. Unset: no limit. */
     dailyLimit: v.optional(v.number()),
+    /** When every computer was last seen, for an outage the owner was told of (computerHealth.ts); cleared when one is back. */
+    offlineSince: v.optional(v.number()),
+    /** Engines the owner relies on that are signed out on every computer that has them, and since when (engineHealth.ts); cleared once one is signed in. */
+    engineOutSince: v.optional(v.record(v.string(), v.number())),
+    /** When the daily brief goes, as HH:MM in the owner's timezone (brief.ts). Unset: 08:00. */
+    briefAt: v.optional(v.string()),
+    /** The day (YYYY-MM-DD, the owner's) a brief was last sent or let go, so there is one a day. */
+    briefDay: v.optional(v.string()),
+    /** Which of Perry's own notices may speak (lib/notices.ts); a class left out is on. */
+    notices: v.optional(vNotices),
+    /** True lets an urgent notice (and an approval or question) through quiet hours: "important only". Unset: quiet hours hold everything. */
+    quietImportant: v.optional(v.boolean()),
     /** False when the owner turned off Perry looking at the screen on his own (screen.ts). Unset: on. */
     screenLook: v.optional(v.boolean()),
     /** False once the owner turned off the pet's heads-up as a calendar meeting starts (meetings.ts). */
@@ -312,6 +355,10 @@ export default defineSchema({
     meetingSpeech: v.optional(v.object({ provider: v.union(v.literal("local"), v.literal("groq")), model: v.union(v.literal("small"), v.literal("large-v3-turbo")), language: v.string(), vocabulary: v.string() })),
     /** The engine that writes calls up (Settings → Meetings); unset follows defaultEngine. Busy or out, the next one able does (runner). */
     meetingEngine: v.optional(vEngine),
+    /** False once the owner turned off remembering voices (Settings → Meetings); unset: on. The voices themselves stay in ~/.perry/voices on this computer (pet/voices.js), never here. */
+    meetingVoiceMemory: v.optional(v.boolean()),
+    /** Note templates the owner wrote, beside the built-in ones (convex/lib/meetings.ts). */
+    meetingTemplates: v.optional(v.array(v.object({ id: v.string(), label: v.string(), guidance: v.string() }))),
     meetingCalendar: v.optional(v.object({ at: v.number(), sources: v.array(v.string()), error: v.optional(v.string()) })),
     /** When the owner last wrote to Perry anywhere, so what goes unanswered can be told apart. */
     ownerWroteAt: v.optional(v.number()),
@@ -335,6 +382,12 @@ export default defineSchema({
      * rather than sent to it.
      */
     onboarding: v.optional(v.union(v.literal("pending"), v.literal("done"), v.literal("skipped"))),
+    /**
+     * The "Get started" checklist in the sidebar, after the welcome page: set when the page ends (never on an install
+     * from before it, which is not nagged), dismissed by the owner. `appConnected` is a Composio app connected there,
+     * which is the one checklist item the other data does not show.
+     */
+    getStarted: v.optional(v.object({ startedAt: v.number(), dismissed: v.optional(v.boolean()), appConnected: v.optional(v.boolean()) })),
     /**
      * Pause Perry (pause.ts): while set, nothing starts (turns, schedules,
      * watches, the heartbeat, events, background tasks) and what was running
@@ -552,6 +605,8 @@ export default defineSchema({
     device: v.optional(v.id("petDevices")),
     /** The owner is talking to it, until about then: an update waits. */
     talkingUntil: v.optional(v.number()),
+    /** The owner is on a call or recording a meeting at this computer, until about then; the pet renews it while it lasts (todos.calling). */
+    callingUntil: v.optional(v.number()),
     seenAt: v.number(),
     activeAt: v.number(),
     /** The Talk hotkey the pet holds, or why it could not take the one asked for (another app has it). */
@@ -561,6 +616,8 @@ export default defineSchema({
     hotkeyHold: v.optional(v.string()),
     /** The same for his other global shortcuts, by shortcut id (convex/lib/shortcuts.ts): Look. */
     keys: v.optional(v.record(v.string(), v.object({ hotkey: v.optional(v.string()), error: v.optional(v.string()) }))),
+    /** What the desktop app on that computer has been allowed by the system, by permission (pet:permissions): the dashboard's Get started checklist reads it. */
+    permissions: v.optional(v.record(v.string(), v.boolean())),
   }),
 
   /**
@@ -594,6 +651,14 @@ export default defineSchema({
       replies: v.optional(v.boolean()),
       todos: v.optional(v.boolean()),
       meetings: v.optional(v.boolean()),
+      /** Perry can't work until the owner acts: an engine signed out, a computer offline (notify.notice, class "health"). */
+      health: v.optional(v.boolean()),
+      /** A problem fixed, or a long task finished (notify.notice, class "news"). */
+      news: v.optional(v.boolean()),
+      /** A meeting moved or cancelled, and what to follow up after one (class "headsUp"). */
+      headsUps: v.optional(v.boolean()),
+      /** The daily brief (class "brief"). */
+      briefs: v.optional(v.boolean()),
       /** Show what was said in the notification; off shows only that something happened. */
       previews: v.optional(v.boolean()),
       /** Keep escalating to Telegram and WhatsApp as well, instead of the phone alone. */
@@ -632,15 +697,38 @@ export default defineSchema({
    */
   pushTokens: defineTable({
     device: v.id("petDevices"),
-    provider: v.literal("expo"),
+    /** Expo's push service (iPhone), or Firebase Cloud Messaging directly (an Android phone, server/fcm.ts). */
+    provider: v.union(v.literal("expo"), v.literal("fcm")),
     token: v.string(),
     platform: v.string(),
     createdAt: v.number(),
-    /** When Expo last accepted a push for it. */
+    /** When Expo or Firebase last accepted a push for it. */
     lastOkAt: v.optional(v.number()),
     /** Failed sends in a row; reset when one gets through. */
     failures: v.number(),
   }).index("by_device", ["device"]).index("by_token", ["token"]),
+
+  /**
+   * What a phone's Live Activity for a running reply needs from this computer (convex/liveActivity.ts): one row a phone,
+   * changed in place and deleted with the phone. `startToken`: the system's token for starting an activity by push (iOS 17.2
+   * on), good for any chat. `follows`: the chat the owner last sent a message in from the phone, and `token` the system's
+   * token for the activity shown for it, cleared when that ends. `away`: the app is not showing that chat. Local to the
+   * computer the phone registered with, as the tokens above are.
+   */
+  liveActivities: defineTable({
+    device: v.id("petDevices"),
+    startToken: v.optional(v.string()),
+    follows: v.optional(v.id("conversations")),
+    token: v.optional(v.string()),
+    away: v.optional(v.boolean()),
+    /** When this computer started the activity by push, so the same reply is not started twice. */
+    startedAt: v.optional(v.number()),
+    /** When the last push was decided on, and what it said, so one saying the same is not sent again. */
+    lastPushAt: v.optional(v.number()),
+    lastSaid: v.optional(v.string()),
+    /** A push is already waiting its turn. */
+    scheduled: v.optional(v.boolean()),
+  }).index("by_device", ["device"]).index("by_chat", ["follows"]),
 
   /**
    * One row: the pairing code last made in Settings → Desktop pet, good once
@@ -661,6 +749,9 @@ export default defineSchema({
    */
   /** The first time the owner talked to the desktop pet, which the welcome page waits for. */
   petFirstWords: defineTable({ at: v.number() }),
+
+  /** When the owner last saw "While you were away" on any screen: one row, so a summary read on one device isn't repeated on another (away.ts). */
+  awaySeen: defineTable({ at: v.number() }),
 
   petSetup: defineTable({
     action: v.union(v.literal("on"), v.literal("off")),
@@ -847,6 +938,8 @@ export default defineSchema({
     finishedAt: v.optional(v.number()),
     /** Installing a CLI that isn't on that computer, into Perry's own folder for it (runner/versions.ts, installPlan). */
     install: v.optional(v.boolean()),
+    /** Sign the engine in once the install is done (engines.setUp), so one tap installs and signs in. */
+    signIn: v.optional(v.boolean()),
   }).index("by_runner_engine", ["runnerId", "engine"]),
 
   /**
@@ -1124,26 +1217,56 @@ export default defineSchema({
     aliveAt: v.number(),
     /** The owner pressed Stop in the dashboard; the pet closes up when it sees this. */
     stopAsked: v.optional(v.boolean()),
-    /** Which sides it could hear. */
-    heard: v.optional(v.object({ mic: v.boolean(), system: v.boolean() })),
+    /**
+     * Which sides it could hear. When the computer's sound was not heard, `systemWhy` says why in a word the screens
+     * turn into advice (convex/lib/meetings.ts heardLines): permission, windows-permission, old-os, missing-tool, unsupported, ended,
+     * failed, or phone (recorded on a phone, which only has its microphone). Rows without it are older.
+     */
+    heard: v.optional(v.object({ mic: v.boolean(), system: v.boolean(), systemWhy: v.optional(v.string()) })),
+    /**
+     * Recorded on the owner's phone (convex/meetings.ts startPhone): no pet hears it, so none may touch it. The phone
+     * sends its recording in pieces, each written down here (convex/speech.ts phonePiece): `pending` pieces are still
+     * being written, and once the phone has stopped (`finishing`) the meeting closes when they are.
+     */
+    phone: v.optional(v.object({ pending: v.number(), finishing: v.optional(v.boolean()) })),
     segments: v.number(),
     /** Sound that went unwritten because the computer could not keep up. */
     droppedMs: v.optional(v.number()),
     eventId: v.optional(v.string()),
     joinUrl: v.optional(v.string()),
     attendees: v.optional(v.array(v.string())),
+    /** Who spoke, by the ids on its segments ("s1"), and what each is called; see convex/lib/meetings.ts SpeakerInfo. Rows without it are older, or had one voice. */
+    speakers: v.optional(v.record(v.string(), vSpeaker)),
     template: v.optional(v.string()),
     /** Whether the owner or a calendar gave the title; otherwise the write-up may suggest one. */
     named: v.optional(v.boolean()),
     /** What the owner typed before the first write-up, kept for regenerating from. */
     typed: v.optional(v.string()),
+    /**
+     * When each line of the owner's notes was written, in milliseconds from the start of the call (meetings.setTyped),
+     * kept beside the page rather than in it, so the write-up can set each line next to what was said then.
+     */
+    typedMarks: v.optional(v.array(v.object({ text: v.string(), at: v.number() }))),
     claim: v.optional(v.string()),
     claimedAt: v.optional(v.number()),
     attempts: v.optional(v.number()),
     /** The page's revision after the last write-up: the owner has edited it since if it moved on. */
     writtenRevision: v.optional(v.number()),
     writtenAt: v.optional(v.number()),
-    actions: v.optional(v.array(v.object({ text: v.string(), owner: v.optional(v.string()), todoId: v.optional(v.id("todos")) }))),
+    /** `quote`: a short line from the transcript that shows where it came from; `at`: when in the call, in ms. */
+    actions: v.optional(v.array(v.object({ text: v.string(), owner: v.optional(v.string()), quote: v.optional(v.string()), at: v.optional(v.number()), todoId: v.optional(v.id("todos")) }))),
+    /** The last follow-up email drafted from the notes, and one being written now (meetings.ts). */
+    followUp: v.optional(v.object({
+      state: v.union(v.literal("writing"), v.literal("done"), v.literal("failed")),
+      /** When it was asked for. */
+      at: v.number(),
+      claim: v.optional(v.string()),
+      claimedAt: v.optional(v.number()),
+      subject: v.optional(v.string()),
+      body: v.optional(v.string()),
+      writtenAt: v.optional(v.number()),
+      error: v.optional(v.string()),
+    })),
     error: v.optional(v.string()),
   })
     .index("by_started", ["startedAt"])
@@ -1154,10 +1277,15 @@ export default defineSchema({
     meetingId: v.id("meetings"),
     seq: v.number(),
     source: v.union(v.literal("you"), v.literal("them")),
+    /** Which of the meeting's speakers (its `speakers` map) said it, when voices were told apart. */
+    speaker: v.optional(v.string()),
     startMs: v.number(),
     endMs: v.number(),
     text: v.string(),
-  }).index("by_meeting", ["meetingId", "seq"]),
+  })
+    .index("by_meeting", ["meetingId", "seq"])
+    // Searching what was said across every meeting (meetings.search).
+    .searchIndex("search_text", { searchField: "text" }),
 
   /** The owner's next few meetings, from a connected calendar, for the pet's heads-up. Replaced by each read. */
   upcomingMeetings: defineTable({
@@ -1167,6 +1295,8 @@ export default defineSchema({
     endsAt: v.number(),
     joinUrl: v.optional(v.string()),
     attendees: v.optional(v.array(v.string())),
+    /** What the event says it is about (its description), cut short: the agenda in the brief before it (lib/brief.ts). */
+    description: v.optional(v.string()),
     /** The owner said not now, or already started it: no more heads-ups for this one. */
     dismissedAt: v.optional(v.number()),
   }).index("by_event", ["eventId"]),
@@ -1285,7 +1415,9 @@ export default defineSchema({
     // The pinned few, at the top of the chat list, without reading every chat (dashboard.ts, listedPage).
     .index("by_pinned", ["pinnedAt"])
     // Settled chats oldest first, for deleting those settled longer than the owner keeps them (settle.ts).
-    .index("by_settled", ["settledAt"]),
+    .index("by_settled", ["settledAt"])
+    // Chats still counting replies, for recovery's 30-second sweep, without reading every chat (recovery.ts).
+    .index("by_pending_turns", ["pendingTurns"]),
 
   /**
    * Files attached to a chat turn. The bytes live either in the server's file
@@ -1673,6 +1805,8 @@ export default defineSchema({
     waiting: v.optional(vWaiting),
     /** A built-in job's last time came with no engine ready for it (jobs.noEngine): why, until a run goes through. */
     noEngine: v.optional(v.string()),
+    /** Runs in a row that failed for a reason other than a plan's limit, and when the first did (jobs.finished); cleared by a run that goes through. */
+    failing: v.optional(v.object({ count: v.number(), since: v.number() })),
     /** A limit stopped it and Perry is getting it going again: told once, cleared when a run goes through. */
     recovery: v.optional(v.object({ at: v.number(), tries: v.number() })),
     /** The chat it was set up in, where its results go (channels.ts). Unset: the owner's messaging channel. */
@@ -1690,6 +1824,21 @@ export default defineSchema({
     lastResult: v.optional(v.string()),
     /** Native query cursor rotates pending-decision context across Heartbeats. */
     decisionCursor: v.optional(v.string()),
+    /**
+     * What the Heartbeat's collection has seen of each account (composio.recentActivity), so a check reads only what is
+     * new. goalsAt, threadsAt: when the heartbeat last weighed the goals no initiative covers, and the threads the owner
+     * left open: it makes a turn for either only now and then, not at every half hour. before: all of this as it stood
+     * before the run in flight was given its items, which a failed run gives back (jobs.finished).
+     */
+    activity: v.optional(v.object({
+      sources: v.array(vSource), goalsAt: v.optional(v.number()), threadsAt: v.optional(v.number()),
+      before: v.optional(v.object({ sources: v.array(vSource), goalsAt: v.optional(v.number()), threadsAt: v.optional(v.number()) })),
+    })),
+    /** What its runs used the last week, a day at a time (lib/jobUsage.ts): unset until an engine reports tokens for a run. */
+    tokenUse: v.optional(v.object({
+      days: v.array(v.object({ day: v.string(), runs: v.number(), input: v.number(), cacheRead: v.number(), cacheWrite: v.optional(v.number()), output: v.number() })),
+      last: v.optional(v.number()),
+    })),
     lastError: v.optional(v.string()),
     /** When the owner dismissed its last error from Needs you. */
     seenAt: v.optional(v.number()),
@@ -1782,7 +1931,15 @@ export default defineSchema({
     createdAt: v.number(),
     sentAt: v.optional(v.number()),
     /** Why it waited. */
-    heldFor: v.optional(v.union(v.literal("quiet"), v.literal("limit"))),
+    heldFor: v.optional(v.union(v.literal("quiet"), v.literal("limit"), v.literal("call"))),
+    /** A notice of one of Perry's own classes (lib/notices.ts): it is not counted against the daily limit. */
+    noticeClass: v.optional(vNoticeClass),
+    /** What the screens offer as a button on a notice (lib/notices.ts, vNoticeAction). */
+    actions: v.optional(vNoticeActions),
+    /** After this a notice is no longer worth saying, to a phone it waited for or on a screen (a brief once the meeting began). */
+    expiresAt: v.optional(v.number()),
+    /** The owner put it away on a screen. */
+    dismissedAt: v.optional(v.number()),
   })
     .index("by_sent", ["sentAt"])
     .index("by_reserved", ["reservedAt"])
@@ -1791,7 +1948,8 @@ export default defineSchema({
     .index("by_job_turn", ["jobTurnId"])
     .index("by_decision_task", ["taskDecision.taskId", "createdAt"])
     .index("by_decision_turn", ["taskDecision.turnId"])
-    .index("by_from", ["fromId", "createdAt"]),
+    .index("by_from", ["fromId", "createdAt"])
+    .index("by_notice", ["noticeClass", "createdAt"]),
 
   /**
    * What is waiting to go out on WhatsApp. The connection lives in the server
@@ -1965,6 +2123,8 @@ export default defineSchema({
     checkpoint: v.optional(v.boolean()),
     /** Its prompt is not the owner's (a greeting after the welcome page): only the reply is saved to the chat. */
     hidden: v.optional(v.boolean()),
+    /** A built-in job's run: a new session with no earlier chat to read, everything it needs is in its prompt (jobs.run). */
+    stateless: v.optional(v.boolean()),
     /** In a chat with someone other than the owner: the runner gives the engine no shell, files or computer, only Perry's guest tools. */
     guest: v.optional(v.boolean()),
     /** There, the one message it may react to: the person's own, or a group's that tagged Perry. Unset, it reacts to none. */
@@ -2049,6 +2209,11 @@ export default defineSchema({
     startedAt: v.optional(v.number()),
     finishedAt: v.optional(v.number()),
     finalizedAt: v.optional(v.number()),
+    /**
+     * When its inputs (instructions, history, recalled) were let go: once a turn is finalized nothing reads them, and
+     * they were most of every turn's ~120 kB, read back by every sweep and list of turns (codex.ts, clearedInputs).
+     */
+    inputsClearedAt: v.optional(v.number()),
   })
     .index("by_delivery_error", ["deliveryError"])
     .index("by_runner_status", ["runnerId", "status"])
@@ -2057,7 +2222,12 @@ export default defineSchema({
     .index("by_conversation_status", ["conversationId", "status"])
     // A chat's finished turns not saved yet (getChatMessages): found in the index, without reading each turn's instructions.
     .index("by_conversation_status_saved", ["conversationId", "status", "savedAt"])
-    .index("by_reset_wait", ["waiting.until"]),
+    .index("by_reset_wait", ["waiting.until"])
+    // Unfinalized turns (both unset) are all recovery ever acts on; finalized ones still holding inputs are cleared
+    // in batches (recovery.ts).
+    .index("by_inputs_cleared_finalized", ["inputsClearedAt", "finalizedAt"])
+    // A chat's turns not yet finalized, without reading its finished ones (tasks.ts, turnAhead).
+    .index("by_conversation_finalized", ["conversationId", "finalizedAt"]),
 
   /** Bounded stream bookkeeping; reply text is stored as append-only deltas. */
   turnStreams: defineTable({
@@ -2129,6 +2299,8 @@ export default defineSchema({
     queuedTurnId: v.optional(v.id("codexTurns")),
     createdAt: v.number(),
     appliedAt: v.optional(v.number()),
+    /** The engine showed it read it only after the reply it was sent into (its result), so the chat shows it below that reply. */
+    late: v.optional(v.boolean()),
   })
     .index("by_runner_status", ["runnerId", "status"])
     .index("by_turn_status", ["turnId", "status"])

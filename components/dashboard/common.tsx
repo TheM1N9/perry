@@ -16,14 +16,14 @@ import { Spinner } from "@/components/ui/spinner";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { PlatypusArt } from "./platypus-art";
+import { PerryHead, type PerryHeadSize } from "./perry-image";
 import { toastPlace } from "./undo-remove";
 
-/** Perry's face: the logo, and the mark on empty states. */
-export function PerryMark({ className }: { className?: string }) {
+/** Perry's face: the logo, and the mark on empty states. `art` is which size of his head to load: `xs` for a mark up to 16px, `sm` up to 36px, `md` beyond. */
+export function PerryMark({ className, art = "md" }: { className?: string; art?: PerryHeadSize }) {
   return (
     <span aria-hidden className={cn("grid shrink-0 place-items-center overflow-hidden rounded-full bg-brand-soft", className)}>
-      <PlatypusArt head className="w-[92%] translate-y-[6%]" />
+      <PerryHead size={art} className="w-[92%] translate-y-[6%]" />
     </span>
   );
 }
@@ -366,7 +366,7 @@ export function StatusBadge({ tone = "neutral", children, pulse }: { tone?: Tone
   }
   return (
     <span className={cn("inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium whitespace-nowrap", TONES[tone])} data-status={tone} data-pill>
-      {pulse && <span className="size-1.5 rounded-full bg-current motion-safe:animate-pulse" aria-hidden />}
+      {pulse && <span className="size-1.5 rounded-full bg-current motion-safe:animate-status-pulse" aria-hidden />}
       {children}
     </span>
   );

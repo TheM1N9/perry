@@ -18,7 +18,8 @@ import { useEffect, useImperativeHandle, useRef, type Ref } from "react";
  */
 
 export type PromptHandle = {
-  focus: () => void;
+  /** Focus the box; `"end"` puts the caret after the last word, otherwise it stays where it was. */
+  focus: (at?: "end") => void;
   /** The editable element, for a dialog's first focus; null until the editor is made. */
   readonly element: HTMLElement | null;
   /** The text of the caret's block on either side of it. */
@@ -189,7 +190,7 @@ export function PromptEditor({
   }, [editor, placeholder, ariaKey]);
 
   useImperativeHandle(ref, () => ({
-    focus: () => { editor?.commands.focus(); },
+    focus: (at) => { editor?.commands.focus(at); },
     get element() { return editor && !editor.isDestroyed ? editor.view.dom : null; },
     around: () => editor ? around(editor.view) : { before: "", after: "" },
     replaceAroundCaret: (before, after, text) => {

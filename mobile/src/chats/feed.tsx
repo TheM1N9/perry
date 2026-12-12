@@ -5,7 +5,7 @@
  * what is on screen stays put as they come in.
  */
 import { memo, useEffect, useRef, useState } from "react";
-import { Image, Keyboard, Platform, Pressable, useWindowDimensions, View, type GestureResponderEvent } from "react-native";
+import { Keyboard, Platform, Pressable, useWindowDimensions, View, type GestureResponderEvent } from "react-native";
 import type { SharedValue } from "react-native-reanimated";
 import { useConnection, useOptionalQuery, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
@@ -23,10 +23,12 @@ import { ThreadThinkingRow } from "~/t3/features/threads/thread-work-log";
 import { THREAD_FEED_MAINTAIN_SCROLL_AT_END, THREAD_FEED_MAINTAIN_SCROLL_AT_END_THRESHOLD } from "~/t3/features/threads/threadFeedEndFollow";
 import { MobileEnrichedMarkdownText } from "~/t3/native/EnrichedMarkdownText";
 import { useUniwindTheme } from "~/t3/lib/useUniwindTheme";
+import { Picture } from "~/ui/picture";
 import { FeedList, type FeedListRef } from "./feed-list";
 import { deliveryLabel, outgoingLabel, useThrottled, when } from "./labels";
 import { isWaiting, type Outgoing } from "./outbox";
-import { took, useSecondClock, useWorkRowSizing, WorkFold } from "./work";
+import { useVisibleSecondClock } from "~/t3/features/threads/use-visible-second-clock";
+import { took, useWorkRowSizing, WorkFold } from "./work";
 
 /** The server's live text stops growing here (convex/lib/turn-stream.ts, STREAM_LIMIT). */
 const STREAM_LIMIT = 100_000;
@@ -52,7 +54,20 @@ export type Entry =
   | { kind: "live"; key: string; id: Id<"conversations">; since?: number; after?: string }
   | { kind: "failure"; key: string; failure: { error?: string; errorCode?: string } };
 
-export function ChatFeed({ chatKey, entries, server, onRetry, onDiscard, header, onAtEndChange, onStartReached,
+/**
+ * LegendList estimates a row it has not measured from the average of its type. Messages of one length class share
+ * a type; from about 4,000 characters up, heights differ too much for an average, so each message is its own type
+ * (T3's getItemType, MessagesTimeline.tsx), which stops the scroll jumps and re-layout loops a bad estimate causes.
+ */
+export function feedItemType(entry: Entry): string {
+  if (entry.kind !== "message" && entry.kind !== "outgoing") return entry.kind;
+  const [role, length] = entry.kind === "message" ? [entry.message.role, entry.message.text.length] : ["user", entry.outgoing.text.length];
+  const bucket = Math.max(0, Math.floor(Math.log2(length / 1000)));
+  return bucket < 2 ? `message:${role}:${bucket}` : `message:${entry.key}`;
+}
+
+/** Memoized: the chat screen redraws for its keyboard, composer and docks, and the list needs none of that. */
+export const ChatFeed = memo(function ChatFeed({ chatKey, entries, server, onRetry, onDiscard, header, onAtEndChange, onStartReached,
   contentInsetEndAdjustment, keyboardOffset, freeze, listRef }: {
   /** The chat: a new one starts a new list. */
   chatKey: string;
@@ -142,7 +157,7 @@ export function ChatFeed({ chatKey, entries, server, onRetry, onDiscard, header,
         maintainVisibleContentPosition
         data={entries}
         keyExtractor={(entry) => entry.key}
-        getItemType={(entry) => entry.kind === "message" ? `message:${entry.message.role}` : entry.kind === "outgoing" ? "message:user" : entry.kind}
+        getItemType={feedItemType}
         renderItem={renderItem}
         drawDistance={500}
         keyboardShouldPersistTaps="always"
@@ -174,7 +189,7 @@ export function ChatFeed({ chatKey, entries, server, onRetry, onDiscard, header,
       />
     </View>
   );
-}
+});
 
 const FeedRow = memo(function FeedRow({ entry, server, markdownStyles, userBubbleMaxWidth, onRetry, onDiscard }: {
   entry: Entry; server: Server; markdownStyles: MarkdownStyleSets; userBubbleMaxWidth: number;
@@ -203,7 +218,7 @@ function Photos({ items, server, mine }: { items: Shown[]; server: Server; mine:
       {photos.map((item, index) => {
         const uri = uriOf(item);
         return (
-          <Image key={index} accessibilityLabel={item.fileName} accessibilityIgnoresInvertColors resizeMode="cover"
+          <Picture key={index} accessibilityLabel={item.fileName} accessibilityIgnoresInvertColors contentFit="cover" recyclingKey={uri}
             className="rounded-[14px] bg-subtle" style={{ width: 220, aspectRatio: 1.3 }}
             source={!item.local ? { uri, headers: { authorization: `Bearer ${server.key}` } } : { uri }} />
         );
@@ -356,12 +371,10 @@ function LiveReply({ server, id, since, after, markdownStyles }: { server: Serve
   const step = activity?.running ? activity.step?.label : undefined;
   const capped = (stream?.length ?? 0) >= STREAM_LIMIT;
   const [mounted] = useState(serverNow);
-  const now = useSecondClock(true);
-  const working = `Working for ${took(Math.max(0, now - (since ?? mounted)))}`;
   return (
     <View testID="live-reply" accessibilityLiveRegion="polite" className="mb-5">
       <RunFoldRow>
-        <RunFoldWorking label={working} rowSizing={rowSizing} />
+        <WorkingFor since={since ?? mounted} rowSizing={rowSizing} />
       </RunFoldRow>
       {step || !text ? <ThreadThinkingRow rowSizing={rowSizing} iconSubtleColor={iconColor} label={step ?? "Thinking"} testID="live-step" /> : null}
       {text ? (
@@ -372,4 +385,10 @@ function LiveReply({ server, id, since, after, markdownStyles }: { server: Serve
       {capped ? <Text className="px-1 text-sm text-foreground-muted">This reply is too long to show as it is written. It appears in full when it is done.</Text> : null}
     </View>
   );
+}
+
+/** "Working for 12s": its own second clock, so the reply's words aren't drawn again each second; still while covered. */
+function WorkingFor({ since, rowSizing }: { since: number; rowSizing: ReturnType<typeof useWorkRowSizing> }) {
+  const now = useVisibleSecondClock(true);
+  return <RunFoldWorking label={`Working for ${took(Math.max(0, now - since))}`} rowSizing={rowSizing} />;
 }

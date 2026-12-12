@@ -25,7 +25,7 @@ import { ANYWHERE_HEADER, DEVICE_SESSION_PREFIX, deviceOfSession, sameSecret } f
  */
 const PET_CALLS: Record<string, "which pet" | true> = {
   "todos:board": true, "todos:add": true, "todos:restore": true, "todos:setDone": true, "todos:pushBack": true, "todos:remove": true, "todos:setRepeat": true, "todos:endDay": true,
-  "todos:presence": "which pet",
+  "todos:presence": "which pet", "todos:calling": "which pet", "pet:permissions": "which pet",
   "approvals:pending": true, "approvals:pendingCount": true, "approvals:decide": true,
   "questions:pendingCount": true, "questions:pendingForOwner": true,
   "dashboard:getInbox": true, "dashboard:dismissInbox": true, "dashboard:getShortcuts": true, "dashboard:getActivity": true,
@@ -37,6 +37,8 @@ const PET_CALLS: Record<string, "which pet" | true> = {
   "speech:transcribe": "which pet",
   "updates:status": true, "updates:update": true,
   "pause:status": true, "pause:set": true,
+  // Perry's own notices on his page, with the button each carries, and putting one away.
+  "notices:open": true, "notices:dismiss": true,
   // That the owner has talked to him, for the welcome page. It says nothing of what was said.
   "pet:heardVoice": true,
   // Noting something down from him: "/note <words>" to the Inbox note, and a reply kept as a note. Nothing reads notes back.
@@ -80,7 +82,7 @@ const DEVICE_DENIED: ReadonlySet<string> = new Set([
   "whatsapp:startLinking", "whatsapp:unlink", "whatsapp:newPairingCode",
   // Updates: Perry's own and the engines'. A phone may look for Perry's and ask for it (PHONE_MAY). It may not turn the
   // night's update off: a lost phone would leave Perry without fixes, and nothing would show it.
-  "updates:update", "updates:download", "updates:check", "updates:setAuto", "engineUpdates:request", "engineUpdates:install",
+  "updates:update", "updates:start", "updates:download", "updates:check", "updates:setAuto", "engineUpdates:request", "engineUpdates:install",
   // Who can reach Perry: opening it to the network, or to the tailnet over Tailscale (convex/network.ts).
   "network:setAccess", "network:setRemote",
   // The same from anywhere: turning it on, whose relays it uses, and the key phones know this computer by (convex/anywhere.ts).

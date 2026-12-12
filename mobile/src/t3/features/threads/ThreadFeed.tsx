@@ -5,7 +5,7 @@
 // doesn't come in again; a row
 // can carry a test id and a status in place of the time (a message still on its way); and the list itself is
 // Perry's (src/chats/feed.tsx), with T3's settings.
-import * as Haptics from "expo-haptics";
+import { haptic } from "~/ui/haptic";
 import { useMemo, useState, type ReactNode } from "react";
 import { Platform, Pressable, Share, View, type ColorValue } from "react-native";
 import Animated, { FadeIn, FadeInDown } from "react-native-reanimated";
@@ -145,7 +145,7 @@ export function AssistantShareButton(props: {
       accessibilityRole="button"
       accessibilityLabel={gt`Share response`}
       onPress={() => {
-        void Haptics.selectionAsync().catch(() => undefined);
+        haptic.select();
         Share.share({ message: props.text }).catch(() => undefined);
       }}
       className="h-7 w-7 items-center justify-center"

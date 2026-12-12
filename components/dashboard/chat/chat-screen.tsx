@@ -21,6 +21,7 @@ import { loadOutbox, removeOutboxJob, saveOutboxJob, writeDraft, type OutboxJob 
 import { useFileDrafts } from "./use-file-drafts";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
+import type { ChatAgent } from "@/convex/dashboard";
 import type { Artifact } from "@/convex/interactive";
 import {
   ACCESS_HINTS, ACCESS_LABELS, ACCESSES, chatModel, currentModel, describeAccess, describeEfforts, describeModels, effortUnused, findModel,
@@ -52,6 +53,7 @@ import { PlanChecklist } from "./plan";
 import { PAUSED_TOAST, usePause } from "../pause";
 import type { Attachment } from "./attachments";
 import { NoEngineNote } from "../default-engine";
+import { HealthNotice } from "../health-notice";
 import { ComposerDraft, type ComposerHandle, type DraftHandle, Composer, ComposerNote, MAX_BYTES, MAX_FILES, levelName, type Suggestion } from "./composer";
 import { InteractiveAnswer } from "./interactive-answer";
 import { ChatFiles } from "./markdown";
@@ -71,11 +73,14 @@ import { ChatPanel, ChatPanelToggle, useChatPanel } from "./panel/chat-panel";
 import { ChatAnnouncer } from "../chat-announcer";
 import { citedMessage, SelectionCite } from "./citations";
 import { SettleButton, SettledNotice } from "../settle";
+import { useUpdateRestarting } from "../update-run";
 
 /** Only a task's own chat needs it, so it loads with one (it brings the Board's answers and forms). */
 const TaskBar = dynamic(() => import("../task-bar").then((module) => module.TaskBar), { ssr: false });
 
 const messageKey = (message: ChatMessage) => message.id;
+const agentKey = (agent: ChatAgent) => agent.id;
+const NO_AGENTS: ChatAgent[] = [];
 const workKey = (work: Turn) => work.runId;
 /** A message's stages before its computer has taken it. */
 const UNCLAIMED: ReadonlySet<NonNullable<ChatMessage["delivery"]>["stage"]> = new Set(["uploading", "sending", "preparing", "transcribing", "queued"]);
@@ -96,10 +101,14 @@ type QueueEdit = { id: Id<"codexTurns">; conversationId: ChatId; stash: string }
 /** No files yet, the same list each time so the replies do not draw again for nothing. */
 const NO_FILES: ReadonlyArray<{ path: string; url: string }> = [];
 
+/** Message rows mounted while the reader is at the end; "Load earlier messages" adds MOUNT_STEP, and the end takes them away again. */
+const MOUNTED_ROWS = 150;
+const MOUNT_STEP = 50;
 const STARTERS = [
-  "Remind me to take a break in an hour",
-  "Help me plan my day",
-  "Help me think through an idea",
+  "Plan my day tomorrow",
+  "Remind me to call Mum on Sunday",
+  "Take notes in my next meeting",
+  "Every Monday, summarise my week",
 ];
 
 const COMMANDS = [
@@ -135,6 +144,9 @@ export function ChatScreen() {
   const params = useParams<{ id?: string }>()!;
   const paramId = (params.id ?? null) as ChatId | null;
   const search = useSearchParams()!;
+  // The welcome page ends here with ?first=1: the first dashboard, whose starters arrive in a wave. The address is left clean.
+  const [first] = useState(() => search.get("first") === "1");
+  useEffect(() => { if (first) window.history.replaceState(window.history.state, "", window.location.pathname); }, [first]);
   const draftScope = paramId ?? `new:${search.get("project") ?? ""}`;
   // Which chat's composer is showing, for a send that settles after the owner moved on.
   const draftScopeNow = useRef(draftScope);
@@ -149,6 +161,7 @@ export function ChatScreen() {
   const status = useQuery(api.dashboard.getStatus, { key: dashboardKey });
   // A blink of the connection is nothing; a few seconds out of reach is worth saying.
   const connection = useConnection();
+  const updating = useUpdateRestarting();
   const connectionNow = useRef(connection);
   useLayoutEffect(() => { connectionNow.current = connection; }, [connection]);
   // When it was last in touch, said with "Offline": what is on screen is what Perry had then.
@@ -164,11 +177,15 @@ export function ChatScreen() {
   const summary = useChatSummary(selectedId) ?? undefined;
   const parent = useChatSummary(summary?.parentConversationId) ?? undefined;
   const chat = useQuery(api.dashboard.getChat, selectedId ? { key: dashboardKey, id: selectedId } : "skip");
-  const chatArgs = selectedId && chat ? { key: dashboardKey, id: selectedId } : "skip";
+  // A chat in the chat list is there, and the list says whether it is someone else's: its details are asked for beside
+  // getChat rather than one round trip after it. One the list doesn't have (yet) waits for getChat, which says whether
+  // it is there at all; one gone since, once getChat says so, stops asking.
+  const known = chat !== undefined ? chat : summary;
+  const chatArgs = selectedId && known ? { key: dashboardKey, id: selectedId } : "skip";
   const agentQuery = useOptionalQuery(api.dashboard.getChatAgents, chatArgs);
-  const agents = agentQuery.value ?? [];
-  const ownerChatReady = Boolean(chat && !chat.contact);
-  const { results: newest, status: messageStatus, loadMore } = usePaginatedQuery(
+  const agents = useStableRecords(agentQuery.value ?? NO_AGENTS, agentKey);
+  const ownerChatReady = Boolean(known && !known.contact);
+  const { results: newest, status: messageStatus, loadMore, trimTo } = usePaginatedQuery(
     api.dashboard.getChatMessages,
     selectedId ? { key: dashboardKey, id: selectedId } : "skip",
     { initialNumItems: 50 },
@@ -391,6 +408,15 @@ export function ChatScreen() {
     ...shownPending.flatMap((item) => item.queued && !item.failed ? [{ key: `sending-${item.requestId}`, text: item.text, attachments: item.attachments, delivery: item.delivery }] : []),
   ], [messages, shownPending]);
   const conversation = useMemo(() => messages.filter((message) => !message.queued || message.queued.now), [messages]);
+  // Only the newest rows are mounted. Earlier ones that are loaded wait out of the page (no DOM, no render) until the
+  // reader asks for them; reading the end again lets them go. Keyed on the chat, so another chat
+  // starts at the default and nothing is kept per revision.
+  const [rowWindow, setRowWindow] = useState({ chat: selectedId, rows: MOUNTED_ROWS });
+  const mountedRows = rowWindow.chat === selectedId ? rowWindow.rows : MOUNTED_ROWS;
+  // Messages still on their way (the newest page carries them beside its own) do not push a saved row out of the window.
+  const hiddenRows = Math.max(0, conversation.length - conversation.reduce((count, message) => count + (message.pending ? 1 : 0), 0) - mountedRows);
+  const mounted = useMemo(() => hiddenRows ? conversation.slice(hiddenRows) : conversation, [conversation, hiddenRows]);
+  const showRows = useCallback((rows: number) => setRowWindow((now) => ({ chat: selectedId, rows: Math.max(rows, now.chat === selectedId ? now.rows : MOUNTED_ROWS) })), [selectedId]);
   // A queued message edited in the composer that started meanwhile: the words stay in the composer, unsaved.
   useEffect(() => {
     if (!queueEdit || queueEdit.conversationId !== selectedId || messageStatus === "LoadingFirstPage" || upNext.some((item) => item.queued?.id === queueEdit.id)) return;
@@ -441,6 +467,20 @@ export function ChatScreen() {
   const historicalWork = useStableRecords(useMemo(() => [...workOf.values()], [workOf]), workKey);
   const stableWorkOf = useMemo(() => new Map(historicalWork.map((item) => [item.runId, item])), [historicalWork]);
   const rowWork = useMemo(() => new Map([...workOf].map(([id, item]) => [id, stableWorkOf.get(item.runId)])), [workOf, stableWorkOf]);
+  // Each reply's agents, the same array while they are the same agents, so a refetch of the chat's agents (one of them
+  // working) re-renders only the rows whose agents changed, not every row with one.
+  const shownRowAgents = useRef(new Map<string, ChatAgent[]>());
+  const rowAgents = useMemo(() => {
+    const next = new Map<string, ChatAgent[]>();
+    for (const [id, item] of rowWork) {
+      const found = agentsForWork(agents, item);
+      if (!found) continue;
+      const before = shownRowAgents.current.get(id);
+      next.set(id, before?.length === found.length && before.every((agent, index) => agent === found[index]) ? before : found);
+    }
+    return next;
+  }, [agents, rowWork]);
+  useLayoutEffect(() => { shownRowAgents.current = rowAgents; }, [rowAgents]);
   const timeline = useMemo(() => {
     const anchors = new Map<string, string>();
     for (const message of conversation) {
@@ -465,8 +505,9 @@ export function ChatScreen() {
     };
     for (const message of conversation) {
       if (replying && message.steer && (!liveWork || liveWork.runIds.includes(message.steer.runId))) {
-        // Keep activity from before an accepted follow-up above it. The continuation goes below it.
-        if (message.steer.status === "applied") {
+        // A message sent into the reply stays where it was sent: what the reply did before it above, what it does
+        // after below, whether Claude has taken it yet or not. Only one read after the reply (late) goes below it.
+        if (message.steer.status !== "late") {
           if (liveWork) entries.push({ key: `work-before:${message.id}`, work: liveWork, from, before: message.createdAt });
           from = message.createdAt;
         } else insertReply();
@@ -483,6 +524,12 @@ export function ChatScreen() {
     for (const artifact of current) entries.push({ key: `interactive:${artifact.id}`, artifact });
     return entries;
   }, [conversation, rowWork, artifacts, shownPending, liveWork, failedWork, replying, selectedId]);
+  // What is mounted: from the first mounted message on (what sits with an earlier message goes with it).
+  const shownTimeline = useMemo(() => {
+    if (!hiddenRows) return timeline;
+    const first = timeline.findIndex((entry) => entry.key === mounted[0]?.id);
+    return first > 0 ? timeline.slice(first) : timeline;
+  }, [timeline, mounted, hiddenRows]);
 
   const { scroller, atBottom, onScroll, followLiveReply, jumpToLatest, release: releaseScroll, readerRevision, beginPagination, restorePagination } = useChatScroll(selectedId, Boolean(selectedId) && chat !== undefined && messageStatus !== "LoadingFirstPage");
   // Text commits stay in the live leaf; structural changes only follow while
@@ -490,7 +537,19 @@ export function ChatScreen() {
   useLayoutEffect(() => {
     if (messageStatus !== "LoadingMore") restorePagination();
     followLiveReply();
-  }, [selectedId, messages.length, artifacts?.length, shownPending.length, waiting, liveWork?.stepCount, here.length, upNext.length, messageStatus, restorePagination, followLiveReply]);
+  }, [selectedId, messages.length, hiddenRows, artifacts?.length, shownPending.length, waiting, liveWork?.stepCount, here.length, upNext.length, messageStatus, restorePagination, followLiveReply]);
+  // Back at the end, the older rows go: unmounted here, and the query drops its older pages.
+  useEffect(() => {
+    if (!atBottom || !selectedId) return;
+    setRowWindow((now) => now.chat === selectedId && now.rows > MOUNTED_ROWS ? { chat: selectedId, rows: MOUNTED_ROWS } : now);
+    trimTo(MOUNTED_ROWS);
+  }, [atBottom, selectedId, trimTo]);
+  /** "Load earlier messages": the rows already loaded first, then the next page from the server. */
+  const loadEarlier = () => {
+    beginPagination();
+    showRows(mountedRows + MOUNT_STEP);
+    if (hiddenRows < MOUNT_STEP && messageStatus === "CanLoadMore") loadMore(MOUNT_STEP);
+  };
   const locatedMessage = useRef("");
   const sourceScrollIntent = useRef<{ source: string; revision: number } | null>(null);
   const sourceMessage = search.get("message");
@@ -505,15 +564,20 @@ export function ChatScreen() {
       releaseScroll();
       target.scrollIntoView({ block: "center", behavior: "auto" });
       locatedMessage.current = source;
-    } else if (messageStatus === "CanLoadMore") loadMore(50);
-  }, [selectedId, sourceMessage, sourceRun, messages.length, messageStatus, loadMore, releaseScroll, readerRevision]);
+      return;
+    }
+    // Loaded but not mounted: mount rows back to it. Not loaded yet: ask for the next page.
+    const at = hiddenRows ? conversation.findIndex((message) => sourceMessage ? message.attachmentKey === sourceMessage : message.runId === sourceRun || rowWork.get(message.id)?.runIds.some((runId) => runId === sourceRun)) : -1;
+    if (at >= 0 && at < hiddenRows) showRows(conversation.length - at + MOUNT_STEP);
+    else if (messageStatus === "CanLoadMore") loadMore(50);
+  }, [selectedId, sourceMessage, sourceRun, messages.length, hiddenRows, conversation, rowWork, showRows, messageStatus, loadMore, releaseScroll, readerRevision]);
 
   const models = modelQuery.value?.models;
   // The chat's engine; a chat not sent yet is on the owner's default, unless a model was picked for it. None while there is neither.
   const preferredEngine = draftEngine ?? lastPicks?.engine;
   const targetEngines = computerOptions?.computers.find((item) => item.id === draftTarget)?.engines;
   const engine: EngineKind | undefined = selectedId ? chat?.engine
-    : preferredEngine && targetEngines?.length && !targetEngines.includes(preferredEngine) ? targetEngines[0] : preferredEngine;
+    : preferredEngine && targetEngines?.length && !targetEngines.includes(preferredEngine) ? (defaultEngine && targetEngines.includes(defaultEngine) ? defaultEngine : targetEngines[0]) : preferredEngine;
   // Perry never picks an engine for the owner: with none for this chat and no default, it asks (below).
   const noEngine = defaultEngine === null && !engine && !chat?.contact && (!selectedId || chat !== undefined);
   const candidateModel = selectedId ? chat?.model : draftModel ?? lastPicks?.model;
@@ -704,6 +768,8 @@ export function ChatScreen() {
     };
     // The message shows at once, and the composer is empty for the next one; a failure keeps it in the chat, with Retry.
     setDraft(""); draftControl.current?.writeCitations([]); setFiles([]); setError(""); setNotice("");
+    // Sent: dictation closes with the message, and what it was still writing down is not for the next one.
+    composer.current?.endDictation();
     await deliver(job);
   }
 
@@ -973,7 +1039,7 @@ export function ChatScreen() {
     if (!queueEdit || busy) return;
     setBusy(true); setError("");
     try {
-      if (await editQueued({ key: dashboardKey, conversationId: queueEdit.conversationId, id: queueEdit.id, text })) endQueueEdit();
+      if (await editQueued({ key: dashboardKey, conversationId: queueEdit.conversationId, id: queueEdit.id, text })) { composer.current?.endDictation(); endQueueEdit(); }
       else {
         setQueueEdit(null);
         setError("That message started before your edit was saved. Your words are still in the composer.");
@@ -1026,6 +1092,8 @@ export function ChatScreen() {
   if (rowMotion.current.scope !== selectedId) rowMotion.current = { scope: selectedId, ready: false, live: false, known: new Map() };
   const hadLive = rowMotion.current.live;
   rowMotion.current.live = timeline.some((entry) => "live" in entry);
+  // Rows loaded but not mounted yet are not new when they are mounted: they come in without easing.
+  for (let index = 0; index < hiddenRows; index++) if (!rowMotion.current.known.has(conversation[index]!.id)) rowMotion.current.known.set(conversation[index]!.id, false);
   const enters = (key: string, quiet = false) => {
     const motion = rowMotion.current;
     let value = motion.known.get(key);
@@ -1111,6 +1179,7 @@ export function ChatScreen() {
             <AlertDescription>Check the requested changes before allowing them.</AlertDescription>
             <AlertAction><Button size="sm" variant="outline" nativeButton={false} render={<a href={`#approval-${here[0].id}`} />}>Review</Button></AlertAction>
           </Alert>}
+          <HealthNotice className="mt-4" />
           {noEngine && (
             <Alert variant="quiet" className="mt-4" role="alert">
               <AlertTitle>Choose the engine {assistant} thinks with</AlertTitle>
@@ -1131,22 +1200,22 @@ export function ChatScreen() {
           ) : (
             <div className="flex flex-col items-center gap-2 py-6 text-center">
               <p className="text-sm text-muted-foreground">{greeting(status?.displayName)}</p>
-              <h2 className="text-2xl font-semibold tracking-tight text-balance">{project ? `What should we work on in ${project.name}?` : "What would you like to get done?"}</h2>
+              <h2 className="text-2xl font-semibold tracking-tight text-balance">{project ? `What should we work on in ${project.name}?` : first ? "What’s first?" : "What would you like to get done?"}</h2>
             </div>
           ) : (
             <ChatFiles.Provider value={chatFiles ?? NO_FILES}>
             <div className="flex flex-col gap-4 pt-6 pb-10" aria-busy={loading || undefined}>
               {parent && summary?.isAgent && <div className="flex items-center gap-3 text-xs text-muted-foreground"><span className="h-px flex-1 bg-border/50" /><Link className="flex min-h-11 min-w-0 touch-manipulation items-center gap-2 rounded-full border border-border/50 px-3 py-1.5 hover:text-foreground" href={`/chat/${parent.id}`}><BotIcon className="size-3.5 shrink-0" /><span className="truncate">Subagent of {"\u00b7"} {parent.title}</span></Link><span className="h-px flex-1 bg-border/50" /></div>}
               {loading && <ConversationSkeleton />}
-              {messageStatus === "CanLoadMore" && (
+              {(messageStatus === "CanLoadMore" || hiddenRows > 0) && messageStatus !== "LoadingMore" && (
                 <div className="flex justify-center">
-                  <Button variant="outline" size="sm" onClick={() => { beginPagination(); loadMore(50); }}>
+                  <Button variant="outline" size="sm" onClick={loadEarlier}>
                     Load earlier messages
                   </Button>
                 </div>
               )}
               {messageStatus === "LoadingMore" && <p className="text-center text-sm text-muted-foreground" role="status">Loading earlier messages…</p>}
-              {timeline.map((entry) => {
+              {shownTimeline.map((entry) => {
                 if ("live" in entry) return <Enter key={entry.key} on={enters(entry.key)}>
                   {chat?.taskPlan && chat.taskPlan.plan.length > 0 && <PlanChecklist steps={chat.taskPlan.plan} active={["queued", "running", "blocked"].includes(chat.taskPlan.status)} running={chat.isRunning && chat.taskPlan.status === "running"} />}
                   <LiveReply conversationId={selectedId} onContentChange={followLiveReply} workFrom={entry.from}
@@ -1167,7 +1236,7 @@ export function ChatScreen() {
                   key={message.id}
                   message={message}
                   work={rowWork.get(message.id)}
-                  agents={agentsForWork(agents, rowWork.get(message.id))}
+                  agents={rowAgents.get(message.id)}
                   assistant={assistant}
                   latest={message.id === lastMessage?.id}
                   canEdit={!app && !summary?.isAgent}
@@ -1210,7 +1279,7 @@ export function ChatScreen() {
           )}
         </div>
       </div>
-      {selectedId && <TimelineMinimap key={selectedId} scroller={scroller} messages={conversation} onNavigate={releaseScroll} />}
+      {selectedId && <TimelineMinimap key={selectedId} scroller={scroller} messages={mounted} onNavigate={releaseScroll} />}
       </div>
 
       <div className="relative shrink-0 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-6">
@@ -1228,7 +1297,7 @@ export function ChatScreen() {
           <ChatAnnouncer chatId={selectedId ?? null} status={summary?.status} />
           {summary?.taskId && ownerChatReady && <TaskBar key={summary.taskId} taskId={summary.taskId} />}
           {summary?.isAgent && parent ? <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-border/50 bg-muted/30 px-4 py-3 text-sm" data-agent-bar>
-            <BotIcon className="size-4 text-muted-foreground" /><span className="font-medium">{model || ENGINE_LABELS[engine ?? "codex"]}</span><span className="text-muted-foreground">{effort}</span>
+            <BotIcon className="size-4 text-muted-foreground" /><span className="font-medium">{model || (engine ? ENGINE_LABELS[engine] : "")}</span><span className="text-muted-foreground">{effort}</span>
             <span className="flex-1 text-muted-foreground"><AgentStatus agent={summary.agent} /></span><span className="text-xs text-muted-foreground">Runs on its own</span>
             <Link href={`/chat/${parent.id}`} className="inline-flex min-h-11 touch-manipulation items-center gap-1.5 rounded-md px-2 font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"><ArrowUpLeftIcon className="size-4" />Open parent</Link>
           </div> : <ComposerDraft ref={draftControl} refreshSkills={refreshSkills} storageKey={`perry.prompt.${paramId ?? (inProject ? `project.${inProject}` : "new")}`}>{({ draft, setDraft, citations, setCitations, before, setBefore }) => {
@@ -1300,6 +1369,7 @@ export function ChatScreen() {
           <Composer
             ref={composer}
             assistant={assistant}
+            scope={draftScope}
             draft={draft}
             citations={queueEdit ? [] : citations}
             onCitationsChange={setCitations}
@@ -1339,7 +1409,8 @@ export function ChatScreen() {
                   {chat.moved.to ? `It goes back to ${ENGINE_LABELS[chat.moved.from]} once that has room.` : `Pick a ${ENGINE_LABELS[chat.moved.from]} model to move it back.`}
                 </ComposerNote>
               )}
-              {offline !== null && <ComposerNote tone="warning"><span data-offline><span className="font-medium">Offline.</span> Showing what {assistant} had at {timeOf(offline)}. Messages you send now go when {assistant} is back.</span></ComposerNote>}
+              {offline !== null && updating && <ComposerNote tone="warning"><span data-update-restarting><span className="font-medium">Updating {assistant}…</span> This page reloads by itself when {assistant} is back. Messages you send now go then.</span></ComposerNote>}
+              {offline !== null && !updating && <ComposerNote tone="warning"><span data-offline><span className="font-medium">Offline.</span> Showing what {assistant} had at {timeOf(offline)}. Messages you send now go when {assistant} is back.</span></ComposerNote>}
               {offline === null && <NoEngineNote render={(children) => <ComposerNote tone="warning">{children}</ComposerNote>} />}
               {limit && limitSeen !== limitMark && (
                 <ComposerNote tone={limit.level === "out" ? "error" : "warning"} onDismiss={() => setLimitSeen(limitMark)}>
@@ -1360,8 +1431,9 @@ export function ChatScreen() {
           </p>
           {!selectedId && (
             <div className={cn("mt-4 flex flex-wrap justify-center gap-2", (Boolean(draft) || files.length > 0) && "invisible")} aria-hidden={Boolean(draft) || files.length > 0}>
-              {STARTERS.map((text) => (
-                <Button key={text} variant="outline" className="h-9 rounded-full px-4 font-normal text-muted-foreground hover:text-foreground" onClick={() => { setDraft(text); composer.current?.focus(); }}>
+              {STARTERS.map((text, index) => (
+                // Straight after the welcome page the chips arrive in an uneven wave, once; each delay is its own.
+                <Button key={text} variant="outline" className={cn("h-9 rounded-full px-4 font-normal text-muted-foreground hover:text-foreground", first && "onb-wave")} style={first ? { "--d": `${180 + index * 45 - index * index * 5}ms` } as React.CSSProperties : undefined} onClick={() => { setDraft(text); composer.current?.focus(); }}>
                   {text}
                 </Button>
               ))}

@@ -44,7 +44,7 @@ const ENTRIES = [
   "scripts/perry.ts", "scripts/setup.ts", "scripts/service.ts", "scripts/doctor.ts", "scripts/pair.ts", "scripts/telemetry.ts",
 ];
 /** Files used as they are: started by path, or read from Perry's folder. */
-const AS_IS = ["runner/pty-host.cjs", "runner/engines/opencode-permissions", "skills", "server/embed-worker.mjs", "server/dictation-worker.mjs", "server/whatsapp-voice-worker.mjs", "server/anywhere-worker.mjs", "scripts/windows-launcher.cs", "scripts/windows-browser-import.cs", "LICENSE", "NOTICE"];
+const AS_IS = ["runner/pty-host.cjs", "runner/engines/opencode-permissions", "skills", "server/embed-worker.mjs", "server/dictation-worker.mjs", "server/whatsapp-voice-worker.mjs", "server/meeting-piece-worker.mjs", "server/anywhere-worker.mjs", "scripts/windows-launcher.cs", "scripts/windows-browser-import.cs", "LICENSE", "NOTICE"];
 
 /**
  * The packages Next's server leaves external, each found by a hashed name in <dir>/.next/node_modules linked to the

@@ -1,20 +1,21 @@
 "use client";
 
 import {
-  BookOpenIcon, BrainIcon, CheckIcon, EllipsisIcon, ExternalLinkIcon, HourglassIcon, InboxIcon, ListTodoIcon, MessageCircleIcon, MoonIcon, NotebookPenIcon,
-  PaletteIcon, PencilIcon, SearchIcon, TerminalIcon, XIcon, type LucideIcon,
+  CheckIcon, ChevronDownIcon, ClockIcon, ExternalLinkIcon, ListTodoIcon, MessageCircleIcon, MoonIcon, XIcon,
 } from "lucide-react";
 import { AnimatePresence, motion, useAnimationControls, useReducedMotion } from "motion/react";
 import { catchError, type ErrorInfo } from "next/error";
 import { toast } from "sonner";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { useConnection, useConvex, useMutation, usePaginatedQuery, useQuery } from "@/client/react";
+import { useConnection, useConvex, useMutation, useOptionalQuery, usePaginatedQuery, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { shownStep, type Pose } from "@/convex/lib/activity";
 import { limitWarning } from "@/convex/lib/usage";
 import type { Board, TodoView } from "@/convex/todos";
 import { errorText, plural, tickText } from "@/lib/format";
+import { askTitle, chatName, noticeWords, oneLine } from "@/components/pet/bubble-words";
+import { NOTICE_HEADING, noticePath } from "@/lib/notice-actions";
 import { KEY_STORAGE, SessionContext, useDashboardKey } from "@/lib/session";
 import { cn } from "@/lib/utils";
 import { countdown, dueLabel } from "@/lib/when";
@@ -25,18 +26,23 @@ import { Kbd } from "@/components/ui/kbd";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { PlatypusArt } from "@/components/dashboard/platypus";
-import { updateReady, useUpdates } from "@/components/dashboard/updates";
+import { PerryFigure, PerryHead, type PerryFigureHandle, type PerryPose } from "@/components/dashboard/perry-image";
+import { useUpdates } from "@/components/dashboard/updates";
+import { useUpdateFailure } from "@/components/dashboard/update-run";
+import { updateWords } from "@/lib/update-text";
 import { usePause } from "@/components/dashboard/pause";
 import { useNeedsYouCount } from "@/components/dashboard/needs-you-count";
 import { QuickAdd, StreakBadge, TodoRows } from "@/components/todos/todos";
 import { PetChat, keepPicture, type PetChatId, type Shot, type TakenShot } from "./chat";
 import { Empty } from "./empty";
 import { useRecentChats } from "./recent-chats";
-import { PetNeedsYou } from "./needs-you";
+import type { OpenNotice as OpenNoticeView } from "@/convex/notices";
+import { PetBell, type BellMeeting } from "./bell";
 import { PetTip } from "./tip";
 import { useVoice, type HotkeyState, type VoiceBridge } from "./voice";
 import { useMeetings, type MeetingBridge } from "./meetings";
+import { NotesButton } from "./notes-button";
+import { PetNotesPage, type NotesAsk } from "./notes-page";
 import { applyWords, corrections, readWords, writeWords } from "./voice-words";
 import { clockOf } from "@/convex/lib/meetings";
 
@@ -70,12 +76,16 @@ type Bridge = VoiceBridge & MeetingBridge & {
   /** A drag of him starts (with where his body's middle is in the window) and ends; dropped on the circle it shows, he hides. */
   dragStart: (bodyX: number, bodyY: number) => void;
   dragEnd: () => void;
+  /** His panel's size, from its free corner: "start", "move" with the size asked for, "end"; "reset" for the size it started at. The window follows, and the place says what came of it. */
+  resize?: (phase: "start" | "move" | "end" | "reset", width?: number, height?: number) => void;
   onArmed: (listener: (armed: boolean) => void) => () => void;
   /** Seconds since the last key or mouse input anywhere on this computer. */
   idleSeconds: () => Promise<number>;
   /** A page of the dashboard (a path), opened unlocked in the browser. */
   openDashboard: (path?: string) => void;
   reportRenderError?: () => void;
+  /** A note's save, for the window to wait on before it closes (quit, update): registered by note id, the last wins; the returned function takes it back. Absent in a pet window from before. */
+  setNotesFlush?: (id: string, flush: () => Promise<unknown>) => () => void;
   /** Showing him the screen (pet/look.js): a picture now, for the owner (`byOwner`) or for Perry; one taken with the Look hotkey; which keys that is on. Absent in a pet window from before. */
   look?: (byOwner?: boolean) => Promise<TakenShot>;
   onLook?: (listener: (shot: TakenShot) => void) => () => void;
@@ -98,6 +108,9 @@ const UPDATE_SHOWS_MS = 20_000;
 const UPDATE_STORAGE = "perry.pet.update";
 /** An engine near or at its plan's limit is mentioned once per limit and level, for this long; it stays under his name while it lasts. */
 const LIMIT_SHOWS_MS = 20_000;
+/** A notice from the server (convex/notices.ts) is said once, if it is this new when he sees it, and for this long. Older ones wait on the dashboard and the phone. */
+const NOTICE_FRESH_MS = 10 * 60_000;
+const NOTICE_SHOWS_MS = 60_000;
 /** The limits he last mentioned, so each is mentioned once. */
 const LIMIT_STORAGE = "perry.pet.limits";
 /** How long a dashboard tab already open has to take a page he opens, before he opens a new tab. */
@@ -113,6 +126,10 @@ const DEFAULT_VOICE: LocalVoice = { sounds: true, sendsAtOnce: true };
 const TRIED_STORAGE = "perry.pet.voiceTried";
 const OFFERS_STORAGE = "perry.pet.voiceOffers";
 const MOST_OFFERS = 3;
+/** What was jotted on the notes page before listening started, kept on this computer until it goes into the meeting. */
+const PAD_STORAGE = "perry.pet.notesPad";
+/** A meeting about to start (or just started) is in the bell from this long before. */
+const BRIEF_BEFORE_MS = 15 * 60_000;
 /** Quiet for an hour: until when he keeps what can wait to himself. */
 const QUIET_STORAGE = "perry.pet.quietUntil";
 const QUIET_MS = 60 * 60_000;
@@ -241,7 +258,7 @@ function useClickThrough() {
   }, []);
 }
 
-type Tab = "chat" | "todos" | "needs";
+type Tab = "chat" | "todos";
 type Said = { title: string; detail?: string; until: number; onOpen?: () => void; undo?: () => void; ambient?: boolean };
 /** The chat the pet last had open, so he picks up where you left off. */
 const CHAT_STORAGE = "perry.pet.chat";
@@ -307,7 +324,8 @@ function Pet() {
   const presence = useMutation(api.todos.presence);
   const decide = useMutation(api.approvals.decide);
   const setTimezone = useMutation(api.jobs.setTimezone);
-  const { view: updates, update } = useUpdates();
+  const { view: updates, kind: updateKind, update } = useUpdates();
+  const updateFailure = useUpdateFailure();
   // Perry paused (convex/pause.ts): he naps, says so once until the next pause, and resumes with a click.
   const { view: pauseView, setPaused } = usePause("pet");
   const pausedAt = pauseView?.paused?.at;
@@ -348,6 +366,17 @@ function Pet() {
   listenKeyNow.current = meeting.hotkey;
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<Tab>("chat");
+  // The bell's list, and the notes page over the tabs: which meeting it shows (the one heard, just ended, or opened from the bell), and what was jotted before listening.
+  const [bellOpen, setBellOpen] = useState(false);
+  const [notesOpen, setNotesOpen] = useState(false);
+  const [viewId, setViewId] = useState<string | null>(null);
+  const [pad, setPadState] = useState("");
+  const [readySeen, setReadySeen] = useState<string | null>(null);
+  useEffect(() => { setPadState(preferences.getItem(PAD_STORAGE) ?? ""); }, [preferences]);
+  const setPad = useCallback((text: string) => {
+    setPadState(text);
+    if (text) preferences.setItem(PAD_STORAGE, text); else preferences.removeItem(PAD_STORAGE);
+  }, [preferences]);
   const [selectedChatId, setChatIdState] = useState<PetChatId>(null);
   // A saved selection can belong to a deleted chat or a previous install. getChat answers null for those (an id
   // of another install too), and only a chat it found goes to the other queries and the panel. Not the chat
@@ -472,7 +501,7 @@ function Pet() {
     if (text !== undefined) setDraft(text);
     // A reply from another chat stays held up until that chat is read.
     setReply((held) => held && held.id === id ? null : held);
-    setTab("chat");
+    setTab("chat"); setNotesOpen(false); setBellOpen(false);
     setOpen(true);
   }, [setChatId]);
   const reading = open && tab === "chat";
@@ -480,11 +509,11 @@ function Pet() {
   // A new version of him: said once, for a little while, with the click that updates.
   const [updateNews, setUpdateNews] = useState<number | null>(null);
   useEffect(() => {
-    const sha = updates && updateReady(updates) ? updates.latest?.sha : undefined;
+    const sha = updateKind === "available" ? updates?.latest?.sha : undefined;
     if (!sha || preferences.getItem(UPDATE_STORAGE) === sha) return;
     preferences.setItem(UPDATE_STORAGE, sha);
     setUpdateNews(Date.now() + UPDATE_SHOWS_MS);
-  }, [updates, preferences]);
+  }, [updateKind, updates?.latest?.sha, preferences]);
   // The engines he works with, near or at their plan's limit: said before a reply fails for it, not after.
   const planLimits = useQuery(api.usage.limits, { key });
   const limits = (planLimits?.engines ?? [])
@@ -507,15 +536,32 @@ function Pet() {
     preferences.setItem(LIMIT_STORAGE, JSON.stringify([...seen, limit.mark].slice(-20)));
     setLimitNews({ mark: limit.mark, until: Date.now() + LIMIT_SHOWS_MS });
   }, [limit?.mark, preferences]);
+  // What Perry raised on his own and is still open, with the button each carries. The server keeps what is open (and said it to the phone
+  // once); here only the id of the one bubble is kept, so a pet started again within minutes of a notice says it once more.
+  const notices = useOptionalQuery(api.notices.open, { key }, { missingOk: true }).value;
+  const dismissNotice = useMutation(api.notices.dismiss);
+  const dismissUpcoming = useMutation(api.meetings.dismissUpcoming);
+  const [noticeUp, setNoticeUp] = useState<{ id: Id<"sent">; until: number } | null>(null);
+  const freshNotice = notices?.find((notice) => now - notice.at < NOTICE_FRESH_MS)?.id;
+  useEffect(() => {
+    if (freshNotice) setNoticeUp((before) => before?.id === freshNotice ? before : { id: freshNotice, until: Date.now() + NOTICE_SHOWS_MS });
+  }, [freshNotice]);
   const resume = useCallback(() => {
     void setPaused(false).then(() => say("I'm back on", undefined, 2500), (cause) => say("I couldn't resume", errorText(cause), 6000));
   }, [setPaused, say]);
   const updateNow = useCallback(() => {
     setUpdateNews(null);
-    // Downloading only fetches it; installing is what takes him away for a few minutes.
-    const installing = updates?.state === "ready";
-    void update().then((text) => say(installing ? "See you in a few minutes" : "Downloading the update", text, 6000), (cause) => say("I couldn't update", errorText(cause), 6000));
-  }, [update, say, updates?.state]);
+    // One click: he looks, fetches and installs, and is back in a few minutes.
+    void update().then((outcome) => {
+      if (outcome === "installing") say("Updating, back in a few minutes", undefined, 6000);
+      else if (outcome === "waiting") say("I'll update when I'm done", updates?.busy ? `I'm busy with ${updates.busy}` : undefined, 6000);
+      else if (outcome === "current") say("I'm up to date", undefined, 3000);
+    });
+  }, [update, say, updates?.busy]);
+  // What went wrong, said where the click was.
+  useEffect(() => {
+    if (updateFailure) say("I couldn't update", updateFailure.message, 8000);
+  }, [updateFailure?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Scheduled things run in the owner's timezone, which only this computer knows: Perry's own, not a laptop taken abroad.
   useEffect(() => {
@@ -579,7 +625,7 @@ function Pet() {
         const titles = ids.map((id) => chats.find((chat) => chat.id === id)?.title ?? "a chat");
         const first = fresh[0].id;
         news.current = { ids, until: Date.now() + 8000 };
-        say(ids.length === 1 ? `New in ${titles[0]}` : `New in ${ids.length} chats`, ids.length > 1 ? titles.join(", ") : undefined, 8000, () => openChat(first), { ambient: true });
+        say(ids.length === 1 ? `New in ${chatName(titles[0])}` : `New in ${ids.length} chats`, ids.length > 1 ? oneLine(titles.map(chatName).join(", "), 90) : undefined, 8000, () => openChat(first), { ambient: true });
       }
     }
     unseen.current = current;
@@ -629,7 +675,7 @@ function Pet() {
   const { start: listen, stop: stopListening, cancel: cancelListening } = voice;
   const talk = useCallback((sends: boolean) => {
     talkSends.current = sends && localVoiceNow.current.sendsAtOnce;
-    setTab("chat");
+    setTab("chat"); setNotesOpen(false); setBellOpen(false);
     setOpen(true);
     void listen().then((on) => { if (!on && sends) window.perryPet?.voiceDone(); });
   }, [listen]);
@@ -655,7 +701,7 @@ function Pet() {
   const retryHeard = useCallback(() => {
     // Back in the box to check, rather than sent: it has been a while since it was said.
     talkSends.current = false;
-    setTab("chat");
+    setTab("chat"); setNotesOpen(false); setBellOpen(false);
     setOpen(true);
     void heardText(voice.retry());
   }, [heardText, voice.retry]);
@@ -779,7 +825,7 @@ function Pet() {
     // What to allow on a Mac, and where, takes a while to read: it stays up longer.
     if (!taken.window && !taken.screen) return say("I couldn't see the screen", taken.error, taken.needs ? 30_000 : 8000);
     setShot({ ...taken, use: taken.window ? "window" : "screen" });
-    setTab("chat");
+    setTab("chat"); setNotesOpen(false); setBellOpen(false);
     setOpen(true);
   }, [say]);
   useEffect(() => window.perryPet?.onLook?.(showShot), [showShot]);
@@ -814,11 +860,48 @@ function Pet() {
     if (taken) showShot(taken);
   }, [showShot]);
 
+  // The notes page. Listening starting anywhere (its round button, the Listen keys, the dashboard) brings him to it, so
+  // the stop is where he looks; the header's Notes button only opens it.
+  const listenPhase = meeting.state.phase;
+  const heardId = meeting.state.id ?? null;
+  // Words jotted on the pad before listening go into the meeting's page when that page mounts, so a session started with
+  // the panel shut and something on the pad opens the panel; the pad is never left for the next meeting.
+  const padNow = useRef(pad);
+  padNow.current = pad;
+  useEffect(() => {
+    if (listenPhase === "starting" || listenPhase === "listening") { setNotesOpen(true); setBellOpen(false); }
+    if (listenPhase === "starting" && padNow.current.trim()) setOpen(true);
+    // A new session shows its own meeting, never the last one's (the id comes once it has started).
+    if (listenPhase === "starting") setViewId(null);
+  }, [listenPhase]);
+  useEffect(() => { if (heardId) setViewId(heardId); }, [heardId]);
+  const bellNow = useRef(bellOpen);
+  bellNow.current = bellOpen;
+  const notesNow = useRef(notesOpen);
+  notesNow.current = notesOpen;
+  const openNotes = useCallback((id?: string) => {
+    setBellOpen(false);
+    if (id) setViewId(id);
+    setNotesOpen(true);
+  }, []);
+  /** The one way back: a finished write-up is left behind, so the next visit is a fresh pad; one being heard stays. */
+  const leaveNotes = useRef(() => {});
+  leaveNotes.current = () => {
+    setNotesOpen(false);
+    // A write-up that was read here is not "ready" in the bell again.
+    if (viewId && viewId === meeting.written?.id) setReadySeen(viewId);
+    if (listenPhase === "off") setViewId(null);
+  };
+  const meetingStart = meeting.start;
+  const startNotes = useCallback((ask: NotesAsk) => { void meetingStart(ask); }, [meetingStart]);
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      // An Esc that closed a menu or a tip in his panel did only that.
+      // An Esc that closed a menu or a tip in his panel did only that; one on the notes page goes back from it.
       if (event.key !== "Escape" || event.defaultPrevented) return;
       if (busy.current) stopTalking();
+      else if (bellNow.current) setBellOpen(false);
+      else if (notesNow.current) leaveNotes.current();
       else setOpen(false);
     };
     // Clicking anywhere else closes the panel, as a menu does; what you were writing stays. Not while he listens.
@@ -896,11 +979,11 @@ function Pet() {
     const ask = asking[asking.length - 1];
     urgent = true;
     bubble = (
-      <Bubble tone="ask" title={`${ask.runner} wants to ${ASKS[ask.kind]}`} code={ask.title}
-        detail={[ask.chat && `In ${ask.chat.title}`, asking.length > 1 && `${asking.length - 1} more waiting`].filter(Boolean).join(" · ") || undefined}>
+      <Bubble tone="ask" title={askTitle(ask.runner, ask.kind, ASKS[ask.kind], ask.title)} code={ask.title}
+        detail={[ask.chat && `In ${oneLine(ask.chat.title, 40)}`, asking.length > 1 && `${asking.length - 1} more waiting`].filter(Boolean).join(" · ") || undefined}>
         <BubbleButton primary onClick={() => attempt(decide({ key, id: ask.id, approved: true }))}>Allow once</BubbleButton>
         <BubbleButton onClick={() => attempt(decide({ key, id: ask.id, approved: false }))}>Decline</BubbleButton>
-        <BubbleButton onClick={() => { setTab("needs"); setOpen(true); }}>More</BubbleButton>
+        <BubbleButton onClick={() => { setBellOpen(true); setOpen(true); }}>More</BubbleButton>
       </Bubble>
     );
   } else if (late.length) {
@@ -964,18 +1047,35 @@ function Pet() {
       </Bubble>
     );
   }
-  if (!bubble && updateNews && updateNews > now && updates && updateReady(updates)) {
+  if (!bubble && updateNews && updateNews > now && updateKind === "available") {
     ambient = true;
     bubble = (
-      <Bubble id="update" title={updates.state === "ready" ? "Update ready to install" : "An update is available"} detail={updates.state === "ready" ? "Reload when you’re ready to install it." : "Download it now and install when you’re ready."} onClose={() => setUpdateNews(null)}>
-        <BubbleButton primary onClick={updateNow}>{updates.state === "ready" ? "Reload to install" : "Download update"}</BubbleButton>
+      <Bubble id="update" title="A new version of me is ready" detail="One click updates me. I’m back in a few minutes." onClose={() => setUpdateNews(null)}>
+        <BubbleButton primary onClick={updateNow}>Update now</BubbleButton>
         <BubbleButton onClick={() => setUpdateNews(null)}>Later</BubbleButton>
       </Bubble>
     );
   }
 
+  const noticeShown = !bubble && noticeUp && noticeUp.until > now ? notices?.find((notice) => notice.id === noticeUp.id) : undefined;
+  if (noticeShown) {
+    ambient = true;
+    urgent = noticeShown.kind === "health";
+    bubble = (
+      <Bubble id="notice" title={NOTICE_HEADING[noticeShown.kind]} detail={noticeWords(noticeShown.text)} onClose={() => setNoticeUp(null)}>
+        {noticeShown.actions.map((action, index) => (
+          <BubbleButton key={action.label} primary={index === 0} onClick={() => {
+            if (action.kind === "open") { setNoticeUp(null); openPath(noticePath(action)); }
+            else attempt(action.kind === "done" ? setDone({ key, id: action.todoId, done: true }) : pushBack({ key, id: action.todoId, minutes: action.minutes }));
+          }}>{action.label}</BubbleButton>
+        ))}
+        <BubbleButton onClick={() => { setNoticeUp(null); void dismissNotice({ key, id: noticeShown.id }).catch(() => {}); }}>Dismiss</BubbleButton>
+      </Bubble>
+    );
+  }
+
   // Nothing else to say, and talking has not been tried: he shows how, in the keys it is really on.
-  if (!bubble && offering && hotkey.hotkey) {
+  if (!bubble && offering && hotkey.hotkey && meeting.state.phase === "off") {
     ambient = true;
     bubble = (
       <Bubble id="try-talking" title="Say hi to me" onClose={() => { preferences.setItem(OFFERS_STORAGE, String(MOST_OFFERS)); setOffering(false); }}>
@@ -984,6 +1084,14 @@ function Pet() {
     );
   }
   const quiet = quietUntil > now;
+  // What the bell holds: decisions waiting, Perry's own notices, the meeting about to start, notes just written.
+  const nativeNotes = Boolean(window.perryPet?.startMeeting);
+  const briefEvent: BellMeeting | undefined = nativeNotes && meeting.state.phase === "off" ? meeting.calendar?.find((event) => now >= event.startsAt - BRIEF_BEFORE_MS && now < event.endsAt) : undefined;
+  const ready = meeting.written && meeting.written.id !== readySeen && !(notesOpen && viewId === meeting.written.id) ? meeting.written : undefined;
+  const waiting = needs + (notices?.length ?? 0) + (briefEvent ? 1 : 0) + (ready ? 1 : 0);
+  // The chip beside him, most pressing first. Failed: he could not listen, or the computer does not answer.
+  const failed = Boolean(meeting.state.error) || (step ?? awayStep)?.label === "Computer unresponsive";
+  const status: Status | undefined = failed ? "failed" : urgent || needs > 0 ? "needs" : reply || chats?.some((chat) => chat.unseen) ? "done" : undefined;
   if (ambient && quiet) { bubble = null; replyUp = null; }
 
   // The reply goes by itself once it has been up a while, counted while it shows and the pointer is not on it; it stays in
@@ -1005,7 +1113,7 @@ function Pet() {
   const asleep = meeting.state.phase !== "off" ? false : pausedAt ? !urgent && !open : !onDuty && now - lastBusy.current >= NAP_AFTER_MS;
   // The next moment what he shows changes: an approval expiring, a to-do coming up, late or worth a heads-up, a
   // bubble's time ending, his nap. Steps and the panel's own times are looked at more often while they show.
-  const moments: number[] = [lastBusy.current + NAP_AFTER_MS, quietUntil, updateNews ?? 0, limitNews?.until ?? 0, said?.until ?? 0];
+  const moments: number[] = [lastBusy.current + NAP_AFTER_MS, quietUntil, updateNews ?? 0, limitNews?.until ?? 0, noticeUp?.until ?? 0, said?.until ?? 0];
   for (const item of approvals ?? []) moments.push(item.expiresAt);
   for (const todo of timed) {
     const due = todo.dueAt!;
@@ -1013,43 +1121,65 @@ function Pet() {
     for (const shownAt of headsUp.current.get(todo.id)?.steps.values() ?? []) if (shownAt) moments.push(shownAt + HEADS_UP_SHOWS_MS);
   }
   if (awaySeen) moments.push(awaySeen.since + AWAY_SHOWS_MS);
-  moments.push(...meeting.edges);
+  moments.push(...meeting.edges, ...(meeting.calendar ?? []).flatMap((event) => [event.startsAt - BRIEF_BEFORE_MS, event.endsAt]));
   for (const since of [step?.since, awayStep?.since]) if (since !== undefined) moments.push(since + STEP_TIMER_MS);
   const wakeAt = Math.min(Number.POSITIVE_INFINITY, ...moments.filter((at) => at > now));
   const idleMs = open ? 1000 : working || away || meeting.state.phase !== "off" ? BUSY_TICK_MS : IDLE_TICK_MS;
   useWakeAt(Math.min(wakeAt + 20, now + idleMs), setNow);
   // Under his name: what he is doing, what waits on you, or a new version of him, a click away.
-  const status: ReactNode = offline ? "Can't reach Perry. Trying again…" : pausedAt ? (
+  const statusLine: ReactNode = offline ? "Can't reach Perry. Trying again…" : pausedAt ? (
     <>Paused ·{" "}
       <Button variant="link" className="h-auto p-0 text-xs" onClick={resume}>Resume</Button>
     </>
   ) : petChat?.isRunning ? `${step?.label ?? "Working on it"}…`
-    : needs ? `${plural(needs, "thing")} waiting on you`
+    : waiting ? `${plural(waiting, "thing")} waiting on you`
       : limit ? (
         <Button variant="link" className={cn("h-auto p-0 text-xs font-normal", limit.level === "out" ? "text-destructive" : "text-warning")} onClick={() => openPath("/settings/engines?find=Engines")}>
           {limit.title}
         </Button>
       )
-      : updates?.state === "downloading" ? "Downloading update…"
-      : updates?.state === "updating" ? "Installing update…"
-        : updates?.state === "waiting" ? "The update will install when I’m done"
-          : updateReady(updates) ? (
-            <>A new version is ready ·{" "}
-              <Button variant="link" className="h-auto p-0 text-xs" onClick={updateNow}>{updates?.state === "ready" ? "Reload to install" : "Download update"}</Button>
+      : ["checking", "downloading", "waiting", "installing", "reloading"].includes(updateKind) ? updateWords(updateKind, { busy: updates?.busy }).title
+        : updateKind === "available" || updateKind === "failed" || updateKind === "reload" ? (
+            <>{updateKind === "available" ? "A new version is ready" : updateKind === "reload" ? "I’ve been updated" : "The update didn’t finish"} ·{" "}
+              <Button variant="link" className="h-auto p-0 text-xs" onClick={updateNow}>{updateKind === "available" ? "Update now" : updateKind === "reload" ? "Reload" : "Try again"}</Button>
             </>
           ) : quiet ? (
             <>Quiet until {new Date(quietUntil).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} ·{" "}
               <Button variant="link" className="h-auto p-0 text-xs" onClick={() => quietFor(0)}>Undo</Button>
             </>
           ) : unreadUpdates ? (
-            <Button variant="link" className="h-auto p-0 text-xs font-normal" onClick={() => { setTab("needs"); setOpen(true); }}>{plural(unreadUpdates, "update")} to read</Button>
+            <Button variant="link" className="h-auto p-0 text-xs font-normal" onClick={() => { setBellOpen(true); setOpen(true); }}>{plural(unreadUpdates, "update")} to read</Button>
           ) : "Here when you need him";
+  // The time notes have been taken, as the header's button, the page and the mascot's tag write it.
+  const notesSince = meeting.state.startedAt;
+  const elapsed = <Ticking format={(at) => clockOf(at - (notesSince ?? at))} />;
+  const page = notesOpen && nativeNotes ? (
+    <PetNotesPage state={meeting.state} viewId={viewId} backLabel={tab === "todos" ? "To-dos" : "Chat"} onBack={() => leaveNotes.current()}
+      pad={pad} onPad={setPad} calendar={meeting.calendar} now={now} hotkey={meeting.hotkey.hotkey} clock={elapsed}
+      onStart={startNotes} onStop={meeting.stop} onOpenApp={openPath} />
+  ) : null;
+  const runNotice = (notice: OpenNoticeView, action: OpenNoticeView["actions"][number]) => {
+    if (action.kind === "open") openPath(noticePath(action));
+    else attempt(action.kind === "done" ? setDone({ key, id: action.todoId, done: true }) : pushBack({ key, id: action.todoId, minutes: action.minutes }));
+  };
   const panel = (
-    <Panel tab={tab} onTab={setTab} needs={needs} onClose={() => setOpen(false)} onOpenApp={() => openPath("/")}
-      status={meeting.state.phase === "listening" ? <Button variant="link" className="h-auto p-0 text-xs" onClick={meeting.stop}>Listening · <Ticking format={(at) => clockOf(at - (meeting.state.startedAt ?? at))} /> · Stop</Button> : status}
+    <Panel tab={tab} onTab={setTab} onClose={() => setOpen(false)}
+      status={meeting.state.phase === "listening" ? "Listening" : statusLine}
+      notes={nativeNotes && !page ? (
+        <NotesButton state={meeting.state} hotkey={meeting.hotkey.hotkey} clock={elapsed} onOpen={() => openNotes()} />
+      ) : undefined}
+      bell={
+        <PetBell count={waiting} now={now} brief={briefEvent} ready={ready} notices={notices ?? []} onChat={openChat} open={openPath}
+          onTakeNotes={(event) => { openNotes(); void meeting.start({ title: event.title, eventId: event.eventId }); }}
+          onNotNow={(event) => void dismissUpcoming({ key, eventId: event.eventId }).catch(() => {})}
+          onOpenReady={(id) => { setReadySeen(id); openNotes(id); }}
+          onNotice={runNotice} onDismissNotice={(notice) => void dismissNotice({ key, id: notice.id }).catch(() => {})}
+          shown={bellOpen} onShown={setBellOpen} />
+      }
       mode={meeting.state.phase === "listening" ? "call" : voice.state === "listening" ? "you" : petChat?.isRunning || voice.state === "transcribing" ? "busy" : "idle"}
-      menu={window.perryPet ? <PetMenu voice={localVoice} onVoice={changeVoice} quiet={quiet} onQuiet={() => quietFor(quiet ? 0 : Date.now() + QUIET_MS)} /> : undefined}>
-      {window.perryPet?.startMeeting && meeting.state.phase === "off" && <div className="flex justify-end px-3 pt-2"><Button variant="ghost" size="sm" onClick={() => void meeting.start()}>Take notes</Button></div>}
+      menu={<PerryMenu voice={localVoice} onVoice={changeVoice} quiet={quiet} onQuiet={() => quietFor(quiet ? 0 : Date.now() + QUIET_MS)}
+        chat={tab === "chat" && !page ? chatId : null} onOpenPath={openPath} />}
+      page={page}>
       {tab === "chat" ? (
         <PetChat chatId={chatId} choosing={choosing} onChatId={setChatId} draft={draft} onDraft={setDraft} open={openPath}
           voice={window.perryPet ? voice : undefined} hotkey={hotkey.hotkey} hold={hotkey.hold ?? null} byHotkey={talkSends.current} sendSignal={sendSignal}
@@ -1058,14 +1188,15 @@ function Pet() {
           learned={learned ? { text: learned.words.map(([, to]) => to).join(", "), undo: unlearn, dismiss: () => setLearned(null) } : null}
           shot={shot} onShot={setShot} onLook={window.perryPet?.look ? () => void lookNow() : undefined} lookKeys={lookKey.hotkey} />
       )
-        : tab === "needs" ? <PetNeedsYou now={now} onChat={openChat} open={openPath} />
-          : <PetTodos board={board} now={now} onDone={celebrateDone} onAdded={(title, dueAt) => say(`Got it: ${title}`, dueAt ? dueLabel(dueAt) : undefined, 2500)} />}
+        : <PetTodos board={board} now={now} onDone={celebrateDone} onAdded={(title, dueAt) => say(`Got it: ${title}`, dueAt ? dueLabel(dueAt) : undefined, 2500)} />}
     </Panel>
   );
   return (
     <Stage bubble={open ? panel : bubble}>
       <Body mood={meeting.state.phase === "listening" || voice.state === "listening" ? "listening" : urgent ? "urgent" : petChat?.isRunning || voice.state === "transcribing" ? "thinking" : "idle"}
-        asleep={asleep} cheer={cheer} glance={glance} nod={nod} badge={open ? 0 : needs} onTouch={wake}
+        asleep={asleep} cheer={cheer} glance={glance} nod={nod} badge={open ? 0 : waiting} onTouch={wake}
+        status={status}
+        recording={!open && meeting.state.phase === "listening" && window.perryPet?.startMeeting ? elapsed : undefined}
         pose={voice.state === "idle" ? (step ?? awayStep)?.pose : undefined}
         onClick={() => setOpen((value) => !value)} />
     </Stage>
@@ -1108,10 +1239,18 @@ function useGoesBy(id: string | null, ms: number, counting: boolean, onGone: () 
 /**
  * Where he stands in his window (pet/main.js): how far up and left of its
  * bottom-right corner, and whether his bubble and panel open below him. The
- * window is kept wholly on screen, and moves round him near an edge.
+ * window is kept wholly on screen, and moves round him near an edge. It is
+ * as big as his panel (`panel`, the size the owner made it) needs; `spot` is
+ * where his spot is from the window's top-left, for dragging him; `toRight`
+ * whether the panel grows to the right (the window is at the screen's left
+ * edge); `room` the biggest the panel may now be made.
  */
-type Place = { x: number; y: number; below: boolean };
+type Place = { x: number; y: number; below: boolean; spot?: { x: number; y: number }; panel?: Size; toRight?: boolean; room?: Size };
+type Size = { width: number; height: number };
 const CORNER: Place = { x: 0, y: 0, below: false };
+/** What the panel is, in a plain browser or a pet window from before it could be resized. */
+const PANEL_START: Size = { width: 372, height: 480 };
+const PANEL_MIN: Size = { width: 340, height: 420 };
 const PlaceContext = createContext<Place>(CORNER);
 
 /**
@@ -1203,22 +1342,29 @@ function BubbleButton({ primary, onClick, children }: { primary?: boolean; onCli
 }
 
 /**
- * The platypus. Eyes on the pointer, a blink now and then, a bob; he fidgets
- * when something needs you, looks up while he works on something, jumps and
- * tips his hat when a thing is done. With nothing going on he is off duty, as
- * in the show: hat off, eyes shut, dozing; needed, the fedora drops back on. A
- * number on him is what is waiting in Needs you. A click opens his panel; a
- * drag moves him, and dropped on the circle that shows at the bottom middle
- * of the screen while he is dragged, he hides.
+ * The platypus, as a still image (PerryFigure): what he is doing is the pose he
+ * stands in (arms folded, a hand to his ear while he listens, a hand to his chin
+ * while he thinks, behind the laptop while he works on the computer, the
+ * magnifier while he looks, the key when something needs your yes, a hop when a
+ * thing is done, worried over the circle that hides him, eyes shut when off duty). He bobs, and
+ * fidgets when something needs you. With nothing going on he is off duty,
+ * dimmed, and dozing. A number on him is what is waiting in the bell; a red
+ * dot and the time are notes being taken. A click opens his panel; a drag
+ * moves him, and dropped on the circle that shows at the bottom middle of the
+ * screen while he is dragged, he hides.
  */
-function Body({ mood, pose, level = 0, asleep, cheer = 0, glance = false, nod = 0, badge = 0, onClick, onTouch }: {
+function Body({ mood, pose, status, level = 0, asleep, cheer = 0, glance = false, nod = 0, badge = 0, recording, onClick, onTouch }: {
   mood: "idle" | "urgent" | "thinking" | "listening";
-  /** What he is doing, shown by the prop beside him. */
+  /** Whether a step is going on (he is at work); what it is is in his bubble. */
   pose?: Pose;
+  /** What is waiting on the owner, as the chip beside him: something needs them, a reply is ready, something failed. */
+  status?: Status;
   level?: number;
   /** Off duty: hat off, napping. */
   asleep: boolean;
   cheer?: number; badge?: number; onClick: () => void;
+  /** Notes are being taken and his panel is shut: how long, under him, and a red dot on him. Clicking him opens the panel, where Stop is. */
+  recording?: ReactNode;
   /** Looking up at the Notetaker's pill; a nod when its notes are ready. */
   glance?: boolean; nod?: number;
   /** Pressed on: he wakes. */
@@ -1227,10 +1373,9 @@ function Body({ mood, pose, level = 0, asleep, cheer = 0, glance = false, nod = 
   const ref = useRef<HTMLButtonElement>(null);
   const reduced = useReducedMotion();
   const controls = useAnimationControls();
-  const [look, setLook] = useState({ x: 0, y: 0 });
-  const [blink, setBlink] = useState(false);
   const [tip, setTip] = useState(false);
-  const drag = useRef<{ x: number; y: number; left: number; top: number; moved: boolean } | null>(null);
+  const figure = useRef<PerryFigureHandle>(null);
+  const drag = useRef<{ x: number; y: number; lastX: number; lastY: number; left: number; top: number; moved: boolean } | null>(null);
   const dragEvents = useRef<AbortController | null>(null);
   const dragged = useRef(false);
   useEffect(() => () => {
@@ -1244,37 +1389,8 @@ function Body({ mood, pose, level = 0, asleep, cheer = 0, glance = false, nod = 
   // Dragged, he goes from his spot, which is where the window is only while he stands in its corner.
   const place = useContext(PlaceContext);
 
-  useEffect(() => {
-    const move = (event: PointerEvent) => {
-      const box = ref.current?.getBoundingClientRect();
-      if (!box) return;
-      const dx = event.clientX - (box.left + box.width / 2);
-      const dy = event.clientY - (box.top + box.height * 0.45);
-      const d = Math.max(1, Math.hypot(dx, dy));
-      const reach = Math.min(1, d / 200);
-      setLook({ x: (dx / d) * reach, y: (dy / d) * reach });
-    };
-    window.addEventListener("pointermove", move);
-    return () => window.removeEventListener("pointermove", move);
-  }, []);
-
-  useEffect(() => {
-    if (asleep) return;
-    let timer: ReturnType<typeof setTimeout>;
-    let blinkTimer: ReturnType<typeof setTimeout> | undefined;
-    const next = () => {
-      timer = setTimeout(() => {
-        setBlink(true);
-        blinkTimer = setTimeout(() => setBlink(false), 140);
-        next();
-      }, 2600 + Math.random() * 3200);
-    };
-    next();
-    return () => { clearTimeout(timer); clearTimeout(blinkTimer); };
-  }, [asleep]);
-
-  // Woken: the fedora drops back on, and he hops as it lands, a little squashed, then up. His own
-  // moves (this, the cheer, the hat) play even where the system asks for less motion; only the endless bob stops.
+  // Woken, he hops, a little squashed, then up. His own
+  // moves (this, the cheer) play even where the system asks for less motion; only the endless bob stops.
   const wasAsleep = useRef(asleep);
   useEffect(() => {
     const woke = wasAsleep.current && !asleep;
@@ -1288,11 +1404,11 @@ function Body({ mood, pose, level = 0, asleep, cheer = 0, glance = false, nod = 
     });
   }, [asleep, controls]);
 
-  // Done: a hop and a hat tip.
+  // Done: a hop, in the cheering pose.
   useEffect(() => {
     if (!cheer) return;
     setTip(true);
-    const timer = setTimeout(() => setTip(false), 700);
+    const timer = setTimeout(() => setTip(false), 1100);
     void controls.start({ y: [0, -26, 0, -8, 0], transition: { duration: 0.7, ease: "easeOut" } });
     return () => clearTimeout(timer);
   }, [cheer, controls]);
@@ -1309,7 +1425,8 @@ function Body({ mood, pose, level = 0, asleep, cheer = 0, glance = false, nod = 
     dragged.current = false;
     onTouch?.();
     event.currentTarget.setPointerCapture(event.pointerId);
-    drag.current = { x: event.screenX, y: event.screenY, left: window.screenX + place.x, top: window.screenY + place.y, moved: false };
+    const spot = place.spot ?? place;
+    drag.current = { x: event.screenX, y: event.screenY, lastX: event.screenX, lastY: event.screenY, left: window.screenX + spot.x, top: window.screenY + spot.y, moved: false };
     // Letting go ends the drag wherever the pointer is, even if something took the capture from him on the way.
     const controller = new AbortController();
     dragEvents.current = controller;
@@ -1325,24 +1442,35 @@ function Body({ mood, pose, level = 0, asleep, cheer = 0, glance = false, nod = 
     if (!start.moved) {
       const box = ref.current?.getBoundingClientRect();
       if (box) window.perryPet?.dragStart(Math.round(box.left + box.width / 2), Math.round(box.top + box.height / 2));
+      figure.current?.dragStart();
+      start.lastX = start.x;
+      start.lastY = start.y;
     }
     start.moved = true;
     window.perryPet?.moveTo(Math.round(start.left + dx), Math.round(start.top + dy));
+    // He swings from the hat by how far the pointer went since the last move.
+    figure.current?.dragMove(event.screenX - start.lastX, event.screenY - start.lastY);
+    start.lastX = event.screenX;
+    start.lastY = event.screenY;
   };
   const up = () => {
     dragEvents.current?.abort();
     dragEvents.current = null;
     const start = drag.current;
     drag.current = null;
-    if (start?.moved) { dragged.current = true; window.perryPet?.dragEnd(); }
+    if (start?.moved) { dragged.current = true; window.perryPet?.dragEnd(); figure.current?.dragEnd(); }
   };
   const cancelDrag = () => {
     dragEvents.current?.abort();
     dragEvents.current = null;
-    if (drag.current?.moved) window.perryPet?.dragEnd();
+    if (drag.current?.moved) { window.perryPet?.dragEnd(); figure.current?.dragEnd(); }
     drag.current = null;
   };
 
+  // What he is doing, as the animation he plays: off duty, something failed, something needs the owner, a reply is
+  // ready, at work, or just standing there. Dragged and waving are his own (figure).
+  const rigPose: PerryPose = asleep ? "asleep" : status === "failed" ? "failed" : mood === "urgent" || glance || status === "needs" ? "needs-you"
+    : tip || status === "done" ? "done" : mood === "thinking" || pose ? "working" : "idle";
   // Asleep, he breathes, even with less motion asked for; awake, the bob and fidgets stop then.
   const bob = asleep ? { y: [0, 2, 0], scaleY: [1, 0.97, 1], transition: { duration: 4.5, repeat: Infinity, ease: "easeInOut" as const } }
     : reduced ? undefined
@@ -1361,32 +1489,39 @@ function Body({ mood, pose, level = 0, asleep, cheer = 0, glance = false, nod = 
         type="button"
         data-solid
         data-state={asleep ? "asleep" : "awake"}
-        aria-label={`Perry. Click to open him${badge ? `; ${badge} waiting on you` : ""}; drag to move him.`}
+        aria-label={`Perry. Click to open him${recording ? "; taking notes" : ""}${badge ? `; ${badge} waiting on you` : ""}; drag to move him.`}
         onPointerDown={down}
         onPointerMove={move}
         onPointerUp={up}
         onPointerCancel={cancelDrag}
         onClick={(event) => {
           if (event.detail > 0 && dragged.current) { dragged.current = false; return; }
+          // Three quick clicks: the easter egg, Perry on all fours (the third does not also open or close his panel).
+          if (event.detail === 3) { figure.current?.pet(); return; }
+          // The quick clicks on the way to the third only wave; they do not also open and shut his panel (0 is the keyboard).
+          if (event.detail > 1) return;
+          figure.current?.wave();
           onClick();
         }}
         className="block w-[104px] cursor-pointer touch-none rounded-3xl outline-none focus-visible:ring-3 focus-visible:ring-ring/40"
         animate={bob}
         style={{ transformOrigin: "50% 100%" }}
       >
-        <PlatypusArt
-          look={armed ? { x: 0, y: 1 } : glance ? { x: 0, y: -1 } : mood === "urgent" ? { x: -0.4, y: place.below ? 0.8 : -0.8 } : mood === "thinking" ? { x: 0.5, y: -0.9 } : mood === "listening" ? { x: -0.2, y: 0.1 } : look}
-          lid={blink ? 1 : armed || mood === "urgent" || mood === "listening" ? 0.05 : 0.32}
-          hatLift={tip ? 16 : mood === "listening" ? 6 + level * 12 : 0}
-          asleep={asleep}
-          hat={!asleep}
-          className="pointer-events-none h-auto w-full drop-shadow-mascot"
-        />
+        <PerryFigure ref={figure} pose={rigPose} dim={asleep} className="pointer-events-none h-auto w-full drop-shadow-mascot" />
       </motion.button>
       </motion.div>
-      <AnimatePresence>
-        {pose && !asleep && <Prop key={pose} pose={pose} reduced={Boolean(reduced)} />}
-      </AnimatePresence>
+      <StatusBadge status={asleep ? undefined : status} />
+      {recording && (
+        <>
+          <span aria-hidden className="pointer-events-none absolute top-3 left-3 grid size-5 place-items-center rounded-full border-2 border-background bg-destructive shadow">
+            <i className="size-1.5 rounded-full bg-background motion-safe:animate-pulse" />
+          </span>
+          {/* Over his feet, inside the button, so a click on it is a click on him. */}
+          <span role="timer" aria-label="Taking notes" className="pointer-events-none absolute bottom-1 left-1/2 -translate-x-1/2 rounded-full bg-destructive px-2 py-px text-2xs font-semibold text-background shadow">
+            {recording}
+          </span>
+        </>
+      )}
       {badge > 0 && (
         <span className="pointer-events-none absolute top-1 right-0 grid h-5 min-w-5 place-items-center rounded-full bg-warning px-1.5 text-2xs font-bold text-background shadow" aria-hidden>
           {badge}
@@ -1396,51 +1531,53 @@ function Body({ mood, pose, level = 0, asleep, cheer = 0, glance = false, nod = 
   );
 }
 
-/** The prop for each kind of step, so what he is doing reads at a glance without the bubble. */
-const PROPS: Record<Pose, { icon: LucideIcon; label: string; move: "tilt" | "scan" | "pulse" | "scribble" }> = {
-  thinking: { icon: BrainIcon, label: "Thinking", move: "pulse" },
-  reading: { icon: BookOpenIcon, label: "Reading", move: "tilt" },
-  typing: { icon: PencilIcon, label: "Writing", move: "scribble" },
-  searching: { icon: SearchIcon, label: "Searching", move: "scan" },
-  running: { icon: TerminalIcon, label: "Working on the computer", move: "pulse" },
-  drawing: { icon: PaletteIcon, label: "Drawing", move: "scribble" },
-  remembering: { icon: NotebookPenIcon, label: "Checking his notes", move: "tilt" },
-  waiting: { icon: HourglassIcon, label: "Waiting for you", move: "tilt" },
-};
+/** What waits on the owner: something needs them (a red clock), a reply is ready and unread (a green check), something failed (a red "!"). Nothing while he only works: his animation says that. */
+type Status = "needs" | "done" | "failed";
+const STATUS = {
+  needs: { label: "Needs you", tone: "bg-destructive", icon: <ClockIcon className="size-3.5" strokeWidth={3} aria-hidden /> },
+  done: { label: "Reply ready", tone: "bg-success", icon: <CheckIcon className="size-3.5" strokeWidth={3.5} aria-hidden /> },
+  failed: { label: "Something failed", tone: "bg-destructive", icon: <span className="text-sm leading-none font-black" aria-hidden>!</span> },
+} as const;
 
-/** Beside him, low on his left: a small round chip with the prop, moving the way the step does. */
-function Prop({ pose, reduced }: { pose: Pose; reduced: boolean }) {
-  const { icon: Icon, label, move } = PROPS[pose];
-  const loop = reduced ? undefined
-    : move === "scan" ? { x: [0, 5, -3, 0], transition: { duration: 1.6, repeat: Infinity, ease: "easeInOut" as const } }
-      : move === "scribble" ? { rotate: [0, -12, 8, -6, 0], transition: { duration: 0.9, repeat: Infinity } }
-        : move === "tilt" ? { rotate: [0, 6, 0, -6, 0], transition: { duration: 2.4, repeat: Infinity, ease: "easeInOut" as const } }
-          : { scale: [1, 1.12, 1], transition: { duration: 1.4, repeat: Infinity, ease: "easeInOut" as const } };
+/** Beside him, low on his left: a small round chip, popped in, with the status. */
+function StatusBadge({ status }: { status?: Status }) {
+  const shown = status && STATUS[status];
   return (
-    <motion.span
-      role="img" aria-label={label} data-pose={pose}
-      initial={{ opacity: 0, scale: 0.4, y: 6 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: 0.4 }}
-      transition={{ type: "spring", stiffness: 500, damping: 26 }}
-      className="pointer-events-none absolute bottom-6 -left-1 grid size-8 place-items-center rounded-full border bg-popover text-primary shadow-md"
-    >
-      <motion.span animate={loop} className="grid place-items-center"><Icon className="size-4" aria-hidden /></motion.span>
-    </motion.span>
+    <AnimatePresence>
+      {shown && (
+        <motion.span
+          key={status} role="img" aria-label={shown.label} data-status={status}
+          initial={{ opacity: 0, scale: 0.4 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.4 }}
+          transition={{ type: "spring", stiffness: 500, damping: 26 }}
+          className={cn("pointer-events-none absolute bottom-6 -left-1 grid size-6 place-items-center rounded-full border-2 border-background text-white shadow-md", shown.tone)}
+        >
+          {shown.icon}
+        </motion.span>
+      )}
+    </AnimatePresence>
   );
 }
 
-/** His panel: a small Perry, with your chats, your to-dos, and what is waiting on you. */
-function Panel({ tab, onTab, needs, status, mode, menu, onClose, onOpenApp, children }: {
-  tab: Tab; onTab: (tab: Tab) => void; needs: number;
+/**
+ * His panel: a small Perry, with your chats and your to-dos. His menu is his name, the bell holds what waits on you, and
+ * the Notes button opens the notes page, which covers the tabs (`page`) and is left by its own way back.
+ */
+function Panel({ tab, onTab, status, notes, bell, mode, menu, page, onClose, children }: {
+  tab: Tab; onTab: (tab: Tab) => void;
   /** What he is up to, under his name. */
   status: ReactNode;
+  /** The Notes button, beside the bell. */
+  notes?: ReactNode;
+  bell: ReactNode;
   /** What he is doing, as the colour of his dot: listening to you, to a call, working on something, or nothing. */
   mode: "you" | "call" | "busy" | "idle";
-  menu?: ReactNode;
-  onClose: () => void; onOpenApp: () => void; children: ReactNode;
+  menu: ReactNode;
+  page: ReactNode;
+  onClose: () => void; children: ReactNode;
 }) {
-  const tabs: Array<[Tab, string, typeof MessageCircleIcon]> = [["chat", "Chat", MessageCircleIcon], ["todos", "To-dos", ListTodoIcon], ["needs", "Needs you", InboxIcon]];
+  const tabs: Array<[Tab, string, typeof MessageCircleIcon]> = [["chat", "Chat", MessageCircleIcon], ["todos", "To-dos", ListTodoIcon]];
   // Above him, or below him near the top of the screen; shorter where there is less room.
-  const { below } = useContext(PlaceContext);
+  const { below, panel = PANEL_START } = useContext(PlaceContext);
   return (
     <motion.section
       key="panel"
@@ -1450,68 +1587,161 @@ function Panel({ tab, onTab, needs, status, mode, menu, onClose, onOpenApp, chil
       animate={{ opacity: 1, y: 0, scale: 1 }}
       exit={{ opacity: 0, y: below ? -8 : 8, scale: 0.97 }}
       transition={{ type: "spring", stiffness: 420, damping: 30 }}
-      style={{ transformOrigin: below ? "85% 0%" : "85% 100%" }}
-      className="flex h-[480px] max-h-full w-[372px] max-w-[calc(100vw-1.5rem)] shrink-0 flex-col overflow-hidden rounded-[20px] border bg-background text-foreground shadow-overlay"
+      style={{ transformOrigin: below ? "85% 0%" : "85% 100%", width: panel.width, height: panel.height }}
+      className="relative flex max-h-full max-w-[calc(100vw-1.5rem)] shrink-0 flex-col overflow-hidden rounded-[20px] border bg-background text-foreground shadow-overlay"
     >
-      <header className="flex items-center gap-3 px-4 pt-3 pb-3">
-        <span className="relative shrink-0">
-          <PlatypusArt head className="size-9 rounded-full bg-brand-soft" />
-          <span className={cn("absolute right-0 bottom-0 size-2.5 rounded-full border-2 border-background", mode === "call" ? "bg-destructive" : mode === "you" ? "animate-pulse bg-primary" : mode === "busy" ? "animate-pulse bg-muted-foreground" : "bg-success")} aria-hidden />
+      <ResizeGrips size={panel} />
+      <header className="@container/head flex items-center gap-1.5 py-3 pr-3 pl-4">
+        <span className="relative mr-0.5 shrink-0">
+          <PerryHead size="sm" className="size-9 rounded-full bg-brand-soft" />
+          <span className={cn("absolute right-0 bottom-0 size-2.5 rounded-full border-2 border-background", mode === "call" ? "bg-destructive" : mode === "you" ? "animate-status-pulse bg-primary" : mode === "busy" ? "animate-status-pulse bg-muted-foreground" : "bg-success")} aria-hidden />
         </span>
         <div className="min-w-0 flex-1">
-          <p className="text-sm leading-tight font-semibold tracking-[-0.01em]">Perry</p>
-          <p className="truncate text-xs leading-tight text-muted-foreground" aria-live="polite">{status}</p>
+          {menu}
+          <p className="line-clamp-2 text-xs leading-tight text-muted-foreground" aria-live="polite">{status}</p>
         </div>
-        {menu}
-        <PetTip label="Open Perry" side="bottom">
-          <Button variant="ghost" size="icon" className="text-muted-foreground" aria-label="Open Perry" onClick={onOpenApp}><ExternalLinkIcon /></Button>
-        </PetTip>
+        {bell}
+        {notes}
         <PetTip label="Close" side="bottom">
           <Button variant="ghost" size="icon" className="text-muted-foreground" aria-label="Close" onClick={onClose}><XIcon /></Button>
         </PetTip>
       </header>
-      <Tabs value={tab} onValueChange={(value) => onTab(value as Tab)} className="min-h-0 flex-1 gap-0">
-        <TabsList aria-label="Perry" className="mx-3 mb-2.5 grid h-9! w-auto grid-cols-3 rounded-xl">
-          {tabs.map(([value, label, Icon]) => (
-            <TabsTrigger key={value} value={value} className="rounded-[9px] text-xs">
-              <Icon className="size-3.5" aria-hidden />
-              {label}
-              {value === "needs" && needs > 0 && <span className="grid h-4 min-w-4 place-items-center rounded-full bg-warning px-1 text-2xs font-bold text-background nums">{needs}</span>}
-            </TabsTrigger>
-          ))}
-        </TabsList>
-        <TabsContent value={tab} className="flex min-h-0 flex-col">{children}</TabsContent>
-      </Tabs>
+      {page ?? (
+        <Tabs value={tab} onValueChange={(value) => onTab(value as Tab)} className="min-h-0 flex-1 gap-0">
+          <TabsList aria-label="Perry" className="mx-3 mb-2.5 grid h-9! w-auto grid-cols-2 rounded-xl">
+            {tabs.map(([value, label, Icon]) => (
+              <TabsTrigger key={value} value={value} className="rounded-[9px] text-xs">
+                <Icon className="size-3.5" aria-hidden />
+                {label}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+          <TabsContent value={tab} className="flex min-h-0 flex-col">{children}</TabsContent>
+        </Tabs>
+      )}
     </motion.section>
   );
 }
 
-/** His menu: how talking works on this computer, and keeping quiet for a while. */
-function PetMenu({ voice, onVoice, quiet, onQuiet }: { voice: LocalVoice; onVoice: (change: Partial<LocalVoice>) => void; quiet: boolean; onQuiet: () => void }) {
+/**
+ * The panel's free edges and corner, the ones away from him: the top and left
+ * (the bottom and left below him; the right once the window is at the left
+ * edge of the screen). Dragged, they ask the window for a size, once a
+ * frame; it answers with the place, and the panel is the size it says.
+ * Double-clicked, the panel goes back to the size it started at.
+ */
+function ResizeGrips({ size }: { size: Size }) {
+  const { below, toRight, room } = useContext(PlaceContext);
+  const resize = window.perryPet?.resize;
+  const limit = useRef(room);
+  limit.current = room;
+  const drag = useRef<{ x: number; y: number; width: number; height: number; sx: number; sy: number } | null>(null);
+  const events = useRef<AbortController | null>(null);
+  const frame = useRef(0);
+  const asked = useRef<Size | null>(null);
+  const send = () => {
+    frame.current = 0;
+    const next = asked.current;
+    asked.current = null;
+    if (next) window.perryPet?.resize?.("move", next.width, next.height);
+  };
+  const stop = () => {
+    events.current?.abort();
+    events.current = null;
+    cancelAnimationFrame(frame.current);
+    frame.current = 0;
+    if (!drag.current) return;
+    drag.current = null;
+    // The last size asked for is not lost to a frame that never came.
+    send();
+    window.perryPet?.resize?.("end");
+  };
+  // Gone mid-drag (the panel closed, or the page went): the window is told it is over, and nothing is left running.
+  useEffect(() => stop, []); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!resize) return null;
+  const sign = { x: toRight ? 1 : -1, y: below ? 1 : -1 };
+  const down = (axes: { x: boolean; y: boolean }) => (event: ReactPointerEvent<HTMLElement>) => {
+    if (event.button !== 0 || !event.isPrimary) return;
+    stop();
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    drag.current = { x: event.screenX, y: event.screenY, width: size.width, height: size.height, sx: axes.x ? sign.x : 0, sy: axes.y ? sign.y : 0 };
+    window.perryPet?.resize?.("start");
+    // Letting go ends it wherever the pointer is, even if something took the capture on the way.
+    const controller = new AbortController();
+    events.current = controller;
+    window.addEventListener("pointerup", stop, { capture: true, signal: controller.signal });
+    window.addEventListener("pointercancel", stop, { capture: true, signal: controller.signal });
+  };
+  const move = (event: ReactPointerEvent<HTMLElement>) => {
+    const start = drag.current;
+    if (!start) return;
+    // The size the pointer is at, within what the screen has room for. Past a limit, the pointer's start is moved up to it, so coming back shrinks at once.
+    const fit = (from: number, direction: number, now: number, at: number, low: number, high: number) => {
+      if (!direction) return { value: from, at };
+      const raw = from + direction * (now - at);
+      const value = Math.min(Math.max(raw, low), Math.max(low, high));
+      return { value, at: at + direction * (raw - value) };
+    };
+    const w = fit(start.width, start.sx, event.screenX, start.x, PANEL_MIN.width, limit.current?.width ?? Infinity);
+    const h = fit(start.height, start.sy, event.screenY, start.y, PANEL_MIN.height, limit.current?.height ?? Infinity);
+    start.x = w.at;
+    start.y = h.at;
+    asked.current = { width: w.value, height: h.value };
+    if (!frame.current) frame.current = requestAnimationFrame(send);
+  };
+  const reset = () => { stop(); window.perryPet?.resize?.("reset"); };
+  const edge = "absolute z-10 touch-none";
+  const grip = (axes: { x: boolean; y: boolean }) => ({ onPointerDown: down(axes), onPointerMove: move, onDoubleClick: reset });
+  return (
+    <>
+      <span aria-hidden {...grip({ x: true, y: false })} className={cn(edge, "inset-y-5 w-1.5 cursor-ew-resize", toRight ? "right-0" : "left-0")} />
+      <span aria-hidden {...grip({ x: false, y: true })} className={cn(edge, "inset-x-5 h-1.5 cursor-ns-resize", below ? "bottom-0" : "top-0")} />
+      <span aria-hidden {...grip({ x: true, y: true })}
+        className={cn(edge, "grid size-5 place-items-center text-muted-foreground/50 transition-colors hover:text-foreground", toRight === below ? "cursor-nwse-resize" : "cursor-nesw-resize", toRight ? "right-0" : "left-0", below ? "bottom-0" : "top-0")}>
+        <svg viewBox="0 0 8 8" className="size-2" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"
+          style={{ transform: `scale(${toRight ? -1 : 1}, ${below ? -1 : 1})` }}><path d="M1 7V1h6" /></svg>
+      </span>
+    </>
+  );
+}
+
+/** His menu, his name: how talking works on this computer, keeping quiet for a while, and the way on to Perry himself. */
+function PerryMenu({ voice, onVoice, quiet, onQuiet, chat, onOpenPath }: { voice: LocalVoice; onVoice: (change: Partial<LocalVoice>) => void; quiet: boolean; onQuiet: () => void; chat: PetChatId; onOpenPath: (path: string) => void }) {
   const [microphones, setMicrophones] = useState<MediaDeviceInfo[]>([]);
   const load = () => void navigator.mediaDevices.enumerateDevices().then((devices) => setMicrophones(devices.filter((device) => device.kind === "audioinput" && device.deviceId !== "default" && device.deviceId !== "communications")), () => {});
+  const here = Boolean(window.perryPet);
   return (
-    <DropdownMenu onOpenChange={(open) => { if (open) load(); }}>
-      <DropdownMenuTrigger render={<Button variant="ghost" size="icon" className="text-muted-foreground" aria-label="Perry's menu" />}><EllipsisIcon /></DropdownMenuTrigger>
-      <DropdownMenuContent data-solid align="end" className="w-[252px]">
-        <DropdownMenuGroup>
-          <DropdownMenuLabel>Microphone</DropdownMenuLabel>
-          <DropdownMenuRadioGroup value={voice.microphone ?? ""} onValueChange={(value) => {
-            onVoice({ microphone: (value as string) || undefined });
-            // Meetings hear the same microphone; the listening window knows it by name, as its device ids differ.
-            // A microphone with no name yet (no permission given) is left out rather than saved as the default.
-            const label = value ? microphones.find((device) => device.deviceId === value)?.label : "";
-            if (label !== undefined && (label || !value)) window.perryPet?.setMicrophone?.(label);
-          }}>
-            <DropdownMenuRadioItem value="">Computer's default</DropdownMenuRadioItem>
-            {microphones.map((device, index) => <DropdownMenuRadioItem key={device.deviceId} value={device.deviceId}><span className="truncate">{device.label || `Microphone ${index + 1}`}</span></DropdownMenuRadioItem>)}
-          </DropdownMenuRadioGroup>
-        </DropdownMenuGroup>
-        <DropdownMenuSeparator />
-        <DropdownMenuCheckboxItem checked={voice.sounds} onCheckedChange={(checked) => onVoice({ sounds: Boolean(checked) })}>Sounds when listening</DropdownMenuCheckboxItem>
-        <DropdownMenuCheckboxItem checked={voice.sendsAtOnce} onCheckedChange={(checked) => onVoice({ sendsAtOnce: Boolean(checked) })}>Send what I say right away</DropdownMenuCheckboxItem>
-        <DropdownMenuSeparator />
+    <DropdownMenu onOpenChange={(open) => { if (open && here) load(); }}>
+      <DropdownMenuTrigger render={<button type="button" aria-label="Perry's menu" title="Voice, quiet for an hour, open Perry"
+        className="-my-0.5 -ml-1.5 inline-flex items-center gap-px rounded-lg py-px pr-1 pl-1.5 text-sm font-semibold tracking-[-0.01em] outline-none hover:bg-accent aria-expanded:bg-accent focus-visible:ring-3 focus-visible:ring-ring/40" />}>
+        Perry<ChevronDownIcon className="size-3.5 text-muted-foreground" aria-hidden />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent data-solid align="start" className="w-[252px]">
+        {here && (
+          <>
+            <DropdownMenuGroup>
+              <DropdownMenuLabel>Voice · microphone</DropdownMenuLabel>
+              <DropdownMenuRadioGroup value={voice.microphone ?? ""} onValueChange={(value) => {
+                onVoice({ microphone: (value as string) || undefined });
+                // Meetings hear the same microphone; the listening window knows it by name, as its device ids differ.
+                // A microphone with no name yet (no permission given) is left out rather than saved as the default.
+                const label = value ? microphones.find((device) => device.deviceId === value)?.label : "";
+                if (label !== undefined && (label || !value)) window.perryPet?.setMicrophone?.(label);
+              }}>
+                <DropdownMenuRadioItem value="">Computer's default</DropdownMenuRadioItem>
+                {microphones.map((device, index) => <DropdownMenuRadioItem key={device.deviceId} value={device.deviceId}><span className="truncate">{device.label || `Microphone ${index + 1}`}</span></DropdownMenuRadioItem>)}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuGroup>
+            <DropdownMenuSeparator />
+            <DropdownMenuCheckboxItem checked={voice.sounds} onCheckedChange={(checked) => onVoice({ sounds: Boolean(checked) })}>Sounds when listening</DropdownMenuCheckboxItem>
+            <DropdownMenuCheckboxItem checked={voice.sendsAtOnce} onCheckedChange={(checked) => onVoice({ sendsAtOnce: Boolean(checked) })}>Send what I say right away</DropdownMenuCheckboxItem>
+            <DropdownMenuSeparator />
+          </>
+        )}
         <DropdownMenuItem onClick={onQuiet}>{quiet ? "Stop being quiet" : "Quiet for an hour"}</DropdownMenuItem>
+        {chat && <DropdownMenuItem onClick={() => onOpenPath(`/chat/${chat}`)}>Open this chat in Perry<ExternalLinkIcon className="ml-auto size-3.5 text-muted-foreground" aria-hidden /></DropdownMenuItem>}
+        <DropdownMenuItem onClick={() => onOpenPath("/")}>Open Perry<ExternalLinkIcon className="ml-auto size-3.5 text-muted-foreground" aria-hidden /></DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );

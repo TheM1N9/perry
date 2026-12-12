@@ -50,6 +50,7 @@
   /** The microphone now: its stream, the node feeding the mixer, and which device it is. */
   let mic = null;
   let system = null;
+  let stopSystemSound = null;
   let preferred = "";
   let stopped = false;
   let seq = 0;
@@ -257,10 +258,11 @@
   }
 
   /** What the computer plays. The picture Chromium insists on comes with it, and goes at once. */
-  const openSystem = async () => {
+  const openSystem = async (mode) => {
     let timer = 0;
     let late = false;
-    const capture = navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+    // The macOS tap asks for sound alone (no Screen Recording); Windows won't give sound without a picture.
+    const capture = navigator.mediaDevices.getDisplayMedia(mode === "tap" ? { video: false, audio: true } : { video: true, audio: true });
     // One that arrives after the timeout is stopped, as nothing else would ever hold it.
     capture.then((stream) => { if (late) for (const track of stream.getTracks()) track.stop(); }, () => { /* The race below reports it. */ });
     const stream = await Promise.race([
@@ -291,6 +293,8 @@
       await context.audioWorklet.addModule("meeting-worklet.js");
       mixer = new AudioWorkletNode(context, "perry-mixer", { numberOfInputs: 2, numberOfOutputs: 0 });
       mixer.port.onmessage = (event) => hear(event.data);
+      // Linux: the pet reads the output's monitor and sends it here; the mixer takes it as the computer's sound.
+      stopSystemSound = bridge.onSystemSound?.((samples) => mixer?.port.postMessage({ samples }));
       if (context.state === "suspended") await context.resume();
       const startedAt = Date.now();
       lastBlockAt = startedAt;
@@ -327,14 +331,12 @@
     },
     /** Open what the computer plays, once the microphone is going; the answer is how that went. */
     async listenToComputer() {
-      if (!bridge.loopback) return { system: "unsupported" };
-      if (bridge.screenAccess && bridge.screenAccess !== "granted") {
-        return { system: "System audio needs permission. Allow Electron in System Settings → Privacy & Security → Screen & System Audio Recording, then restart the pet. If it isn't listed, use Show Perry the screen once." };
-      }
+      const mode = bridge.loopback;
+      if (mode !== "tap" && mode !== "display") return { system: "unsupported" };
       try {
-        const stream = await openSystem();
+        const stream = await openSystem(mode);
         const [track] = stream.getAudioTracks();
-        // A Mac that has not allowed system audio gives a track already ended, which never says anything.
+        // A Mac that has not allowed System Audio Recording gives a track already ended, which never says anything.
         if (!track || track.readyState === "ended") {
           for (const each of stream.getTracks()) each.stop();
           return { system: "no audio" };
@@ -373,6 +375,8 @@
       clearTimeout(reopenTimer);
       clearTimeout(deviceTimer);
       navigator.mediaDevices.removeEventListener("devicechange", onDeviceChange);
+      stopSystemSound?.();
+      stopSystemSound = null;
       if (mic) drop(mic);
       if (system) drop(system);
       mic = null;

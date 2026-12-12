@@ -4,12 +4,13 @@ import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import {
   ActivityIcon, ArrowDownIcon, ArrowUpIcon, BookUserIcon, BrainIcon, LibraryIcon, CableIcon, CalendarClockIcon, CheckCircle2Icon, EyeIcon, FolderIcon, FolderPlusIcon, TargetIcon, CpuIcon, FilePlusIcon, FileTextIcon, InboxIcon, KeyboardIcon, KeyRoundIcon, LayoutDashboardIcon, ListChecksIcon, LockIcon, HeadphonesIcon,
-  MessageSquareIcon, MonitorSmartphoneIcon, MoonIcon, PanelLeftIcon, PuzzleIcon, SettingsIcon, ShieldCheckIcon, SmartphoneIcon, SquarePenIcon, SunIcon, TextSearchIcon,
+  MessageSquareIcon, MicIcon, MonitorSmartphoneIcon, MoonIcon, PanelLeftIcon, PuzzleIcon, SettingsIcon, ShieldCheckIcon, SmartphoneIcon, SquarePenIcon, SunIcon, TextSearchIcon,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useAction, useMutation, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
+import { clockOf } from "@/convex/lib/meetings";
 import { noteHref } from "@/convex/lib/notes";
 import type { Found as BrainHit } from "@/convex/pages";
 import { boardLink, NEEDS_YOU } from "@/lib/board-links";
@@ -29,7 +30,8 @@ import { stepChat } from "./shortcuts-nav";
 import { useRemoving } from "./undo-remove";
 
 const PAGES = [
-  { href: "/live", label: "Riff", icon: FileTextIcon },
+  // Riff is retired (issue #557): hidden, its pages kept.
+  // { href: "/live", label: "Riff", icon: FileTextIcon },
   { href: "/meetings", label: "Meetings", icon: HeadphonesIcon },
   { href: "/board", label: "Board", icon: LayoutDashboardIcon },
   // What Needs you and Work were, now on the Board, under the names they had.
@@ -97,6 +99,8 @@ export function CommandPaletteDialog({ open, onOpenChange }: { open: boolean; on
   const [found, setFound] = useState<{ term: string; results: Found[] } | null>(null);
   const [recalled, setRecalled] = useState<Recalled | null>(null);
   const [recent, setRecent] = useState<string[]>([]);
+  // Meetings, to-dos and files, one query once typing pauses (search.ts).
+  const [settled, setSettled] = useState("");
   const [creatingProject, setCreatingProject] = useState(false);
   // ">" first lists actions alone, as in T3 Code and VS Code.
   const actionsOnly = search.startsWith(">");
@@ -127,6 +131,13 @@ export function CommandPaletteDialog({ open, onOpenChange }: { open: boolean; on
     }, 220);
     return () => { current = false; window.clearTimeout(timer); };
   }, [dashboardKey, searchChats, term, actionsOnly]);
+
+  useEffect(() => {
+    if (!open || actionsOnly || term.length < 2) { setSettled(""); return; }
+    const timer = window.setTimeout(() => setSettled(term), 220);
+    return () => window.clearTimeout(timer);
+  }, [open, term, actionsOnly]);
+  const everything = useQuery(api.search.everything, settled ? { key: dashboardKey, q: settled, limit: 5 } : "skip");
 
   const chats = useMemo(() => (listed ?? []).filter((chat) => !removing.has(chat.id)), [listed, removing]);
   const run = (action: () => void) => { onOpenChange(false); action(); };
@@ -161,12 +172,17 @@ export function CommandPaletteDialog({ open, onOpenChange }: { open: boolean; on
   const pages = actionsOnly ? [] : PAGES.filter((page) => matches(page.label));
   const settingHits = actionsOnly || !needle ? [] : searchSettings(term).filter((hit) => hit.find).slice(0, 6);
   const titled = new Set(chats.map((chat) => chat.id));
-  const searching = !actionsOnly && term.length >= 2 && (found?.term !== term || recalled?.term !== term);
+  const searching = !actionsOnly && term.length >= 2 && (found?.term !== term || recalled?.term !== term || settled !== term || everything === undefined);
   const shownChats = new Set(chatHits.map((chat) => chat.id));
   const messageHits = (found?.term === term ? found.results : []).filter((item) => titled.has(item.id) && !shownChats.has(item.id));
   // Notes by title as you type; then what memory and notes say, by words and by meaning.
   const noteTitles = actionsOnly ? [] : ranked(needle ? (notes ?? []).filter((note) => matches(note.title) && !removing.has(note.id)) : []).slice(0, 5);
   const brainHits = actionsOnly ? [] : (recalled?.term === term ? recalled.results : []).slice(0, 8);
+  // What the same words find in meetings (titles, notes, the moments said), to-dos and files, while they still match what is typed.
+  const elsewhere = actionsOnly || settled !== term ? undefined : everything;
+  const meetingHits = (elsewhere?.meetings.results ?? []).filter((meeting) => !removing.has(meeting.id));
+  const todoHits = elsewhere?.todos.results ?? [];
+  const fileHits = elsewhere?.files.results ?? [];
   // Where you went last, newest first, as each is called now; then, to fill up, the newest chats.
   const recentItems = useMemo(() => {
     if (!open) return [];
@@ -191,9 +207,9 @@ export function CommandPaletteDialog({ open, onOpenChange }: { open: boolean; on
 
   return (
     <>
-    <CommandDialog open={open} onOpenChange={onOpenChange} title="Search Perry" description="Chats, memory, notes, settings, pages and actions" className="top-[12vh] origin-top translate-y-0 sm:max-w-xl">
+    <CommandDialog open={open} onOpenChange={onOpenChange} title="Search Perry" description="Chats, meetings, memory, notes, to-dos, files, settings, pages and actions" className="top-[12vh] origin-top translate-y-0 sm:max-w-xl">
       <Command loop shouldFilter={false}>
-        <CommandInput placeholder={actionsOnly ? "Run an action…" : "Search chats, notes, settings… or > for actions"} value={search} onValueChange={setSearch} />
+        <CommandInput placeholder={actionsOnly ? "Run an action…" : "Search chats, meetings, notes, files… or > for actions"} value={search} onValueChange={setSearch} />
         <CommandList className="max-h-[min(60vh,440px)]">
           <CommandEmpty>{searching ? <span className="inline-flex items-center gap-2"><Spinner />Searching…</span> : "Nothing matches."}</CommandEmpty>
           {!needle && !actionsOnly && recentItems.length > 0 && (
@@ -258,6 +274,48 @@ export function CommandPaletteDialog({ open, onOpenChange }: { open: boolean; on
                       {hit.page ? `${hit.page.title}${hit.section ? ` › ${hit.section}` : ""}` : `${MEMORY_KIND[hit.kind]}${hit.day ? ` · ${hit.day}` : ""}`}
                     </span>
                   </span>
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          )}
+          {meetingHits.length > 0 && (
+            <CommandGroup heading="Meetings">
+              {meetingHits.flatMap((meeting) => [
+                <CommandItem key={meeting.id} value={`meeting-${meeting.id}`} data-meeting={meeting.id} onSelect={() => run(() => router.push(`/meetings/${meeting.id}`))}>
+                  <MicIcon />
+                  <span className="grid min-w-0">
+                    <span className="truncate">{meeting.title}</span>
+                    {meeting.note && <span className="truncate text-xs text-muted-foreground">{meeting.note}</span>}
+                  </span>
+                </CommandItem>,
+                ...meeting.said.slice(0, 2).map((said, index) => (
+                  <CommandItem key={`${meeting.id}-${said.startMs}-${index}`} value={`moment-${meeting.id}-${said.startMs}-${index}`} data-moment={said.startMs} onSelect={() => run(() => router.push(`/meetings/${meeting.id}?t=${said.startMs}`))}>
+                    <span className="w-4 shrink-0" aria-hidden />
+                    <span className="grid min-w-0">
+                      <span className="truncate text-xs text-muted-foreground">{clockOf(said.startMs)} · {meeting.title}</span>
+                      <span className="truncate">{said.snippet}</span>
+                    </span>
+                  </CommandItem>
+                )),
+              ])}
+            </CommandGroup>
+          )}
+          {todoHits.length > 0 && (
+            <CommandGroup heading="To-dos">
+              {todoHits.map((todo) => (
+                <CommandItem key={todo.id} value={`todo-${todo.id}`} data-todo={todo.id} onSelect={() => run(() => router.push("/todos"))}>
+                  <CheckCircle2Icon />
+                  <span className={todo.done ? "truncate text-muted-foreground line-through" : "truncate"}>{todo.title}</span>
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          )}
+          {fileHits.length > 0 && (
+            <CommandGroup heading="Files">
+              {fileHits.map((file) => (
+                <CommandItem key={file.id} value={`file-${file.id}`} data-file={file.id} onSelect={() => run(() => router.push(`/library/${file.id}`))}>
+                  <LibraryIcon />
+                  <span className="truncate">{file.name}</span>
                 </CommandItem>
               ))}
             </CommandGroup>

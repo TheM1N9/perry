@@ -1,8 +1,8 @@
 import { streamBody } from "./lib/turn-stream";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
-import { internalMutation } from "./_generated/server";
-import { FINALIZE_LEASE_MS, queueSteer } from "./codex";
+import { internalMutation, type MutationCtx } from "./_generated/server";
+import { clearedInputs, FINALIZE_LEASE_MS, pickRunner, queueSteer } from "./codex";
 import { turnHealth } from "./lib/turn-health";
 import { settleRunSpans } from "./lib/settle-traces";
 import { settleHandoffs } from "./tasks";
@@ -24,6 +24,27 @@ import { settleHandoffs } from "./tasks";
 
 const RETRY_FINALIZE_MS = 60_000;
 const STUCK_CHAT_MS = 5 * 60_000;
+/** Finalized turns from before inputs were let go at finalizing, cleared this many a sweep: a few MB of JSON at most. */
+const CLEAR_BATCH = 40;
+
+/**
+ * Turns finalized before codex.markFinalized let go of their inputs: cleared a batch a sweep, oldest first, so an
+ * install with thousands of them never waits on one long transaction. Each turn is seen here once, so the repair of
+ * a legacy trace left running (a step of a run whose last attempt ended) happens once too, not every sweep.
+ */
+async function clearFinishedInputs(ctx: MutationCtx, now: number) {
+  const finished = await ctx.db.query("codexTurns")
+    .withIndex("by_inputs_cleared_finalized", (q) => q.eq("inputsClearedAt", undefined).gt("finalizedAt", 0))
+    .take(CLEAR_BATCH);
+  for (const turn of finished) {
+    if (turn.status === "done" || turn.status === "error") {
+      // Not an older attempt's: it would close the steps of the newer one that shares its run. by_run orders attempts.
+      const latest = await ctx.db.query("codexTurns").withIndex("by_run", (q) => q.eq("runId", turn.runId)).order("desc").first();
+      if (latest?._id === turn._id) await settleRunSpans(ctx, turn.runId, turn.finishedAt ?? now, turn.stopped ? "stopped" : "recovery");
+    }
+    await ctx.db.patch(turn._id, clearedInputs(now));
+  }
+}
 
 export const sweep = internalMutation({
   // A test looks at one chat (`only`) as it will be later (`now`).
@@ -36,25 +57,15 @@ export const sweep = internalMutation({
     let abandoned = 0;
     let requeued = 0;
     let released = 0;
+    // Everything below acts on unfinalized turns only (queued, running, waiting on a reset, or finished and not yet
+    // finalized), so only those are read, through an index: not every finished turn of the last 300, each with what it
+    // was told (pingdotgg/t3code#30359). A finalized turn's inputs are already let go, so both fields are unset.
     const turns = args.only
       ? await ctx.db.query("codexTurns").withIndex("by_conversation_status", (q) => q.eq("conversationId", args.only!)).collect()
-      : await ctx.db.query("codexTurns").order("desc").take(300);
+      : await ctx.db.query("codexTurns").withIndex("by_inputs_cleared_finalized", (q) => q.eq("inputsClearedAt", undefined).eq("finalizedAt", undefined)).collect();
     const runners = await ctx.db.query("runners").collect();
     const runnerById = new Map(runners.map((runner) => [runner._id, runner]));
-    // The most recent history is enough for routine finalize retries, but an
-    // hours-old active turn must not fall behind 300 newer completed turns.
-    if (!args.only) {
-      const seen = new Set(turns.map((turn) => turn._id));
-      const waiting = await ctx.db.query("codexTurns").withIndex("by_reset_wait", q => q.gt("waiting.until", 0)).collect();
-      for (const turn of waiting) if (!seen.has(turn._id)) { turns.push(turn); seen.add(turn._id); }
-      for (const runnerId of [undefined, ...runners.map((runner) => runner._id)]) {
-        for (const status of ["queued", "running"] as const) {
-          const active = await ctx.db.query("codexTurns")
-            .withIndex("by_runner_status", (q) => q.eq("runnerId", runnerId).eq("status", status)).collect();
-          for (const turn of active) if (!seen.has(turn._id)) { turns.push(turn); seen.add(turn._id); }
-        }
-      }
-    }
+    if (!args.only) await clearFinishedInputs(ctx, now);
 
     // Chats whose turn this sweep already failed; finalizing that turn releases them.
     const handled = new Set<string>();
@@ -102,7 +113,19 @@ export const sweep = internalMutation({
         handled.add(turn.conversationId);
         continue;
       }
-      const health = turnHealth(turn, turn.runnerId ? runnerById.get(turn.runnerId) ?? null : null, now);
+      // Perry's own upkeep (a stateless built-in job turn) does not sit on a computer that went away for ten or fifteen
+      // minutes: a queued turn goes to another online computer that can run it, else it ends quietly, and the job runs
+      // again at its next time (jobs.finished).
+      const upkeep = turn.stateless === true;
+      const health = turnHealth(turn, turn.runnerId ? runnerById.get(turn.runnerId) ?? null : null, now, upkeep);
+      if (upkeep && health.abandon && turn.status === "queued" && turn.engine) {
+        const chat = await ctx.db.get(turn.conversationId);
+        const next = chat ? await pickRunner(ctx, chat, turn.engine) : null;
+        if (next && next !== turn.runnerId) {
+          await ctx.db.patch(turn._id, { runnerId: next, lastHeartbeatAt: now });
+          continue;
+        }
+      }
       if (turn.status === "running") {
         const marked = (turn as typeof turn & { unresponsiveAt?: number }).unresponsiveAt;
         if (health.unresponsive && marked === undefined) {
@@ -145,7 +168,8 @@ export const sweep = internalMutation({
     }
 
     // A chat marked busy with nothing queued or running behind it.
-    const chats = args.only ? [await ctx.db.get(args.only)].filter((chat) => chat !== null) : await ctx.db.query("conversations").collect();
+    const chats = args.only ? [await ctx.db.get(args.only)].filter((chat) => chat !== null)
+      : await ctx.db.query("conversations").withIndex("by_pending_turns", (q) => q.gt("pendingTurns", 0)).collect();
     for (const chat of chats) {
       if (!chat.pendingTurns || chat.lastMessageAt > now - STUCK_CHAT_MS || handled.has(chat._id)) continue;
       const active = await ctx.db.query("codexTurns")

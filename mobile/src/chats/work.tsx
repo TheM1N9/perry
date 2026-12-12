@@ -2,13 +2,12 @@
  * What Perry did for a reply, in T3 Code's run fold above it: "Worked for 2m · 5 steps", which opens to the steps
  * in T3's work-log rows (src/t3/features/threads). The steps are read only when the fold opens.
  */
-import * as Haptics from "expo-haptics";
-import { memo, useEffect, useState } from "react";
-import { Platform, useWindowDimensions, View } from "react-native";
+import { haptic } from "~/ui/haptic";
+import { memo, useState } from "react";
+import { useWindowDimensions, View } from "react-native";
 import { useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Work, WorkStep } from "@/convex/dashboard";
-import { serverNow } from "~/perry/clock";
 import { SymbolView } from "~/t3/components/ui/AppSymbol";
 import { AppText as Text } from "~/t3/components/ui/AppText";
 import { useAppearancePreferences } from "~/t3/features/settings/appearance/AppearancePreferencesProvider";
@@ -35,21 +34,6 @@ export function hasFold(work: Work | undefined): work is Work {
   return Boolean(work && work.status !== "running" && (work.stepCount > 0 || work.summary));
 }
 
-/**
- * The time now by Perry's clock (run times are Perry's), a second at a time while `active`; the timer stops when it
- * is not, and on unmount.
- */
-export function useSecondClock(active: boolean): number {
-  const [now, setNow] = useState(serverNow);
-  useEffect(() => {
-    if (!active) return;
-    setNow(serverNow());
-    const timer = setInterval(() => setNow(serverNow()), 1000);
-    return () => clearInterval(timer);
-  }, [active]);
-  return now;
-}
-
 /** T3's work-row sizing, at the phone's text size. */
 export function useWorkRowSizing() {
   const { appearance } = useAppearancePreferences();
@@ -63,7 +47,7 @@ export const WorkFold = memo(function WorkFold({ work, serverKey }: { work: Work
   const [open, setOpen] = useState(false);
   const label = workLabel(work);
   const toggle = () => {
-    if (Platform.OS !== "web") void Haptics.selectionAsync().catch(() => undefined);
+    haptic.select();
     setOpen((before) => !before);
   };
   return (

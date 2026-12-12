@@ -3,9 +3,9 @@
 name: CodeQL
 
 on:
+  # Each push to qa (main only ever takes a qa commit already scanned here), weekly, and by hand.
   push:
-    branches: [main]
-  pull_request:
+    branches: [qa]
   schedule:
     - cron: '41 5 * * 1'
   workflow_dispatch:
@@ -26,7 +26,7 @@ jobs:
       contents: read
       security-events: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: github/codeql-action/init@v4
         with:
           languages: javascript-typescript

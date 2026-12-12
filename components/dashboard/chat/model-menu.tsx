@@ -141,6 +141,7 @@ export function ModelMenu({ models, model, onModel, modelInfo, effort, onEffort 
   const defaultEffort = modelInfo?.defaultEffort && modelInfo.defaultEffort !== "default" ? modelInfo.defaultEffort : undefined;
   const levels = [{ value: undefined, label: "Default", title: defaultEffort ? `The model's default, ${levelName(defaultEffort)}` : "The model's default" },
     ...efforts.map((level) => ({ value: level as string | undefined, label: levelName(level), title: undefined }))];
+  // Not shown: the rail names the engine, and every row of a search or Recent carries its own logo. Only the list's accessible name.
   const heading = searching ? `${shown.length} ${shown.length === 1 ? "model" : "models"}` : tab === "recent" ? "Recent" : tab ? ENGINE_LABELS[tab] : "";
   const listId = `${id}-models`;
   /** The rail is one stop on Tab; the arrow keys, Home and End move between engines. */
@@ -187,10 +188,9 @@ export function ModelMenu({ models, model, onModel, modelInfo, effort, onEffort 
               onChange={(event) => { setQuery(event.target.value); setActive(-1); }} onKeyDown={keys}
               className="h-11 min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted-foreground md:h-10 md:text-sm [&::-webkit-search-cancel-button]:hidden" />
           </label>
-          <p className="truncate px-3 pb-1 pt-2 text-xs font-medium text-muted-foreground" aria-hidden>{heading}</p>
           <div ref={list} id={listId} role="listbox" aria-label={searching ? "Matching models" : `${heading} models`} data-model-list
             style={{ "--rows": rows } as CSSProperties}
-            className="min-h-[calc(var(--rows)*2.75rem+0.25rem)] max-h-[calc(7.5*2.75rem)] overflow-y-auto overscroll-contain px-1 pb-1 md:min-h-[calc(var(--rows)*2.25rem+0.25rem)] md:max-h-[calc(7.5*2.25rem)]">
+            className="min-h-[calc(var(--rows)*2.75rem+0.5rem)] max-h-[calc(7.5*2.75rem)] overflow-y-auto overscroll-contain p-1 md:min-h-[calc(var(--rows)*2.25rem+0.5rem)] md:max-h-[calc(7.5*2.25rem)]">
             {shown.map((item, index) => {
               const key = modelKey(item.engine, item.id);
               const on = key === model;
@@ -214,10 +214,9 @@ export function ModelMenu({ models, model, onModel, modelInfo, effort, onEffort 
       {/* Thinking: a column beside the models where there is room (as T3 Code's effort column), under them on a phone. */}
       <div data-model-thinking className={cn("border-t px-3 pb-3 pt-2.5 md:flex md:w-44 md:shrink-0 md:flex-col md:border-l md:border-t-0 md:p-0", !efforts.length && "max-md:hidden")}>
         <p className="pb-2 text-xs font-medium text-muted-foreground md:flex md:h-10 md:items-center md:border-b md:px-3 md:pb-0 md:text-sm md:font-normal">Thinking</p>
-        <p className="hidden truncate px-3 pb-1 pt-2 text-xs font-medium text-muted-foreground md:block" aria-hidden>{modelInfo ? shortModelName(modelInfo.name) : "\u00a0"}</p>
         {efforts.length > 0 ? (
           <RadioGroup aria-label="Thinking" value={effort ?? "default"} onValueChange={(value) => { if (typeof value === "string") onEffort(value === "default" ? undefined : value); }}
-            className="grid grid-cols-3 gap-1.5 md:flex md:flex-col md:gap-0 md:px-1 md:pb-1">
+            className="grid grid-cols-3 gap-1.5 md:flex md:flex-col md:gap-0 md:p-1">
             {levels.map((level) => (
               <Radio.Root key={level.label} value={level.value ?? "default"} title={level.title} data-effort={level.value ?? "default"}
                 className="group/level inline-flex min-h-11 min-w-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg border px-2 text-sm text-muted-foreground outline-none transition-colors duration-150 hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-checked:border-foreground/20 data-checked:bg-accent data-checked:font-medium data-checked:text-foreground md:min-h-9 md:justify-start md:rounded-md md:border-transparent md:px-2.5 md:data-checked:border-transparent md:data-checked:bg-transparent md:data-checked:hover:bg-accent">

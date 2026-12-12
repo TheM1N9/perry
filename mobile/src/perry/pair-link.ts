@@ -8,7 +8,9 @@
  * an empty frame shows.
  *
  * One value each, replaced rather than kept: whether the paired app is up, whether the link the app was opened with
- * has been seen, the link handed over, and whether the app is switching (with whoever shows it, until they go).
+ * has been seen, the link handed over, whether the app is switching (with whoever shows it, until they go), whether
+ * the pairing screens are held up a moment longer (the Connect button's tick), and whether the notifications primer
+ * is due (a pairing was just made here).
  */
 import { useSyncExternalStore } from "react";
 import { restarted } from "~/updates/restarted";
@@ -18,6 +20,8 @@ let pairedUp = false;
 let launchSeen = restarted;
 let handed: PairPayload | null = null;
 let switching = false;
+let holding = false;
+let primerDue = false;
 const watching = new Set<() => void>();
 
 /** Starts or ends the switch to another Perry. */
@@ -32,9 +36,48 @@ export function useSwitching(): boolean {
   return useSyncExternalStore(watch, () => switching);
 }
 
+/** Keeps the pairing screens up after the pairing worked, so the Connect button's tick is seen (app/_layout.tsx). */
+export function setHolding(on: boolean) {
+  if (holding === on) return;
+  holding = on;
+  for (const changed of [...watching]) changed();
+}
+
+export function useHolding(): boolean {
+  return useSyncExternalStore(watch, () => holding);
+}
+
+/** A pairing was just made on this screen: the notifications primer is offered once (push/primer.tsx). */
+export function dueForPrimer(due: boolean) {
+  primerDue = due;
+}
+
+/** True the first time only after a pairing was made. */
+export function takePrimer(): boolean {
+  const due = primerDue;
+  primerDue = false;
+  return due;
+}
+
 function watch(changed: () => void) {
   watching.add(changed);
   return () => { watching.delete(changed); };
+}
+
+/** How long "Paired with …" shows before the app's first screen. */
+export const PAIRED_MOMENT_MS = 1000;
+let pairedWith: string | null = null;
+
+/** Pairing worked: the computer's name is shown over the app (app/_layout.tsx) as its first screen comes up; gone after PAIRED_MOMENT_MS, or when `showPaired(null)` says so. */
+export function showPaired(name: string | null) {
+  if (pairedWith === name) return;
+  pairedWith = name;
+  for (const changed of [...watching]) changed();
+}
+
+/** The computer just paired with, while the success moment shows; else null. */
+export function usePairedMoment(): string | null {
+  return useSyncExternalStore(watch, () => pairedWith);
 }
 
 /** perry://pair?…, or the same at /pair in a browser; null for any other address. */

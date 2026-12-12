@@ -172,6 +172,8 @@ export type EngineStatus = {
   guestLockdown?: boolean;
   /** The ways in the owner picks from in Settings, when there are several (login's `method`). */
   methods?: Array<{ id: string; label: string }>;
+  /** The engine's desktop app found on this computer (runner/apps.ts), as it is named there. */
+  app?: { name: string };
 };
 
 export type LoginFlow = {
@@ -180,6 +182,12 @@ export type LoginFlow = {
   /** Settles once signing in finished or failed. */
   done: Promise<void>;
   cancel(): void;
+  /**
+   * Gives a flow that shows `{ type: "browser", needsCode: true }` the code the
+   * page ended on, which the owner pasted in the dashboard. It goes to the
+   * CLI's own prompt and nowhere else: Perry keeps no copy.
+   */
+  submitCode?(code: string): void;
 };
 
 /** Perry's MCP server (convex/mcp.ts), both ways an engine may take it. */
@@ -245,8 +253,11 @@ export type ProviderAgentUpdate = {
   status: "running" | "done" | "failed" | "cancelled";
 };
 
-/** One model response's tokens. Cached input is part of input, reasoning part of output. */
-export type TokenUsage = { inputTokens: number; cachedInputTokens: number; outputTokens: number; reasoningTokens: number; totalTokens: number };
+/**
+ * One model response's tokens. Cached input (read) and cache writes are parts of input, reasoning part of output.
+ * `cacheWriteTokens` is left out by an engine that does not report it, never sent as 0.
+ */
+export type TokenUsage = { inputTokens: number; cachedInputTokens: number; cacheWriteTokens?: number; outputTokens: number; reasoningTokens: number; totalTokens: number };
 
 export type TurnEvent =
   /** Text of one message as it is written: `text` is all of it so far. */
@@ -414,8 +425,11 @@ export interface Engine {
   login(method?: string): Promise<LoginFlow>;
   logout(): Promise<void>;
   runTurn(input: TurnInput, sink: TurnSink): Promise<TurnResult>;
-  /** For `steer` "native" and "concurrent-prompt". */
-  steer?(handle: TurnHandle, message: { prompt: string; attachments: EngineAttachment[]; skills?: NamedSkill[] }): Promise<void>;
+  /**
+   * For `steer` "native" and "concurrent-prompt". It resolves once the engine took the message; "late" when it only
+   * showed it read it after the reply the message was sent into (the dashboard then places it below that reply).
+   */
+  steer?(handle: TurnHandle, message: { prompt: string; attachments: EngineAttachment[]; skills?: NamedSkill[] }): Promise<void | "late">;
   /**
    * The chat's access changed while the turn runs: act on it from the turn's
    * next step. Without it, the access the turn started with holds, except

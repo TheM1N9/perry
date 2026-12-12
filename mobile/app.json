@@ -24,8 +24,12 @@
       "expo-font",
       ["expo-secure-store", { "faceIDPermission": false }],
       "expo-notifications",
+      ["expo-splash-screen", { "image": "./assets/splash.png", "imageWidth": 180, "resizeMode": "contain", "backgroundColor": "#ffffff", "dark": { "image": "./assets/splash.png", "backgroundColor": "#0c0c0e" } }],
+      "./plugins/live-activity",
+      "./plugins/app-intents",
+      "./plugins/share",
       ["expo-camera", { "cameraPermission": "Perry uses the camera to scan the pairing code and to send photos you take.", "microphonePermission": "Perry uses the microphone to record the voice notes you send." }],
-      ["expo-audio", { "microphonePermission": "Perry uses the microphone to record the voice notes you send.", "enableBackgroundPlayback": false }],
+      ["expo-audio", { "microphonePermission": "Perry uses the microphone to record the voice notes and meetings you send.", "enableBackgroundPlayback": false, "enableBackgroundRecording": true }],
       ["expo-image-picker", { "cameraPermission": "Perry uses the camera to scan the pairing code and to send photos you take.", "photosPermission": "Perry reads the photos you choose to send.", "microphonePermission": "Perry uses the microphone to record the voice notes you send." }],
       ["expo-build-properties", { "ios": { "deploymentTarget": "17.5" }, "android": { "usesCleartextTraffic": true, "packagingOptions": { "exclude": ["darwin-aarch64/**", "linux-aarch64/**", "linux-x86-64/**", "win32-x86-64/**"] } } }]
     ]

@@ -238,13 +238,16 @@ export function meetingNotice({ here, start, stop, keepGoing, holdEnding, forget
     const warning = listening.error ? listening.error
       : mic ? mic.text
       : listening.mic && !["live", "reconnecting"].includes(listening.mic) ? "Can't hear your mic"
-      : listening.system && !["live", "starting"].includes(listening.system) ? "Can't hear the other side"
+      : listening.system && !["live", "starting"].includes(listening.system) ? (listening.systemError ?? "Can't hear the other side")
       : listening.micQuietMs ? `No sound from your mic for ${Math.floor(listening.micQuietMs / 60_000)} min` : "";
     const behind = !warning && listening.behindMs > 15_000 ? `Transcript ${Math.ceil(listening.behindMs / 1000)}s behind` : "";
     // Said only from what arrives: an open microphone that carries nothing is not "hearing you".
     const device = listening.device ? `${listening.device}${listening.fallback ? " (your chosen mic isn't connected)" : ""}` : "";
     const fine = [listening.hearing === "hearing" ? (listening.system === "live" ? "Hearing you and the call" : "Hearing you") : "Listening", device].filter(Boolean).join(" · ");
-    const fixing = !listening.error && mic ? fixButton(mic.fix) : undefined;
+    const systemLost = listening.system && !["live", "starting"].includes(listening.system);
+    const micLost = listening.mic && !["live", "reconnecting"].includes(listening.mic);
+    // The Fix button belongs to the warning shown: a lost microphone with no fix of its own gets none.
+    const fixing = listening.error ? undefined : mic ? fixButton(mic.fix) : micLost ? undefined : systemLost ? fixButton(listening.systemFix) : undefined;
     return { id, size: "rest", icon: "recording", title, startedAt: listening.startedAt ?? now, level: listening.level ?? 0, menu,
       ...(fixing ? { secondary: fixing } : {}),
       warning: Boolean(warning), detail: warning || behind || fine,

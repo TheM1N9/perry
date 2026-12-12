@@ -8,13 +8,16 @@ import * as approvals from "../convex/approvals";
 import * as archive from "../convex/archive";
 import * as assistant from "../convex/assistant";
 import * as avatars from "../convex/avatars";
+import * as away from "../convex/away";
 import * as board from "../convex/board";
 import * as brain from "../convex/brain";
 import * as brainMap from "../convex/brainMap";
+import * as brief from "../convex/brief";
 import * as channels from "../convex/channels";
 import * as codex from "../convex/codex";
 import * as compaction from "../convex/compaction";
 import * as composio from "../convex/composio";
+import * as computerHealth from "../convex/computerHealth";
 import * as computers from "../convex/computers";
 import * as connectorAccounts from "../convex/connectorAccounts";
 import * as connectorHealth from "../convex/connectorHealth";
@@ -23,8 +26,11 @@ import * as conversations from "../convex/conversations";
 import * as crons from "../convex/crons";
 import * as dashboard from "../convex/dashboard";
 import * as devices from "../convex/devices";
+import * as engineHealth from "../convex/engineHealth";
 import * as engineUpdates from "../convex/engineUpdates";
 import * as engines from "../convex/engines";
+import * as followUps from "../convex/followUps";
+import * as health from "../convex/health";
 import * as history from "../convex/history";
 import * as http from "../convex/http";
 import * as ingest from "../convex/ingest";
@@ -38,6 +44,7 @@ import * as lib_agent from "../convex/lib/agent";
 import * as lib_anywhere from "../convex/lib/anywhere";
 import * as lib_auth from "../convex/lib/auth";
 import * as lib_avatar from "../convex/lib/avatar";
+import * as lib_brief from "../convex/lib/brief";
 import * as lib_browser from "../convex/lib/browser";
 import * as lib_budget from "../convex/lib/budget";
 import * as lib_calendar from "../convex/lib/calendar";
@@ -53,9 +60,12 @@ import * as lib_errors from "../convex/lib/errors";
 import * as lib_graph from "../convex/lib/graph";
 import * as lib_idempotency from "../convex/lib/idempotency";
 import * as lib_internet from "../convex/lib/internet";
+import * as lib_jobUsage from "../convex/lib/jobUsage";
 import * as lib_library from "../convex/lib/library";
+import * as lib_mailwatch from "../convex/lib/mailwatch";
 import * as lib_meetings from "../convex/lib/meetings";
 import * as lib_notes from "../convex/lib/notes";
+import * as lib_notices from "../convex/lib/notices";
 import * as lib_pages from "../convex/lib/pages";
 import * as lib_plain from "../convex/lib/plain";
 import * as lib_price from "../convex/lib/price";
@@ -97,6 +107,7 @@ import * as lib_usage from "../convex/lib/usage";
 import * as lib_whatsappFormat from "../convex/lib/whatsappFormat";
 import * as lib_workspace from "../convex/lib/workspace";
 import * as library from "../convex/library";
+import * as liveActivity from "../convex/liveActivity";
 import * as machines from "../convex/machines";
 import * as mcp from "../convex/mcp";
 import * as media from "../convex/media";
@@ -105,6 +116,7 @@ import * as memories from "../convex/memories";
 import * as models from "../convex/models";
 import * as network from "../convex/network";
 import * as notes from "../convex/notes";
+import * as notices from "../convex/notices";
 import * as notify from "../convex/notify";
 import * as pages from "../convex/pages";
 import * as pause from "../convex/pause";
@@ -124,9 +136,11 @@ import * as runner from "../convex/runner";
 import * as runs from "../convex/runs";
 import * as screen from "../convex/screen";
 import * as scroll from "../convex/scroll";
+import * as search from "../convex/search";
 import * as secrets from "../convex/secrets";
 import * as settle from "../convex/settle";
 import * as skills from "../convex/skills";
+import * as speakers from "../convex/speakers";
 import * as speech from "../convex/speech";
 import * as sync from "../convex/sync";
 import * as taskDecisions from "../convex/taskDecisions";
@@ -153,13 +167,16 @@ export const modules: Record<string, Record<string, unknown>> = {
   "archive": archive,
   "assistant": assistant,
   "avatars": avatars,
+  "away": away,
   "board": board,
   "brain": brain,
   "brainMap": brainMap,
+  "brief": brief,
   "channels": channels,
   "codex": codex,
   "compaction": compaction,
   "composio": composio,
+  "computerHealth": computerHealth,
   "computers": computers,
   "connectorAccounts": connectorAccounts,
   "connectorHealth": connectorHealth,
@@ -168,8 +185,11 @@ export const modules: Record<string, Record<string, unknown>> = {
   "crons": crons,
   "dashboard": dashboard,
   "devices": devices,
+  "engineHealth": engineHealth,
   "engineUpdates": engineUpdates,
   "engines": engines,
+  "followUps": followUps,
+  "health": health,
   "history": history,
   "http": http,
   "ingest": ingest,
@@ -183,6 +203,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "lib/anywhere": lib_anywhere,
   "lib/auth": lib_auth,
   "lib/avatar": lib_avatar,
+  "lib/brief": lib_brief,
   "lib/browser": lib_browser,
   "lib/budget": lib_budget,
   "lib/calendar": lib_calendar,
@@ -198,9 +219,12 @@ export const modules: Record<string, Record<string, unknown>> = {
   "lib/graph": lib_graph,
   "lib/idempotency": lib_idempotency,
   "lib/internet": lib_internet,
+  "lib/jobUsage": lib_jobUsage,
   "lib/library": lib_library,
+  "lib/mailwatch": lib_mailwatch,
   "lib/meetings": lib_meetings,
   "lib/notes": lib_notes,
+  "lib/notices": lib_notices,
   "lib/pages": lib_pages,
   "lib/plain": lib_plain,
   "lib/price": lib_price,
@@ -242,6 +266,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "lib/whatsappFormat": lib_whatsappFormat,
   "lib/workspace": lib_workspace,
   "library": library,
+  "liveActivity": liveActivity,
   "machines": machines,
   "mcp": mcp,
   "media": media,
@@ -250,6 +275,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "models": models,
   "network": network,
   "notes": notes,
+  "notices": notices,
   "notify": notify,
   "pages": pages,
   "pause": pause,
@@ -269,9 +295,11 @@ export const modules: Record<string, Record<string, unknown>> = {
   "runs": runs,
   "screen": screen,
   "scroll": scroll,
+  "search": search,
   "secrets": secrets,
   "settle": settle,
   "skills": skills,
+  "speakers": speakers,
   "speech": speech,
   "sync": sync,
   "taskDecisions": taskDecisions,

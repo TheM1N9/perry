@@ -9,7 +9,7 @@ import { TrackLink } from "@/components/fx/TrackLink";
 import { trackEvent } from "@/lib/analytics";
 import { INSTALL_GUIDE, REPO } from "@/lib/site";
 import { Downloads } from "./Download";
-import { AppLogo, Clay, d, Logo, Obj, Sticker } from "./bits";
+import { AppLogo, PerryPic, d, Logo, Obj, Sticker } from "./bits";
 
 /* ───────── the everyday things, as a card grid (Dia) ───────── */
 function Card({ title, line, image, pos = "50% 50%", children, delay }: { title: string; line: string; image: string; pos?: string; children: ReactNode; delay: number }) {
@@ -98,7 +98,7 @@ export function Close() {
       </div>
       <div className="relative mt-10 h-[clamp(220px,30vw,400px)]">
         <p aria-hidden className="wordmark absolute inset-x-0 bottom-[-0.18em] text-center text-[34vw] text-ink/[0.1] md:text-[min(400px,30vw)]">Perry</p>
-        <div className="rise absolute bottom-[34%] left-1/2 ml-[clamp(60px,12vw,200px)] w-[clamp(120px,16vw,220px)]" style={d(220, { "--y": "40px" })}><Clay width={220} className="w-full" /></div>
+        <div className="rise absolute bottom-[34%] left-1/2 ml-[clamp(60px,12vw,200px)] w-[clamp(120px,16vw,220px)]" style={d(220, { "--y": "40px" })}><PerryPic width={220} className="w-full" /></div>
       </div>
     </Seen>
   );

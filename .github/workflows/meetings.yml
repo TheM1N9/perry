@@ -1,6 +1,8 @@
 name: Meeting capture
 
 on:
+  # Not on every push: the Windows runner's audio makes native capture flaky, so it is not a release gate. It runs on
+  # pull requests that touch meeting code, weekly, and by hand.
   pull_request:
     paths:
       - 'pet/**'
@@ -19,25 +21,8 @@ on:
       - 'artifacts/meetings/**'
       - '.github/workflows/meetings.yml'
       - 'pnpm-lock.yaml'
-  push:
-    branches: [main]
-    paths:
-      - 'pet/**'
-      - 'components/pet/meetings.tsx'
-      - 'components/pet/pet.tsx'
-      - 'components/dashboard/screens/meetings.tsx'
-      - 'convex/composio.ts'
-      - 'convex/meetings.ts'
-      - 'convex/speech.ts'
-      - 'convex/secrets.ts'
-      - 'server/devices.ts'
-      - 'components/dashboard/screens/settings.tsx'
-      - 'convex/lib/meetings.ts'
-      - 'convex/schema.ts'
-      - 'runner/meeting-notes.ts'
-      - 'artifacts/meetings/**'
-      - '.github/workflows/meetings.yml'
-      - 'pnpm-lock.yaml'
+  schedule:
+    - cron: '23 6 * * 1'
   workflow_dispatch:
 
 permissions:
@@ -53,9 +38,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: pnpm
@@ -79,9 +64,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: pnpm
@@ -90,14 +75,17 @@ jobs:
             pet/pnpm-lock.yaml
       - name: Install a sound server and a virtual display
         run: |
+          # The runner image lists Microsoft's package repository, which now answers 403 and fails the update;
+          # nothing here comes from it.
+          sudo grep -rlZ packages.microsoft.com /etc/apt/sources.list /etc/apt/sources.list.d 2>/dev/null | sudo xargs -0 -r rm -f
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils xvfb
+          sudo apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils xvfb espeak-ng
           # Ubuntu 24.04 blocks the user namespaces Chromium's sandbox needs.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: pnpm install --frozen-lockfile
       - run: pnpm install --dir pet --frozen-lockfile
       - run: pnpm --dir pet exec node node_modules/electron/install.js
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/meeting-models
           key: meeting-whisper-small-q8-${{ runner.os }}-v1
@@ -105,6 +93,13 @@ jobs:
         run: |
           mkdir -p "${{ runner.temp }}/meeting-real-mic"
           pulseaudio --start --exit-idle-time=-1 --log-level=info --log-target=file:"${{ runner.temp }}/meeting-real-mic/pulseaudio.log"
+          # A named output, and an idle non-monitor input for the default to fall back on when the microphone is
+          # unplugged. Without it the fallback is the output's own monitor, and re-plugging the microphone drags
+          # the monitor recording (any stream on the old default source) onto the microphone.
+          pactl load-module module-null-sink sink_name=perry_ci_out sink_properties=device.description=Perry-CI-output
+          pactl set-default-sink perry_ci_out
+          pactl load-module module-null-source source_name=perry_ci_idle
+          pactl set-default-source perry_ci_idle
           pactl info
       - name: Hear a real default microphone through the production capture path
         run: xvfb-run -a pnpm exec node --experimental-transform-types --import ./artifacts/security-audit-20261028/loader.mjs artifacts/meetings/run.mjs "${{ runner.temp }}/meeting-real-mic" --real-mic
@@ -127,9 +122,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: pnpm
@@ -139,7 +134,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm install --dir pet --frozen-lockfile
       - run: pnpm --dir pet exec node node_modules/electron/install.js
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/meeting-models
           key: meeting-whisper-small-q8-${{ runner.os }}-v1

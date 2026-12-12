@@ -44,7 +44,7 @@ stays installed for 7 days and can't have push. The push switch is read when
 again during the build, so keep it set for both:
 
 ```bash
-export PERRY_IOS_PUSH=off
+export PERRY_IOS_PUSH=off PERRY_IOS_SHARE=off
 pnpm exec expo prebuild --platform ios --clean
 pnpm exec expo run:ios --device --configuration Release
 ```
@@ -65,7 +65,7 @@ app already installed (`phone-app.tar.gz`). `scripts/app-update.mjs` makes it an
 runs packages never has the key. An update is only for a build whose native side has
 the same hash (`fingerprint.config.js`); a change to a native module, a permission
 or `app.json` needs the app built again. Nightlies make it for an iPhone app built
-with `PERRY_IOS_PUSH=off`, so one built with push gets none.
+with `PERRY_IOS_PUSH=off PERRY_IOS_SHARE=off`, so one built with push or the share sheet gets none.
 
 Perry serves it at `/api/phone-app` (`server/phone-app.ts`). A nightly of Perry
 carries the one made from its own commit. A stable release carries none yet, as the
@@ -164,7 +164,8 @@ stays, read only, and says it can't reach Perry; with nothing kept, the tab says
 
 The app opens on New chat (`src/perry/place.tsx`): back within 15 minutes it is where
 it was, also after the phone closed it; after that it is New chat, with what was typed
-still there. A notification or a link goes to what it is about instead. The tabs are
+still there, unless an answer, a note or a title is half typed: that screen stays
+(`src/perry/unsent.ts`). A notification or a link goes to what it is about instead. The tabs are
 under it: Back shows Chats, and the button at the right, "2 waiting", the Board.
 
 A chat has one composer (`src/chats/composer.tsx`), the same with the keyboard open or
@@ -177,8 +178,18 @@ it thinks, what it may do and, with more than one computer, where it runs, all a
 paired Perry offers them (`src/chats/picks.ts`). A new chat's go with its first message;
 Full access is for that chat only. A Perry too old to say leaves the logo out.
 
+The newest words of the last five chats opened are kept on the phone (`src/chats/kept-messages.ts`),
+so the app opened on one of them shows it at once: in the cache folder, which isn't backed up, and
+on iPhone readable only while it is unlocked (`modules/perry-private-files`). They are deleted when
+Perry's vault changes, when the connection comes back, and on unpairing; after the first two, Perry's
+next answer is kept instead.
+
 Without a connection a message still sends: it says "Waiting for a connection", and goes
 when Perry is back, in order, also after the app was closed (`src/chats/outbox.ts`).
+
+Projects (`src/chats/projects.ts`) show where the paired Perry has them: a pill over the list
+shows one project's chats, with its instructions beside it; New chat started there is in it,
+and says so; a chat's ••• menu moves it, with Undo, renames it or settles it.
 
 A chat has no mic. Recording (`src/chats/voice.ts`, `voice-note.tsx`) is kept for Riff.
 
@@ -282,6 +293,91 @@ it needs Perry. The notes and transcripts of the last 20 meetings opened (once
 written up) are kept too, so their pages paint at once and read offline, with
 Rename, Delete, Add to to-dos and Ask off until Perry is back.
 
+### Recording on the lock screen and in the Dynamic Island
+
+While a meeting records, iPhone shows a Live Activity: the clock, "Recording" or "Paused", and Pause (Continue) and Stop
+buttons; when Stop is pressed it says "Writing notes…" for a few seconds and goes. It is a widget extension
+(`plugins/live-activity/`, plain SwiftUI, added to the Xcode project at prebuild by `plugins/ios-extension.js`; bundle id
+`app.perry.mobile.recording`) and the app's module `modules/perry-live-activity`, driven from `src/library/live-activity.ts`.
+The clock is the system's own timer view, so nothing updates it while it runs: the activity is changed only when the recording
+starts, pauses, continues and ends. The buttons are App Intents that run in the app's process (which a recording keeps alive)
+and reach the recording screen as an event. Needs no App Group or entitlement. Signing: Xcode signs the extension with the same
+team as the app (set it for both targets, `Perry` and `PerryRecordingActivity`, under Signing & Capabilities). Android has no
+equivalent: expo-audio's microphone service already shows the ongoing notification, without Pause and Stop buttons.
+
+To check on a phone: start a recording and lock the phone (lock screen and Dynamic Island show the clock), press Pause and Continue
+there, then Stop (the notes open when the app is next shown); also with Live Activities switched off in Settings → Perry (recording
+still works), and after force-quitting the app mid-recording (the activity goes when a button is pressed or the app next opens).
+
+### A running reply on the lock screen and in the Dynamic Island
+
+While Perry works on a message you sent from this phone, and the app goes to the background (or you leave that chat), iPhone shows
+a second Live Activity, in the same widget extension and module as the recording's (`plugins/live-activity/ChatWidget.swift`,
+`modules/perry-live-activity/ios/Chat*.swift`). Compact: Perry's avatar, and a working dot with the time; minimal: the avatar
+with a dot. Expanded and on the lock screen: the chat's title, the step in the chat's own words ("Reading the topics doc"), the
+time and one Stop button. States: working; **Needs you** (an approval or question waits; a tap opens the chat); **Reply ready**
+with the reply's first line, kept a few minutes; failed or stopped, one line. The clock is the system's timer view. A tap opens
+the chat (`perry:///chat/<id>`); Stop is a `LiveActivityIntent` that runs in the app's process and calls `dashboard.stopChat`, the
+chat's own Stop. One chat at a time: the newest replaces the older. Unpairing, or Perry's vault changing, ends it at once; with
+Perry's notification previews off it says only "Perry" and "Working".
+
+Two ways to keep it current (`src/chats/live-activity.ts` and `live-activity-watch.tsx`; `convex/liveActivity.ts`):
+
+- **Push (builds with push, the main path).** The phone gives Perry the system's token for starting an activity (iOS 17.2+) and one
+  for the activity, tells it which chat it follows and whether the app is away; on each step, question, approval and the end of the
+  reply the computer sends an ActivityKit push (`apns-push-type: liveactivity`, topic `<bundle id>.push-type.liveactivity`), at most
+  one every 8 seconds, and starts the activity itself when the app is asleep. Straight to Apple (Expo's push service cannot send
+  these), so it needs an APNs key on the computer: `PERRY_APNS_KEY_FILE` (the `.p8`), `PERRY_APNS_KEY_ID`, `PERRY_APNS_TEAM_ID`,
+  and `PERRY_APNS_ENV=development` for an app built from Xcode (default: production); `PERRY_APNS_TOPIC` if the bundle id isn't
+  `app.perry.mobile`. Without the key nothing is sent. One row a phone (`liveActivities`), replaced in place, cleared when the
+  activity ends, deleted with the phone.
+- **The app's own updates (always, and all a `PERRY_IOS_PUSH=off` build has).** While the app is awake it updates the activity when
+  the step or state changes, at most every 4 seconds, with a 60 s stale date it renews every 45 s; asleep, the activity goes stale
+  and says "Open Perry to see progress". Starting it needs the app in front, so it starts as the app goes to the background.
+
+To check on a phone: send a message, lock the phone, and watch the Dynamic Island and lock screen change step; a command that needs
+approval says "Needs you" and a tap opens that chat; Stop on the lock screen stops the reply; "Reply ready" and its first line
+stay a few minutes; unpair (or change the vault) mid-reply and it goes; with push, force-quit the app mid-reply and the computer
+keeps it moving; with `PERRY_IOS_PUSH=off`, the same with the app awake, and "Open Perry to see progress" once it sleeps.
+
+### The share sheet
+
+Share a link, photo, PDF, file or text from any app to **Perry**: a small sheet asks where it goes (New chat, Add as to-do, or one
+of the recent chats) and takes an optional note. iPhone: a share extension (`plugins/share/`, plain SwiftUI, no React Native,
+bundle id `app.perry.mobile.share`) copies what was shared into an App Group folder (`group.app.perry.mobile`; files are
+cloned on disk, never read into memory, so a large video costs the extension no more than a small photo) and the app sends it
+from `src/share/inbox.tsx`: into the chat outbox (uploads, waiting without a connection and retry are the outbox's) or as a
+to-do; a to-do that can't be added for want of a connection stays queued until the app is next in front. iOS gives an extension
+no background time to reach the computer, and none to start the app, so with Perry closed the share waits in the folder and a
+notification says "Open Perry to send it"; with the app running (even in the background) it goes at once. The extension lists the
+recent chats the app last wrote for it. Android: an `ACTION_SEND` filter on the main activity; the app opens New chat with the
+text and files in the box (`modules/perry-share/android`).
+
+The extension needs the **App Group**, which Xcode registers for the team that signs the app and the extension (set it on the
+`Perry` and `PerryShareExtension` targets): a paid Apple Developer account. With a free Apple ID build with
+`PERRY_IOS_SHARE=off` (as `PERRY_IOS_PUSH=off`), which leaves the extension out.
+
+To check on a phone: share a link from Safari, a photo from Photos and a PDF from Files, to a new chat, a recent chat and as a
+to-do, with and without a note; with the computer off (the share is kept and goes when it is back), with the app closed and
+open; and from an Android share menu.
+
+## Siri, Shortcuts and the Action button
+
+iPhone only. App Intents for "Ask Perry", "Add a to-do", "What's on my list today?", "Start taking notes" and "Stop taking
+notes" (`plugins/app-intents/`), found in Siri, Shortcuts, Spotlight and the Action button. The plugin copies two Swift files into
+the app's own target at prebuild: no extension, no App Group, no entitlement, and no React Native in them. "Add a to-do" and
+"Today" call Perry straight from Swift (`PerryClient.swift`: every address asked at once, then one call) and answer in a
+second or two with the app still closed. "Ask", "Start" and "Stop" open the app on `perry://intent/…`
+(`src/app/(paired)/intent/ask.tsx`, `src/intents/notes.ts`, which hands the word to the recording screen).
+
+They reach Perry by a Keychain item of their own (`src/intents/session.ts`), kept in step with the pairing: the addresses,
+key, server id and name, nothing else. Not by "Reach Perry from anywhere" (its port lives in the app's JavaScript side). Offline, not paired,
+or a Perry too old (a missing function, or no `phoneRecording` for notes) are said in words, spoken by Siri.
+
+To check on a phone: say "Hey Siri, add a to-do in Perry"; the same with the computer off (it says it can't reach Perry); "What's on
+my list today in Perry"; "Ask Perry"; "Start taking notes in Perry" then "Stop taking notes in Perry"; and each as an Action button or
+Shortcuts action, and from Spotlight.
+
 ## Notifications
 
 Push needs a phone paired with a key of its own (not the dashboard key) and a
@@ -313,17 +409,59 @@ with what it named, or to the To-dos tab for a to-do.
 
 | Where the app runs | Push |
 |---|---|
-| Development build, Android | Needs a project id and Firebase (FCM). |
-| Development build, iPhone | Needs a project id and a paid Apple Developer account. |
+| Development or release build, Android | Straight from Perry to Firebase (FCM). Needs the Firebase files below; no Expo project. |
+| Development build, iPhone | Through Expo's push service. Needs a project id and a paid Apple Developer account. |
 
-For a push token:
+**iPhone.** For a push token:
 
 1. `pnpm --dir mobile dlx eas-cli init` once, signed in to Expo: it writes
    `extra.eas.projectId` into `app.json`.
-2. Android: add the Firebase `google-services.json` as `android.googleServicesFile`
-   and give EAS the FCM service account key
-   ([Expo's guide](https://docs.expo.dev/push-notifications/fcm-credentials/)).
-3. iPhone with a paid account: EAS or Xcode creates the push key.
+2. A paid account: EAS or Xcode creates the push key.
+
+**Android: Perry sends to Firebase itself** (`server/fcm.ts`, FCM HTTP v1), the way it
+sends Live Activities to Apple (`server/live-activity.ts`): no Expo push service, no
+Google library, nothing leaves the computer but the request to Google. The phone gives
+Perry its own Firebase token (`getDevicePushTokenAsync`, kept as the device's one token
+in place of an Expo one; renewed and re-registered on each connection, forgotten on
+unpair and when the device is removed). Two files from the Firebase console (project
+settings), kept **outside the repository** in `~/.perry-android/` (mode 600; the paths are in
+`.gitignore` as a guard, and a public repository must never hold either):
+
+| File | Used by | Where it is read |
+|---|---|---|
+| `google-services.json` (the Android app, package `app.perry.mobile`) | the app build | `PERRY_ANDROID_GOOGLE_SERVICES` (a path; `off` builds without), default `~/.perry-android/google-services.json` |
+| `fcm-service-account.json` (a Firebase Admin service-account key, for the Cloud Messaging API) | Perry on the computer | `PERRY_FCM_SERVICE_ACCOUNT` (a path) or `PERRY_FCM_SERVICE_ACCOUNT_JSON` (its text), default `~/.perry-android/fcm-service-account.json` |
+
+Without the first, the Android app still builds and works with push off: Settings →
+Notifications says so, and no permission is asked (as `PERRY_IOS_PUSH=off` on the iPhone).
+Without the second, the app registers and says "Perry on your computer isn't set up to push to
+Android phones yet"; the key is looked for again every minute, so it needs no restart.
+Rebuild the app after adding the first (`pnpm exec expo prebuild --platform android --clean`
+then `expo run:android`, or Gradle); the fingerprint then changes, as for any native change.
+
+What the phone gets is a *data-only* high-priority message (`server/fcm.ts`): expo-notifications
+shows it even with the app asleep or killed, in its channel, with its buttons, and a tap reads
+the same `data` as on an iPhone. (A message with a `notification` part would be shown by the
+system without buttons.) Each kind has its own Android channel, which can be turned down in
+the phone's settings (`CHANNELS` in `src/push/payload.ts`, named by `channelFor` on the
+server): Approvals, Questions, Finished replies and To-do reminders and Problems are high;
+Meeting notes, Heads-ups and the Daily brief default; Good news, a replaced (expired) approval,
+and Live progress low. Approve and Deny, and a to-do's Done and Snooze, are the same actions
+as on an iPhone.
+
+Errors: a token Google reports `UNREGISTERED`, or `INVALID_ARGUMENT` naming the registration
+token, is dropped (the phone registers a new one when it next connects); a 429 or 5xx pauses
+sending for 30 seconds and the message is retried after 30 s, 2 min and 10 min, as with Expo.
+The access token (a service-account JWT signed with RS256 in Node's crypto, traded for a
+one-hour token) is kept until five minutes before it runs out; neither key nor tokens are ever
+logged.
+
+For the Android chat and recording live notifications, `internal.push.sendData` (convex/push.ts;
+`sendAndroidData` in `server/fcm.ts`) sends a data-only message to a device's token: a
+`collapseKey` keeps only the newest while the phone is off, `high` wakes it and should be for a
+change of state, not each step. A data-only message with no title or text is not shown by
+expo-notifications; the app reads it in the foreground, or through `expo-task-manager`'s
+remote-notification task while it sleeps (the live notification's side, not part of push itself).
 
 **iPhone without a paid Apple account:** Xcode refuses to sign an app that asks
 for push. Build with `PERRY_IOS_PUSH=off` in the environment (`app.config.ts`
@@ -406,7 +544,7 @@ share sheet need a simulator or a phone.
 | `src/library/` | The Library tab's parts: filters, recency groups and meeting words (`list.ts`), tiles and rows, the kept lists, the downloads with their cap and share (`files.ts`, `files.web.ts` in a browser), and the meeting's header menu |
 | `src/push/` | Registering for push, taps and notification buttons |
 | `src/updates/` | The iPhone app's own updates: the check, the rows in Settings, and the notice when one was taken back. Updating Perry on his computer: the row (`perry.tsx`) and what is kept of it over his restart (`perry-note.ts`) |
-| `src/ui/` | The shared building blocks, the thin progress line and the steady status (`progress-line.tsx`, `steady.ts`) |
+| `src/ui/` | The shared building blocks, the thin progress line and the steady status (`progress-line.tsx`, `steady.ts`), and `Picture` (`picture.tsx`), expo-image with a disk cache for photos, thumbnails and web pictures, cleared on unpairing |
 | `src/theme.ts` | Colours, fonts, radius and spacing from the dashboard |
 | `metro.config.js` | Lets the app import `../client`, `../lib`, `../convex/_generated` and `../convex/lib` |
 

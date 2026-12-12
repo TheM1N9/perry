@@ -9,12 +9,16 @@ import { JetBrainsMono_400Regular } from "@expo-google-fonts/jetbrains-mono/400R
 import { useFonts } from "expo-font";
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import { StyleSheet, useColorScheme, View } from "react-native";
+import { useEffect } from "react";
+import { AccessibilityInfo, Platform, StyleSheet, useColorScheme, View } from "react-native";
+import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { OverlayPortalHost } from "~/t3/components/ui/OverlayPortal";
-import { useSwitching } from "~/perry/pair-link";
+import { PAIRED_MOMENT_MS, showPaired, useHolding, usePairedMoment, useSwitching } from "~/perry/pair-link";
 import { PerryProvider, usePerry } from "~/perry/provider";
+import { SymbolView } from "~/t3/components/ui/AppSymbol";
+import { AppText as Text } from "~/t3/components/ui/AppText";
 import { useColors } from "~/theme";
 import { Loading } from "~/ui";
 
@@ -41,26 +45,51 @@ export default function RootLayout() {
 }
 
 /**
- * Pairing until there is a server, the tabs after. Switching to another Perry (src/perry/pair-link.ts), one "Pairing…"
+ * Pairing (app/pair) until there is a server, the tabs after. Switching to another Perry (src/perry/pair-link.ts), one "Pairing…"
  * covers both swaps, which happen without sliding, until the new pairing's tabs are up.
  */
 function Navigation() {
   const { ready, session } = usePerry();
   const switching = useSwitching();
+  // A pairing that just worked keeps the pairing screens up a moment, for the Connect button's tick (onboarding/flow.tsx).
+  const holding = useHolding();
+  const paired = usePairedMoment();
   const colors = useColors();
+  // "Paired with …" shows for a moment, then the app's first screen; the timer goes with the moment.
+  // The Connect button's tick is that pairing's moment already, so a held pairing drops this one rather than showing two.
+  useEffect(() => {
+    if (paired === null) return;
+    if (holding) {
+      showPaired(null);
+      return;
+    }
+    // React Native's live region speaks on Android only; VoiceOver is told here (the moment is the only sign of success before the tabs).
+    if (Platform.OS === "ios") AccessibilityInfo.announceForAccessibility(`Paired with ${paired}`);
+    const timer = setTimeout(() => showPaired(null), PAIRED_MOMENT_MS);
+    return () => clearTimeout(timer);
+  }, [paired, holding]);
   if (!ready) return null;
   const animation = switching ? "none" : undefined;
   return (
     <View style={styles.root}>
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
-        <Stack.Protected guard={session !== null}>
+        <Stack.Protected guard={session !== null && !holding}>
           <Stack.Screen name="(paired)" options={{ animation }} />
         </Stack.Protected>
-        <Stack.Protected guard={session === null}>
+        <Stack.Protected guard={session === null || holding}>
           <Stack.Screen name="pair" options={{ animation }} />
         </Stack.Protected>
       </Stack>
+      {/* The opaque cover stays under the moment: the moment fades in from nothing, and the swap under it must not show meanwhile. */}
       {switching ? <View style={[StyleSheet.absoluteFill, { backgroundColor: colors.background }]}><Loading label="Pairing…" /></View> : null}
+      {paired !== null && !holding ? (
+        // Reduce Motion, which reanimated reads from the system, skips the fades; the words still show for the moment.
+        <Animated.View entering={FadeIn.duration(180)} exiting={FadeOut.duration(180)} accessibilityLiveRegion="polite" accessible accessibilityLabel={`Paired with ${paired}`}
+          style={[StyleSheet.absoluteFill, { backgroundColor: colors.background, alignItems: "center", justifyContent: "center", gap: 12, paddingHorizontal: 32 }]}>
+          <SymbolView name="checkmark.circle.fill" size={56} tintColorClassName="accent-primary-text" type="monochrome" />
+          <Text numberOfLines={2} className="text-center text-lg text-foreground">Paired with {paired}</Text>
+        </Animated.View>
+      ) : null}
     </View>
   );
 }

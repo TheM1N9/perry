@@ -21,7 +21,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useConvex, useMutation, useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { MeetingSummary, MeetingView } from "@/convex/meetings";
-import { clockOf } from "@/convex/lib/meetings";
+import { clockOf, heardLines } from "@/convex/lib/meetings";
 import { errorText, fullDate } from "@/lib/format";
 import { useAsk } from "~/board/ask";
 import { outboxFor, useOutbox } from "~/chats/outbox";
@@ -142,7 +142,8 @@ function MeetingDetail({ meeting, serverKey: key, serverId, offline: disconnecte
   const status = MEETING_STATUS[meeting.status];
   return (
     <View className="flex-1 bg-screen">
-      <Stack.Screen options={{ title: "", headerRight: () => <MeetingMenu disabled={offline} onRename={() => titleBox.current?.focus()} onDelete={askDelete} /> }} />
+      <Stack.Screen options={{ title: "", headerRight: () => <MeetingMenu disabled={offline} onRename={() => titleBox.current?.focus()} onDelete={askDelete}
+    onFollowUp={meeting.status === "done" ? () => router.push({ pathname: "/meeting/[id]/follow-up", params: { id: meeting.id } }) : undefined} /> }} />
       <KeyboardColumn>
         <ScrollView testID="meeting-page" contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive"
           contentContainerClassName="w-full max-w-[640px] self-center gap-5 px-4 pt-3" contentContainerStyle={{ paddingBottom: dock + 24 }}>
@@ -176,8 +177,9 @@ function MeetingDetail({ meeting, serverKey: key, serverId, offline: disconnecte
               <View className="overflow-hidden border-continuous bg-grouped-card" style={{ borderRadius: MOBILE_SHAPE.group.ios }}>
                 {meeting.actions.map((action, index) => (
                   // oxlint-disable-next-line react/no-array-index-key -- addAction names an item by its place in the write-up
-                  <ActionItem key={index} first={index === 0} text={action.text} owner={action.owner} added={action.added} disabled={offline}
-                    onAdd={() => add({ key, id: meeting.id, index })} />
+                  <ActionItem key={index} first={index === 0} text={action.text} owner={action.owner} quote={action.quote} at={action.at} added={action.added} disabled={offline}
+                    onAdd={() => add({ key, id: meeting.id, index })}
+                    onShow={action.at === undefined ? undefined : () => router.push({ pathname: "/meeting/[id]/transcript", params: { id: meeting.id, at: String(action.at) } })} />
                 ))}
               </View>
             </View>
@@ -208,8 +210,7 @@ function Warnings({ meeting }: { meeting: MeetingView }) {
   const lines = [
     meeting.error,
     meeting.droppedMs ? `Transcription fell behind. About ${clockOf(meeting.droppedMs)} of audio is missing.` : undefined,
-    meeting.heard && !meeting.heard.system ? "Microphone only: the computer’s sound could not be captured." : undefined,
-    meeting.heard && !meeting.heard.mic ? "Computer sound only: the microphone could not be captured." : undefined,
+    ...heardLines(meeting.heard),
   ].filter((line): line is string => Boolean(line));
   if (!lines.length) return null;
   return (
@@ -224,7 +225,7 @@ function Warnings({ meeting }: { meeting: MeetingView }) {
   );
 }
 
-function ActionItem({ text, owner, added, first, disabled, onAdd }: { text: string; owner?: string; added: boolean; first: boolean; disabled: boolean; onAdd: () => Promise<unknown> }) {
+function ActionItem({ text, owner, quote, at, added, first, disabled, onAdd, onShow }: { text: string; owner?: string; quote?: string; at?: number; added: boolean; first: boolean; disabled: boolean; onAdd: () => Promise<unknown>; onShow?: () => void }) {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   return (
@@ -235,6 +236,10 @@ function ActionItem({ text, owner, added, first, disabled, onAdd }: { text: stri
         <View className="min-w-0 flex-1 gap-0.5">
           <Text selectable className="text-base text-foreground">{text}</Text>
           {owner ? <Text className="text-sm text-foreground-muted">{owner}</Text> : null}
+          {quote ? <Text selectable className="text-sm italic text-foreground-muted">“{quote}”</Text> : null}
+          {onShow && at !== undefined ? <Pressable accessibilityRole="button" accessibilityLabel={`Show in the transcript at ${clockOf(at)}`} onPress={onShow} hitSlop={8} className="min-h-[32px] self-start justify-center">
+            <Text className="text-sm tabular-nums text-primary-text">{clockOf(at)} in the transcript</Text>
+          </Pressable> : null}
         </View>
         <Button label={added ? "Added" : "Add to to-dos"} accessibilityLabel={added ? `Added to to-dos: ${text}` : `Add to to-dos: ${text}`} tone={added ? "text" : "outline"} size="compact"
           loading={busy} disabled={added || disabled}
@@ -299,7 +304,7 @@ function AskBar({ meeting, disabled, onHeight }: { meeting: MeetingView; disable
     if (item?.chatId) {
       setAsking(null);
       setText("");
-      router.push({ pathname: "/chat/[id]", params: { id: item.chatId } });
+      router.push({ pathname: "/chat/[id]", params: { id: item.chatId, from: "library" } });
     } else if (item?.stage === "failed" && !item.transient) {
       // A new chat that never became one is taken back, and the question stays in the field to try again. One cut off
       // by the connection stays asking: the outbox sends it again once Perry is back.

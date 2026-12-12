@@ -177,14 +177,15 @@ function TaskChat({ chat, view: { thread, task }, messages: unsorted, approving,
   const last = messages.at(-1);
   const shown = new Set<string>();
   let from: number | undefined;
-  // Said and not taken in yet, it is below the work going on, where it will be.
-  const next = (message: ChatMessage) => live && Boolean(message.steer ? message.steer.status !== "applied" : message.queued && !message.queued.now);
+  // A message sent into the reply stays where it was sent (steps before it above, after it below). One read only after
+  // the reply (late), or waiting in the queue, is below the work going on, where it will be.
+  const next = (message: ChatMessage) => live && Boolean(message.steer ? message.steer.status === "late" : message.queued && !message.queued.now);
   // A turn that failed before it could reply: the message it was sent says so.
   const unanswered = (message: ChatMessage) => messages[messages.indexOf(message) + 1]?.role !== "assistant";
   const row = (message: ChatMessage) => {
     const work = workOf.get(message.id);
     // Steps from before an update the agent took in stay above it; the rest go on below.
-    const before = live && liveWork && message.steer?.status === "applied" && liveWork.runIds.includes(message.steer.runId)
+    const before = live && liveWork && message.steer && message.steer.status !== "late" && liveWork.runIds.includes(message.steer.runId)
       ? <RunSteps runIds={liveWork.runIds} live held={approving} unresponsive={unresponsive} from={from} before={message.createdAt} /> : null;
     if (before) from = message.createdAt;
     const written = message.role === "assistant" ? artifacts.filter((item) => !shown.has(item.id) && (item.runId === message.runId || work?.runIds.includes(item.runId))) : [];

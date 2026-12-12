@@ -8,7 +8,9 @@ import { useFocusEffect } from "expo-router";
 import { useCallback, useRef, useState } from "react";
 import { Linking } from "react-native";
 import { BackendError } from "@/client/backend";
-import { useConvex } from "@/client/react";
+import { useConvex, useMutation, useOptionalQuery } from "@/client/react";
+import { api } from "@/convex/_generated/api";
+import type { NoticeClass } from "@/convex/lib/notices";
 import { errorText } from "@/lib/format";
 import { usePerry } from "~/perry/provider";
 import { usePush } from "~/push/push";
@@ -28,8 +30,21 @@ const SETTINGS = [
   { name: "alsoChannels", label: "Telegram and WhatsApp too", detail: "Send them there as well as to this phone.", initial: false },
 ] as const;
 
+/**
+ * Perry's own notices, each one switch for every device (Settings → Messages from Perry on the computer): the same
+ * `notices` setting the dashboard changes, read and written through `dashboard.getManners` / `dashboard.setNotices`,
+ * so there is no copy of it on the phone. Each is also this phone's push setting of the same name (convex/push.ts):
+ * turning one on here clears a phone-only "off" that an earlier version of this screen may have left.
+ */
+const NOTICES: ReadonlyArray<{ kind: NoticeClass; pref: "health" | "briefs" | "headsUps" | "news"; label: string; detail: string }> = [
+  { kind: "health", pref: "health", label: "Problems", detail: "Perry can't work until you act, like an engine signed out, a connector to reconnect or your computer offline." },
+  { kind: "brief", pref: "briefs", label: "Daily brief", detail: "What is on today, once a day, and a meeting's brief just before it." },
+  { kind: "headsUp", pref: "headsUps", label: "Heads-ups", detail: "A meeting moved or cancelled, and what you said you'd do." },
+  { kind: "news", pref: "news", label: "Good news", detail: "A problem fixed, like an engine signed in again or a computer back online." },
+];
+
 type Name = (typeof SETTINGS)[number]["name"];
-type Prefs = Partial<Record<Name, boolean>>;
+type Prefs = Partial<Record<Name | (typeof NOTICES)[number]["pref"], boolean>>;
 
 /** Why this phone has no notification settings, as the owner should hear it. */
 function reason(error: unknown): string {
@@ -63,7 +78,13 @@ export function NotificationSettings() {
     const before = saves.current;
     const fresh = () => current && saves.current === before;
     send({}).then(
-      (all) => { if (fresh()) { setPrefs(all); setProblem(null); } },
+      async (all) => {
+        // A phone-only "off" for one of Perry's notices (kept by an earlier version of this screen) would mute it here while the
+        // switch below says on: the server's switch is the only one, so the phone's own is put back on.
+        const stale = NOTICES.filter((item) => all[item.pref] === false);
+        if (stale.length) all = await send(Object.fromEntries(stale.map((item) => [item.pref, true])) as Prefs).catch(() => all);
+        if (fresh()) { setPrefs(all); setProblem(null); }
+      },
       (error: unknown) => { if (fresh()) setProblem(reason(error)); },
     );
     return () => { current = false; };
@@ -86,6 +107,7 @@ export function NotificationSettings() {
   return (
     <>
       <PushStatus />
+      <MessagesFromPerry send={send} />
       {!shown ? null : prefs ? (
         <ListSection title="Notify this phone about" footer={problem ?? (online ? undefined : BACK)}>
           {SETTINGS.map((setting) => (
@@ -99,6 +121,37 @@ export function NotificationSettings() {
         </Text>
       )}
     </>
+  );
+}
+
+/** Which of Perry's own notices may speak, for all devices: the server's setting, shown as it is there. */
+function MessagesFromPerry({ send }: { send: (notify: Prefs) => Promise<Prefs> }) {
+  const { session, connection } = usePerry();
+  const { key } = session!.server;
+  const online = connection.status === "online";
+  const manners = useOptionalQuery(api.dashboard.getManners, { key }, { missingOk: true }).value;
+  const setNotices = useMutation(api.dashboard.setNotices);
+  const [saving, setSaving] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  // A Perry from before the switches, or not reached yet: nothing to show.
+  if (!manners?.notices) return null;
+  const change = (next: { notices?: Partial<Record<NoticeClass, boolean>>; quietImportant?: boolean }, phonePref?: Prefs) => {
+    setSaving(true);
+    setProblem(null);
+    setNotices({ key, ...next })
+      .then(() => phonePref ? send(phonePref).then(() => undefined, () => { throw new Error("Saved on Perry, but this phone's own setting couldn't be updated; open this screen again."); }) : undefined)
+      .catch((error: unknown) => setProblem(error instanceof Error && /^Saved on Perry/.test(error.message) ? error.message : `Couldn't save that: ${errorText(error)}`))
+      .finally(() => setSaving(false));
+  };
+  return (
+    <ListSection title="Messages from Perry" footer={problem ?? "For all your devices, the same as on your computer."}>
+      {NOTICES.map((item) => (
+        <ListToggleRow key={item.kind} label={item.label} description={item.detail} value={manners.notices[item.kind] !== false}
+          disabled={!online || saving} onValueChange={(on) => change({ notices: { [item.kind]: on } }, on ? { [item.pref]: true } : undefined)} />
+      ))}
+      <ListToggleRow label="Problems come through quiet hours" description="With quiet hours on, everything waits except problems, approvals and questions."
+        value={manners.quietImportant} disabled={!online || saving || !manners.quietHours} onValueChange={(on) => change({ quietImportant: on })} />
+    </ListSection>
   );
 }
 

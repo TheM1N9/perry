@@ -52,7 +52,7 @@ const KIND_ICON: Partial<Record<BoardThread["kind"], LucideIcon>> = { goal: Targ
 export function Who({ thread, className }: { thread: BoardThread; className?: string }) {
   if (thread.holder?.engine) return <ProviderIcon engine={thread.holder.engine} className={cn("size-3.5", className)} />;
   const Icon = thread.system ? HeartPulseIcon : KIND_ICON[thread.kind];
-  return Icon ? <Icon aria-hidden className={cn("size-3.5 text-muted-foreground", className)} /> : <PerryMark className={cn("size-4", className)} />;
+  return Icon ? <Icon aria-hidden className={cn("size-3.5 text-muted-foreground", className)} /> : <PerryMark art="xs" className={cn("size-4", className)} />;
 }
 /** Who, in a word: "Claude" for Claude Code. An opened item's Agent says the whole name. */
 export const whoName = (thread: BoardThread) => agentName(thread.holder)?.replace(/ (Code|Build|CLI)$/, "") ?? (thread.kind === "task" || thread.kind === "agent" ? "Perry" : KIND[thread.kind]);

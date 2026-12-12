@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import {
-  BlocksIcon, BrainIcon, CheckCircle2Icon, GaugeIcon, LayoutDashboardIcon, LibraryIcon, LockIcon, HeadphonesIcon, FilePenLineIcon,
+  BlocksIcon, BrainIcon, CheckCircle2Icon, GaugeIcon, LayoutDashboardIcon, LibraryIcon, LockIcon, HeadphonesIcon,
   LifeBuoyIcon, MoreHorizontalIcon, PencilIcon, PinIcon, PinOffIcon, PowerIcon, PowerOffIcon, SearchIcon, SettingsIcon, SquarePenIcon, SunMoonIcon, Trash2Icon,
   RotateCcwIcon, TimerOffIcon, TimerIcon,
 } from "lucide-react";
@@ -43,10 +43,11 @@ import { StatusIndicator, statusLabel } from "./status-indicator";
 import { useNeedsYouCount } from "./needs-you-count";
 import { UpdateControl } from "./updates";
 import { PauseMenuItem, PauseNotice, usePause } from "./pause";
-import { PlatypusArt } from "./platypus-art";
+import { PerryHead } from "./perry-image";
 import { MoveToProject, NewProjectDialog, ProjectFolders } from "./projects";
 import { Spinner } from "@/components/ui/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { GetStarted } from "./get-started";
 import { deletesIn, deletesInShort, SettledChats, settlesByItself, useSettle, whyNotSettle } from "./settle";
 
 /** How many chats show before "Show all", so a long history stays scannable. */
@@ -74,7 +75,7 @@ export function AppSidebar() {
           <SidebarMenuItem className="flex items-center gap-2 group-data-[collapsible=icon]:flex-col">
             {/* Peeking open over the Board, each row stays where its icon was in the rail: the name's row is the mark's height, and Search keeps a row of its own. */}
             <SidebarMenuButton size="lg" render={<Link href="/chat" />} tooltip={assistant} className="min-w-0 flex-1 gap-2.5 group-data-[collapsible=icon]:flex-none group-data-peek:h-8 group-data-peek:p-0">
-              <PerryMark className="size-8" />
+              <PerryMark art="sm" className="size-8" />
               <span className="truncate text-md font-semibold tracking-[-0.01em]" translate="no">{assistant}</span>
             </SidebarMenuButton>
             {/* In the desktop app, back and forward beside the name, as T3 Code's app has them (app/globals.css). */}
@@ -120,12 +121,14 @@ export function AppSidebar() {
                   <span>To-dos</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
+              {/* Riff is retired (issue #557): hidden from the sidebar, its pages and code kept.
               <SidebarMenuItem>
                 <SidebarMenuButton render={<WarmLink href="/live" />} isActive={pathname.startsWith("/live")} tooltip="Riff">
                   <FilePenLineIcon />
                   <span>Riff</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
+              */}
               <SidebarMenuItem>
                 <SidebarMenuButton render={<WarmLink href="/meetings" />} isActive={pathname.startsWith("/meetings")} tooltip="Meetings">
                   <HeadphonesIcon />
@@ -144,6 +147,7 @@ export function AppSidebar() {
         <ChatGroups />
       </SidebarContent>
       <SidebarFooter className="gap-0.5">
+        <GetStarted />
         <PauseNotice />
         <DesktopPet />
         <AccountMenu />
@@ -475,7 +479,7 @@ function DesktopPet() {
       <SidebarMenuItem>
         <DropdownMenu>
           <DropdownMenuTrigger render={<SidebarMenuButton className="data-popup-open:bg-sidebar-accent" tooltip={`Desktop app · ${state}`} />}>
-            <PlatypusArt head asleep={!pet?.running && !working} hat={Boolean(pet?.running) || working} className="size-4 shrink-0" />
+            <PerryHead size="xs" dim={!pet?.running && !working} className="size-4 shrink-0" />
             <span className="truncate">Desktop app</span>
           </DropdownMenuTrigger>
           <DropdownMenuContent side={isMobile ? "top" : "right"} align="end" sideOffset={8} className="w-64">

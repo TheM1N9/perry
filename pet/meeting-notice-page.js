@@ -12,7 +12,7 @@ const live = $("#live");
 const RING = 53.41;
 const OPEN_AFTER_MS = 150;
 const CLOSE_AFTER_MS = 600;
-const PERRY = '<svg class="perry" viewBox="44 40 152 152" aria-hidden="true"><rect x="44" y="40" width="152" height="152" rx="36" fill="#12302d"/><path d="M58 152c0-46 28-70 62-70s62 24 62 70v50H58z" fill="#26b5a9"/><ellipse cx="100" cy="116" rx="13" ry="15" fill="#fff"/><ellipse cx="140" cy="116" rx="13" ry="15" fill="#fff"/><circle cx="100" cy="119" r="5.6" fill="#101214"/><circle cx="140" cy="119" r="5.6" fill="#101214"/><path d="M70 148c0-12 24-17 50-17s50 5 50 17c0 15-22 21-50 21s-50-6-50-21z" fill="#f5a13a"/><g transform="rotate(-7 120 90)"><ellipse cx="120" cy="89" rx="72" ry="11" fill="#4b3326"/><path d="M84 89c2-26 14-38 26-35 6 2 14 2 20 0 12-3 24 9 26 35z" fill="#4b3326"/></g></svg>';
+const PERRY = '<img class="perry" src="meeting-notice-perry.webp" alt="" width="28" height="28" draggable="false">';
 const ICONS = {
   stop: '<svg viewBox="0 0 14 14" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.6" fill="currentColor"/></svg>',
   menu: '<svg viewBox="0 0 14 14" aria-hidden="true"><path d="M3.5 5.5 7 9l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',

@@ -4,8 +4,9 @@ import type { Doc } from "./_generated/dataModel";
 import { internalAction, internalMutation, internalQuery, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { anonymousBytes } from "../lib/process-memory";
 import { embedderReady } from "./lib/embed";
-import { isRunnable, RUNNABLE_ENGINES, type EngineKind } from "./lib/engines";
+import { isRunnable, parseModelKey, RUNNABLE_ENGINES, type EngineKind } from "./lib/engines";
 import { vAccess, vChannel, vEngine } from "./schema";
+import { vNotices } from "./lib/notices";
 
 /**
  * Who owns this install, and how they proved it.
@@ -65,6 +66,26 @@ export const setOnboarding = internalMutation({
   },
 });
 
+/** The welcome page ended (done or skipped): the Get started checklist begins, and what it keeps of the owner's own moves is kept. */
+export const setGetStarted = internalMutation({
+  args: { begin: v.optional(v.boolean()), dismissed: v.optional(v.boolean()), appConnected: v.optional(v.boolean()) },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const install = await read(ctx);
+    if (!install) return null;
+    const current = install.getStarted;
+    if (!current && !args.begin && !args.appConnected) return null;
+    await ctx.db.patch(install._id, {
+      getStarted: {
+        startedAt: current?.startedAt ?? Date.now(),
+        dismissed: args.dismissed ?? current?.dismissed,
+        appConnected: args.appConnected ?? current?.appConnected,
+      },
+    });
+    return null;
+  },
+});
+
 export const get = internalQuery({
   args: {},
   handler: async (ctx): Promise<Doc<"installation"> | null> => {
@@ -96,8 +117,12 @@ export const status = internalQuery({
     pairingCode?: string;
     pairingExpiresAt?: number;
     onboarding: Onboarding;
+    /** The Get started checklist: unset on an install that never went through the welcome page. */
+    getStarted?: { dismissed: boolean; appConnected: boolean };
     /** The engine Perry uses by default, unset until the owner chooses one. */
     defaultEngine?: EngineKind;
+    /** The engine for chats with other people, unset until chosen. */
+    guestEngine?: EngineKind;
   }> => {
     const install = await read(ctx);
     // No row yet means setup has not finished making one: a new install, so pending.
@@ -113,7 +138,9 @@ export const status = internalQuery({
       pairingCode: open ? install.pairingCode : undefined,
       pairingExpiresAt: open ? install.pairingExpiresAt : undefined,
       onboarding: install.onboarding ?? (await neverUsed(ctx) ? "pending" : "offer"),
+      ...(install.getStarted ? { getStarted: { dismissed: install.getStarted.dismissed === true, appConnected: install.getStarted.appConnected === true } } : {}),
       ...(install.defaultEngine ? { defaultEngine: install.defaultEngine } : {}),
+      ...(install.guestEngine ? { guestEngine: install.guestEngine } : {}),
     };
   },
 });
@@ -124,12 +151,12 @@ export const status = internalQuery({
  * as the timezone, default access and the offline fallback are kept on the
  * row.
  *
- * An install from before Perry asked for a default engine ran on Codex
- * without being asked, so Codex is written down as its choice, and its web
- * chats and jobs that ran on Codex without saying so are set to it, along
- * with replies still waiting: nothing it already does moves. Its phone,
- * schedule and task chats stay unset, so they follow the default if the
- * owner changes it.
+ * An install from before Perry asked for a default engine is asked now: no
+ * engine is picked for it. Its web chats, jobs and waiting replies that
+ * ran on an engine without saying so are set to the one their own history
+ * shows (a chat's session), so what already runs does not move; the rest stay
+ * unset until the owner chooses. Its phone, schedule and task chats stay
+ * unset, so they follow the default once the owner picks one.
  */
 export const ensure = internalMutation({
   args: {},
@@ -142,26 +169,45 @@ export const ensure = internalMutation({
   },
 });
 
-/** An install from before the default engine was asked for: Codex, as it was, written down. */
+/** The engine a chat has run on, from its own session: its engine session, else the Codex thread from before sessions. */
+const ranOn = (chat?: Doc<"conversations"> | null): EngineKind | undefined => chat?.resume?.engine ?? (chat?.codexThreadId ? "codex" : undefined);
+
+/** An install from before the default engine was asked for: no default is picked; its work stays on the engine its history shows. */
 async function bringForward(ctx: MutationCtx, install: Doc<"installation">) {
-  const engine: EngineKind = "codex";
-  for (const chat of await ctx.db.query("conversations").withIndex("by_channel_last", (q) => q.eq("channel", "web")).collect()) {
-    if (!chat.engine && !chat.jobId && !chat.taskId && !chat.contactId) await ctx.db.patch(chat._id, { engine });
+  // The engine each chat has run on, by chat, and for a job's chat, by job.
+  const ran = new Map<string, EngineKind>();
+  for (const chat of await ctx.db.query("conversations").collect()) {
+    const engine = ranOn(chat);
+    if (!engine) continue;
+    ran.set(chat._id, engine);
+    if (chat.jobId) ran.set(chat.jobId, engine);
+    if (!chat.engine && chat.channel === "web" && !chat.jobId && !chat.taskId && !chat.contactId) await ctx.db.patch(chat._id, { engine });
   }
   for (const job of await ctx.db.query("jobs").collect()) {
-    if (job.model && !job.engine) await ctx.db.patch(job._id, { engine });
+    // A model with no engine is from before engines, when every model was a Codex one: it keeps running there, as the
+    // owner picked it, however the job's chat ran. Not a pick of Perry's.
+    if (job.model && !job.engine) await ctx.db.patch(job._id, { engine: parseModelKey(job.model).engine ?? "codex" });
   }
   const waiting = await ctx.db.query("codexTurns").filter((q) => q.or(q.eq(q.field("status"), "queued"), q.eq(q.field("status"), "running"))).collect();
-  for (const turn of waiting) if (!turn.engine) await ctx.db.patch(turn._id, { engine });
-  for (const steer of await ctx.db.query("codexSteers").withIndex("by_status", (q) => q.eq("status", "pending")).collect()) {
-    if (!steer.engine) await ctx.db.patch(steer._id, { engine });
+  for (const turn of waiting) {
+    const engine = ran.get(turn.conversationId);
+    if (engine && !turn.engine) await ctx.db.patch(turn._id, { engine });
   }
-  await ctx.db.patch(install._id, { defaultEngine: engine });
+  for (const steer of await ctx.db.query("codexSteers").withIndex("by_status", (q) => q.eq("status", "pending")).collect()) {
+    const engine = ran.get(steer.conversationId);
+    if (engine && !steer.engine) await ctx.db.patch(steer._id, { engine });
+  }
+  await ctx.db.patch(install._id, { askEngine: true });
 }
 
 /** The engine Perry uses unless a chat or job picks another; unset until the owner chooses one. */
 export async function defaultEngine(ctx: Parameters<typeof read>[0]): Promise<EngineKind | undefined> {
   return (await read(ctx))?.defaultEngine;
+}
+
+/** The engine the owner chose for chats with other people (it can be locked down); unset until chosen. */
+export async function guestEngine(ctx: Parameters<typeof read>[0]): Promise<EngineKind | undefined> {
+  return (await read(ctx))?.guestEngine;
 }
 
 /** The same, for actions (brain.ts). */
@@ -196,6 +242,26 @@ export const setDefaultEngine = internalMutation({
     const install = await read(ctx);
     if (install) await ctx.db.patch(install._id, { defaultEngine: args.engine, askEngine: undefined });
     else await ctx.db.insert("installation", { ...fresh(), defaultEngine: args.engine, askEngine: undefined });
+    return null;
+  },
+});
+
+/**
+ * The owner chose the engine for chats with other people, or (null) went back
+ * to the default engine serving them when it can be locked down. Whether the
+ * engine can be locked down is checked where the runners are known
+ * (dashboard.setGuestEngine); routing refuses one that cannot be anyway.
+ */
+export const setGuestEngine = internalMutation({
+  args: { engine: v.union(vEngine, v.null()) },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    if (args.engine && !isRunnable(args.engine)) throw new Error(`${args.engine} can't run Perry yet; choose ${RUNNABLE_ENGINES.join(", ")}.`);
+    const install = await read(ctx);
+    if (!install) throw new ArgumentError("Run pnpm run setup first.");
+    await ctx.db.patch(install._id, { guestEngine: args.engine ?? undefined });
+    // Chats with other people are routed afresh: the owner has been told once, so tell again if it stops.
+    if (install.guestsStuck) await ctx.db.patch(install._id, { guestsStuck: undefined });
     return null;
   },
 });
@@ -352,6 +418,23 @@ export const setManners = internalMutation({
     await ctx.db.patch(install._id, args.setting === "quietHours" ? { quietHours: args.quietHours }
       : args.setting === "dailyLimit" ? { dailyLimit: args.dailyLimit }
       : { quietHours: args.quietHours, dailyLimit: args.dailyLimit });
+    return null;
+  },
+});
+
+/** Which of Perry's own notices may speak, and whether quiet hours let an urgent one through (lib/notices.ts). Those named change; the rest stay. */
+export const setNotices = internalMutation({
+  args: { notices: v.optional(vNotices), quietImportant: v.optional(v.boolean()), briefAt: v.optional(v.string()) },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const install = await read(ctx);
+    if (!install) throw new ArgumentError("Run pnpm run setup first.");
+    if (args.briefAt !== undefined && !/^([01]\d|2[0-3]):[0-5]\d$/.test(args.briefAt)) throw new ArgumentError("The daily brief goes at a time like 08:00.");
+    await ctx.db.patch(install._id, {
+      ...(args.briefAt !== undefined ? { briefAt: args.briefAt } : {}),
+      ...(args.notices ? { notices: { ...install.notices, ...args.notices } } : {}),
+      ...(args.quietImportant !== undefined ? { quietImportant: args.quietImportant } : {}),
+    });
     return null;
   },
 });

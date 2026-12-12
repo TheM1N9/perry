@@ -1,0 +1,183 @@
+/*
+ * The welcome page's look: Perry's landing page (site/app/globals.css) as the dashboard's first screen. Everything is
+ * scoped under .onb so none of it reaches the dashboard, and it keeps its own light palette whatever the theme is.
+ * Motion: one entrance wave per step (.r), springs only where something lands (.pop, ticks, stamps), exits 180ms,
+ * loops slow and paused while hidden, and under prefers-reduced-motion opacity only.
+ */
+.onb {
+  --paper: #f6f3ec; --paper-2: #efebe2; --ink: #1b1a17; --ink-2: #4a4740; --ink-3: #85817a; --hair: rgb(27 26 23 / .1);
+  --teal: #1b9c90; --teal-soft: #e3f3f0; --teal-ink: #137a70; --amber: #b26a00; --amber-soft: #fdf0dc; --danger: #b3261e;
+  --ease-out: cubic-bezier(.23, 1, .32, 1); --ease-drawer: cubic-bezier(.32, .72, 0, 1); --spring: cubic-bezier(.34, 1.45, .64, 1);
+  position: relative; isolation: isolate; min-height: 100dvh; overflow: hidden; color: var(--ink); background: var(--paper); color-scheme: light;
+  font-family: var(--font-inter-tight), Inter, ui-sans-serif, system-ui, sans-serif; -webkit-font-smoothing: antialiased;
+}
+.onb *, .onb *::before, .onb *::after { box-sizing: border-box; }
+.onb p, .onb h1, .onb h2, .onb h3, .onb ol { margin: 0; }
+.onb button { font: inherit; color: inherit; }
+.onb ol { padding-left: 18px; }
+
+/* ---- Backdrop: two layers cross-fading, a wash for legibility, grain over everything ---- */
+.onb .bg { position: absolute; inset: -20px; z-index: -3; background-size: cover; background-position: 50% 30%; transition: opacity 700ms ease; }
+.onb .wash { position: absolute; inset: 0; z-index: -2; pointer-events: none; background: linear-gradient(90deg, rgb(246 243 236 / 0) 30%, rgb(246 243 236 / .5) 70%), linear-gradient(rgb(246 243 236 / 0) 55%, rgb(246 243 236 / .8)); }
+.onb::after { content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 40; opacity: .16; mix-blend-mode: multiply;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='240' height='240'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' stitchTiles='stitch'/><feColorMatrix type='saturate' values='0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"); }
+
+/* ---- Type and surfaces ---- */
+.onb .serif { font-family: var(--font-fraunces), Georgia, serif; font-weight: 380; letter-spacing: -.02em; line-height: 1.06; font-variation-settings: "SOFT" 30; text-wrap: balance; }
+.onb .serif i { font-style: italic; color: var(--ink-3); }
+.onb .glass { background: rgb(255 255 255 / .74); backdrop-filter: blur(22px) saturate(1.6); -webkit-backdrop-filter: blur(22px) saturate(1.6);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .9), 0 0 0 1px rgb(0 0 0 / .06), 0 2px 6px rgb(0 0 0 / .04), 0 40px 80px -28px rgb(70 50 15 / .42); }
+.onb .perry-art { filter: drop-shadow(0 22px 20px rgb(70 50 15 / .22)); user-select: none; -webkit-user-drag: none; }
+.onb .small { font-size: 12.5px; color: var(--ink-3); line-height: 1.45; }
+.onb .label { font-size: 12px; font-weight: 600; color: var(--ink-2); margin: 0 0 7px; letter-spacing: .01em; }
+.onb .sub { color: var(--ink-3); font-size: 14.5px; line-height: 1.5; margin-top: 8px; max-width: 440px; text-wrap: pretty; }
+.onb h3 { font-size: 13.5px; font-weight: 600; }
+.onb .ic { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.onb .row { display: flex; align-items: center; gap: 12px; }
+.onb .mono { font-family: var(--font-jetbrains), ui-monospace, monospace; }
+
+/* ---- Buttons, pills, chips, fields ---- */
+.onb .btn { font: 600 14px/1 var(--font-inter-tight), Inter, system-ui; height: 40px; padding: 0 18px; border-radius: 12px; border: 0; background: rgb(27 26 23 / .06); color: var(--ink); display: inline-flex; align-items: center; justify-content: center; gap: 7px; cursor: pointer; white-space: nowrap; text-decoration: none;
+  transition: transform 160ms var(--ease-out), background-color 160ms ease, opacity 200ms ease; touch-action: manipulation; }
+.onb .btn:active { transform: scale(.97); }
+.onb .btn.pri { background: var(--ink); color: #fff; }
+.onb .btn.link { background: transparent; color: var(--ink-3); font-weight: 500; padding: 0 8px; }
+.onb .btn.sm { height: 30px; padding: 0 12px; font-size: 12.5px; border-radius: 9px; }
+.onb .btn[disabled] { opacity: .4; pointer-events: none; }
+.onb .btn:focus-visible, .onb .chip:focus-visible, .onb .opt:focus-visible, .onb .rowbtn:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+@media (hover: hover) and (pointer: fine) { .onb .btn:hover { background: rgb(27 26 23 / .1); } .onb .btn.pri:hover { background: #33312c; } .onb .btn.link:hover { background: transparent; color: var(--ink); } }
+.onb .pill { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; font-weight: 600; padding: 3px 9px; border-radius: 99px; background: rgb(27 26 23 / .06); color: var(--ink-3); white-space: nowrap; }
+.onb .pill.ok { background: var(--teal-soft); color: var(--teal-ink); }
+.onb .pill.warn { background: var(--amber-soft); color: var(--amber); }
+.onb .chip { font: 500 12.5px/1 var(--font-inter-tight), Inter, system-ui; height: 32px; padding: 0 12px; border-radius: 99px; border: 0; background: rgb(255 255 255 / .7); box-shadow: 0 0 0 1px var(--hair); color: var(--ink); display: inline-flex; align-items: center; gap: 6px; cursor: pointer; touch-action: manipulation;
+  transition: transform 160ms var(--ease-out), background-color 160ms ease, box-shadow 160ms ease, color 160ms ease; }
+.onb .chip:active { transform: scale(.96); }
+.onb .chip[aria-pressed="true"] { background: var(--ink); color: #fff; box-shadow: none; }
+.onb .chip .eng { width: 14px; height: 14px; }
+.onb .field { font: 500 14px var(--font-inter-tight), Inter, system-ui; height: 40px; border: 0; border-radius: 11px; padding: 0 12px; background: #fff; box-shadow: 0 0 0 1px var(--hair); color: var(--ink); width: 100%; outline: none; transition: box-shadow 160ms ease; }
+.onb .field:focus { box-shadow: 0 0 0 2px var(--ink); }
+.onb .field::placeholder { color: var(--ink-3); }
+.onb .spin { width: 15px; height: 15px; border-radius: 50%; border: 2px solid rgb(27 26 23 / .12); border-top-color: var(--ink); animation: onb-turn .6s linear infinite; flex: none; }
+.onb .btn.pri .spin { border-color: rgb(255 255 255 / .3); border-top-color: #fff; }
+@keyframes onb-turn { to { transform: rotate(360deg); } }
+.onb .tile { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; background: var(--teal-soft); color: var(--teal-ink); flex: none; }
+.onb .brand { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; background: #fff; box-shadow: 0 0 0 1px var(--hair), 0 1px 2px rgb(0 0 0 / .05); flex: none; color: var(--ink); }
+.onb .brand svg { width: 19px; height: 19px; }
+.onb .eng { display: inline-block; width: 19px; height: 19px; background: currentColor; -webkit-mask: var(--src) center / contain no-repeat; mask: var(--src) center / contain no-repeat; flex: none; }
+.onb .eng.word { background: none; -webkit-mask: none; mask: none; font-weight: 700; font-size: 11px; letter-spacing: -.04em; display: inline-grid; place-items: center; }
+
+/* ---- Motion ---- */
+.onb .r { animation: onb-rise 560ms var(--ease-out) both; animation-delay: var(--d, 0ms); }
+@keyframes onb-rise { from { opacity: 0; transform: translate3d(var(--x, 0px), var(--y, 12px), 0); filter: blur(var(--b, 5px)); } }
+.onb .f { animation: onb-fade 500ms ease both; animation-delay: var(--d, 0ms); }
+@keyframes onb-fade { from { opacity: 0; } }
+.onb .pop { animation: onb-pop 460ms var(--spring) both; animation-delay: var(--d, 0ms); }
+@keyframes onb-pop { from { opacity: 0; transform: scale(.55); } }
+.onb .drift { animation: onb-drift var(--t, 7s) ease-in-out infinite; animation-delay: var(--p, 0s); }
+@keyframes onb-drift { 50% { translate: 0 var(--a, -9px); } }
+.onb .swap { display: block; animation: onb-swap 340ms var(--ease-out); }
+@keyframes onb-swap { from { opacity: 0; filter: blur(4px); } }
+.onb .flash { animation: onb-flash 900ms ease-out; }
+@keyframes onb-flash { from { background: var(--teal-soft); } }
+/* Loops sleep while the tab is hidden: the page sets data-hidden. */
+.onb[data-hidden] .pose img, .onb[data-hidden] .drift, .onb[data-hidden] .scanline, .onb[data-hidden] .spin, .onb[data-hidden] .radar { animation-play-state: paused; }
+
+/* ---- Scene: Perry's stage on the left, one persistent glass card on the right ---- */
+.onb .scene { position: relative; z-index: 2; min-height: 100dvh; display: grid; grid-template-columns: minmax(300px, 392px) minmax(0, 1fr); padding: 0 clamp(16px, 3vw, 40px) 0 0; }
+.onb .stage { position: relative; min-height: 100dvh; }
+.onb .floor { position: absolute; left: 50%; bottom: 14%; width: 210px; height: 30px; translate: -50% 0; border-radius: 50%; background: radial-gradient(rgb(70 50 15 / .22), rgb(70 50 15 / 0) 70%); }
+.onb .poser { position: absolute; left: 50%; bottom: calc(14% + 10px); width: 270px; height: 270px; margin-left: -135px; }
+.onb .pose { position: absolute; inset: 0; display: grid; place-items: end center; }
+.onb .pose img { width: 100%; animation: onb-bob 5.6s ease-in-out infinite; }
+@keyframes onb-bob { 50% { translate: 0 -7px; } }
+.onb .pose.in { animation: onb-pin 620ms var(--ease-out) both; }
+@keyframes onb-pin { 0% { opacity: 0; transform: translateY(26px) scale(.9); } 55% { opacity: 1; transform: translateY(-5px) scale(1.015); } 100% { transform: none; } }
+.onb .pose.out { animation: onb-pout 170ms ease-out forwards; }
+@keyframes onb-pout { to { opacity: 0; transform: translateY(14px) scale(.95); } }
+.onb .bubble { position: absolute; left: min(196px, 50%); bottom: calc(14% + 250px); max-width: 230px; min-height: 40px; padding: 11px 14px; border-radius: 18px 18px 18px 5px; font-size: 14px; line-height: 1.4; z-index: 5;
+  transform-origin: 0 100%; opacity: 0; transform: translateY(6px) scale(.9); transition: opacity 200ms ease, transform 320ms var(--spring); pointer-events: none; }
+.onb .bubble.on { opacity: 1; transform: none; }
+.onb .confetti i { position: absolute; width: 8px; height: 14px; border-radius: 3px; animation: onb-burst 1100ms var(--ease-out) forwards; }
+@keyframes onb-burst { from { transform: translate(0, 0) rotate(0); opacity: 1; } to { transform: translate(var(--tx), var(--ty)) rotate(var(--rt)); opacity: 0; } }
+
+.onb .card { position: relative; align-self: center; margin: 28px 0; height: min(660px, calc(100dvh - 56px)); border-radius: 26px; display: flex; flex-direction: column; overflow: hidden; max-width: 720px; width: 100%; justify-self: center; }
+.onb .stp { display: flex; gap: 8px; padding: 16px 30px 0; align-items: flex-start; flex: none; }
+.onb .stp .seg { flex: 1; min-width: 0; }
+.onb .stp .bar { height: 4px; border-radius: 9px; background: rgb(27 26 23 / .09); overflow: hidden; }
+.onb .stp .bar i { display: block; height: 100%; background: var(--ink); border-radius: 9px; transform-origin: 0 50%; transition: transform 700ms var(--ease-out), background-color 300ms ease; }
+.onb .stp .seg.done .bar i { background: var(--teal); }
+.onb .stp .lab { display: flex; align-items: center; gap: 4px; margin-top: 7px; font-size: 11.5px; font-weight: 500; color: rgb(27 26 23 / .42); white-space: nowrap; transition: color 300ms ease; }
+.onb .stp .seg.now .lab { color: var(--ink); font-weight: 600; }
+.onb .stp .seg.done .lab { color: var(--teal-ink); }
+.onb .stp .optl { font-size: 10.5px; color: var(--ink-3); margin-top: 1px; }
+.onb .slot { position: relative; flex: 1; min-height: 0; display: grid; }
+.onb .content { grid-area: 1 / 1; min-height: 0; padding: 18px 30px 0; display: flex; flex-direction: column; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; }
+.onb .content h1 { font-size: clamp(28px, 3.4vw, 34px); outline: none; }
+.onb .foot { margin-top: auto; position: sticky; bottom: 0; display: flex; align-items: center; gap: 8px; padding: 14px 0 22px; background: linear-gradient(rgb(255 255 255 / 0), rgb(255 255 255 / .86) 28%); }
+.onb .foot .grow { flex: 1; }
+.onb .gap { height: 14px; flex: none; }
+
+/* ---- Options and lists ---- */
+.onb .list { border-radius: 16px; background: rgb(255 255 255 / .66); box-shadow: 0 0 0 1px var(--hair); overflow: hidden; }
+.onb .list > div { display: flex; align-items: center; gap: 12px; padding: 10px 14px; position: relative; }
+.onb .list > div + div { border-top: 1px solid var(--hair); }
+.onb .radio { width: 18px; height: 18px; border-radius: 50%; flex: none; transition: box-shadow 240ms var(--spring); }
+.onb .rowbtn { background: none; border: 0; padding: 0; text-align: left; flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; cursor: pointer; border-radius: 10px; }
+.onb .rowbtn[disabled] { cursor: default; }
+.onb .free { display: flex; align-items: center; gap: 12px; padding: 11px 13px; border-radius: 14px; background: linear-gradient(135deg, #e3f3f0, #f3efe4); box-shadow: 0 0 0 1px var(--hair); }
+.onb .hero { padding: 18px; border-radius: 18px; background: linear-gradient(135deg, #e3f3f0, #f6efe0); box-shadow: 0 0 0 1px var(--hair); }
+.onb .tick { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; flex: none; background: var(--teal); color: #fff; }
+.onb .tick.later { background: transparent; box-shadow: inset 0 0 0 1.5px rgb(27 26 23 / .2); }
+.onb .conn { display: flex; align-items: center; gap: 10px; padding: 10px 11px; border-radius: 14px; background: rgb(255 255 255 / .72); box-shadow: 0 0 0 1px var(--hair); min-width: 0; }
+.onb .conn > div { flex: 1; min-width: 0; }
+.onb .conn .small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.onb .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+.onb .qr { width: 150px; height: 150px; padding: 9px; background: #fff; border-radius: 14px; box-shadow: 0 0 0 1px var(--hair); position: relative; overflow: hidden; flex: none; display: grid; place-items: center; }
+.onb .qr img { width: 100%; height: 100%; display: block; }
+.onb .scanline { position: absolute; left: 0; right: 0; height: 36px; background: linear-gradient(rgb(27 156 144 / 0), rgb(27 156 144 / .28)); border-bottom: 2px solid var(--teal); animation: onb-scan 2.2s linear infinite; pointer-events: none; }
+@keyframes onb-scan { from { top: -36px; } to { top: 100%; } }
+.onb .code { font-weight: 700; font-size: 34px; letter-spacing: .12em; font-family: var(--font-jetbrains), ui-monospace, monospace; padding: 10px 18px; border-radius: 14px; background: #fff; box-shadow: 0 0 0 1px var(--hair); user-select: all; }
+.onb .tog { width: 38px; height: 22px; border-radius: 99px; background: rgb(27 26 23 / .16); position: relative; flex: none; cursor: pointer; border: 0; padding: 0; transition: background-color 200ms ease; }
+.onb .tog::after { content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgb(0 0 0 / .25); transition: transform 280ms var(--spring); }
+.onb .tog[aria-checked="true"] { background: var(--teal); }
+.onb .tog[aria-checked="true"]::after { transform: translateX(16px); }
+
+/* ---- Say hello: keycaps and the voice bars ---- */
+.onb kbd.key { font: 600 18px var(--font-inter-tight), Inter, system-ui; display: inline-grid; place-items: center; height: 62px; min-width: 72px; padding: 0 16px; border-radius: 14px; background: #fff; color: var(--ink); box-shadow: 0 0 0 1px var(--hair), 0 5px 0 #d9d4c8, 0 10px 18px -6px rgb(70 50 15 / .3);
+  transition: transform 90ms var(--ease-out), box-shadow 90ms var(--ease-out); cursor: pointer; user-select: none; touch-action: manipulation; }
+.onb kbd.key.down { transform: translateY(4px); box-shadow: 0 0 0 1px var(--hair), 0 1px 0 #d9d4c8, 0 4px 8px -4px rgb(70 50 15 / .3); }
+.onb .bars { display: flex; gap: 4px; align-items: center; justify-content: center; height: 34px; }
+.onb .bars i { width: 4px; height: 6px; border-radius: 4px; background: var(--teal); }
+.onb .stamp { position: absolute; padding: 6px 14px; border-radius: 99px; background: var(--ink); color: #fff; font-weight: 700; font-size: 14px; rotate: -7deg; animation: onb-stamp 520ms var(--spring) both; }
+@keyframes onb-stamp { from { opacity: 0; transform: scale(.5) rotate(-14deg); } }
+
+/* ---- Bottom sheet over the card ---- */
+.onb .scrim { position: absolute; inset: 0; background: rgb(27 26 23 / .18); opacity: 0; transition: opacity 300ms ease; pointer-events: none; z-index: 5; }
+.onb .scrim.on { opacity: 1; pointer-events: auto; }
+.onb .sheet { position: absolute; left: 0; right: 0; bottom: 0; max-height: 86%; overflow-y: auto; padding: 20px 26px 22px; background: #fff; border-radius: 22px 22px 0 0; box-shadow: 0 -20px 40px -20px rgb(70 50 15 / .35); transform: translateY(105%); visibility: hidden; transition: transform 460ms var(--ease-drawer), visibility 0s linear 460ms; z-index: 6; }
+.onb .sheet.open { transform: none; visibility: visible; transition: transform 460ms var(--ease-drawer), visibility 0s; }
+.onb .sheet .alert { margin-top: 10px; padding: 9px 11px; border-radius: 10px; background: var(--amber-soft); color: var(--amber); font-size: 12.5px; line-height: 1.4; }
+.onb .sheet .err { margin-top: 10px; font-size: 13px; color: var(--danger); }
+
+/* ---- Narrow windows: Perry sits above the card, smaller ---- */
+@media (max-width: 899px) {
+  .onb .scene { grid-template-columns: minmax(0, 1fr); padding: 0 16px; }
+  .onb .stage { min-height: 0; height: 190px; }
+  .onb .floor { bottom: 6px; width: 120px; height: 18px; }
+  .onb .poser { width: 150px; height: 150px; margin-left: -75px; bottom: 12px; left: 28%; }
+  .onb .bubble { left: calc(28% + 62px); bottom: 100px; max-width: min(230px, 56vw); }
+  .onb .card { height: calc(100dvh - 190px - 16px); margin: 0 0 16px; }
+  .onb .stp { padding: 14px 20px 0; }
+  .onb .content { padding: 16px 20px 0; }
+  .onb .stp .lab { font-size: 10.5px; }
+  .onb .grid2 { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .onb .r, .onb .pop, .onb .stamp, .onb .pose.in { animation: onb-fade 200ms ease both !important; animation-delay: 0ms !important; }
+  .onb .pose img, .onb .drift, .onb .scanline, .onb .confetti { animation: none !important; }
+  .onb .bubble { transition: opacity 200ms ease; transform: none; }
+  .onb .sheet { transition: opacity 200ms ease, visibility 0s linear 200ms; transform: none; opacity: 0; }
+  .onb .sheet.open { opacity: 1; transition: opacity 200ms ease, visibility 0s; }
+  .onb .tog::after, .onb .radio { transition: none; }
+}

@@ -3,14 +3,16 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalAction, internalMutation, internalQuery, mutation, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { assertDashboardKey } from "./lib/auth";
+import { fcmConfigured, sendAndroidData, sendFcm } from "../server/fcm";
 import { pushReceipts, sendPush, type PushMessage } from "../server/push";
 import { ArgumentError } from "../server/validate";
 
 /**
  * Push notifications to the phone app (C10): the tokens phones register, what
- * each phone wants to hear, and getting a message to Expo, retried while Expo
- * cannot be reached, with the receipt read later so a phone that is gone is
- * forgotten. What is pushed, and when it may be, is decided in notify.ts.
+ * each phone wants to hear, and getting a message to Expo (an iPhone), or to
+ * Firebase Cloud Messaging directly (an Android phone, server/fcm.ts), retried
+ * while it cannot be reached, with Expo's receipt read later so a phone that is
+ * gone is forgotten (Firebase says so at once). What is pushed, and when it may be, is decided in notify.ts.
  *
  * Tokens are kept on this computer alone (server/sync/core.ts), so only the
  * Perry a phone registered with ever pushes to it. Every later step is
@@ -22,19 +24,19 @@ import { ArgumentError } from "../server/validate";
  */
 
 /** What may be pushed (C11), and the setting on the phone that turns each off. */
-export const PUSH_KINDS = ["approval", "question", "reply", "todo", "meeting"] as const;
+export const PUSH_KINDS = ["approval", "question", "reply", "todo", "meeting", "health", "news", "headsup", "brief"] as const;
 export type PushKind = (typeof PUSH_KINDS)[number];
-export const vPushKind = v.union(v.literal("approval"), v.literal("question"), v.literal("reply"), v.literal("todo"), v.literal("meeting"));
-const PREF = { approval: "approvals", question: "questions", reply: "replies", todo: "todos", meeting: "meetings" } as const;
+export const vPushKind = v.union(v.literal("approval"), v.literal("question"), v.literal("reply"), v.literal("todo"), v.literal("meeting"), v.literal("health"), v.literal("news"), v.literal("headsup"), v.literal("brief"));
+const PREF = { approval: "approvals", question: "questions", reply: "replies", todo: "todos", meeting: "meetings", health: "health", news: "news", headsup: "headsUps", brief: "briefs" } as const;
 
 const vPrefs = v.object({
   approvals: v.optional(v.boolean()), questions: v.optional(v.boolean()), replies: v.optional(v.boolean()),
-  todos: v.optional(v.boolean()), meetings: v.optional(v.boolean()), previews: v.optional(v.boolean()), alsoChannels: v.optional(v.boolean()),
+  todos: v.optional(v.boolean()), meetings: v.optional(v.boolean()), health: v.optional(v.boolean()), news: v.optional(v.boolean()), headsUps: v.optional(v.boolean()), briefs: v.optional(v.boolean()), previews: v.optional(v.boolean()), alsoChannels: v.optional(v.boolean()),
 });
 export type PushPrefs = Required<NonNullable<Doc<"petDevices">["notify"]>>;
 /** Missing means on, except sending to Telegram or WhatsApp as well. */
 const prefsOf = (device: Doc<"petDevices">): PushPrefs => ({
-  approvals: true, questions: true, replies: true, todos: true, meetings: true, previews: true, alsoChannels: false, ...device.notify,
+  approvals: true, questions: true, replies: true, todos: true, meetings: true, health: true, news: true, headsUps: true, briefs: true, previews: true, alsoChannels: false, ...device.notify,
 });
 
 /** Failed sends in a row after which a token no longer stands in for Telegram or WhatsApp. It is still tried. */
@@ -85,6 +87,8 @@ export const replaces = internalQuery({
 // --- The phone's own calls ---------------------------------------------------------------------------
 
 const TOKEN = /^Expo(nent)?PushToken\[[^\]\s]{1,200}\]$/;
+/** An Android phone's own Firebase token: an instance id, a colon, and a long key. */
+const FCM_TOKEN = /^[\w-]{8,200}:[\w-]{40,4000}$/;
 
 async function phone(ctx: QueryCtx, id: Id<"petDevices"> | undefined): Promise<Doc<"petDevices">> {
   const device = id ? await ctx.db.get(id) : null;
@@ -100,19 +104,27 @@ const tokensOf = (ctx: MutationCtx, device: Id<"petDevices">) => ctx.db.query("p
  */
 export const register = mutation({
   args: { key: v.string(), device: v.optional(v.id("petDevices")), token: v.string(), platform: v.string() },
-  handler: async (ctx, args): Promise<{ notify: PushPrefs }> => {
+  handler: async (ctx, args): Promise<{ notify: PushPrefs; sending: boolean }> => {
     assertDashboardKey(args.key);
     const device = await phone(ctx, args.device);
-    if (!TOKEN.test(args.token)) throw new ArgumentError("That is not an Expo push token.");
     const platform = args.platform.trim().slice(0, 40);
+    // An Android phone's own token goes straight to Firebase; any other is Expo's.
+    const provider = platform === "android" && FCM_TOKEN.test(args.token) && !TOKEN.test(args.token) ? "fcm" as const : "expo" as const;
+    if (provider === "expo" && !TOKEN.test(args.token)) throw new ArgumentError("That is not a push token.");
+    // Nothing to push an Android phone with: no token is kept (it would stand in for Telegram or WhatsApp), and the phone is told.
+    if (provider === "fcm" && !fcmConfigured()) {
+      for (const row of await tokensOf(ctx, device._id)) await ctx.db.delete(row._id);
+      return { notify: prefsOf(device), sending: false };
+    }
     const same = await ctx.db.query("pushTokens").withIndex("by_token", (q) => q.eq("token", args.token)).collect();
     const kept = same.find((row) => row.device === device._id);
     for (const row of [...same, ...await tokensOf(ctx, device._id)]) {
       if (row._id !== kept?._id && await ctx.db.get(row._id)) await ctx.db.delete(row._id);
     }
-    if (!kept) await ctx.db.insert("pushTokens", { device: device._id, provider: "expo", token: args.token, platform, createdAt: Date.now(), failures: 0 });
+    if (!kept) await ctx.db.insert("pushTokens", { device: device._id, provider, token: args.token, platform, createdAt: Date.now(), failures: 0 });
     else if (kept.failures || kept.platform !== platform) await ctx.db.patch(kept._id, { platform, failures: 0 });
-    return { notify: prefsOf(device) };
+    // `sending`: whether this computer can push to that phone (an Android phone needs the key in server/fcm.ts).
+    return { notify: prefsOf(device), sending: provider === "expo" || fcmConfigured() };
   },
 });
 
@@ -123,6 +135,106 @@ export const unregister = mutation({
     assertDashboardKey(args.key);
     const device = await phone(ctx, args.device);
     for (const row of await tokensOf(ctx, device._id)) await ctx.db.delete(row._id);
+    // Live Activities have a permission of their own: only the follow ends here (forgetActivity, when the phone is unpaired).
+    for (const row of await ctx.db.query("liveActivities").withIndex("by_device", (q) => q.eq("device", device._id)).collect()) {
+      await ctx.db.patch(row._id, { follows: undefined, token: undefined, startedAt: undefined, lastPushAt: undefined, lastSaid: undefined, scheduled: undefined });
+    }
+    return null;
+  },
+});
+
+// --- The Live Activity of a running reply (liveActivity.ts) --------------------------------------------
+
+const HEX = /^[0-9a-f]{32,400}$/i;
+
+/** This phone's row for it, made when it has none. */
+async function activityRow(ctx: MutationCtx, device: Id<"petDevices">): Promise<Doc<"liveActivities">> {
+  const found = await ctx.db.query("liveActivities").withIndex("by_device", (q) => q.eq("device", device)).collect();
+  // One a phone: any other is left from a race and goes.
+  for (const extra of found.slice(1)) await ctx.db.delete(extra._id);
+  if (found[0]) return found[0];
+  return (await ctx.db.get(await ctx.db.insert("liveActivities", { device })))!;
+}
+
+/** The phone is unpaired: nothing of its Live Activity is kept, the token for starting one with it. */
+export const forgetActivity = mutation({
+  args: { key: v.string(), device: v.optional(v.id("petDevices")) },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    assertDashboardKey(args.key);
+    const device = await phone(ctx, args.device);
+    for (const row of await ctx.db.query("liveActivities").withIndex("by_device", (q) => q.eq("device", device._id)).collect()) await ctx.db.delete(row._id);
+    return null;
+  },
+});
+
+/** The system's token for starting the activity by push, once it has one and whenever it changes: one a phone. */
+export const setActivityStartToken = mutation({
+  args: { key: v.string(), device: v.optional(v.id("petDevices")), token: v.string() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    assertDashboardKey(args.key);
+    const device = await phone(ctx, args.device);
+    if (!HEX.test(args.token)) throw new ArgumentError("That is not a Live Activity token.");
+    await ctx.db.patch((await activityRow(ctx, device._id))._id, { startToken: args.token });
+    return null;
+  },
+});
+
+/** The chat the owner just sent a message in from this phone: the one whose reply the activity follows. A new one replaces the old. */
+export const followActivityChat = mutation({
+  args: { key: v.string(), device: v.optional(v.id("petDevices")), chatId: v.string() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    assertDashboardKey(args.key);
+    const device = await phone(ctx, args.device);
+    const chat = ctx.db.normalizeId("conversations", args.chatId);
+    if (!chat) throw new ArgumentError("That is not a chat.");
+    const row = await activityRow(ctx, device._id);
+    if (row.follows !== chat) await ctx.db.patch(row._id, { follows: chat, token: undefined, startedAt: undefined, lastPushAt: undefined, lastSaid: undefined, scheduled: undefined });
+    return null;
+  },
+});
+
+/** Whether the app is away from that chat (in the background, or on another screen). Back at it, the activity is taken down. */
+export const setActivityAway = mutation({
+  args: { key: v.string(), device: v.optional(v.id("petDevices")), away: v.boolean() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    assertDashboardKey(args.key);
+    const device = await phone(ctx, args.device);
+    const row = await activityRow(ctx, device._id);
+    if (row.away === args.away) return null;
+    await ctx.db.patch(row._id, { away: args.away });
+    if (!args.away && row.token) await ctx.scheduler.runAfter(0, internal.liveActivity.deliver, { id: row._id, end: { state: "gone", step: "" } });
+    return null;
+  },
+});
+
+/** The system's token for the activity shown for a chat's reply; a new one replaces what was there. */
+export const setActivityToken = mutation({
+  args: { key: v.string(), device: v.optional(v.id("petDevices")), chatId: v.string(), token: v.string() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    assertDashboardKey(args.key);
+    const device = await phone(ctx, args.device);
+    const chat = ctx.db.normalizeId("conversations", args.chatId);
+    if (!chat || !HEX.test(args.token)) throw new ArgumentError("That is not a Live Activity token.");
+    const row = await activityRow(ctx, device._id);
+    await ctx.db.patch(row._id, { follows: chat, token: args.token, ...(row.token === args.token ? {} : { lastSaid: undefined }) });
+    return null;
+  },
+});
+
+/** The activity ended on the phone: its token goes, and the chat is no longer followed. */
+export const clearActivityToken = mutation({
+  args: { key: v.string(), device: v.optional(v.id("petDevices")) },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    assertDashboardKey(args.key);
+    const device = await phone(ctx, args.device);
+    const row = await activityRow(ctx, device._id);
+    await ctx.db.patch(row._id, { follows: undefined, token: undefined, startedAt: undefined, lastPushAt: undefined, lastSaid: undefined, scheduled: undefined });
     return null;
   },
 });
@@ -177,15 +289,15 @@ const vSend = {
 };
 const vTickets = v.array(v.object({ id: v.string(), token: v.string() }));
 
-/** Still registered, to a phone still paired. */
+/** Still registered, to a phone still paired, and who sends to it. */
 export const live = internalQuery({
   args: { tokens: v.array(v.string()) },
-  returns: v.array(v.string()),
-  handler: async (ctx, args): Promise<string[]> => {
-    const found: string[] = [];
+  returns: v.array(v.object({ token: v.string(), provider: v.union(v.literal("expo"), v.literal("fcm")) })),
+  handler: async (ctx, args) => {
+    const found: { token: string; provider: "expo" | "fcm" }[] = [];
     for (const token of args.tokens) {
       const row = await ctx.db.query("pushTokens").withIndex("by_token", (q) => q.eq("token", token)).first();
-      if (row && await ctx.db.get(row.device)) found.push(token);
+      if (row && await ctx.db.get(row.device)) found.push({ token, provider: row.provider });
     }
     return found;
   },
@@ -220,10 +332,13 @@ export const send = internalAction({
     }
     // Answered or seen while it waited to be tried again: say nothing.
     if (args.attempt && args.item && !(await ctx.runQuery(internal.notify.stillToSay, args.item))) return null;
-    const registered = new Set<string>(await ctx.runQuery(internal.push.live, { tokens: args.messages.map((message) => message.to) }));
+    const registered = new Map((await ctx.runQuery(internal.push.live, { tokens: args.messages.map((message) => message.to) })).map((row) => [row.token, row.provider]));
     const messages: PushMessage[] = args.messages.filter((message) => registered.has(message.to));
     if (!messages.length) return null;
-    const results = await sendPush(messages);
+    // Android phones are sent to by Firebase itself, the rest through Expo; the results are put back in the order of the messages.
+    const direct = messages.filter((message) => registered.get(message.to) === "fcm");
+    const [fromFcm, fromExpo] = await Promise.all([direct.length ? sendFcm(direct) : [], sendPush(messages.filter((message) => registered.get(message.to) !== "fcm"))]);
+    const results = messages.map((message) => (registered.get(message.to) === "fcm" ? fromFcm : fromExpo).shift()!);
     await ctx.runMutation(internal.push.outcome, {
       results: results.map((result, index) => ({ token: messages[index].to, result: result.status === "ok" ? "ok" as const : resultFor(result.error) })),
     });
@@ -267,4 +382,35 @@ export const receipts = internalAction({
     }
     return null;
   },
+});
+
+// --- Data to an Android phone ---------------------------------------------------------------------------
+
+/**
+ * What the app on an Android phone is told with no notification of its own: the hook for a chat's or a recording's live
+ * notification, which the app updates itself. Sends `data` (strings) to each Firebase token of that phone, at most the
+ * newest per `collapseKey` while it is off; `high` wakes a sleeping phone, so a change of state, not every step. A token
+ * Google no longer knows is dropped (server/fcm.ts). Nothing happens for an iPhone, or without the service account key.
+ */
+export const sendData = internalAction({
+  args: { device: v.id("petDevices"), data: v.record(v.string(), v.string()), collapseKey: v.optional(v.string()), ttl: v.optional(v.number()), high: v.optional(v.boolean()) },
+  returns: v.null(),
+  handler: async (ctx, args): Promise<null> => {
+    const tokens = await ctx.runQuery(internal.push.fcmTokensOf, { device: args.device });
+    const results: { token: string; result: "ok" | "failed" | "gone" }[] = [];
+    for (const token of tokens) {
+      const sent = await sendAndroidData(token, args.data, { ...(args.collapseKey ? { collapseKey: args.collapseKey } : {}), ...(args.ttl ? { ttl: args.ttl } : {}), ...(args.high ? { high: true } : {}) });
+      if (sent === "gone") results.push({ token, result: "gone" });
+      else if (sent === "ok") results.push({ token, result: "ok" });
+    }
+    if (results.length) await ctx.runMutation(internal.push.outcome, { results });
+    return null;
+  },
+});
+
+export const fcmTokensOf = internalQuery({
+  args: { device: v.id("petDevices") },
+  returns: v.array(v.string()),
+  handler: async (ctx, args): Promise<string[]> =>
+    (await ctx.db.query("pushTokens").withIndex("by_device", (q) => q.eq("device", args.device)).collect()).filter((row) => row.provider === "fcm").map((row) => row.token),
 });

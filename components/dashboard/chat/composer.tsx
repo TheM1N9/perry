@@ -17,13 +17,18 @@ import { ACCESS_ICONS } from "../access-icons";
 import { CitationChips, type Citation } from "./citations";
 import { readDraft, readDraftJson, writeDraft, writeDraftJson } from "./chat-store";
 import { ModelMenu, shortModelName } from "./model-menu";
+import { ProviderIcon } from "../provider-icon";
+import { DictationNote, MicButton, useDictation } from "./dictation";
 
 export const MAX_FILES = 10;
 export const MAX_BYTES = 50 * 1024 * 1024;
 
 export type DraftHandle = { storageKey: string; read: () => string; write: (text: string) => void; citations: () => Citation[]; writeCitations: (citations: Citation[]) => void; cite: (text: string) => void };
 /** The composer's box (prompt-editor.tsx): focused, and written at the caret. */
-export type ComposerHandle = PromptHandle;
+export type ComposerHandle = PromptHandle & {
+  /** The message was sent: dictation closes with it and what it still had to write down is dropped. */
+  endDictation: () => void;
+};
 
 /** Draft/caret updates stop here. Keep this mounted even for a read-only chat. */
 export function ComposerDraft({ ref, refreshSkills, storageKey, children }: {
@@ -85,13 +90,15 @@ type Pickers = {
 };
 
 export function Composer({
-  ref, assistant, draft, onDraftChange, onCaret, onSubmit, onQueue, onStop, waiting, busy, uploading, files, onAddFiles, onRemoveFile,
+  ref, assistant, scope, draft, onDraftChange, onCaret, onSubmit, onQueue, onStop, waiting, busy, uploading, files, onAddFiles, onRemoveFile,
   suggestions, suggesting = "Commands", completing, pickers, above, editing, editingQueued, citations = [], onCitationsChange, onEditLast,
 }: {
   /** Up arrow in an empty box: edit your last message. */
   onEditLast?: () => void;
   ref?: Ref<ComposerHandle>;
   assistant: string;
+  /** Which draft the box holds (a chat, or a new one): when it changes, dictation ends and drops what it had not written down. */
+  scope?: string;
   draft: string;
   onDraftChange: (draft: string) => void;
   /** The caret's line up to the caret, as it moves: a $name is completed where it is typed. */
@@ -119,6 +126,25 @@ export function Composer({
   onCitationsChange?: (citations: Citation[]) => void;
 }) {
   const picker = useRef<HTMLInputElement>(null);
+  const editor = useRef<PromptHandle>(null);
+  /** The box has been clicked into or typed in: dictation then writes at its caret, not at the end of an untouched draft. */
+  const touched = useRef(false);
+  const dictation = useDictation(editor, touched);
+  useImperativeHandle(ref, () => ({
+    focus: (at) => editor.current?.focus(at),
+    get element() { return editor.current?.element ?? null; },
+    around: () => editor.current?.around() ?? { before: "", after: "" },
+    replaceAroundCaret: (before, after, text) => editor.current?.replaceAroundCaret(before, after, text),
+    endDictation: () => dictation.halt(),
+  }));
+  // Another chat's draft is in the box: the microphone closes, and words not yet written down are not for it.
+  const forget = useRef(dictation.forget);
+  forget.current = dictation.forget;
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) { first.current = false; return; }
+    forget.current();
+  }, [scope]);
   const [highlight, setHighlight] = useState(0);
   const [arrowed, setArrowed] = useState(false);
   const [dismissed, setDismissed] = useState(false);
@@ -180,6 +206,7 @@ export function Composer({
         )}
         onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); setDragging(true); } }}
         onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDragging(false); }}
+        onFocus={(event) => { if (editor.current?.element?.contains(event.target)) touched.current = true; }}
         onDrop={(event) => { setDragging(false); if (event.dataTransfer.files.length) { event.preventDefault(); if (!editingQueued) onAddFiles(Array.from(event.dataTransfer.files)); } }}
       >
         {citations.length > 0 && onCitationsChange && <CitationChips citations={citations} onChange={onCitationsChange} />}
@@ -193,7 +220,7 @@ export function Composer({
           <PickedFiles files={files} onRemove={onRemoveFile} disabled={Boolean(uploading || busy)} className="overflow-visible p-0" />
         </div> : <PickedFiles files={files} onRemove={onRemoveFile} disabled={Boolean(uploading)} />}
         <PromptEditor
-          ref={ref}
+          ref={editor}
           value={draft}
           onChange={onDraftChange}
           onCaret={onCaret}
@@ -212,6 +239,7 @@ export function Composer({
           autoFocus={Boolean(editing)}
           className="max-h-[40vh] min-h-[52px] w-full overflow-y-auto px-5 pt-4 pb-1"
         />
+        <DictationNote dictation={dictation} />
         <div className={cn("flex flex-wrap items-center gap-1 px-2.5 pt-1 pb-2.5", editing && "justify-end")}>
           <Tooltip>
             <TooltipTrigger render={<Button type="button" variant="ghost" size="icon" className="rounded-full text-muted-foreground" aria-label="Attach files"
@@ -223,6 +251,7 @@ export function Composer({
           <input ref={picker} type="file" multiple hidden accept={ACCEPT} onChange={(event) => { onAddFiles(Array.from(event.target.files ?? [])); event.currentTarget.value = ""; }} />
           {pickers && <ModelPickers {...pickers} />}
           <span className="ml-auto" />
+          <MicButton dictation={dictation} disabled={Boolean(editing && (uploading || busy))} />
           {uploading && <span className="nums mr-1 flex items-center gap-1.5 text-xs text-muted-foreground" role="status"><Spinner className="size-3" />Uploading {uploading.index} of {uploading.total}</span>}
           {!editing && !editingQueued && waiting && !empty && <>
             {onStop && <Hint label="Stop the reply" keys="Esc"><Button type="button" size="icon" variant="secondary" className="size-9 shrink-0 rounded-full" aria-label="Stop the reply" onClick={onStop}><SquareIcon className="size-3.5 fill-current" /></Button></Hint>}
@@ -297,7 +326,7 @@ function ModelPickers({ models, model, onModel, modelInfo, effort, onEffort, acc
       )}
       <Popover>
         <PopoverTrigger render={<Button type="button" variant="ghost" size="sm" className="h-8 max-w-56 rounded-full text-muted-foreground max-sm:text-xs" aria-label={modelInfo ? `Reply options: ${modelInfo.name}` : "Reply options"} data-model-chip />}>
-          <SlidersHorizontalIcon className="size-3.5" /><span className="truncate">{modelInfo ? shortModelName(modelInfo.name) : "Reply options"}</span>
+          {modelInfo?.engine ? <ProviderIcon engine={modelInfo.engine} className="size-3.5" aria-hidden /> : <SlidersHorizontalIcon className="size-3.5" />}<span className="truncate">{modelInfo ? shortModelName(modelInfo.name) : "Reply options"}</span>
         </PopoverTrigger>
         <PopoverContent side="top" align="start" className="w-[min(34rem,calc(100vw-2rem))] gap-0 overflow-hidden p-0" aria-label="Reply options">
           <p className="border-b px-3 py-2 text-xs text-muted-foreground">Model and thinking apply from the next reply.</p>

@@ -16,7 +16,9 @@
  *   - "Notes ready" is said for a meeting recorded here;
  *   - the Notetaker shortcut follows Settings;
  *   - while no page of the pet's is up, this computer checks in once a minute
- *     (todos:presence), so Perry knows someone is at it and that it can listen.
+ *     (todos:presence), so Perry knows someone is at it and that it can listen;
+ *   - it says when the owner is on a call or recording one (todos:calling, again
+ *     every half minute while it lasts), so Perry holds what can wait.
  *
  * Its one timer, and everything else, ends with dispose().
  */
@@ -32,8 +34,9 @@ const PRESENCE_MS = 60_000;
  * listening as the menu does. `pageUp()` says whether the pet's page is up,
  * which then checks in itself, with whether the owner is talking to him.
  * `presence()` is what a check-in says besides: idle seconds and the hotkeys held.
+ * `callActive()` says whether the call detector sees a call now.
  */
-export function appDuties({ call, meetings, notice, start, listenKeys, saveListenHotkey, pageUp, presence, onError }) {
+export function appDuties({ call, meetings, notice, start, listenKeys, saveListenHotkey, pageUp, presence, callActive, onError }) {
   let data = null;
   let paused = false;
   let connected = false;
@@ -43,6 +46,10 @@ export function appDuties({ call, meetings, notice, start, listenKeys, saveListe
   let stopAsked = null;
   let lastPresence = 0;
   let presenceBusy = false;
+  /** What Perry was last told about a call (the detector's word is `callActive()`, notice-calls.js). */
+  let callTold = false;
+  let callToldAt = 0;
+  let callBusy = false;
 
   const configure = () => {
     if (disposed || !data) return;
@@ -63,8 +70,25 @@ export function appDuties({ call, meetings, notice, start, listenKeys, saveListe
     }
   };
 
+  /** Whether the owner is on a call or recording one, told when it changes and renewed while it lasts. */
+  const reportCall = () => {
+    if (disposed || !connected || callBusy) return;
+    const active = callActive() || ["starting", "listening"].includes(meetings.state().phase);
+    if (active === callTold && (!active || Date.now() - callToldAt < RESEND_MS - 1000)) return;
+    callBusy = true;
+    let told = false;
+    Promise.resolve(call("todos:calling", { active })).then(() => { callTold = active; callToldAt = Date.now(); told = true; }, (error) => {
+      if (!disposed) onError("Could not tell Perry about the call", error);
+    }).finally(() => {
+      callBusy = false;
+      // A call began or ended while that was in flight; a failed report waits for the next tick instead.
+      if (told && !disposed) reportCall();
+    });
+  };
+
   const tick = () => {
     configure();
+    reportCall();
     if (Date.now() - lastPresence >= PRESENCE_MS - 1000) void checkIn();
   };
   const timer = setInterval(tick, RESEND_MS);
@@ -98,6 +122,8 @@ export function appDuties({ call, meetings, notice, start, listenKeys, saveListe
 
   return {
     update,
+    /** The call detector saw a call begin or end. */
+    calling: reportCall,
     /** For the end-to-end check (artifacts/one-app). */
     inspect: () => ({ data, connected, paused, answered, lastPresence }),
     dispose() {
@@ -105,6 +131,8 @@ export function appDuties({ call, meetings, notice, start, listenKeys, saveListe
       disposed = true;
       clearInterval(timer);
       data = null;
+      // Perry would hold things for three minutes more for a call that is over.
+      if (callTold) Promise.resolve(call("todos:calling", { active: false })).catch(() => {});
       // The card stops offering to listen: nothing here would keep its settings fresh.
       notice.configure({ paused: true, headsUp: false, notice: false, upcoming: [] });
     },

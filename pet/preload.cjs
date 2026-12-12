@@ -1,13 +1,26 @@
 // What the pet's page (components/pet/pet.tsx) may ask of its window, and nothing more.
 const { contextBridge, ipcRenderer } = require("electron");
 
+// Notes with words not yet saved, by note id (one each, the last to register wins): the window is about to close (pet/main.js), save them first.
+const unsaved = new Map();
+ipcRenderer.on("pet:flush-notes", () => {
+  void Promise.allSettled([...unsaved.values()].map((flush) => flush())).then(() => ipcRenderer.send("pet:flush-notes-done"));
+});
+
 contextBridge.exposeInMainWorld("perryPet", {
   meetingControls: true,
+  setNotesFlush: (id, flush) => {
+    const key = String(id);
+    unsaved.set(key, flush);
+    return () => { if (unsaved.get(key) === flush) unsaved.delete(key); };
+  },
   solid: (on) => ipcRenderer.send("pet:solid", Boolean(on)),
   moveTo: (x, y) => ipcRenderer.send("pet:move", Number(x), Number(y)),
   // A drag of him: where his body is in the window as it starts, and its end; whether he is over the circle that hides him.
   dragStart: (bodyX, bodyY) => ipcRenderer.send("pet:drag", "start", Number(bodyX), Number(bodyY)),
   dragEnd: () => ipcRenderer.send("pet:drag", "end"),
+  // His panel's size, from its free corner: "start", "move" with the size asked for, "end"; "reset" for the size it started at. His window follows, and his place says what he made of it.
+  resize: (phase, width, height) => ipcRenderer.send("pet:resize", String(phase), Number(width), Number(height)),
   onArmed: (listener) => {
     const handler = (_event, armed) => listener(Boolean(armed));
     ipcRenderer.on("pet:armed", handler);

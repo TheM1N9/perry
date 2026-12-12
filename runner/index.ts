@@ -66,20 +66,26 @@ import { ENGINE_LABELS, ENGINES, refusal, updateOf, versionIn } from "../convex/
 import { effortFor, modelFor, tierOf } from "../convex/lib/routing";
 import { skillsNamedIn } from "../convex/lib/skills";
 import {
-  defuse, optionOf, skillNote, type Access, type Engine, type EngineKind, type EngineRequest, type EngineStatus, type GeneratedImage, type NamedSkill, type PerryTools,
+  defuse, optionOf, skillNote, type Access, type Engine, type EngineKind, type EngineRequest, type EngineStatus, type GeneratedImage, type LoginFlow, type NamedSkill, type PerryTools,
   type TurnHandle, type TurnResult, type TurnSink,
 } from "./engine";
 import { createEngines } from "./engines";
 import { readable } from "./readable";
 import { review } from "./review";
-import { writeUpMeeting } from "./meeting-notes";
+import { draftFollowUp, writeUpMeeting } from "./meeting-notes";
 import { nameChat } from "./title";
 import { asNode, ensureHome, HOME, isPrebuilt, PATHS, perryFile, readRunnerConfig, steady, writeRunnerConfig, type RunnerConfig } from "./home";
 import { installCoreSkills } from "./core-skills";
 import { TurnTrace } from "./trace";
+import { appOf } from "./apps";
 import { addEngineBins, installPlan, runUpdate, updatePlan, withVersions } from "./versions";
+import { compileCacheDir } from "../pet/compile-cache.js";
 import { TURN_IDLE_MIN, TURN_MAX_MIN } from "../convex/lib/turnLimits";
 import { LIMIT_HIT, LIMITS_EVERY_MS } from "../convex/lib/usage";
+
+// Perry's compile cache (scripts/perry.ts) is for this process, which Node has already set up from it: the engines and
+// commands it starts are not handed it, or they would cache their own code into it.
+if (process.env.NODE_COMPILE_CACHE === compileCacheDir(HOME)) delete process.env.NODE_COMPILE_CACHE;
 
 const CONFIG_DIR = HOME;
 /** Finished turns not yet delivered. The folder keeps its name from before engines, so none is lost on update. */
@@ -331,7 +337,9 @@ async function main() {
         // With the newest release known and the command that updates it; never waiting to look it up.
         .then(withVersions)
         // Whether chats with other people may run on it (runner/engine.ts): the server sends them only to those that can.
-        .then((status): EngineStatus => ({ ...status, guestLockdown: engine.capabilities.guestLockdown }));
+        .then((status): EngineStatus => ({ ...status, guestLockdown: engine.capabilities.guestLockdown }))
+        // Its desktop app, found by a file check (runner/apps.ts).
+        .then((status): EngineStatus => { const app = appOf(engine.kind); return app ? { ...status, app } : status; });
     }));
     for (const status of found) {
       // Said here once, when an engine is found too old for Perry; Settings says it until it is updated.
@@ -424,16 +432,17 @@ async function main() {
   /** The owner's default engine, as the server has it; unset until chosen. */
   let defaultEngine: EngineKind | undefined;
   watch(api.engines.preferred, { token }, (engine) => { defaultEngine = engine ?? undefined; });
-  /** How much of each engine's plan is used, as the server reads it (convex/routing.ts, used). */
-  let used: Partial<Record<EngineKind, number>> = {};
-  watch(api.routing.used, { token }, (next) => { used = next ?? {}; });
+  /** The engine the owner chose for chats with other people, as the server has it; unset until chosen. */
+  let guestEngine: EngineKind | undefined;
+  watch(api.engines.guest, { token }, (engine) => { guestEngine = engine ?? undefined; });
   /**
-   * An engine for quick side turns (the reviewer, chat names), as routing
-   * would have it: the preferred one (the chat's), else the owner's default
-   * engine, else the one with the most of its plan left, among those that run
-   * them, are signed in, are not being updated and whose plan has room; with
-   * none that has room, the same order among the rest, and its own plan has
-   * the last word.
+   * An engine for quick side turns (the reviewer, chat names), only among the
+   * ones the owner chose: the preferred one (the chat's), else their default
+   * engine, else the one they chose for chats with other people, among those
+   * that run them, are signed in, are not being updated and whose plan has
+   * room; with none that has room, the same order among them, and its own
+   * plan has the last word. None of them ready: no engine, and the side
+   * turn is skipped rather than given to one the owner never chose.
    */
   /**
    * Engines that told a quick turn their plan's limit is reached, until when: passed over meanwhile, as an engine
@@ -443,9 +452,11 @@ async function main() {
   const SPENT_MS = 60 * 60_000;
   const LIMIT = /\b(usage|weekly|daily|monthly|rate|5-hour|hourly) limit|hit (your|the) [\w -]*limit|quota|out of credits|insufficient (credits|balance)|purchase more credits/i;
   /**
-   * The engines that may take a quick turn, best first: those `preferred` names (a chat's own engine, the one
-   * Settings → Meetings names), then the owner's default, then the rest by how little of their plan is used.
-   * Those with room come before those running low; one out of room, signed out, too old, updating or spent is left out.
+   * The engines that may take a quick turn, best first, only among those the owner chose: those `preferred` names
+   * (a chat's own engine, the one Settings → Meetings names), then the owner's default, then the engine for chats
+   * with other people. Those with room come before those running low; one out of room, signed out, too old,
+   * updating or spent is left out. None of them able: none, and the side turn is skipped rather than given to an
+   * engine the owner never chose.
    */
   const quickEngines = (...preferred: Array<EngineKind | undefined>): Engine[] => {
     const ready = (engine?: Engine): engine is Engine => Boolean(engine?.quickTurn && engine.capabilities.quickTurns && statuses.get(engine.kind)?.signedIn
@@ -454,13 +465,12 @@ async function main() {
       // runs on it or is being claimed for it, nor while another quick turn, even one given up on, still runs there.
       && (engine.capabilities.concurrentTurns || (![...active.values()].some((turn) => turn.engine === engine) && claiming !== engine.kind && !quickBusy(engine))));
     const roomy = (engine: Engine) => (rooms[engine.kind] ?? "room") === "room";
-    const first = [...preferred, defaultEngine].map((kind) => kind ? engines.get(kind) : undefined).filter(ready);
-    const rest = [...engines.values()].filter(ready).sort((a, b) => (used[a.kind] ?? 50) - (used[b.kind] ?? 50) || ENGINES.indexOf(a.kind) - ENGINES.indexOf(b.kind));
-    return [...new Set([...first.filter(roomy), ...rest.filter(roomy), ...first, ...rest])];
+    const chosen = [...preferred, defaultEngine, guestEngine].map((kind) => kind ? engines.get(kind) : undefined).filter(ready);
+    return [...new Set([...chosen.filter(roomy), ...chosen])];
   };
   const quickEngine = (...preferred: Array<EngineKind | undefined>): Engine | undefined => quickEngines(...preferred)[0];
   /** Whether an engine picked earlier may still take a quick turn: asked right before each, as it may be updating or busy by now. */
-  const stillQuick = (engine: Engine) => quickEngines().includes(engine);
+  const stillQuick = (engine: Engine) => quickEngines(engine.kind).includes(engine);
   /** An engine's quick turn failed: when it was for want of plan, it is passed over for a while. */
   const quickFailed = (engine: Engine, error: unknown) => {
     if (LIMIT.test(message(error))) spent.set(engine.kind, Date.now() + SPENT_MS);
@@ -785,6 +795,8 @@ async function main() {
   }, CHECKIN_MS);
   console.log(green("  connected.\n"));
 
+  /** Sign-ins under way, by engine, to hand a pasted code to (the entry goes when its sign-in ends). */
+  const signingIn = new Map<EngineKind, { id: number; flow: LoginFlow }>();
   /** Sign an engine in or out, as asked in Settings, saying what the owner must do meanwhile. */
   const handleAuth = async (request: { engine: EngineKind; id: number; kind: "login" | "logout"; method?: string }) => {
     const claimed = await client.mutation(api.engines.claimAuth, { token, engine: request.engine, id: request.id });
@@ -802,6 +814,7 @@ async function main() {
         const flow = await engine.login(request.method);
         // A sign-in can fail before it is awaited below (a bad download, say); unhandled, that would end the runner.
         flow.done.catch(() => {});
+        signingIn.set(request.engine, { id: request.id, flow });
         if (flow.interaction) await update({ status: "running", interaction: flow.interaction });
         await flow.done;
       }
@@ -812,8 +825,21 @@ async function main() {
     } catch (error) {
       await update({ status: "error", error: message(error) });
       await refreshEngines(true);
+    } finally {
+      if (signingIn.get(request.engine)?.id === request.id) signingIn.delete(request.engine);
     }
   };
+
+  // A code the owner pasted for a sign-in that waits for one goes to that engine's own CLI and nowhere else.
+  watch(api.engines.authCodes, { token }, (waiting) => {
+    for (const { engine, id } of waiting ?? []) {
+      const current = signingIn.get(engine);
+      if (current?.id !== id || !current.flow.submitCode) continue;
+      void client.mutation(api.engines.takeAuthCode, { token, engine, id })
+        .then((code) => { if (code) current.flow.submitCode?.(code); })
+        .catch((error) => console.error(red(`  could not take the sign-in code: ${message(error)}`)));
+    }
+  });
 
   watch(api.engines.queuedAuth, { token }, (requests) => {
     for (const request of requests ?? []) void handleAuth(request);
@@ -1099,12 +1125,13 @@ ${text}` } : asked;
       if (!turn?.engine || !turn.handle || stopRequested.has(steer.turnId) || stopping.has(steer.turnId) || steered.has(steer._id)) continue;
       const { engine, handle } = turn;
       const delivery = createSteerDelivery(async () => {
-        await steerRunningTurn(engine, handle, async () => {
+        const read = await steerRunningTurn(engine, handle, async () => {
           const files = await prepared(steer.attachments, turn.guest);
           if (stopRequested.has(steer.turnId) || stopping.has(steer.turnId)) throw new Error("The reply was stopped before this message could join it.");
           return { ...withText(withSkills(engine, steer.prompt, turn.guest), files.text), attachments: files.attachments };
         });
         console.log(dim(`  steered the ${engine.label} turn with a new message`));
+        return read;
       }, async (outcome) => {
         await client.mutation(api.codex.ackSteer, { token, id: steer._id, ...outcome });
       });
@@ -1520,7 +1547,7 @@ ${text}` } : asked;
     for (const request of requests ?? []) {
       if (naming.has(request.id)) continue;
       const namers = quickEngines(request.engine);
-      if (!namers.length) return;
+      if (!namers.length) continue;
       naming.add(request.id);
       void (async () => {
         if (!await client.mutation(api.titles.claim, { token, id: request.id })) return;
@@ -1552,7 +1579,6 @@ ${text}` } : asked;
   let meetingLease: ReturnType<typeof setInterval> | undefined;
   const writeMeetings = async () => {
     if (writingMeeting) return;
-    if (!quickEngine()) return;
     writingMeeting = true;
     try {
       const requests = await client.query(api.meetings.pendingNotes, { token });
@@ -1583,7 +1609,7 @@ ${text}` } : asked;
             }
           }
           const result = written
-            ? { title: written.title, markdown: written.markdown, actions: written.actions }
+            ? { title: written.title, markdown: written.markdown, expansions: written.expansions, actions: written.actions, ...(written.suggestions.length ? { suggestions: written.suggestions } : {}) }
             : { error: failures.join(" · ") || "No engine was free to write this up. The transcript is safe; try again." };
           for (let attempt = 1; ; attempt++) {
             try {
@@ -1610,8 +1636,53 @@ ${text}` } : asked;
     }
   };
   watch(api.meetings.pendingNotes, { token }, () => { void writeMeetings(); });
+
+  // The follow-up emails the owner asked for on finished calls: one answer-only turn each, on the engine that writes calls up.
+  let draftingFollowUp = false;
+  const draftFollowUps = async () => {
+    if (draftingFollowUp || !quickEngine()) return;
+    draftingFollowUp = true;
+    try {
+      for (const request of await client.query(api.meetings.pendingFollowUps, { token })) {
+        const writers = quickEngines(request.engine);
+        if (!writers.length) break;
+        const meeting = await client.mutation(api.meetings.claimFollowUp, { token, id: request.id });
+        if (!meeting) continue;
+        const failures: string[] = [];
+        let drafted: Awaited<ReturnType<typeof draftFollowUp>> | undefined;
+        for (const writer of writers) {
+          if (!stillQuick(writer)) continue;
+          try {
+            drafted = await quickly(writer, () => draftFollowUp(writer, meeting, standardPick(writer)));
+            console.log(dim(`  drafted a follow-up (${drafted.model ?? `${writer.label} default`})`));
+            break;
+          } catch (error) {
+            quickFailed(writer, error);
+            failures.push(`${writer.label}: ${message(error)}`);
+            console.log(yellow(`  could not draft a follow-up with ${writer.label}: ${message(error)}`));
+          }
+        }
+        const result = drafted ? { subject: drafted.subject, body: drafted.body } : { error: failures.join(" · ") || "No engine was free to draft this." };
+        for (let attempt = 1; ; attempt++) {
+          try {
+            await client.mutation(api.meetings.finishFollowUp, { token, id: request.id, claim: meeting.claim, ...result });
+            break;
+          } catch (error) {
+            // Past its own limit the draft is marked failed by the server (convex/meetings.ts sweep); until then this one keeps what it wrote.
+            if (attempt >= 3) { console.error(red(`  Could not save a follow-up draft: ${message(error)}`)); break; }
+            await new Promise((done) => setTimeout(done, attempt * 5000));
+          }
+        }
+      }
+    } catch (error) {
+      console.error(red(`  Could not draft a follow-up: ${message(error)}`));
+    } finally {
+      draftingFollowUp = false;
+    }
+  };
+  watch(api.meetings.pendingFollowUps, { token }, () => { void draftFollowUps(); });
   // Also retry when an engine signed in after the pending query last changed.
-  const meetingPoll = setInterval(() => { void writeMeetings(); }, 60_000);
+  const meetingPoll = setInterval(() => { void writeMeetings(); void draftFollowUps(); }, 60_000);
 
   const stop = async () => {
     subscriptionsStopped = true;

@@ -113,6 +113,17 @@ async function runsSince(ctx: QueryCtx, since: number) {
   }))).filter((item): item is typeof item & { engine: EngineKind } => item.engine !== undefined);
 }
 
+/** The engines Perry ran on this week. The latest runs are enough to say, and keep this light: the pet's query reruns as each reply streams. */
+export async function usedEngines(ctx: QueryCtx): Promise<EngineKind[]> {
+  const recent = await ctx.db.query("runs").withIndex("by_started", (q) => q.gte("startedAt", Date.now() - SHARE_MS)).order("desc").take(200);
+  const used = new Set<EngineKind>();
+  for (const run of recent) {
+    const engine = await engineOfRun(ctx, run, labelled(run) ? null : await ctx.db.get(run.conversationId));
+    if (engine) used.add(engine);
+  }
+  return [...used];
+}
+
 /**
  * Each engine's limits, for the chat and the pet to warn by, and the engines
  * Perry ran on this week: the pet warns only about those.
@@ -127,16 +138,9 @@ export const limits = query({
     const project = projectId ? await ctx.db.get(projectId) : null;
     const runnerId = project?.workspace?.runnerId ?? project?.runnerId ?? chat?.codexRunnerId;
     const merged = usageByEngine(runnerId ? runners.filter(runner => runner._id === runnerId) : runners);
-    // The latest runs are enough to say which engines are in use, and keep this light: it reruns as each reply streams.
-    const recent = await ctx.db.query("runs").withIndex("by_started", (q) => q.gte("startedAt", Date.now() - SHARE_MS)).order("desc").take(200);
-    const used = new Set<EngineKind>();
-    for (const run of recent) {
-      const engine = await engineOfRun(ctx, run, labelled(run) ? null : await ctx.db.get(run.conversationId));
-      if (engine) used.add(engine);
-    }
     return {
       engines: ENGINES.flatMap((kind) => merged[kind] ? [{ kind, usage: merged[kind] }] : []),
-      used: [...used],
+      used: await usedEngines(ctx),
     };
   },
 });

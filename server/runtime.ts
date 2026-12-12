@@ -183,7 +183,8 @@ export class Runtime {
 
   private writer(tx: Tx) {
     const store = this.store;
-    const wrote = (table: string) => { tx.writes.add(table); };
+    // Null: the write changed nothing (Store.write), so nothing that reads the table has a new answer.
+    const wrote = (table: string | null) => { if (table) tx.writes.add(table); };
     return {
       ...this.reader(tx),
       insert: async (table: string, value: Record<string, unknown>) => { tx.writes.add(table); return store.insert(table, value, undefined, tx.writes); },

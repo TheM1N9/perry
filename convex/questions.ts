@@ -13,6 +13,7 @@ import { assertDashboardKey } from "./lib/auth";
 import { pushReplaces } from "./push";
 import { saveMessages } from "./lib/agent";
 import { titleOf } from "./dashboard";
+import { touchActivity } from "./liveActivity";
 
 const question = v.object({ id: v.string(), header: v.string(), question: v.string(), options: v.array(v.object({ label: v.string(), description: v.string() })), multiple: v.optional(v.boolean()) });
 
@@ -59,6 +60,7 @@ export async function phonePrompt(ctx: QueryCtx, id: Id<"userQuestions">, index:
 /** `decider`: the device that answered, or the messaging channel, so a later answer elsewhere hears where it went. */
 async function settle(ctx: MutationCtx, request: Doc<"userQuestions">, answers: Record<string, string[]>, decider?: Decider | { by: "telegram" | "whatsapp" }) {
   await ctx.db.patch(request._id, { answers, status: "answered", ...(decider ? { answeredBy: { ...decider, at: Date.now() } } : {}) });
+  await touchActivity(ctx, request.conversationId);
   const chat = await ctx.db.get(request.conversationId);
   if (chat) await saveMessages(ctx, { threadId: chat.threadId, userId: chat.channel === "web" ? "web:dashboard" : `${chat.channel}:${chat.externalId}`, messages: [{ role: "user", content: `Answers to Perry's questions:\n${request.questions.map(q => `${q.question}\n${answers[q.id].join(", ")}`).join("\n\n")}` }] });
 }
@@ -88,6 +90,7 @@ export const request = mutation({
       else await ctx.scheduler.runAfter(0, internal.questions.promptOnTelegram, { id, index });
     }
     await ctx.scheduler.runAfter(0, internal.notify.app, { kind: "question", id, askedAt: Date.now() });
+    await touchActivity(ctx, turn.conversationId);
     return id;
   },
 });

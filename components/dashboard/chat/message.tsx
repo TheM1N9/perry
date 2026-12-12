@@ -26,6 +26,7 @@ import { BEFORE_START, MessageDeliveryStatus, deliveryText } from "./message-del
 export type ChatMessage = { attachmentKey?: string; id: string; role: string; text: string; createdAt: number; attachments: Attachment[]; pending?: boolean; delivery?: ServerMessage["delivery"]; queued?: QueuedTurn; steer?: ServerMessage["steer"]; memories?: Array<{ id: string; text: string }>; reactions?: { owner?: string; perry?: string } };
 
 function Action({ label, onClick, disabled, children }: { label: string; onClick: () => void; disabled?: boolean; children: ReactNode }) {
+  "use memo";
   return (
     <Tooltip>
       <TooltipTrigger render={<Button type="button" variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-foreground" aria-label={label} onClick={onClick} disabled={disabled} />}>
@@ -37,9 +38,34 @@ function Action({ label, onClick, disabled, children }: { label: string; onClick
 }
 
 function CopyAction({ text }: { text: string }) {
+  "use memo";
   const { copied, copy } = useCopy();
   return <Action label={copied ? "Copied" : "Copy"} onClick={() => copy(text)}>{copied ? <CheckIcon /> : <CopyIcon />}</Action>;
 }
+
+/**
+ * A saved reply stops being styled, laid out and painted once it has been scrolled out of view (content-visibility), so
+ * a chat of hundreds of loaded messages costs a streamed tick or a resize only what is in view
+ * (pingdotgg/t3code#42582). It is drawn in full first and given content-visibility only once out of view: Chrome lays
+ * out an element that gets it at its placeholder height and leaves it unpainted for a frame, which on screen is a blank
+ * flash and a jump. Out of view it keeps its last drawn height, and Chrome draws it again before it scrolls back in.
+ * Only the reply's body, full width: the actions below it sit outside the row's box (-ml-2) and would be clipped, and a
+ * bubble of yours is as wide as its words, which a skipped box has none of. The reply being written is never one.
+ */
+let awayObserver: IntersectionObserver | undefined;
+function skipWhileAway(element: HTMLDivElement | null) {
+  if (!element || typeof IntersectionObserver === "undefined") return;
+  awayObserver ??= new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (entry.isIntersecting) continue;
+      (entry.target as HTMLElement).style.contentVisibility = "auto";
+      awayObserver!.unobserve(entry.target);
+    }
+  });
+  awayObserver.observe(element);
+  return () => awayObserver?.unobserve(element);
+}
+const REMEMBERED_HEIGHT = "[contain-intrinsic-height:auto_16rem]";
 
 /**
  * One turn. Yours sit right in a quiet bubble; the assistant's run the full
@@ -69,6 +95,7 @@ export const MessageRow = memo(function MessageRow({ message, work, agents, assi
   onSaveNote?: (message: ChatMessage) => void;
   onReact?: (message: ChatMessage, emoji: string) => Promise<void>;
 }) {
+  "use memo";
   const mine = message.role === "user";
   // Not in the history until its reply saves it, so there is nothing yet to edit or branch from.
   const saved = !message.pending;
@@ -84,7 +111,7 @@ export const MessageRow = memo(function MessageRow({ message, work, agents, assi
             </BubbleContent>
           </Bubble>
         ) : (
-          <div className="w-full min-w-0">
+          <div ref={skipWhileAway} className={cn("w-full min-w-0", REMEMBERED_HEIGHT)}>
             {work && <WorkSummary work={work} state={work.status === "ok" ? "done" : "failed"} omitText={message.text}><AgentRows agents={agents ?? []} /></WorkSummary>}
             <div data-cite-text data-message-text><Markdown text={message.text} /></div>
             <AttachmentList attachments={message.attachments} />
@@ -128,6 +155,7 @@ export const MessageRow = memo(function MessageRow({ message, work, agents, assi
  * it in Brain, where a wrong one can be put right.
  */
 function FromMemory({ memories }: { memories: Array<{ id: string; text: string }> }) {
+  "use memo";
   return (
     <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground" data-memories>
       <BrainIcon className="size-3.5" aria-hidden />
@@ -163,6 +191,7 @@ export function PendingRow({ text, attachments, skills, delivery, replyingTo = f
   onEdit?: (requestId: string) => void;
   onDiscard?: (requestId: string) => void;
 }) {
+  "use memo";
   const waitingForNetwork = Boolean(failed?.retryable && failed.offline);
   return (
     <Message align="end" data-role="user" data-pending={failed ? "failed" : true}>
@@ -198,6 +227,7 @@ const FREE_SLOT: [string, string] = ["Waiting for a free slot", "Your computer i
  * "Connecting to Claude". The one live region for it: the message it is for says nothing under its bubble meanwhile.
  */
 function ReplyStage({ engine, label, detail, step, moving }: { engine?: EngineKind; label: string; detail: string; step: string; moving: boolean }) {
+  "use memo";
   return <div className="pt-2" role="status" aria-live="polite" aria-atomic="true" data-reply-stage={step}>
     <WorkLogBlock>
       <WorkLogRow title={detail} data-step={step} icon={<ProviderIcon engine={engine} aria-hidden />}
@@ -222,6 +252,7 @@ export function ReplyInProgress({ streaming, fullText = streaming, work, workFro
   /** The chat's engine, for a stage that does not name one. */
   engine?: EngineKind;
 }) {
+  "use memo";
   const before = stage && BEFORE_START.has(stage.stage) ? stage : undefined;
   // Waiting on something outside it: a free slot, or its engine's usage to reset.
   const paused = waitingForSlot || before?.stage === "held";

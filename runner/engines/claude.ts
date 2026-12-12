@@ -18,6 +18,7 @@ import { FULL_ACCESS_INSTRUCTIONS, isConfirmationRequest, toolsOfChat } from "..
 import { HOME, PATHS } from "../home";
 import { describeMachine } from "../shell";
 import { updateCommand } from "../versions";
+import { cliSignIn } from "./cli-acp";
 import { killTree } from "./process";
 
 /**
@@ -301,7 +302,7 @@ function usageOf(result: SDKResultMessage): TokenUsage {
   const usage = result.usage as { input_tokens?: number; cache_creation_input_tokens?: number; cache_read_input_tokens?: number; output_tokens?: number; output_tokens_details?: { thinking_tokens?: number } };
   const input = (usage.input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0);
   const output = usage.output_tokens ?? 0;
-  return { inputTokens: input, cachedInputTokens: usage.cache_read_input_tokens ?? 0, outputTokens: output, reasoningTokens: usage.output_tokens_details?.thinking_tokens ?? 0, totalTokens: input + output };
+  return { inputTokens: input, cachedInputTokens: usage.cache_read_input_tokens ?? 0, ...(usage.cache_creation_input_tokens !== undefined ? { cacheWriteTokens: usage.cache_creation_input_tokens } : {}), outputTokens: output, reasoningTokens: usage.output_tokens_details?.thinking_tokens ?? 0, totalTokens: input + output };
 }
 
 const modelOf = (model: ModelInfo): EngineModel => ({
@@ -312,7 +313,43 @@ const modelOf = (model: ModelInfo): EngineModel => ({
 });
 
 /** A message the owner sent while the turn runs, until Claude has read it or the turn ended without. */
-type Steer = { uuid: string; taken: () => void; missed: (error: Error) => void };
+type Steer = { uuid: string; taken: (late?: "late") => void; missed: (error: Error) => void };
+
+/** The states with which Claude Code drops a queued message without reading it. */
+const STEER_DROPPED = new Set(["cancelled", "discarded", "refused"]);
+
+/**
+ * Settle the turn's steers as soon as Claude Code shows it read one, not when the turn's result lists them
+ * (minutes later). A command_lifecycle frame says so outright: started is taken; cancelled, discarded and
+ * refused are missed, so the runner queues the message as the next turn (completed alone proves nothing: Claude
+ * also completes prompts it never started). Otherwise a frame of the turn itself that echoes the uuid is
+ * taken: the first frame after a mid-turn fold carries it. A sub-agent's frames never count. The result's own
+ * echo is read where the result is handled, which stays the fallback for a CLI that echoes nothing earlier.
+ * A steer leaves the list as it settles, so it settles once.
+ */
+function settleSteers(turn: Turn, event: SDKMessage) {
+  // command_lifecycle is not in the SDK's types yet.
+  const frame = event as { type: string; command_uuid?: unknown; state?: unknown; parent_tool_use_id?: unknown; user_message_uuids?: unknown; user_message_uuid?: unknown };
+  if (frame.type === "command_lifecycle") {
+    const steer = turn.steers.find((one) => one.uuid === frame.command_uuid);
+    if (!steer) return;
+    const dropped = typeof frame.state === "string" && STEER_DROPPED.has(frame.state);
+    if (frame.state !== "started" && !dropped) return;
+    turn.steers = turn.steers.filter((one) => one !== steer);
+    if (dropped) steer.missed(new Error("Claude Code dropped the message before reading it."));
+    // After a result the turn stays open for a message that came too late to join: read after the reply.
+    else steer.taken(turn.results > 0 ? "late" : undefined);
+    return;
+  }
+  if (frame.type === "result" || frame.parent_tool_use_id) return;
+  const echoed = Array.isArray(frame.user_message_uuids) ? frame.user_message_uuids : typeof frame.user_message_uuid === "string" ? [frame.user_message_uuid] : [];
+  if (!echoed.length) return;
+  turn.steers = turn.steers.filter((steer) => {
+    if (!echoed.includes(steer.uuid)) return true;
+    steer.taken(turn.results > 0 ? "late" : undefined);
+    return false;
+  });
+}
 
 /** A turn of a chat's live `claude`: what it has streamed and said, until its result. */
 type Turn = {
@@ -595,19 +632,34 @@ export class ClaudeEngine implements Engine {
   }
 
   /**
-   * Claude Code signs in only in its own terminal flow: the owner runs `claude
-   * auth login` on the computer. Perry shows the command and waits for
-   * `claude auth status` to say it worked.
+   * `claude auth login` runs in the runner's own hidden terminal (cliSignIn): the page it prints, and opens
+   * here too, becomes a browser interaction, with `needsCode` while the CLI waits for a pasted code. The CLI
+   * keeps the credentials; Perry reads `claude auth status` for whether it worked. If the CLI prints no page,
+   * the owner is shown the command instead, as before.
    */
   async login(): Promise<LoginFlow> {
     const binary = findClaude();
     if (!binary) throw new Error("Claude Code isn't installed on this computer. Install it, then run “claude auth login” there");
     if ((await account(binary)).loggedIn) return { interaction: null, done: Promise.resolve(), cancel: () => {} };
+    const loggedIn = async () => (await account(binary).catch(() => null))?.loggedIn === true;
+    try {
+      // As found on PATH, not the file it links to: Claude Code's launcher is the name it was started by.
+      const cli = { command: binary.file, args: [] as string[] };
+      const flow = await cliSignIn(cli, ["auth", "login"], {
+        what: "Signing in to Claude Code", terminal: "claude auth login", signedIn: loggedIn,
+        paste: /paste code here/i,
+      });
+      // The CLI ending is not enough: it must say it is signed in now.
+      return { ...flow, done: flow.done.then(async () => { if (flow.interaction && !(await loggedIn())) throw new Error("Claude Code did not sign in."); }) };
+    } catch (error) {
+      // No terminal helper here (node-pty missing, say): the owner runs the command, and Perry waits for it.
+      console.warn(`Claude Code's sign-in could not run in the background: ${message(error)}`);
+    }
     let cancelled = false;
     const done = (async () => {
       for (const until = Date.now() + LOGIN_WAIT_MS; !cancelled && Date.now() < until;) {
         await sleep(3_000);
-        if ((await account(binary).catch(() => null))?.loggedIn) return;
+        if (await loggedIn()) return;
       }
       throw new Error(cancelled ? "Signing in was cancelled" : "Claude Code was not signed in within ten minutes");
     })();
@@ -981,6 +1033,7 @@ export class ClaudeEngine implements Engine {
         }
         if (!turn) continue;
         turn.heard = true;
+        if (turn.steers.length) settleSteers(turn, event);
         if (event.type === "system" && event.subtype === "compact_boundary") {
           turn.compacted = true;
           turn.sink.onEvent?.({ type: "item", phase: "completed", item: { id: event.uuid, type: "context_compaction", status: "completed", title: "context compaction", raw: event }, atMs: Date.now() });
@@ -1075,7 +1128,8 @@ export class ClaudeEngine implements Engine {
           const read = event.user_message_uuids ?? (event.user_message_uuid ? [event.user_message_uuid] : undefined);
           turn.steers = turn.steers.filter((steer) => {
             if (read ? !read.includes(steer.uuid) : turn.interrupted) return true;
-            steer.taken();
+            // Only now: Claude Code read it after the reply it was sent into, so it belongs below that reply.
+            steer.taken("late");
             return false;
           });
           turn.sink.onEvent?.({ type: "usage", state: "partial", usage: usageOf(event) });
@@ -1204,11 +1258,11 @@ export class ClaudeEngine implements Engine {
   /**
    * The message joins the running turn at its next step (priority "next",
    * which neither stops what runs nor waits for the turn to end), as the
-   * owner's words. It settles once the turn's result says Claude read it, and
-   * fails when the turn ended first or is ending, so the runner queues it as
+   * owner's words. It settles as soon as Claude Code shows it read the message
+   * (settleSteers; the turn's result is the fallback), and fails when the turn ended first or is ending, so the runner queues it as
    * the next turn instead.
    */
-  async steer(handle: TurnHandle, steer: { prompt: string; attachments: EngineAttachment[] }): Promise<void> {
+  async steer(handle: TurnHandle, steer: { prompt: string; attachments: EngineAttachment[] }): Promise<void | "late"> {
     // Waiting to try again: it tries now, and the message becomes the chat's next turn, as when it is missed.
     const retry = this.retries.get(handle.cursor);
     if (retry?.ids.has(handle.turnId) && retry.wake) {
@@ -1219,9 +1273,9 @@ export class ClaudeEngine implements Engine {
     const turn = live?.turn;
     if (!live || !turn || turn.id !== handle.turnId || turn.ending || live.inbox.closed) throw new Error("no active turn to steer");
     const uuid = randomUUID();
-    const read = new Promise<void>((taken, missed) => turn.steers.push({ uuid, taken, missed }));
+    const read = new Promise<void | "late">((taken, missed) => turn.steers.push({ uuid, taken, missed }));
     live.inbox.push({ ...(await userMessage(steer.prompt, steer.attachments)), uuid, priority: "next" });
-    await read;
+    return await read;
   }
 
   /**

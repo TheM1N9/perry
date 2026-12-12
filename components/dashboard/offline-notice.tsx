@@ -4,7 +4,9 @@ import { WifiOffIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { useConnection } from "@/client/react";
+import { Spinner } from "@/components/ui/spinner";
 import { timeOf } from "@/lib/format";
+import { useUpdateRestarting } from "./update-run";
 
 /** A blink of the connection says nothing; this long out of reach is worth a line. */
 const QUIET_MS = 4_000;
@@ -20,6 +22,7 @@ const QUIET_MS = 4_000;
  */
 export function OfflineNotice({ banner = true }: { banner?: boolean }) {
   const connection = useConnection();
+  const updating = useUpdateRestarting();
   const [since, setSince] = useState<number | null>(null);
   useEffect(() => {
     if (connection === "connected") { setSince(null); return; }
@@ -41,13 +44,20 @@ export function OfflineNotice({ banner = true }: { banner?: boolean }) {
       // Before React's own listener on the app root, so Next's Link never starts the navigation.
       event.preventDefault();
       event.stopPropagation();
-      toast("Perry is offline", { id: "offline-link", description: "This opens once Perry is back. What's on screen stays." });
+      toast(updating ? "Updating Perry…" : "Perry is offline", { id: "offline-link", description: updating ? "This opens once Perry is back." : "This opens once Perry is back. What's on screen stays." });
     };
     document.addEventListener("click", stay, true);
     return () => document.removeEventListener("click", stay, true);
-  }, [offline]);
+  }, [offline, updating]);
 
   if (!offline || !banner) return null;
+  // Perry restarting to update is not an outage: say what is happening, and that the page reloads by itself.
+  if (updating) return (
+    <div role="status" data-update-restarting className="sticky top-0 z-10 flex items-center gap-2 border-b bg-muted px-4 py-2 text-sm text-foreground">
+      <Spinner aria-hidden className="size-4 shrink-0" />
+      <span><span className="font-medium">Updating Perry…</span> He’ll be back in a few minutes, and this page reloads by itself.</span>
+    </div>
+  );
   return (
     <div role="status" data-offline-notice className="sticky top-0 z-10 flex items-center gap-2 border-b bg-warning-soft px-4 py-2 text-sm text-warning">
       <WifiOffIcon aria-hidden className="size-4 shrink-0" />

@@ -1,7 +1,7 @@
 // From T3 Code's apps/mobile/src/features/home/thread-swipe-actions.tsx, Copyright (c) 2026 T3 Tools Inc., MIT (see licenses/t3code-LICENSE).
 // Perry's edits: lifted pieces only, for a to-do's row: an action on each side (T3's rows have theirs on the right),
 // one action a side with no Delete fallback, menus or row activation; T3's spring, full-swipe mark, action circle that
-// stretches under the finger, and its light haptic as the full swipe arms; the stock swipeable's opening on release
+// stretches under the finger, and its soft haptic as the full swipe arms; the stock swipeable's opening on release
 // read as the full swipe, as PR4's port does, and done once the finger's touch has ended; one row open at a time, as
 // PR4's list keeps it (src/t3/features/home/HomeScreen.tsx), closed by a scroll or a tap on another row too; the press
 // that ends a drag kept from opening or ticking the row (RowButton, and on the web the click swallowed too); and on a
@@ -102,7 +102,7 @@ export function TodoSwipe({ left, right, enabled, children }: { left?: SwipeActi
   const onArmed = useCallback((side: Side, on: boolean) => {
     if (on && actions.current.enabled) {
       armed.current = side;
-      haptic.light();
+      haptic.soft();
     } else if (armed.current === side) armed.current = null;
   }, []);
   const commit = useCallback((side: Side) => {

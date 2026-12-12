@@ -3,12 +3,12 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalAction, internalMutation, internalQuery, query, type ActionCtx, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { ENGINE_LABELS, ENGINES, type EngineKind } from "./lib/engines";
-import { BACKGROUND_CAP, RESET_MARGIN_MS, ROUTING_RULE, effortFor, isTier, modelFor, roomOf, route, routeGuest, type Choice, type OwnerPick, type PerryPick, type Work } from "./lib/routing";
+import { BACKGROUND_CAP, RESET_MARGIN_MS, ROUTING_RULE, effortFor, guestEngineAsk, isTier, lockedEngine, modelFor, roomOf, route, routeGuest, type Choice, type OwnerPick, type PerryPick, type Work } from "./lib/routing";
 import { modelsOf, parseModelKey } from "./lib/commands";
 import { historyOf } from "./lib/agent";
 import { sendMessage } from "./lib/telegram";
 import { FORGET_SESSION, engineLockable, engineUsable, isOnline } from "./engines";
-import { defaultEngine } from "./installation";
+import { defaultEngine, guestEngine } from "./installation";
 import { pausedAt } from "./pause";
 import { engineModels } from "./models";
 import { authenticate } from "./runner";
@@ -54,17 +54,25 @@ type Ask = {
  * and no default is chosen: the turn is then refused, asking for one.
  */
 export async function choose(ctx: QueryCtx, ask: Ask): Promise<Choice | null> {
-  const preferred = await defaultEngine(ctx);
   const runners = await liveRunners(ctx);
   const pinned = ask.runnerId ? runners.find((runner) => runner._id === ask.runnerId) : undefined;
   // A chat stays on its computer (codex.pickRunner): only the engines there will take it.
   const here = runners.filter((runner) => isOnline(runner) && (!pinned || (runner.hostname === pinned.hostname && runner.platform === pinned.platform)));
   const engines = ENGINES.filter((engine) => here.some((runner) => engineUsable(runner, engine)));
   const lockable = ask.lockdown ? ENGINES.filter(engine => here.some(runner => engineLockable(runner, engine))) : undefined;
+  const fallback = await defaultEngine(ctx);
+  // Locked-down work (the heartbeat, preparation) follows the engine the owner chose for it, else their default
+  // when that can be locked down; never one Perry picks.
+  const guest = lockable ? await guestEngine(ctx) : undefined;
+  const preferred = lockable ? lockedEngine(guest, fallback, lockable) : fallback;
   const home = ask.owner?.engine ?? ask.perry?.engine ?? ask.current ?? preferred;
+  if (lockable && !home) throw new ArgumentError(guestEngineAsk(lockable, fallback));
   if (lockable && home && !lockable.includes(home) && !engines.some(engine => lockable.includes(engine))) throw new ArgumentError("No signed-in engine can disable native tools for preparation. Sign in to Codex or Claude Code.");
   const timeZone = (await ctx.db.query("installation").first())?.timezone;
-  return route({ ...ask, ...(preferred ? { preferred } : {}), engines, ...(lockable ? { lockable } : {}), models: await engineModels(ctx), usage: usageByEngine(runners), now: Date.now(), ...(timeZone ? { timeZone } : {}) });
+  return route({
+    ...ask, ...(preferred ? { preferred } : {}), ...(guest ? { preferredIs: "the engine you chose for chats with other people" } : {}),
+    engines, ...(lockable ? { lockable } : {}), models: await engineModels(ctx), usage: usageByEngine(runners), now: Date.now(), ...(timeZone ? { timeZone } : {}),
+  });
 }
 
 /**
@@ -74,15 +82,17 @@ export async function choose(ctx: QueryCtx, ask: Ask): Promise<Choice | null> {
  */
 export async function chooseGuest(ctx: QueryCtx, chat: Doc<"conversations">, avoid?: EngineKind[]): Promise<Choice | { none: string }> {
   const preferred = await defaultEngine(ctx);
+  const guest = await guestEngine(ctx);
   const runners = await liveRunners(ctx);
   const pinned = chat.codexRunnerId ? runners.find((runner) => runner._id === chat.codexRunnerId) : undefined;
   const here = runners.filter((runner) => isOnline(runner) && (!pinned || (runner.hostname === pinned.hostname && runner.platform === pinned.platform)));
   const engines = ENGINES.filter((engine) => here.some((runner) => engineUsable(runner, engine)));
-  const lockable = ENGINES.filter((engine) => here.some((runner) => engineUsable(runner, engine) && engineLockable(runner, engine)));
+  // Every engine a computer here can lock down, signed in or not: the owner can choose one before signing in.
+  const lockable = ENGINES.filter((engine) => here.some((runner) => engineLockable(runner, engine)));
   const timeZone = (await ctx.db.query("installation").first())?.timezone;
   const owner: OwnerPick = { ...(chat.model && chat.engine ? { engine: chat.engine, model: chat.model } : {}), ...(chat.effort ? { effort: chat.effort } : {}) };
   return routeGuest({
-    ...(preferred ? { preferred } : {}), engines, lockable, owner, ...(avoid?.length ? { avoid } : {}),
+    ...(preferred ? { preferred } : {}), ...(guest ? { guest } : {}), engines, lockable, owner, ...(avoid?.length ? { avoid } : {}),
     models: await engineModels(ctx), usage: usageByEngine(runners), now: Date.now(), ...(timeZone ? { timeZone } : {}),
   });
 }
@@ -186,7 +196,16 @@ export async function taskAsk(ctx: QueryCtx, task: Doc<"tasks">, avoid?: EngineK
 /** The dashboard and direct messages resolve the same selection as the background scheduler. */
 export async function choiceForChat(ctx: QueryCtx, chat: Doc<"conversations">): Promise<Choice | null> {
   const task = chat.taskId ? await ctx.db.get(chat.taskId) : null;
-  return await choose(ctx, task ? await taskAsk(ctx, task) : chatAsk(chat));
+  // Locked-down work with no engine to lock down for it has no choice to show: the chat still opens.
+  return await chooseOrNull(ctx, task ? await taskAsk(ctx, task) : chatAsk(chat));
+}
+
+/** `choose`, with the owner-facing trouble (no engine can be locked down for this work) as no choice: for readers that only show or follow it. */
+export async function chooseOrNull(ctx: QueryCtx, ask: Ask): Promise<Choice | null> {
+  try { return await choose(ctx, ask); } catch (error) {
+    if (error instanceof ArgumentError) return null;
+    throw error;
+  }
 }
 
 /**
@@ -233,10 +252,14 @@ export const jobBlocked = internalQuery({
     if (!job) return null;
     const ask = await jobAsk(ctx, job);
     const online = (await liveRunners(ctx)).filter(isOnline);
+    // Every computer is offline: no turn is started for a runner that is not there to take it. It runs at its next time.
+    if (!online.length) return "No computer is online to run it. It runs at its next time once Perry is open on one.";
     const usable = (engine: EngineKind) => online.some((runner) => engineUsable(runner, engine));
     // No engine chosen at all: routing has nowhere to send it, whatever is signed in (a lockable Codex included).
-    const home = ask.owner?.engine ?? ask.perry?.engine ?? await defaultEngine(ctx);
-    if (!home) return NO_ENGINE_YET;
+    const lockable = ENGINES.filter((engine) => online.some((runner) => engineLockable(runner, engine)));
+    const home = ask.owner?.engine ?? ask.perry?.engine
+      ?? (ask.lockdown ? lockedEngine(await guestEngine(ctx), await defaultEngine(ctx), lockable) : await defaultEngine(ctx));
+    if (!home) return ask.lockdown ? guestEngineAsk(lockable, await defaultEngine(ctx)) : NO_ENGINE_YET;
     if (ask.lockdown) {
       return online.some((runner) => ENGINES.some((engine) => engineUsable(runner, engine) && engineLockable(runner, engine))) ? null
         : "It reads your accounts without shell or file access, which only Codex and Claude Code can do. Sign in to Codex or Claude Code and it runs at its next time.";
@@ -247,9 +270,14 @@ export const jobBlocked = internalQuery({
 
 export const forTask = internalQuery({
   args: { id: v.id("tasks"), avoid: v.optional(v.array(vEngine)) },
-  handler: async (ctx, args): Promise<Choice | null> => {
+  handler: async (ctx, args): Promise<Choice | { blocked: string } | null> => {
     const task = await ctx.db.get(args.id);
-    return task ? await choose(ctx, await taskAsk(ctx, task, args.avoid)) : null;
+    if (!task) return null;
+    // Locked-down work (an initiative's preparation) with no engine to lock down: it waits, and the owner is told why.
+    try { return await choose(ctx, await taskAsk(ctx, task, args.avoid)); } catch (error) {
+      if (error instanceof ArgumentError) return { blocked: error.message };
+      throw error;
+    }
   },
 });
 
@@ -544,7 +572,7 @@ export const rooms = query({
   },
 });
 
-/** How much of each engine's plan is used, by its fullest window: the runner's quick work goes, failing the chat's engine and the default, to the one with the most left. */
+/** How much of each engine's plan is used, by its fullest window. Runners from before quick work kept to the owner's own engines read it to pick the one with the most left; current ones don't. */
 export const used = query({
   args: { token: v.string() },
   handler: async (ctx, args): Promise<Partial<Record<EngineKind, number>>> => {

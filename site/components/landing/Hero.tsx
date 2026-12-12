@@ -4,11 +4,11 @@ import { motion, useMotionValue, useReducedMotion, useSpring, useTransform, type
 import Image from "next/image";
 import { useEffect, type ReactNode } from "react";
 import { siGooglecalendar, siGooglemeet, siWhatsapp } from "simple-icons";
-import { Clay, d, Logo, Obj } from "./bits";
+import { PerryPic, d, Logo, Obj } from "./bits";
 import { Downloads } from "./Download";
 
 /*
- * Character-led hero (Tolan, Family): Perry in clay standing on his name, the
+ * Character-led hero (Tolan, Family): Perry standing on his name, the
  * things he does floating around him as clay objects and frosted cards, all on
  * a sunlit page. On load the wordmark rises first, Perry lands on it, then the
  * objects and cards arrive in a loose wave. Afterwards each piece drifts on its
@@ -57,7 +57,7 @@ export function Hero() {
             <span className="enter wordmark block text-[34vw] text-ink md:text-[min(300px,24vw)]" style={d(120, { "--y": "40px", "--b": "12px" })}>Perry</span>
             <span className="sr-only">, the AI assistant that lives on your computer</span>
             <Layer x={x} y={y} depth={10} className="left-[-2%] top-[-78%] w-[44%] md:top-[-80%]">
-              <div className="enter" style={piece(380, { "--y": "-60px", "--s0": "0.8" })}><Clay width={260} priority className="w-full" alt="Perry, a teal platypus in clay, waving" /></div>
+              <div className="enter" style={piece(380, { "--y": "-60px", "--s0": "0.8" })}><PerryPic width={360} eager className="w-full" alt="Perry the Platypus, waving hello" /></div>
             </Layer>
           </h1>
         </div>

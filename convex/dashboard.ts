@@ -10,19 +10,21 @@ import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { action, internalMutation, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { assertDashboardKey } from "./lib/auth";
+import { NOTICE_CLASSES, noticeOn, vNotices, type NoticeClass } from "./lib/notices";
 import { problemWith, resolve as resolveShortcuts, SHORTCUT_IDS, SHORTCUTS, type ShortcutId, type Shortcuts } from "./lib/shortcuts";
 import { ABSOLUTE_PATH, stepsKey } from "./media";
 import { chatDeleted, index as indexInLibrary, storedElsewhere } from "./library";
-import { defaultAccess, defaultEngine, engineFor, type Onboarding } from "./installation";
+import { defaultAccess, defaultEngine, engineFor, guestEngine, type Onboarding } from "./installation";
 import { callName, DEFAULT_NAME, readPersona, type Persona, type PersonaVersion } from "./persona";
 import { PAUSED_ERROR, type Access } from "./lib/commands";
 import { assertRunning } from "./pause";
-import type { EngineKind } from "./lib/engines";
+import { ENGINE_LABELS, type EngineKind } from "./lib/engines";
 import type { CatalogApp, ConnectedAccount, TokenAuthOption } from "./composio";
 import { policyOf, type Policy } from "./runner";
 import { turnHealth } from "./lib/turn-health";
 import { vAccess, vEngine, vMemoryKind, vPolicy } from "./schema";
-import { pickPatch } from "./engines";
+import { engineLockable, pickPatch } from "./engines";
+import { liveRunners } from "./usage";
 import { chatRunner, engineModels } from "./models";
 import { ArgumentError } from "../server/validate";
 import { APPROVAL_TTL_MS, accessChanged } from "./approvals";
@@ -80,7 +82,7 @@ export type ChatMessage = {
   delivery?: MessageDelivery;
   queued?: QueuedTurn;
   /** The active reply this message is being prepared for, awaiting, or has joined. */
-  steer?: { runId: Id<"runs">; status: "preparing" | "pending" | "applied" };
+  steer?: { runId: Id<"runs">; status: "preparing" | "pending" | "applied" | "late" };
   /** The memories a reply said it relied on (codex.finishTurn). */
   memories?: Array<{ id: string; text: string }>;
   reactions?: { owner?: string; perry?: string };
@@ -238,12 +240,17 @@ async function riffChats(ctx: QueryCtx): Promise<Set<Id<"conversations">>> {
  * reading about as many rows as it gives: the pinned few, then a merge of each channel's newest-first index that
  * stops once the page is full. listChats' order, without collecting every chat. `wanted` narrows it (settled or not).
  */
-async function listedPage(ctx: QueryCtx, after: ChatPlace | undefined, limit: number, wanted: (chat: Doc<"conversations">) => boolean = () => true, newest = false): Promise<Doc<"conversations">[]> {
+async function listedPage(ctx: QueryCtx, after: ChatPlace | undefined, limit: number, wanted: (chat: Doc<"conversations">) => boolean = () => true, newest = false, projectId?: Id<"projects">): Promise<Doc<"conversations">[]> {
   const riff = await riffChats(ctx);
   const listed = (chat: Doc<"conversations">) => (LISTED as readonly string[]).includes(chat.channel) && !riff.has(chat._id) && wanted(chat);
   // `newest`: by last activity alone, pinned chats among the rest (the first page only).
   const place = newest ? (chat: Doc<"conversations">): ChatPlace => [0, chat.lastMessageAt, chat._id] : placeOf;
   const later = (chat: Doc<"conversations">) => !after || byPlace(place(chat), after) > 0;
+  // One project's are few: all of them, rather than every chat there is.
+  if (projectId) {
+    return (await ctx.db.query("conversations").withIndex("by_project", (q) => q.eq("projectId", projectId)).collect())
+      .filter((chat) => listed(chat) && later(chat)).sort((a, b) => byPlace(place(a), place(b))).slice(0, limit);
+  }
   const page: Doc<"conversations">[] = [];
   if (!newest && (!after || after[0] > 0)) {
     const pinned = (await ctx.db.query("conversations").withIndex("by_pinned", (q) => q.gt("pinnedAt", 0)).order("desc").collect())
@@ -369,12 +376,16 @@ export const listChatsPage = query({
    * `newest`: the most recently active, pinned or not, rather than pinned first: what to look in for new replies
    * (the pet, the desktop tray). The first page only.
    * `preview`: each chat's last message, trimmed (previewOf), for a list that shows it under the title (the phone).
+   * `projectId`: only that project's chats. Null is every chat, as unset: the phone sends it to learn whether this
+   * Perry can narrow the list before it offers to. One deleted meanwhile has none.
    */
-  args: { key: vKey, cursor: v.union(v.string(), v.null()), numItems: v.number(), search: v.optional(v.string()), settled: v.optional(v.boolean()), personal: v.optional(v.boolean()), newest: v.optional(v.boolean()), preview: v.optional(v.boolean()) },
+  args: { key: vKey, cursor: v.union(v.string(), v.null()), numItems: v.number(), search: v.optional(v.string()), settled: v.optional(v.boolean()), personal: v.optional(v.boolean()), newest: v.optional(v.boolean()), preview: v.optional(v.boolean()), projectId: v.optional(v.union(v.string(), v.null())) },
   handler: async (ctx, args): Promise<{ page: Array<ChatSummary & { snippet?: string; preview?: string }>; isDone: boolean; continueCursor: string }> => {
     assertDashboardKey(args.key);
     if (!Number.isInteger(args.numItems) || args.numItems < 1 || args.numItems > 100) throw new ArgumentError("Ask for 1 to 100 chats at a time.");
     if (args.newest && (args.cursor || args.search)) throw new ArgumentError("The newest chats come as one page, without search.");
+    const projectId = args.projectId ? ctx.db.normalizeId("projects", args.projectId) : undefined;
+    if (projectId === null) return { page: [], isDone: true, continueCursor: "" };
     let after: ChatPlace | undefined;
     if (args.cursor) {
       const [pinnedAt, lastMessageAt, id] = args.cursor.split(":");
@@ -383,11 +394,11 @@ export const listChatsPage = query({
     }
     const withPreviews = async <T extends ChatSummary>(page: T[], shown: Doc<"conversations">[]) => !args.preview ? page
       : await Promise.all(page.map(async (chat, index) => { const preview = await previewOf(ctx, shown[index]!, chat.status === "running"); return preview ? { ...chat, preview } : chat; }));
-    const wanted = (chat: Doc<"conversations">) => (args.settled === undefined || isSettled(chat) === args.settled) && (!args.personal || !chat.jobId);
+    const wanted = (chat: Doc<"conversations">) => (args.settled === undefined || isSettled(chat) === args.settled) && (!args.personal || !chat.jobId) && (!projectId || chat.projectId === projectId);
     const search = args.search?.trim().slice(0, 200) ?? "";
     if (!search) {
       // One more than asked says whether another page follows.
-      const found = await listedPage(ctx, after, args.numItems + 1, wanted, args.newest === true);
+      const found = await listedPage(ctx, after, args.numItems + 1, wanted, args.newest === true, projectId);
       const shown = found.slice(0, args.numItems);
       return { page: await withPreviews(await chatSummaries(ctx, shown), shown), isDone: found.length <= args.numItems, continueCursor: shown.length ? placeOf(shown[shown.length - 1]).join(":") : args.cursor ?? "" };
     }
@@ -829,46 +840,50 @@ export type Activity = {
  * of this chat, or with no chat given, whatever turn is running anywhere (a
  * job, a Telegram message). Null when there is nothing to say.
  */
+export async function readActivity(ctx: QueryCtx, id?: Id<"conversations">): Promise<Activity | null> {
+  const run = id
+    ? await ctx.db.query("runs").withIndex("by_conversation", (q) => q.eq("conversationId", id!)).order("desc").first()
+    : await ctx.db.query("runs").withIndex("by_status_started", (q) => q.eq("status", "running")).order("desc").first();
+  if (!run) return null;
+  const running = run.status === "running";
+  const spans = (await ctx.db.query("runSpans").withIndex("by_run", (q) => q.eq("runId", run._id)).collect())
+    .filter((span) => span.kind !== "commentary")
+    .sort((a, b) => a.startedAt - b.startedAt);
+  let step: Activity["step"];
+  let recent: Activity["recent"];
+  if (running) {
+    const asking = (await ctx.db.query("approvals")
+      .withIndex("by_status", (q) => q.eq("status", "pending").gt("createdAt", Date.now() - APPROVAL_TTL_MS))
+      .collect()).find((row) => row.conversationId === run.conversationId);
+    const live = [...spans].reverse().find((span) => span.status === "running");
+    const last = spans.at(-1);
+    const turn = await ctx.db.query("codexTurns").withIndex("by_conversation_status", (q) => q.eq("conversationId", run.conversationId).eq("status", "running")).first();
+    const ended = last ? last.startedAt + (last.durationMs ?? 0) : run.startedAt;
+    const runner = turn?.runnerId ? await ctx.db.get(turn.runnerId) : null;
+    const health = turn ? turnHealth(turn, runner, Date.now()) : null;
+    if (health?.unresponsive) step = { label: "Computer unresponsive", pose: "waiting", since: health.lastAliveAt, live: false };
+    else if (asking) step = { ...WAITING, since: asking.createdAt, live: true };
+    else if (live) step = { ...describeStep(live), since: live.startedAt, live: true };
+    else step = { ...(turn && streaming(turn) ? WRITING : STARTING), since: ended, live: false };
+    if (last && last.status !== "running" && last.kind !== "reasoning") recent = { ...describeStep(last), since: last.startedAt, endedAt: ended };
+  }
+  const chat = id ? null : await ctx.db.get(run.conversationId);
+  return {
+    conversationId: run.conversationId,
+    ...(chat ? { chat: titleOf(chat) } : {}),
+    running,
+    startedAt: run.startedAt,
+    ...(step ? { step } : {}),
+    ...(recent ? { recent } : {}),
+    summary: running ? "" : summarize(spans),
+  };
+}
+
 export const getActivity = query({
   args: { key: vKey, id: v.optional(v.id("conversations")) },
   handler: async (ctx, args): Promise<Activity | null> => {
     assertDashboardKey(args.key);
-    const run = args.id
-      ? await ctx.db.query("runs").withIndex("by_conversation", (q) => q.eq("conversationId", args.id!)).order("desc").first()
-      : await ctx.db.query("runs").withIndex("by_status_started", (q) => q.eq("status", "running")).order("desc").first();
-    if (!run) return null;
-    const running = run.status === "running";
-    const spans = (await ctx.db.query("runSpans").withIndex("by_run", (q) => q.eq("runId", run._id)).collect())
-      .filter((span) => span.kind !== "commentary")
-      .sort((a, b) => a.startedAt - b.startedAt);
-    let step: Activity["step"];
-    let recent: Activity["recent"];
-    if (running) {
-      const asking = (await ctx.db.query("approvals")
-        .withIndex("by_status", (q) => q.eq("status", "pending").gt("createdAt", Date.now() - APPROVAL_TTL_MS))
-        .collect()).find((row) => row.conversationId === run.conversationId);
-      const live = [...spans].reverse().find((span) => span.status === "running");
-      const last = spans.at(-1);
-      const turn = await ctx.db.query("codexTurns").withIndex("by_conversation_status", (q) => q.eq("conversationId", run.conversationId).eq("status", "running")).first();
-      const ended = last ? last.startedAt + (last.durationMs ?? 0) : run.startedAt;
-      const runner = turn?.runnerId ? await ctx.db.get(turn.runnerId) : null;
-      const health = turn ? turnHealth(turn, runner, Date.now()) : null;
-      if (health?.unresponsive) step = { label: "Computer unresponsive", pose: "waiting", since: health.lastAliveAt, live: false };
-      else if (asking) step = { ...WAITING, since: asking.createdAt, live: true };
-      else if (live) step = { ...describeStep(live), since: live.startedAt, live: true };
-      else step = { ...(turn && streaming(turn) ? WRITING : STARTING), since: ended, live: false };
-      if (last && last.status !== "running" && last.kind !== "reasoning") recent = { ...describeStep(last), since: last.startedAt, endedAt: ended };
-    }
-    const chat = args.id ? null : await ctx.db.get(run.conversationId);
-    return {
-      conversationId: run.conversationId,
-      ...(chat ? { chat: titleOf(chat) } : {}),
-      running,
-      startedAt: run.startedAt,
-      ...(step ? { step } : {}),
-      ...(recent ? { recent } : {}),
-      summary: running ? "" : summarize(spans),
-    };
+    return await readActivity(ctx, args.id);
   },
 });
 
@@ -1206,7 +1221,7 @@ function inFlight(conversation: Doc<"conversations">, turns: Doc<"codexTurns">[]
       const target = byId.get(steer.turnId);
       return { ...entry(steer.prompt, steer.createdAt), runId: steer.runId,
         delivery: { stage: steer.status === "applied" ? "sent" as const : "waiting" as const, engine: steer.engine ?? target?.engine, following: true as const },
-        ...(target ? { steer: { runId: target.runId, status: steer.status === "applied" ? "applied" as const : "pending" as const } } : {}) };
+        ...(target ? { steer: { runId: target.runId, status: steer.status === "applied" ? steer.late ? "late" as const : "applied" as const : "pending" as const } } : {}) };
     }),
   ];
   return items.sort((a, b) => a.at - b.at);
@@ -1597,11 +1612,12 @@ export const getLastPicks = query({
 /** Quiet hours and the day's limit for Perry's own messages (notify.ts), and what is waiting because of them. */
 export const getManners = query({
   args: { key: vKey },
-  handler: async (ctx, args): Promise<{ quietHours?: { start: string; end: string }; dailyLimit?: number; waiting: number }> => {
+  handler: async (ctx, args): Promise<{ quietHours?: { start: string; end: string }; dailyLimit?: number; waiting: number; notices: Record<NoticeClass, boolean>; quietImportant: boolean; briefAt: string }> => {
     assertDashboardKey(args.key);
     const install = await ctx.db.query("installation").first();
     const waiting = (await ctx.db.query("sent").withIndex("by_sent", (q) => q.eq("sentAt", undefined)).collect()).length;
-    return { ...(install?.quietHours ? { quietHours: install.quietHours } : {}), ...(install?.dailyLimit ? { dailyLimit: install.dailyLimit } : {}), waiting };
+    return { ...(install?.quietHours ? { quietHours: install.quietHours } : {}), ...(install?.dailyLimit ? { dailyLimit: install.dailyLimit } : {}), waiting,
+      notices: Object.fromEntries(NOTICE_CLASSES.map((kind) => [kind, noticeOn(install?.notices, kind)])) as Record<NoticeClass, boolean>, quietImportant: install?.quietImportant === true, briefAt: install?.briefAt ?? "08:00" };
   },
 });
 
@@ -1611,6 +1627,17 @@ export const setManners = mutation({
   handler: async (ctx, args): Promise<null> => {
     assertDashboardKey(args.key);
     await ctx.runMutation(internal.installation.setManners, { quietHours: args.quietHours, dailyLimit: args.dailyLimit, setting: args.setting });
+    return null;
+  },
+});
+
+/** Which of Perry's own notices may speak, and whether quiet hours let an urgent one through: Settings → Messages from Perry. */
+export const setNotices = mutation({
+  args: { key: vKey, notices: v.optional(vNotices), quietImportant: v.optional(v.boolean()), briefAt: v.optional(v.string()) },
+  returns: v.null(),
+  handler: async (ctx, args): Promise<null> => {
+    assertDashboardKey(args.key);
+    await ctx.runMutation(internal.installation.setNotices, { notices: args.notices, quietImportant: args.quietImportant, briefAt: args.briefAt });
     return null;
   },
 });
@@ -1649,6 +1676,33 @@ export const setDefaultEngine = mutation({
   handler: async (ctx, args): Promise<null> => {
     assertDashboardKey(args.key);
     await ctx.runMutation(internal.installation.setDefaultEngine, { engine: args.engine });
+    return null;
+  },
+});
+
+/** The engine chosen for chats with other people (and work that reads without shell or files), for Settings. Null until chosen. */
+export const getGuestEngine = query({
+  args: { key: vKey },
+  handler: async (ctx, args): Promise<EngineKind | null> => {
+    assertDashboardKey(args.key);
+    return (await guestEngine(ctx)) ?? null;
+  },
+});
+
+/**
+ * The owner chose the engine for chats with other people: only one that a
+ * computer can lock down (no shell, files or computer). Null goes back to the
+ * default engine, which serves them while it can be locked down.
+ */
+export const setGuestEngine = mutation({
+  args: { key: vKey, engine: v.union(vEngine, v.null()) },
+  returns: v.null(),
+  handler: async (ctx, args): Promise<null> => {
+    assertDashboardKey(args.key);
+    if (args.engine && !(await liveRunners(ctx)).some((runner) => engineLockable(runner, args.engine!))) {
+      throw new ArgumentError(`${ENGINE_LABELS[args.engine]} can't be locked down, so it can't take chats with other people.`);
+    }
+    await ctx.runMutation(internal.installation.setGuestEngine, { engine: args.engine });
     return null;
   },
 });
@@ -1928,6 +1982,8 @@ export const getStatus = query({
     pairingExpiresAt?: number;
     telegramConfigured: boolean;
     onboarding: Onboarding;
+    /** The Get started checklist in the sidebar; unset on an install that never went through the welcome page. */
+    getStarted?: { dismissed: boolean; appConnected: boolean };
     assistantName: string;
     /** Unset until the owner chooses one: the welcome page asks first. */
     defaultEngine?: EngineKind;
@@ -1957,6 +2013,7 @@ export const getStatus = query({
       pairingExpiresAt: install.pairingExpiresAt,
       telegramConfigured: Boolean(telegramToken),
       onboarding: install.onboarding,
+      ...(install.getStarted ? { getStarted: install.getStarted } : {}),
       assistantName: persona.name,
       ...(install.defaultEngine ? { defaultEngine: install.defaultEngine } : {}),
     };
@@ -2100,6 +2157,38 @@ export const finishOnboarding = mutation({
   },
 });
 
+/**
+ * The welcome page's end: what the owner chose for the assistant and wrote about themselves is saved (none of it,
+ * when they skipped "Make it yours"), onboarding is done, and the Get started checklist begins. The dashboard
+ * opens on a new chat, where the assistant greets them by name; nothing is sent to the assistant here.
+ */
+export const completeOnboarding = mutation({
+  args: { key: vKey, name: v.optional(v.string()), personality: v.optional(v.string()), userMd: v.optional(v.string()) },
+  returns: v.null(),
+  handler: async (ctx, args): Promise<null> => {
+    assertDashboardKey(args.key);
+    if (args.name !== undefined || args.personality !== undefined) {
+      await ctx.runMutation(internal.persona.writeIdentity, { name: args.name, personality: args.personality, by: "owner" });
+    }
+    const userMd = args.userMd?.trim();
+    if (userMd) await ctx.runMutation(internal.persona.writeUser, { text: userMd, by: "owner" });
+    await ctx.runMutation(internal.installation.setOnboarding, { state: "done" });
+    await ctx.runMutation(internal.installation.setGetStarted, { begin: true });
+    return null;
+  },
+});
+
+/** The Get started checklist: dismissed from the sidebar, or told an app was connected on the welcome page. */
+export const updateGetStarted = mutation({
+  args: { key: vKey, dismissed: v.optional(v.boolean()), appConnected: v.optional(v.boolean()) },
+  returns: v.null(),
+  handler: async (ctx, args): Promise<null> => {
+    assertDashboardKey(args.key);
+    await ctx.runMutation(internal.installation.setGetStarted, { dismissed: args.dismissed, appConnected: args.appConnected });
+    return null;
+  },
+});
+
 /** What the short welcome page already asked, so the first chat does not ask it again, and only that. */
 function alreadySaid(answered: { name: boolean; help: boolean }): string {
   const known = [answered.name && "what to call them", answered.help && "what they want help with"].filter(Boolean);
@@ -2114,6 +2203,7 @@ export const skipOnboarding = mutation({
   handler: async (ctx, args): Promise<null> => {
     assertDashboardKey(args.key);
     await ctx.runMutation(internal.installation.setOnboarding, { state: "skipped" });
+    await ctx.runMutation(internal.installation.setGetStarted, { begin: true });
     return null;
   },
 });
