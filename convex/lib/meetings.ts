@@ -313,7 +313,7 @@ export function joinable(url: unknown): string | undefined {
 
 const LINK = /https:\/\/[^\s"'<>)\]]+/g;
 
-export type Upcoming = { eventId: string; title: string; startsAt: number; endsAt: number; joinUrl?: string; attendees?: string[] };
+export type Upcoming = { eventId: string; title: string; startsAt: number; endsAt: number; joinUrl?: string; attendees?: string[]; description?: string };
 
 type CalendarEvent = {
   id?: unknown; summary?: unknown; status?: unknown; eventType?: unknown; location?: unknown; description?: unknown; hangoutLink?: unknown;
@@ -368,11 +368,14 @@ export function meetingsIn(data: unknown): Upcoming[] {
     const joinUrl = [event.hangoutLink, event.onlineMeeting?.joinUrl, event.onlineMeetingUrl, ...(event.conferenceData?.entryPoints ?? []).filter((point) => point.entryPointType === "video").map((point) => point.uri), ...(text.match(LINK) ?? [])]
       .map(joinable).find(Boolean);
     if (!joinUrl && !others.length) continue;
+    const about = [event.description, event.bodyPreview].find((part): part is string => typeof part === "string" && part.trim().length > 0);
     found.push({
       eventId: event.id,
       title: (typeof event.summary === "string" && event.summary.trim().slice(0, 160)) || (typeof event.subject === "string" && event.subject.trim().slice(0, 160)) || "Meeting",
       startsAt, endsAt,
       ...(joinUrl ? { joinUrl } : {}),
+      // Markup and the join instructions every invitation carries are cut: what is left is what someone wrote.
+      ...(about ? { description: about.replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&#39;/g, "'").replace(/&amp;/g, "&").replace(LINK, " ").replace(/\s+/g, " ").trim().slice(0, 500) } : {}),
       ...(others.length ? { attendees: others.map((person) => String(person.displayName ?? person.email ?? person.emailAddress?.name ?? person.emailAddress?.address ?? "")).filter(Boolean).slice(0, 30) } : {}),
     });
   }

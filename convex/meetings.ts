@@ -4,6 +4,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { action, internalAction, internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { assertDashboardKey } from "./lib/auth";
 import { calendarItems, calendarPage, checkTemplate, chatRequestId, guidanceOf, joinable, meetingsIn, nameSegments, onlyAttendee, snippetAround, speakerName, templateChoices, templateOf, transcriptText, withSpeakers, wordsOf, writtenUp, TEMPLATES_MAX, TYPED_HEADING, type CustomTemplate, type MeetingTemplate, type Speakers, type TemplateChoice, type TypedMark, type Upcoming } from "./lib/meetings";
+import { decisionsIn, sameMeetings } from "./lib/brief";
 import { noteHref } from "./lib/notes";
 import { timezoneOf } from "./jobs";
 import { insertPage, removePage, scrubbed, writePage } from "./pages";
@@ -771,20 +772,45 @@ export const setTyped = mutation({
     assertDashboardKey(args.key);
     const meeting = await ctx.db.get(args.id);
     if (!meeting || meeting.typed !== undefined || meeting.status === "done" || meeting.status === "failed") return null;
-    const now = Date.now();
-    const last = (meeting.endedAt ?? now) - meeting.startedAt;
-    const before = [...(meeting.typedMarks ?? [])];
-    const typedMarks = args.lines.slice(-MOST_MARKS).flatMap((line) => {
-      const text = line.text.trim().slice(0, MARK_CHARS);
-      if (!text) return [];
-      if (line.ago === undefined || !Number.isFinite(line.ago)) {
-        const known = before.findIndex((mark) => mark.text === text);
-        return known < 0 ? [] : [before.splice(known, 1)[0]];
-      }
-      return [{ text, at: Math.round(Math.min(last, Math.max(0, now - Math.max(0, line.ago) - meeting.startedAt))) }];
-    });
-    await ctx.db.patch(args.id, { typedMarks });
+    await ctx.db.patch(args.id, { typedMarks: markedLines(meeting, args.lines) });
     return null;
+  },
+});
+
+/** The lines of notes with the time each was written, as kept on the meeting (see setTyped). */
+function markedLines(meeting: Doc<"meetings">, lines: Array<{ text: string; ago?: number }>): TypedMark[] {
+  const now = Date.now();
+  const last = (meeting.endedAt ?? now) - meeting.startedAt;
+  const before = [...(meeting.typedMarks ?? [])];
+  return lines.slice(-MOST_MARKS).flatMap((line) => {
+    const text = line.text.trim().slice(0, MARK_CHARS);
+    if (!text) return [];
+    if (line.ago === undefined || !Number.isFinite(line.ago)) {
+      const known = before.findIndex((mark) => mark.text === text);
+      return known < 0 ? [] : [before.splice(known, 1)[0]];
+    }
+    return [{ text, at: Math.round(Math.min(last, Math.max(0, now - Math.max(0, line.ago) - meeting.startedAt))) }];
+  });
+}
+
+/**
+ * The notes written on the phone while it records (the phone has no note editor of its own): the words go onto the
+ * meeting's page as the dashboard's editor saves them, and each line's time is kept as setTyped does, in one write.
+ * Taken until the first write-up has the notes. `from` is the words the phone last wrote there ("" at first): a page that
+ * has changed since (typed in the dashboard meanwhile) is not overwritten, and false comes back.
+ */
+export const setPhoneNotes = mutation({
+  args: { key: vKey, id: v.id("meetings"), from: v.string(), content: v.string(), lines: v.array(v.object({ text: v.string(), ago: v.optional(v.number()) })) },
+  returns: v.boolean(),
+  handler: async (ctx, args) => {
+    assertDashboardKey(args.key);
+    const meeting = await ctx.db.get(args.id);
+    if (!meeting || meeting.typed !== undefined || meeting.status === "done" || meeting.status === "failed") return true;
+    const note = meeting.noteId ? await ctx.db.get(meeting.noteId) : null;
+    if (note && note.content !== args.from && note.content !== args.content) return false;
+    if (note) await writePage(ctx, note, { content: args.content }, { by: "owner" });
+    await ctx.db.patch(args.id, { typedMarks: markedLines(meeting, args.lines) });
+    return true;
   },
 });
 
@@ -814,6 +840,49 @@ export const rename = mutation({
     const note = meeting.noteId ? await ctx.db.get(meeting.noteId) : null;
     if (note) await writePage(ctx, note, { title }, { by: "owner" });
     return null;
+  },
+});
+
+/** One promise made in a meeting: who, the words it stands on, and the to-do it became, if it did. */
+export type Commitment = {
+  meeting: Id<"meetings">; title: string; startedAt: number; index: number;
+  text: string; owner?: string; quote?: string; at?: number;
+  todo?: { id: Id<"todos">; done: boolean };
+  /** It was made a to-do; `todo` is missing when the owner has since deleted that to-do. */
+  added?: true;
+};
+const COMMITMENT_MEETINGS = 300;
+
+/**
+ * Every action item taken on in the owner's meetings, newest meeting first, in one list: the Commitments view. An item has
+ * what its write-up gave it (an owner only when the call named one, the words it came from, the moment), never more: a
+ * due date is not made up, and an owner is not guessed. One with a to-do is done when that to-do is ticked.
+ * TODO(#602): nudge the owner about theirs as they come due, once the proactive notices exist.
+ */
+export const commitments = query({
+  args: { key: vKey, limit: v.optional(v.number()) },
+  handler: async (ctx, args): Promise<{ items: Commitment[]; more: boolean }> => {
+    assertDashboardKey(args.key);
+    const limit = Math.min(200, Math.max(1, Math.floor(args.limit ?? 50)));
+    const items: Commitment[] = [];
+    let more = false;
+    // Read newest first and stop at the page: a long history is never loaded whole.
+    let read = 0;
+    outer: for await (const meeting of ctx.db.query("meetings").withIndex("by_started").order("desc")) {
+      if (++read > COMMITMENT_MEETINGS) break;
+      if (meeting.status !== "done") continue;
+      for (const [index, action] of (meeting.actions ?? []).entries()) {
+        if (items.length >= limit) { more = true; break outer; }
+        const todo = action.todoId ? await ctx.db.get(action.todoId) : null;
+        items.push({
+          meeting: meeting._id, title: meeting.title, startedAt: meeting.startedAt, index, text: action.text,
+          ...(action.owner ? { owner: action.owner } : {}), ...(action.quote ? { quote: action.quote } : {}), ...(action.at !== undefined ? { at: action.at } : {}),
+          ...(todo ? { todo: { id: todo._id, done: todo.doneAt !== undefined } } : {}),
+          ...(action.todoId ? { added: true as const } : {}),
+        });
+      }
+    }
+    return { items, more };
   },
 });
 
@@ -1204,10 +1273,24 @@ export const worthReading = internalQuery({
   },
 });
 
+/** A meeting moved by less than this is not worth a word. */
+const MOVED_MS = 10 * 60_000;
+/** Changes are told for meetings starting within this time from now. */
+const CHANGE_WITHIN_MS = 7 * 24 * 3_600_000;
+
+/** "Tue 15:00", on the owner's clock. */
+const calendarTime = (at: number, timezone: string) => new Date(at).toLocaleString("en-GB", { timeZone: timezone, weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false });
+
+/** A change to a meeting that has not started and is within the week: a heads-up, once for that change. */
+async function calendarChanged(ctx: MutationCtx, key: string, before: Doc<"upcomingMeetings">, text: string, now: number) {
+  if (before.startsAt <= now || before.startsAt > now + CHANGE_WITHIN_MS) return;
+  await ctx.scheduler.runAfter(0, internal.notify.notice, { kind: "headsUp", key, text, topic: `cal-${before._id}` });
+}
+
 /** What the calendar says now, over what it said: a dismissal stays with its event, and an event no longer there goes. */
 export const replaceUpcoming = internalMutation({
   args: {
-    events: v.array(v.object({ eventId: v.string(), title: v.string(), startsAt: v.number(), endsAt: v.number(), joinUrl: v.optional(v.string()), attendees: v.optional(v.array(v.string())) })),
+    events: v.array(v.object({ eventId: v.string(), title: v.string(), startsAt: v.number(), endsAt: v.number(), joinUrl: v.optional(v.string()), attendees: v.optional(v.array(v.string())), description: v.optional(v.string()) })),
     calendar: v.optional(v.object({ at: v.number(), sources: v.array(v.string()) })),
   },
   returns: v.null(),
@@ -1217,12 +1300,25 @@ export const replaceUpcoming = internalMutation({
     const rows = await ctx.db.query("upcomingMeetings").collect();
     const seen = new Set(args.events.map((event) => event.eventId));
     const byEvent = new Map(rows.map((row) => [row.eventId, row]));
-    for (const row of rows) if (!seen.has(row.eventId)) await ctx.db.delete(row._id);
+    const timezone = install?.timezone ?? "UTC";
+    const now = Date.now();
+    // Told of only while the calendar is read from the same places as before: one disconnected takes its events away, and they were not cancelled.
+    const before = install?.meetingCalendar;
+    const same = Boolean(args.calendar && before && !before.error && args.calendar.sources.length === before.sources.length && args.calendar.sources.every((source) => before.sources.includes(source)));
+    const gone = rows.filter((row) => !seen.has(row.eventId));
+    for (const row of gone) {
+      await ctx.db.delete(row._id);
+      // A few, for something yet to start; a read that lost many at once is not the calendar's doing.
+      if (same && gone.length <= 3) await calendarChanged(ctx, `cal:${row._id}:gone:${row.startsAt}`, row, `“${row.title}” (${calendarTime(row.startsAt, timezone)}) was moved or removed from your calendar.`, now);
+    }
     for (const event of args.events) {
       const row = byEvent.get(event.eventId);
       if (!row) await ctx.db.insert("upcomingMeetings", event);
       // Moved to another time, it is a new heads-up.
-      else await ctx.db.patch(row._id, { ...event, ...(row.startsAt !== event.startsAt ? { dismissedAt: undefined } : {}) });
+      else {
+        await ctx.db.patch(row._id, { description: undefined, ...event, ...(row.startsAt !== event.startsAt ? { dismissedAt: undefined } : {}) });
+        if (same && Math.abs(row.startsAt - event.startsAt) >= MOVED_MS) await calendarChanged(ctx, `cal:${row._id}:moved:${event.startsAt}`, row, `“${event.title}” moved from ${calendarTime(row.startsAt, timezone)} to ${calendarTime(event.startsAt, timezone)}.`, now);
+      }
     }
     if (install && args.calendar) await ctx.db.patch(install._id, { meetingCalendar: args.calendar });
     return null;
@@ -1238,6 +1334,43 @@ export const recommendations = query({
     const events = (await ctx.db.query("upcomingMeetings").collect())
       .filter((event) => event.endsAt > now).sort((a, b) => a.startsAt - b.startsAt).slice(0, 20);
     return { events, calendar: install?.meetingCalendar ?? null, enabled: install?.meetingHeadsUp !== false };
+  },
+});
+
+/** What a brief says of the earlier meetings that are this one again, and what is left from them. */
+export type Brief = {
+  agenda?: string;
+  before: Array<{ id: Id<"meetings">; title: string; startedAt: number; decisions: string[] }>;
+  open: Array<{ text: string; owner?: string; meeting: Id<"meetings">; title: string }>;
+};
+
+/**
+ * The brief for a calendar meeting: the last meetings with the same title or someone in common, what was decided there,
+ * and the action items from them that are still undone (one with a to-do is undone until that to-do is ticked). Read when
+ * opened on the Meetings page, from what is stored: no engine turn.
+ * TODO(#602): say it once, shortly before the meeting, in the pet and as a phone notice, once the proactive notices exist.
+ */
+export const brief = query({
+  args: { key: vKey, eventId: v.string() },
+  handler: async (ctx, args): Promise<Brief | null> => {
+    assertDashboardKey(args.key);
+    const event = await ctx.db.query("upcomingMeetings").withIndex("by_event", (q) => q.eq("eventId", args.eventId)).first();
+    if (!event) return null;
+    const past = (await ctx.db.query("meetings").withIndex("by_started").order("desc").take(300)).filter((meeting) => meeting.status === "done" && meeting.startedAt < event.startsAt && meeting.eventId !== event.eventId);
+    const same = sameMeetings(event, past);
+    const before: Brief["before"] = [];
+    const open: Brief["open"] = [];
+    for (const meeting of same) {
+      const note = meeting.noteId ? await ctx.db.get(meeting.noteId) : null;
+      before.push({ id: meeting._id, title: meeting.title, startedAt: meeting.startedAt, decisions: note ? decisionsIn(note.content) : [] });
+      for (const action of meeting.actions ?? []) {
+        const todo = action.todoId ? await ctx.db.get(action.todoId) : null;
+        // Ticked off, or a to-do the owner deleted: not open.
+        if (action.todoId && (!todo || todo.doneAt !== undefined)) continue;
+        if (open.length < 8) open.push({ text: action.text, ...(action.owner ? { owner: action.owner } : {}), meeting: meeting._id, title: meeting.title });
+      }
+    }
+    return { ...(event.description ? { agenda: event.description } : {}), before, open };
   },
 });
 

@@ -2,6 +2,7 @@ import { ACCESSES } from "../../convex/lib/commands";
 import type { EngineModel, EngineStatus, LoginFlow } from "../engine";
 import { AcpEngine, modelsOr, waitForSignIn, type AcpLaunch } from "./acp";
 import { updateCommand } from "../versions";
+import { cliSignIn } from "./cli-acp";
 import { commandOf, killTree, runCli, spawnEngine } from "./process";
 
 /**
@@ -173,7 +174,13 @@ export class GrokEngine extends AcpEngine {
       };
     }
     killTree(child, "SIGKILL");
-    const waiting = waitForSignIn(async () => { this.listed = null; return (await this.status()).signedIn; }, "Signing in to Grok");
+    // No device code (single sign-on): the browser sign-in, whose page the hidden terminal shows; else the owner runs `grok login`.
+    const signedIn = async () => { this.listed = null; return (await this.status()).signedIn; };
+    try {
+      const flow = await cliSignIn({ command: this.cli.command, args: this.cli.args }, ["login", "--oauth"], { env: ENV, what: "Signing in to Grok", terminal: "grok login", signedIn });
+      return { ...flow, done: finish(flow.done) };
+    } catch { /* no terminal helper here: the command below */ }
+    const waiting = waitForSignIn(signedIn, "Signing in to Grok");
     return { interaction: { type: "terminal", command: "grok login" }, done: finish(waiting.done), cancel: waiting.cancel };
   }
 

@@ -5,7 +5,7 @@
  * what is on screen stays put as they come in.
  */
 import { memo, useEffect, useRef, useState } from "react";
-import { Image, Keyboard, Platform, Pressable, useWindowDimensions, View, type GestureResponderEvent } from "react-native";
+import { Keyboard, Platform, Pressable, useWindowDimensions, View, type GestureResponderEvent } from "react-native";
 import type { SharedValue } from "react-native-reanimated";
 import { useConnection, useOptionalQuery, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
@@ -23,6 +23,7 @@ import { ThreadThinkingRow } from "~/t3/features/threads/thread-work-log";
 import { THREAD_FEED_MAINTAIN_SCROLL_AT_END, THREAD_FEED_MAINTAIN_SCROLL_AT_END_THRESHOLD } from "~/t3/features/threads/threadFeedEndFollow";
 import { MobileEnrichedMarkdownText } from "~/t3/native/EnrichedMarkdownText";
 import { useUniwindTheme } from "~/t3/lib/useUniwindTheme";
+import { Picture } from "~/ui/picture";
 import { FeedList, type FeedListRef } from "./feed-list";
 import { deliveryLabel, outgoingLabel, useThrottled, when } from "./labels";
 import { isWaiting, type Outgoing } from "./outbox";
@@ -52,6 +53,18 @@ export type Entry =
   /** `after`: the last reply saved since the first run seen here. */
   | { kind: "live"; key: string; id: Id<"conversations">; since?: number; after?: string }
   | { kind: "failure"; key: string; failure: { error?: string; errorCode?: string } };
+
+/**
+ * LegendList estimates a row it has not measured from the average of its type. Messages of one length class share
+ * a type; from about 4,000 characters up, heights differ too much for an average, so each message is its own type
+ * (T3's getItemType, MessagesTimeline.tsx), which stops the scroll jumps and re-layout loops a bad estimate causes.
+ */
+export function feedItemType(entry: Entry): string {
+  if (entry.kind !== "message" && entry.kind !== "outgoing") return entry.kind;
+  const [role, length] = entry.kind === "message" ? [entry.message.role, entry.message.text.length] : ["user", entry.outgoing.text.length];
+  const bucket = Math.max(0, Math.floor(Math.log2(length / 1000)));
+  return bucket < 2 ? `message:${role}:${bucket}` : `message:${entry.key}`;
+}
 
 /** Memoized: the chat screen redraws for its keyboard, composer and docks, and the list needs none of that. */
 export const ChatFeed = memo(function ChatFeed({ chatKey, entries, server, onRetry, onDiscard, header, onAtEndChange, onStartReached,
@@ -144,7 +157,7 @@ export const ChatFeed = memo(function ChatFeed({ chatKey, entries, server, onRet
         maintainVisibleContentPosition
         data={entries}
         keyExtractor={(entry) => entry.key}
-        getItemType={(entry) => entry.kind === "message" ? `message:${entry.message.role}` : entry.kind === "outgoing" ? "message:user" : entry.kind}
+        getItemType={feedItemType}
         renderItem={renderItem}
         drawDistance={500}
         keyboardShouldPersistTaps="always"
@@ -205,7 +218,7 @@ function Photos({ items, server, mine }: { items: Shown[]; server: Server; mine:
       {photos.map((item, index) => {
         const uri = uriOf(item);
         return (
-          <Image key={index} accessibilityLabel={item.fileName} accessibilityIgnoresInvertColors resizeMode="cover"
+          <Picture key={index} accessibilityLabel={item.fileName} accessibilityIgnoresInvertColors contentFit="cover" recyclingKey={uri}
             className="rounded-[14px] bg-subtle" style={{ width: 220, aspectRatio: 1.3 }}
             source={!item.local ? { uri, headers: { authorization: `Bearer ${server.key}` } } : { uri }} />
         );

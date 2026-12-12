@@ -1,5 +1,6 @@
 /** The paired server and this phone's key, in the Keychain or Keystore. Only ever add to it: an older version of the app may read it (src/chats/kept.ts). */
 import * as SecureStore from "expo-secure-store";
+import { forgetForIntents, keepForIntents } from "~/intents/session";
 
 const NAME = "perry.server";
 /** Kept when unpairing, so pairing again replaces this phone's old device. */
@@ -9,9 +10,15 @@ const ANYWHERE = "perry.anywhere";
 
 /** At once, so the app opens on its first screen, not on a wait for it. */
 export const readStored = () => SecureStore.getItem(NAME);
-export const writeStored = (value: string) => SecureStore.setItemAsync(NAME, value);
-export const clearStored = async () => { await Promise.all([SecureStore.deleteItemAsync(NAME), SecureStore.deleteItemAsync(ANYWHERE)]); };
+export const writeStored = async (value: string) => { await SecureStore.setItemAsync(NAME, value); await keepForIntents(value); };
+export const clearStored = async () => { await Promise.all([SecureStore.deleteItemAsync(NAME), SecureStore.deleteItemAsync(ANYWHERE), forgetForIntents()]); };
 export const readAnywhere = () => SecureStore.getItem(ANYWHERE);
 export const writeAnywhere = (value: string) => SecureStore.setItemAsync(ANYWHERE, value, { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY });
 export const readInstallId = () => SecureStore.getItemAsync(INSTALL);
 export const writeInstallId = (value: string) => SecureStore.setItemAsync(INSTALL, value);
+
+/** A pairing made before the intents existed has no copy for them yet: once at launch, not only when it next changes. */
+{
+  const paired = readStored();
+  if (paired) void keepForIntents(paired);
+}

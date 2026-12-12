@@ -18,12 +18,14 @@ import { api } from "@/convex/_generated/api";
 import { whyNotSettle } from "@/lib/settled";
 import { HealthNotice } from "~/chats/health-notice";
 import { NoEngineNotice } from "~/chats/no-engine";
+import { WhileAway } from "~/chats/while-away";
 import { VersionSkewNotice } from "~/updates/skew-notice";
 import { readCachedChatsNow, writeCachedChats, type CachedChat } from "~/chats/cache";
 import type { ChatListItem } from "~/chats/contract";
 import { chatLabel, chatLine, when } from "~/chats/labels";
 import { isWaiting, outboxFor, useOutbox } from "~/chats/outbox";
 import { useChatPages } from "~/chats/pages";
+import { FirstChats, useFirstRun } from "~/chats/first-chats";
 import { openNewChat, takeBack, useQuiet } from "~/chats/picks";
 import { NO_PROJECT, Pill, ProjectMenu } from "~/chats/project-menu";
 import { useProjects, useShownProject } from "~/chats/projects";
@@ -350,6 +352,9 @@ export default function Chats() {
   // Every row last time's, in the same order: the list is last time's too.
   const previous = builtRows.current.list;
   const rows = built.length === previous.length && built.every((row, index) => row === previous[index]) ? previous : built;
+  // The first run: until there has been a chat, Perry cheers and offers three things to ask (~/chats/first-chats.tsx).
+  const [firstRun, endFirstRun] = useFirstRun(serverId);
+  useEffect(() => { if (firstRun && rows.length > 0) endFirstRun(); }, [firstRun, rows.length, endFirstRun]);
   builtRows.current = { list: rows, byId: nextBuilt };
 
   // T3's title: Perry's name, or Perry's status in its place while something is wrong.
@@ -377,6 +382,7 @@ export default function Chats() {
         {connection.status === "outdated" || connection.status === "unauthorized" ? <ConnectionBanner /> : null}
         <VersionSkewNotice />
         {offline ? null : <HealthNotice serverKey={key} />}
+        {offline ? null : <WhileAway serverKey={key} serverId={serverId} />}
         {offline ? null : <NoEngineNotice serverKey={key} />}
         {projects && projectsKnown && (!search || project) ? (
           <View className="-mt-1 flex-row gap-2">
@@ -409,7 +415,10 @@ export default function Chats() {
   );
   // Never a spinner without a connection: the kept list, or a plain offline state (deriveHomeEmptyState). The first
   // moment of loading shows nothing, so a quick answer never flashes "Loading chats".
-  const empty = (error && !offline) || (loadingFirst && !offline && !loadingShown) ? null : (
+  const welcome = firstRun && !offline && !emptyState.loading && !search && !project && !settledCount.value;
+  const empty = (error && !offline) || (loadingFirst && !offline && !loadingShown) ? null : welcome ? (
+    <View className="flex-1 items-center justify-center"><View className="w-full max-w-[430px]"><FirstChats serverId={serverId} onStart={endFirstRun} /></View></View>
+  ) : (
     <View className="flex-1 items-center justify-center px-8 py-8">
       <View className="w-full max-w-[430px]">
         {/* Without Perry and nothing kept: why, in the same words as the notice, and Try again. */}

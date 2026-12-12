@@ -2,6 +2,7 @@
  * Links from outside the app, before the router takes them. While paired, a pairing link stays where the app is and
  * is asked about there (src/perry/pair-link-sheet.tsx): the pair screen is shut while a pairing lasts.
  */
+import { routeNotesLink } from "~/intents/notes";
 import { isPairedUp, pairLinkOf } from "~/perry/pair-link";
 import { sentSomewhere } from "~/perry/sent";
 import { restarted } from "~/updates/restarted";
@@ -9,6 +10,9 @@ import { restarted } from "~/updates/restarted";
 export function redirectSystemPath({ path, initial }: { path: string; initial: boolean }): string | null {
   // Restarted into an update, the app is named the link it was first opened with: it goes back to where it was instead.
   if (initial && restarted) return "/";
+  // Siri's Start and Stop taking notes (src/intents/notes.ts); unpaired, the screen is shut and the pairing shows.
+  const notes = routeNotesLink(path, initial);
+  if (notes !== undefined) return notes;
   // Back after a while the app opens on New chat, unless a link says where to go.
   if (!initial) sentSomewhere();
   if (!initial && isPairedUp() && pairLinkOf(path) !== null) return null;

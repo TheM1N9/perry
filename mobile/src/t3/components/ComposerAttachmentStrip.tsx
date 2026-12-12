@@ -2,8 +2,9 @@
 // Perry's edits: its own attachments (a photo, a file or a voice note picked on the phone, uploaded when the message
 // is sent: no upload badges, previews, videos or pasted images), a symbol for a file in place of T3's file-type
 // icons, and Remove says what it removes.
-import { Image, ScrollView, View, Pressable } from "react-native";
+import { ScrollView, View, Pressable } from "react-native";
 
+import { Picture } from "~/ui/picture";
 import { SymbolView } from "./ui/AppSymbol";
 import { AppText as Text } from "./ui/AppText";
 import { useGT } from "../lib/gt";
@@ -33,13 +34,13 @@ function ComposerAttachmentThumbnail(props: {
   const style = { width: props.size, height: props.size, borderRadius: props.borderRadius };
   if (attachment.mimeType.startsWith("image/")) {
     return (
-      <Image
+      <Picture
         accessibilityLabel={attachment.name}
         accessibilityIgnoresInvertColors
         source={{ uri: attachment.uri }}
         style={style}
         className="bg-subtle"
-        resizeMode="cover"
+        contentFit="cover"
       />
     );
   }

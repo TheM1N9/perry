@@ -303,6 +303,44 @@ To check on a phone: start a recording and lock the phone (lock screen and Dynam
 there, then Stop (the notes open when the app is next shown); also with Live Activities switched off in Settings → Perry (recording
 still works), and after force-quitting the app mid-recording (the activity goes when a button is pressed or the app next opens).
 
+### The share sheet
+
+Share a link, photo, PDF, file or text from any app to **Perry**: a small sheet asks where it goes (New chat, Add as to-do, or one
+of the recent chats) and takes an optional note. iPhone: a share extension (`plugins/share/`, plain SwiftUI, no React Native,
+bundle id `app.perry.mobile.share`) copies what was shared into an App Group folder (`group.app.perry.mobile`; files are
+cloned on disk, never read into memory, so a large video costs the extension no more than a small photo) and the app sends it
+from `src/share/inbox.tsx`: into the chat outbox (uploads, waiting without a connection and retry are the outbox's) or as a
+to-do; a to-do that can't be added for want of a connection stays queued until the app is next in front. iOS gives an extension
+no background time to reach the computer, and none to start the app, so with Perry closed the share waits in the folder and a
+notification says "Open Perry to send it"; with the app running (even in the background) it goes at once. The extension lists the
+recent chats the app last wrote for it. Android: an `ACTION_SEND` filter on the main activity; the app opens New chat with the
+text and files in the box (`modules/perry-share/android`).
+
+The extension needs the **App Group**, which Xcode registers for the team that signs the app and the extension (set it on the
+`Perry` and `PerryShareExtension` targets): a paid Apple Developer account. With a free Apple ID build with
+`PERRY_IOS_SHARE=off` (as `PERRY_IOS_PUSH=off`), which leaves the extension out.
+
+To check on a phone: share a link from Safari, a photo from Photos and a PDF from Files, to a new chat, a recent chat and as a
+to-do, with and without a note; with the computer off (the share is kept and goes when it is back), with the app closed and
+open; and from an Android share menu.
+
+## Siri, Shortcuts and the Action button
+
+iPhone only. App Intents for "Ask Perry", "Add a to-do", "What's on my list today?", "Start taking notes" and "Stop taking
+notes" (`plugins/app-intents/`), found in Siri, Shortcuts, Spotlight and the Action button. The plugin copies two Swift files into
+the app's own target at prebuild: no extension, no App Group, no entitlement, and no React Native in them. "Add a to-do" and
+"Today" call Perry straight from Swift (`PerryClient.swift`: every address asked at once, then one call) and answer in a
+second or two with the app still closed. "Ask", "Start" and "Stop" open the app on `perry://intent/…`
+(`src/app/(paired)/intent/ask.tsx`, `src/intents/notes.ts`, which hands the word to the recording screen).
+
+They reach Perry by a Keychain item of their own (`src/intents/session.ts`), kept in step with the pairing: the addresses,
+key and server id, nothing else. Not by "Reach Perry from anywhere" (its port lives in the app's JavaScript side). Offline, not paired,
+or a Perry too old (a missing function, or no `phoneRecording` for notes) are said in words, spoken by Siri.
+
+To check on a phone: say "Hey Siri, add a to-do in Perry"; the same with the computer off (it says it can't reach Perry); "What's on
+my list today in Perry"; "Ask Perry"; "Start taking notes in Perry" then "Stop taking notes in Perry"; and each as an Action button or
+Shortcuts action, and from Spotlight.
+
 ## Notifications
 
 Push needs a phone paired with a key of its own (not the dashboard key) and a
@@ -427,7 +465,7 @@ share sheet need a simulator or a phone.
 | `src/library/` | The Library tab's parts: filters, recency groups and meeting words (`list.ts`), tiles and rows, the kept lists, the downloads with their cap and share (`files.ts`, `files.web.ts` in a browser), and the meeting's header menu |
 | `src/push/` | Registering for push, taps and notification buttons |
 | `src/updates/` | The iPhone app's own updates: the check, the rows in Settings, and the notice when one was taken back. Updating Perry on his computer: the row (`perry.tsx`) and what is kept of it over his restart (`perry-note.ts`) |
-| `src/ui/` | The shared building blocks, the thin progress line and the steady status (`progress-line.tsx`, `steady.ts`) |
+| `src/ui/` | The shared building blocks, the thin progress line and the steady status (`progress-line.tsx`, `steady.ts`), and `Picture` (`picture.tsx`), expo-image with a disk cache for photos, thumbnails and web pictures, cleared on unpairing |
 | `src/theme.ts` | Colours, fonts, radius and spacing from the dashboard |
 | `metro.config.js` | Lets the app import `../client`, `../lib`, `../convex/_generated` and `../convex/lib` |
 

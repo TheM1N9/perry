@@ -1,0 +1,191 @@
+/**
+ * The pieces the onboarding screens share: Perry's landing-page look (paper, ink, teal) and its motion.
+ *
+ * The screens keep to these colours in the phone's dark mode too: they are a first meeting, drawn on paper like the
+ * landing page. Headings use the app's own font (Inter Tight, medium) at the landing page's letter-spacing: Fraunces is
+ * not bundled, and adding it would mean a new font package and a new native build for one title per screen.
+ *
+ * Motion is Reanimated's CSS animations and transitions: they run on the UI thread, hold no timers, and stop with the
+ * view. Reduced motion keeps the fades and drops the movement and the loops.
+ */
+import { BlurView } from "expo-blur";
+import { StatusBar, type StatusBarStyle } from "expo-status-bar";
+import { useIsFocused } from "expo-router";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { ActivityIndicator, Pressable, StyleSheet, Text, View, type StyleProp, type TextStyle, type ViewStyle } from "react-native";
+import Animated, { cubicBezier, useReducedMotion } from "react-native-reanimated";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import Svg, { Path } from "react-native-svg";
+import { font } from "~/theme";
+
+export const paper = {
+  paper: "#f6f3ec", paper2: "#efebe2", ink: "#1b1a17", ink2: "#4a4740", ink3: "#85817a", hair: "rgba(27,26,23,0.1)",
+  teal: "#1b9c90", tealSoft: "#e3f3f0", tealInk: "#137a70", amber: "#b26a00", amberSoft: "#fdf0dc", white: "#ffffff",
+};
+
+export const EASE_OUT = cubicBezier(0.23, 1, 0.32, 1);
+/** Where something lands: ticks, pills, cards dropping in. */
+export const SPRING_OUT = cubicBezier(0.34, 1.45, 0.64, 1);
+/** The headline, then the subtext, the content, the actions: uneven, so it doesn't read as a metronome. */
+export const WAVE = { head: 0, sub: 70, body: 130, actions: 200 } as const;
+
+/** The status bar's style while this screen is the one in front: a screen under another one doesn't keep the bar. */
+export function Bar({ style }: { style: StatusBarStyle }) {
+  return useIsFocused() ? <StatusBar style={style} /> : null;
+}
+
+/** A screen on paper: the safe areas kept, content padded at the sides. */
+export function Page({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
+  const insets = useSafeAreaInsets();
+  return (
+    <View style={[styles.page, { paddingTop: insets.top + 8, paddingBottom: Math.max(insets.bottom, 16) + 8 }, style]}>
+      {children}
+    </View>
+  );
+}
+
+/** One step of the entrance wave: fades in, and rises a little unless motion is reduced. */
+export function Reveal({ delay = 0, rise = 10, children, style }: { delay?: number; rise?: number; children: ReactNode; style?: StyleProp<ViewStyle> }) {
+  const reduced = useReducedMotion();
+  const keyframes = useMemo(() => ({ from: { opacity: 0, transform: [{ translateY: reduced ? 0 : rise }] }, to: { opacity: 1, transform: [{ translateY: 0 }] } }), [reduced, rise]);
+  return (
+    <Animated.View style={[style, { animationName: keyframes, animationDuration: reduced ? 240 : 560, animationDelay: delay, animationTimingFunction: EASE_OUT, animationFillMode: "both" }]}>
+      {children}
+    </Animated.View>
+  );
+}
+
+/** Perry's slow bob, only while the screen is the one in front and motion isn't reduced. */
+export function Bob({ children, style, lift = 6 }: { children: ReactNode; style?: StyleProp<ViewStyle>; lift?: number }) {
+  const reduced = useReducedMotion();
+  const focused = useIsFocused();
+  const keyframes = useMemo(() => ({ from: { transform: [{ translateY: 0 }] }, to: { transform: [{ translateY: -lift }] } }), [lift]);
+  const still = reduced || !focused;
+  return (
+    <Animated.View style={[style, still ? null : { animationName: keyframes, animationDuration: 2800, animationDelay: 900, animationIterationCount: "infinite", animationDirection: "alternate", animationTimingFunction: "ease-in-out" }]}>
+      {children}
+    </Animated.View>
+  );
+}
+
+/** Scales to 0.97 while pressed, and commits on release. */
+export function Press({ onPress, disabled, label, hint, role = "button", children, style, hitSlop }: {
+  onPress: () => void; disabled?: boolean; label: string; hint?: string; role?: "button" | "link"; children: ReactNode; style?: StyleProp<ViewStyle>; hitSlop?: number;
+}) {
+  const [down, setDown] = useState(false);
+  // A press that is left (disabled while pressed, or the screen going away) never leaves the button small.
+  useEffect(() => { if (disabled) setDown(false); }, [disabled]);
+  return (
+    <Pressable accessibilityRole={role} accessibilityLabel={label} accessibilityHint={hint} accessibilityState={{ disabled: Boolean(disabled) }} disabled={disabled}
+      hitSlop={hitSlop} pressRetentionOffset={24} onPressIn={() => setDown(true)} onPressOut={() => setDown(false)} onPress={onPress}>
+      <Animated.View style={[style, { transform: [{ scale: down ? 0.97 : 1 }], transitionProperty: "transform", transitionDuration: 130, transitionTimingFunction: EASE_OUT }]}>
+        {children}
+      </Animated.View>
+    </Pressable>
+  );
+}
+
+export function Tick({ size = 18, color = paper.white }: { size?: number; color?: string }) {
+  const reduced = useReducedMotion();
+  const keyframes = useMemo(() => ({ from: { opacity: 0, transform: [{ scale: reduced ? 1 : 0.55 }] }, to: { opacity: 1, transform: [{ scale: 1 }] } }), [reduced]);
+  return (
+    <Animated.View style={{ animationName: keyframes, animationDuration: 320, animationTimingFunction: SPRING_OUT, animationFillMode: "both" }}>
+      <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2.6} strokeLinecap="round" strokeLinejoin="round"><Path d="M5 12.5l4.5 4.5L19 7.5" /></Svg>
+    </Animated.View>
+  );
+}
+
+/** The full-width ink button. `state`: a spinner while it works, then a tick, in the same button. */
+export function Primary({ label, onPress, state = "idle", disabled }: { label: string; onPress: () => void; state?: "idle" | "busy" | "done"; disabled?: boolean }) {
+  return (
+    <Press label={state === "busy" ? `${label}, working` : state === "done" ? "Connected" : label} onPress={onPress} disabled={disabled || state !== "idle"}
+      style={[styles.button, { backgroundColor: paper.ink, opacity: disabled && state === "idle" ? 0.4 : 1 }]}>
+      {state === "busy" ? <ActivityIndicator color={paper.white} /> : state === "done" ? <Tick /> : <Text style={[styles.buttonText, font("semibold"), { color: paper.white }]}>{label}</Text>}
+    </Press>
+  );
+}
+
+/** The quiet text button under a primary one. */
+export function Quiet({ label, onPress, color = paper.ink3, disabled }: { label: string; onPress: () => void; color?: string; disabled?: boolean }) {
+  return (
+    <Press label={label} onPress={onPress} disabled={disabled} style={[styles.button, { backgroundColor: "transparent", height: 44 }]}>
+      <Text style={[styles.buttonText, font("medium"), { color }]}>{label}</Text>
+    </Press>
+  );
+}
+
+/** The landing page's title: medium weight, tight, the accent words in ink-3. */
+export function Title({ children, align = "left", size = 32, color = paper.ink }: { children: ReactNode; align?: TextStyle["textAlign"]; size?: number; color?: string }) {
+  return (
+    <Text accessibilityRole="header" maxFontSizeMultiplier={1.3} style={[font("medium"), { fontSize: size, lineHeight: size * 1.1, letterSpacing: -size * 0.02, color, textAlign: align }]}>
+      {children}
+    </Text>
+  );
+}
+
+export const Accent = ({ children, color = paper.ink3 }: { children: ReactNode; color?: string }) => <Text style={{ color }}>{children}</Text>;
+
+export function Sub({ children, align = "left", color = paper.ink3 }: { children: ReactNode; align?: TextStyle["textAlign"]; color?: string }) {
+  return <Text maxFontSizeMultiplier={1.4} style={[font("regular"), { fontSize: 15, lineHeight: 22, color, textAlign: align, marginTop: 8 }]}>{children}</Text>;
+}
+
+/** A frosted card: the landing page's glass. The blur is static, never animated. */
+export function Glass({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
+  return (
+    <View style={[styles.glass, style]}>
+      <BlurView intensity={40} tint="light" style={StyleSheet.absoluteFill} />
+      <View style={styles.glassBody}>{children}</View>
+    </View>
+  );
+}
+
+/** A notification as the lock screen draws it. It drops in with a spring, after its own delay. */
+export function Notification({ title, body, extra, delay = 0, tilt = 0, inset = 0, side = "left" }: {
+  title: string; body: string; extra?: ReactNode; delay?: number; tilt?: number; inset?: number; side?: "left" | "right";
+}) {
+  const reduced = useReducedMotion();
+  const keyframes = useMemo(() => ({
+    from: { opacity: 0, transform: [{ translateY: reduced ? 0 : -34 }, { scale: reduced ? 1 : 0.96 }] },
+    to: { opacity: 1, transform: [{ translateY: 0 }, { scale: 1 }] },
+  }), [reduced]);
+  return (
+    <View style={{ [side === "left" ? "marginLeft" : "marginRight"]: inset, transform: [{ rotate: reduced ? "0deg" : `${tilt}deg` }] }}>
+      <Animated.View style={{ animationName: keyframes, animationDuration: reduced ? 260 : 700, animationDelay: delay, animationTimingFunction: reduced ? EASE_OUT : SPRING_OUT, animationFillMode: "both" }}>
+        <Glass>
+          <View style={styles.notice}>
+            <View style={styles.noticeIcon}><Text style={[font("bold"), { color: paper.white, fontSize: 13 }]}>P</Text></View>
+            <View style={{ flex: 1 }}>
+              <View style={styles.noticeHead}>
+                <Text style={[font("semibold"), { fontSize: 13, color: paper.ink }]}>{title}</Text>
+                <Text style={[font("regular"), { fontSize: 11.5, color: paper.ink3 }]}>now</Text>
+              </View>
+              <Text style={[font("regular"), { fontSize: 13, color: paper.ink2, marginTop: 1 }]}>{body}</Text>
+              {extra}
+            </View>
+          </View>
+        </Glass>
+      </Animated.View>
+    </View>
+  );
+}
+
+/** What went wrong, in words, on paper. */
+export function Problem({ message, dark }: { message: string; dark?: boolean }) {
+  return (
+    <View accessibilityRole="alert" style={[styles.problem, dark ? { backgroundColor: "rgba(255,255,255,0.14)" } : { backgroundColor: paper.amberSoft }]}>
+      <Text style={[font("medium"), { fontSize: 13.5, lineHeight: 19, color: dark ? paper.white : paper.amber }]}>{message}</Text>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  page: { flex: 1, backgroundColor: paper.paper, paddingHorizontal: 22 },
+  button: { height: 52, borderRadius: 26, alignItems: "center", justifyContent: "center", flexDirection: "row", alignSelf: "stretch" },
+  buttonText: { fontSize: 15.5 },
+  glass: { borderRadius: 18, overflow: "hidden", borderWidth: StyleSheet.hairlineWidth, borderColor: paper.hair, backgroundColor: "rgba(255,255,255,0.5)", shadowColor: "#46320f", shadowOpacity: 0.12, shadowRadius: 14, shadowOffset: { width: 0, height: 6 } },
+  glassBody: { backgroundColor: "rgba(255,255,255,0.55)" },
+  notice: { flexDirection: "row", gap: 10, padding: 11 },
+  noticeIcon: { width: 30, height: 30, borderRadius: 8, backgroundColor: paper.ink, alignItems: "center", justifyContent: "center" },
+  noticeHead: { flexDirection: "row", justifyContent: "space-between", alignItems: "baseline" },
+  problem: { borderRadius: 14, paddingHorizontal: 14, paddingVertical: 11 },
+});

@@ -45,10 +45,10 @@ every check passed.
 
 ## The flow, each a check
 
-1. `firstScreenOffersSetup`: the first screen offers "Set up Perry on this
-   computer" beside pairing with a Perry elsewhere. (Fails before this change:
-   the app only offered to pair. `PERRY_E2E_PET=<a checkout of main>/pet` runs
-   the check against that app instead.)
+1. `firstScreenOffersSetup`: the app opens on the welcome ("Let’s set you up");
+   one press on, "How are you starting?" offers "This is my first Perry" and
+   "Add this computer to my Perry", with a "Moving to a new computer?" link.
+   Continue on the first starts setup.
 2. `badChecksumRefused`: the first run is served a `SHA256SUMS` that doesn't
    match the archive. Download Perry fails with words that say so ("Perry's
    download didn't check out", the checksum in its details) and a Try again button, and

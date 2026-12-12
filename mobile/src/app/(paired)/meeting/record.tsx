@@ -4,10 +4,12 @@
  * microphone hears, and says so: a phone can't capture another app's sound.
  */
 import { router, Stack } from "expo-router";
-import { useEffect, useState } from "react";
+import { memo, useEffect, type MutableRefObject, useState } from "react";
 import { Alert, BackHandler, Linking, ScrollView, View } from "react-native";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
+import { useNotesCommands } from "~/intents/notes";
 import { useRecordingActivity } from "~/library/live-activity";
+import { NOTES_MAX_CHARS, useRecordingNotes, useSendKeptNotes } from "~/library/notes";
 import { useMeetingRecording } from "~/library/record";
 import { usePerry } from "~/perry/provider";
 import { UPDATE_PERRY_TO_RECORD } from "~/perry/skew";
@@ -31,15 +33,43 @@ const DONE_MS = 900;
 const IN = FadeIn.duration(200);
 const OUT = FadeOut.duration(120);
 
+/**
+ * Notes during the recording, a line at a time; each line's time is kept so the write-up sets it beside what was said then.
+ * It is a box of its own so a keystroke draws this and not the clock above it, and the clock does not draw it.
+ */
+const RecordingNotes = memo(function RecordingNotes({ serverId, serverKey, id, sendNotes }: { serverId: string; serverKey: string; id: string; sendNotes: MutableRefObject<(() => Promise<void>) | null> }) {
+  const { text, edit, flush, unsupported, changed } = useRecordingNotes(serverId, serverKey, id);
+  useEffect(() => {
+    sendNotes.current = flush;
+    return () => { if (sendNotes.current === flush) sendNotes.current = null; };
+  }, [sendNotes, flush]);
+  return (
+    <View className="w-full gap-2">
+      <AppTextInput
+        testID="record-notes" accessibilityLabel="Meeting notes" placeholder="Notes: each line is set beside what was said when you wrote it" value={text} onChangeText={edit}
+        multiline maxLength={NOTES_MAX_CHARS} textAlignVertical="top" autoCorrect
+        className="min-h-40 rounded-2xl border border-control-border bg-control px-4 py-3 text-base"
+      />
+      {changed ? <Text accessibilityRole="alert" className="text-sm text-warning-foreground">These notes were changed on your computer, so what you type here is no longer saved there.</Text> : null}
+      {unsupported && !changed ? <Text accessibilityRole="alert" className="text-sm text-warning-foreground">Update Perry on your computer to keep notes with the recording.</Text> : null}
+    </View>
+  );
+});
+
 export default function RecordMeeting() {
   const recording = useMeetingRecording();
-  const { connection } = usePerry();
+  const { connection, session } = usePerry();
+  const { serverId, key } = session!.server;
   // Known only while connected; when Perry is out of reach the first start says what is wrong.
   const unsupported = connection.status === "online" && !connection.version.phoneRecording;
   const [title, setTitle] = useState("");
   const { phase, doneId } = recording;
   useRecordingActivity(recording);
   const live = phase === "recording" || phase === "paused" || phase === "finishing";
+  // Notes a recording left unsent (the app was closed meanwhile) go now, once, and are forgotten.
+  useSendKeptNotes(serverId, key, phase === "idle");
+  // Siri's "Start taking notes" opens this screen and starts; "Stop taking notes" stops (src/intents/notes.ts).
+  useNotesCommands(recording, live);
 
   // Android's back button ignores the header and gesture options: while recording it asks, and never leaves silently.
   const { stop } = recording;
@@ -104,6 +134,7 @@ export default function RecordMeeting() {
                 <Button label="Stop and write up" tone="danger" fullWidth onPress={() => void recording.stop()} />
               </View>
             ) : <Button label="Finishing" loading tone="outline" fullWidth onPress={() => {}} />}
+            {recording.meetingId ? <RecordingNotes serverId={serverId} serverKey={key} id={recording.meetingId} sendNotes={recording.sendNotes} /> : null}
             <Text className="text-sm text-foreground-muted">
               {recording.waiting ? `Sending part ${recording.sent + 1}…` : recording.sent ? `${recording.sent} ${recording.sent === 1 ? "part" : "parts"} sent to Perry.` : "Sent to Perry in parts as you go."}
             </Text>
