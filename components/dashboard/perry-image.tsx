@@ -35,8 +35,10 @@ export type PerryFigureHandle = {
   pet: () => void;
 };
 
-/** How long the pet-Perry walk lasts before he is himself again. */
+/** How long the pet-Perry walk, a wave and the "done" cheer last before he is what he really is again. Timed here, not left to the rig: with less motion asked for the rig plays none of them out. */
 const PET_MS = 6000;
+const WAVE_MS = 1900;
+const CHEER_MS = 1300;
 
 /**
  * The whole of him, animated (components/pet/perry-rig): the one place the pet draws Perry. `pose` is what he is doing;
@@ -47,17 +49,30 @@ export function PerryFigure({ pose = "idle", dim, className, ref }: { pose?: Per
   const host = useRef<HTMLSpanElement>(null);
   const rig = useRef<Rig | null>(null);
   const latest = useRef(pose);
+  /** A wave or the walk, until it ends. */
   const hold = useRef<number | undefined>(undefined);
+  /** "Done" is a cheer that plays once; after it he stands as he does at rest, though the reply is still unread. */
+  const cheered = useRef(false);
+  const cheer = useRef<number | undefined>(undefined);
+  const dragging = useRef(false);
+  const shown = () => (latest.current === "done" && cheered.current ? "idle" : latest.current);
   const settle = useCallback(() => {
     window.clearTimeout(hold.current);
     hold.current = undefined;
-    rig.current?.setState(latest.current);
+    rig.current?.setState(shown());
   }, []);
 
   useEffect(() => {
     latest.current = pose;
-    // What he is really doing wins over a wave or the walk.
+    cheered.current = pose !== "done";
+    window.clearTimeout(cheer.current);
+    if (pose === "done") {
+      cheer.current = window.setTimeout(() => { cheered.current = true; if (hold.current === undefined && !dragging.current) settle(); }, CHEER_MS);
+    }
+    // What he is really doing wins over a wave or the walk, but not over being dragged: that ends with the drop.
+    if (dragging.current) return;
     settle();
+    return () => window.clearTimeout(cheer.current);
   }, [pose, settle]);
 
   useEffect(() => {
@@ -67,23 +82,29 @@ export function PerryFigure({ pose = "idle", dim, className, ref }: { pose?: Per
       if (gone || !host.current) return;
       mounted = mount(host.current);
       rig.current = mounted;
-      mounted.setState(latest.current);
+      mounted.setState(shown());
     });
     return () => {
       gone = true;
       window.clearTimeout(hold.current);
+      window.clearTimeout(cheer.current);
       rig.current = null;
       mounted?.destroy();
     };
   }, []);
 
   useImperativeHandle(ref, () => ({
-    // Only while idle: another state is already moving, and returns to itself.
-    wave: () => { if (latest.current === "idle" && hold.current === undefined) rig.current?.wave(); },
-    dragStart: () => { window.clearTimeout(hold.current); hold.current = undefined; rig.current?.dragStart(); },
+    // Only while he stands at rest: another state is already moving.
+    wave: () => {
+      if (shown() !== "idle" || hold.current !== undefined || dragging.current) return;
+      rig.current?.wave();
+      hold.current = window.setTimeout(settle, WAVE_MS);
+    },
+    dragStart: () => { window.clearTimeout(hold.current); hold.current = undefined; dragging.current = true; rig.current?.dragStart(); },
     dragMove: (dx, dy) => rig.current?.dragMove(dx, dy),
-    dragEnd: settle,
+    dragEnd: () => { dragging.current = false; settle(); },
     pet: () => {
+      if (dragging.current) return;
       window.clearTimeout(hold.current);
       rig.current?.setState("pet-perry");
       hold.current = window.setTimeout(settle, PET_MS);

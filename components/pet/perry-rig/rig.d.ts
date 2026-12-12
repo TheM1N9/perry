@@ -3,7 +3,7 @@ export type RigState = "idle" | "working" | "needs-you" | "done" | "failed" | "a
 
 export type Rig = {
   setState(state: RigState): void;
-  /** A short wave; he is idle again by himself afterwards. */
+  /** A short wave. With less motion asked for he stays in it until the next setState; the pet puts him back on a timer. */
   wave(): void;
   /** Hung from the hat, or from a normalized grab point inside the drawing. */
   dragStart(x?: number, y?: number): void;

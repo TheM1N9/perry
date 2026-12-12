@@ -862,8 +862,13 @@ function Pet() {
   // the stop is where he looks; the header's Notes button only opens it.
   const listenPhase = meeting.state.phase;
   const heardId = meeting.state.id ?? null;
+  // Words jotted on the pad before listening go into the meeting's page when that page mounts, so a session started with
+  // the panel shut and something on the pad opens the panel; the pad is never left for the next meeting.
+  const padNow = useRef(pad);
+  padNow.current = pad;
   useEffect(() => {
     if (listenPhase === "starting" || listenPhase === "listening") { setNotesOpen(true); setBellOpen(false); }
+    if (listenPhase === "starting" && padNow.current.trim()) setOpen(true);
     // A new session shows its own meeting, never the last one's (the id comes once it has started).
     if (listenPhase === "starting") setViewId(null);
   }, [listenPhase]);
@@ -1083,7 +1088,7 @@ function Pet() {
   const ready = meeting.written && meeting.written.id !== readySeen && !(notesOpen && viewId === meeting.written.id) ? meeting.written : undefined;
   const waiting = needs + (notices?.length ?? 0) + (briefEvent ? 1 : 0) + (ready ? 1 : 0);
   // The chip beside him, most pressing first. Failed: he could not listen, or the computer does not answer.
-  const failed = Boolean(meeting.state.error) || (step ?? awayStep)?.pose === "waiting";
+  const failed = Boolean(meeting.state.error) || (step ?? awayStep)?.label === "Computer unresponsive";
   const status: Status | undefined = failed ? "failed" : urgent || needs > 0 ? "needs" : reply || chats?.some((chat) => chat.unseen) ? "done" : undefined;
   if (ambient && quiet) { bubble = null; replyUp = null; }
 
@@ -1491,7 +1496,9 @@ function Body({ mood, pose, status, level = 0, asleep, cheer = 0, glance = false
           if (event.detail > 0 && dragged.current) { dragged.current = false; return; }
           // Three quick clicks: the easter egg, Perry on all fours (the third does not also open or close his panel).
           if (event.detail === 3) { figure.current?.pet(); return; }
-          if (event.detail === 1) figure.current?.wave();
+          // The quick clicks on the way to the third only wave; they do not also open and shut his panel (0 is the keyboard).
+          if (event.detail > 1) return;
+          figure.current?.wave();
           onClick();
         }}
         className="block w-[104px] cursor-pointer touch-none rounded-3xl outline-none focus-visible:ring-3 focus-visible:ring-ring/40"

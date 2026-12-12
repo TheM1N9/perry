@@ -11,7 +11,7 @@ export function oneLine(text: string, max = 48): string {
 
 /** The program and its first word: "RUN git push origin main --force" is "git push". Names the command, not its arguments. */
 export function commandHead(command: string): string {
-  const words = command.replace(/^\s*(run|ran)\s+/i, "").trim().split(/\s+/)
+  const words = command.replace(/^\s*RUN\s+/, "").trim().split(/\s+/)
     // An environment assignment before the program (CI=1 pnpm test) is not what runs.
     .filter((word, index, all) => !(/^[A-Za-z_][A-Za-z0-9_]*=/.test(word) && all.slice(0, index + 1).every((before) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(before))));
   const [program, next] = words;
@@ -22,7 +22,7 @@ export function commandHead(command: string): string {
 
 /** A chat's name as the bubble says it: a name that is a command ("RUN git push origin main") is the program and what it does ("git push"), the rest is cut. */
 export function chatName(title: string): string {
-  return /^\s*(run|ran)\s+\S/i.test(title) ? commandHead(title) : oneLine(title);
+  return /^\s*RUN\s+\S/.test(title) ? commandHead(title) : oneLine(title);
 }
 
 /** A notice's words, as one line: a command spelled out in it ("New in RUN git push origin main") is cut to its program and what it does, and the line is cut at a word. */
