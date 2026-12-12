@@ -114,11 +114,16 @@ jobs:
           retention-days: 7
 
   capture:
-    name: Native audio (${{ matrix.os }})
+    name: Native audio (${{ matrix.os }}${{ matrix.mode == 'cloud' && ', cloud' || '' }})
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2022, macos-latest]
+        # After system capture on a hosted Mac, both speech synthesis and the
+        # CoreAudio call probe can stall. Start each pass on a fresh Mac.
+        include:
+          - { os: windows-2022, mode: both }
+          - { os: macos-latest, mode: local }
+          - { os: macos-latest, mode: cloud }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -135,6 +140,7 @@ jobs:
       - run: pnpm install --dir pet --frozen-lockfile
       - run: pnpm --dir pet exec node node_modules/electron/install.js
       - uses: actions/cache@v6
+        if: matrix.mode != 'cloud'
         with:
           path: ${{ runner.temp }}/meeting-models
           key: meeting-whisper-small-q8-${{ runner.os }}-v1
@@ -146,20 +152,20 @@ jobs:
           New-Item -ItemType Directory -Path "${{ runner.temp }}/meeting-capture" -Force | Out-Null
           .\artifacts\meetings\setup-windows-audio.ps1 *>&1 | Tee-Object -FilePath "${{ runner.temp }}/meeting-capture/audio-setup.log"
       - name: Capture, transcribe and save a synthetic meeting
+        if: matrix.mode != 'cloud'
         run: pnpm exec node --experimental-transform-types --import ./artifacts/security-audit-20261028/loader.mjs artifacts/meetings/run.mjs "${{ runner.temp }}/meeting-capture"
         env:
           PERRY_MODELS_DIR: ${{ runner.temp }}/meeting-models
-          PERRY_MEETING_FIXTURES: ${{ runner.temp }}/meeting-fixtures
       - name: Verify optional cloud transport without paid API calls
+        if: matrix.mode != 'local'
         run: pnpm exec node --experimental-transform-types --import ./artifacts/security-audit-20261028/loader.mjs artifacts/meetings/run.mjs "${{ runner.temp }}/meeting-capture/cloud" --cloud
         env:
           PERRY_MODELS_DIR: ${{ runner.temp }}/meeting-models
-          PERRY_MEETING_FIXTURES: ${{ runner.temp }}/meeting-fixtures
       - name: Upload capture reports, including failures
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: meeting-capture-${{ runner.os }}
+          name: meeting-capture-${{ runner.os }}${{ matrix.mode == 'cloud' && '-cloud' || '' }}
           path: ${{ runner.temp }}/meeting-capture
           if-no-files-found: warn
           retention-days: 7

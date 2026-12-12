@@ -3,7 +3,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { createServer } from "node:http";
-import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -40,16 +40,9 @@ const SPEAK = { timeout: 120_000, tries: 2 };
 
 /** `only` limits which sides are spoken: the real-microphone job brings its own "you" and needs just "them". */
 function fixtures(only = ["you", "them"]) {
-  // Reuse the two synthetic WAVs within one CI job. On macOS, say can hang after the first system audio capture.
-  const shared = process.env.PERRY_MEETING_FIXTURES;
-  if (shared && !cloudFixture) mkdirSync(shared, { recursive: true });
   const phrases = { you: "I will send the revised proposal on Friday. Please confirm the proposal delivery date.", them: "The approved budget is five thousand dollars. We agreed to keep the budget at five thousand dollars." };
   for (const [source, text] of Object.entries(phrases).filter(([source]) => only.includes(source))) {
     const path = join(scratch, `${source}.wav`);
-    if (shared && cloudFixture) {
-      copyFileSync(join(shared, `${source}.wav`), path);
-      continue;
-    }
     if (process.platform === "win32") {
       const quote = (value) => `'${value.replaceAll("'", "''")}'`;
       command("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Speech; $voice=New-Object System.Speech.Synthesis.SpeechSynthesizer; try { $format=New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000,[System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen,[System.Speech.AudioFormat.AudioChannel]::Mono); $voice.SetOutputToWaveFile(${quote(path)},$format); $voice.Speak(${quote(text)}) } finally { $voice.Dispose() }`], SPEAK);
@@ -92,7 +85,6 @@ function fixtures(only = ["you", "them"]) {
     header.writeUInt32LE(16000, 24); header.writeUInt32LE(32000, 28); header.writeUInt16LE(2, 32); header.writeUInt16LE(16, 34);
     header.write("data", 36); header.writeUInt32LE(padded.length, 40);
     writeFileSync(path, Buffer.concat([header, padded]));
-    if (shared) copyFileSync(path, join(shared, `${source}.wav`));
   }
 }
 
