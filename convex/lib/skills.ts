@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { isCore } from "../../runner/core-skills";
 import { HOME, PATHS } from "../../runner/home";
 import { skillMentions } from "./commands";
 
@@ -52,7 +53,7 @@ function frontmatter(skill: string): { name?: string; description?: string } {
   const block = skill.replace(/^﻿/, "").match(/^---\r?\n([\s\S]*?)\r?\n---/);
   if (!block) return {};
   const field = (key: string) => {
-    const value = block[1].match(new RegExp(`^${key}:[ \\t]*(.+)$`, "m"))?.[1].trim();
+    const value = block[1].match(new RegExp(`^${key}:\\s*(.+)$`, "m"))?.[1].trim();
     // Personal descriptions use a JSON string, also a YAML double-quoted scalar.
     if (value?.startsWith('"') && value.endsWith('"')) {
       try { return JSON.parse(value) as string; } catch { /* Other skills can use YAML-only escapes. */ }
@@ -234,16 +235,20 @@ function skillFolder(folder: string): string {
 
 function describe(folder: string): InstalledSkill {
   const path = join(PATHS.skills, folder);
-  const { name, description } = frontmatter(readFileSync(join(path, "SKILL.md"), "utf8"));
+  const skill = readFileSync(join(path, "SKILL.md"), "utf8");
+  const { name, description } = frontmatter(skill);
   let origin: { source?: unknown; installedAt?: unknown; personal?: boolean } = {};
   try { origin = JSON.parse(readFileSync(join(path, ORIGIN), "utf8")); } catch { /* missing or unreadable: the skill has no recorded origin */ }
   const usable = Boolean(name && NAME.test(name));
+  // Before personal routines, skills written in chat had no origin file.
+  // Exclude installed imports and the bundled skills the runner updates.
+  const personal = !isCore(skill) && (origin.personal === true || !existsSync(join(path, ORIGIN)));
   return {
     folder,
     name: usable ? name! : folder,
     description: description ?? "",
     ...(typeof origin.source === "string" ? { source: origin.source } : {}),
-    ...(origin.personal === true ? { personal: true } : {}),
+    ...(personal ? { personal: true } : {}),
     addedAt: typeof origin.installedAt === "number" ? origin.installedAt : statSync(join(path, "SKILL.md")).birthtimeMs,
     ...(!usable ? { problem: "Its SKILL.md names no skill (lowercase letters, digits and hyphens), so the engines pass it over." }
       : !description ? { problem: "Its SKILL.md has no description, so the engines pass it over." } : {}),
@@ -255,7 +260,7 @@ export function listSkills(): InstalledSkill[] {
   let entries;
   try { entries = readdirSync(/*turbopackIgnore: true*/ PATHS.skills, { withFileTypes: true }); } catch { return []; }
   return entries
-    .filter((entry) => entry.isDirectory() && !entry.name.startsWith(".") && existsSync(join(PATHS.skills, entry.name, "SKILL.md")))
+    .filter((entry) => entry.isDirectory() && !entry.name.startsWith(".") && lstatSync(join(PATHS.skills, entry.name, "SKILL.md"), { throwIfNoEntry: false })?.isFile())
     .map((entry) => describe(entry.name))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -299,7 +304,7 @@ export function skillsNamedIn(text: string): Array<{ name: string; path: string 
 export function editPersonalSkill(folder: string, before: string, text: string) {
   const root = skillFolder(folder);
   const path = join(root, "SKILL.md");
-  if (!NAME.test(folder) || !lstatSync(root).isDirectory() || !lstatSync(path).isFile() || !describe(folder).personal) throw new Error("Only personal skills can be edited here.");
+  if (!lstatSync(root).isDirectory() || !lstatSync(path).isFile() || !describe(folder).personal) throw new Error("Only personal skills can be edited here.");
   if (readFileSync(path, "utf8") !== before) throw new Error("This skill changed. Reopen it to see the latest version.");
   const { name, description } = frontmatter(text);
   if (!name || !NAME.test(name) || !description || text.length > SHOWN_READ) throw new Error("Keep a name (lowercase letters, digits and hyphens) and description in the header, and stay under 200,000 characters.");

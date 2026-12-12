@@ -44,8 +44,8 @@ function redactor(db: DatabaseSync) {
   const short = new Set<string>();
   function remember(value?: string) {
     if (!value) return;
-    if (value.length < 6) short.add(value);
-    else values.push({ value, label: "" });
+    if (value.length >= 6) values.push({ value, label: "" });
+    else if (value.length >= 4 && /\d/.test(value) && /[a-z]/i.test(value)) short.add(value);
   }
   for (const table of ["vault", "secrets"] as const) {
     for (const row of db.prepare(`SELECT doc FROM doc_${table}`).iterate()) remember(decryptCredential(table, JSON.parse(String(row.doc)).value));
@@ -55,21 +55,20 @@ function redactor(db: DatabaseSync) {
   for (const [name, value] of Object.entries(process.env)) if (/(?:_KEY|_SECRET|_TOKEN|_PASSWORD)$/i.test(name)) remember(value);
 
   values.sort((a, b) => b.value.length - a.value.length);
-  // Short saved values (including PINs) are below the prose scanner's
-  // threshold. A single pass avoids expanding a replacement repeatedly.
-  const shortPattern = short.size ? new RegExp([...short].sort((a, b) => b.length - a.length)
-    .map(value => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"), "g") : null;
+  // Short PINs and ordinary words only count in credential context (scrub).
+  // Distinctive short codes must be whole tokens, never fragments of IDs or dates.
   function clean(value: unknown): unknown {
     if (typeof value === "string") {
       let text = value;
       for (const item of values) if (text.includes(item.value)) text = text.replaceAll(item.value, "[redacted]");
       text = text.replace(/\b(?:v1|d1\.[\w-]+)\.\d{1,12}\.[\w-]{43}/g, "[redacted]");
       text = text.replace(/\b(?:dev_|pet_|sk[-_]|rk[-_]|gh[pousr]_|github_pat_)[a-zA-Z0-9_-]{12,}/g, "[redacted]");
-      text = text.replace(/\b(?:authorization|cookie|set-cookie)\s*:[^\r\n]+/gi, "[redacted]");
-      text = text.replace(/\b(?:[\w-]*(?:password|passwd|secret|token|api[ _-]?key|private[ _-]?key|access[ _-]?key|authorization|cookie)|pwd|key|signature|passphrase)\b["']?\s*[:=]\s*(?:(?:bearer|basic)\s+)?(?:"[^"]*"|'[^']*'|[^\s,;&]+)/gi, "[redacted]");
+      text = text.replace(/\b(?:authorization\s*:\s*(?:basic|bearer|digest)\s+|(?:set-)?cookie\s*:\s*[\w.-]+=)[^\r\n]+/gi, "[redacted]");
+      text = text.replace(/\b(?:[\w-]*(?:password|passwd|secret|token|api[ _-]?key|private[ _-]?key|access[ _-]?key|authorization)|pwd|passphrase)\b["']?\s*[:=]\s*(?:(?:bearer|basic)\s+)?(?:"[^"]*"|'[^']*'|[^\s,;&]+)/gi, "[redacted]");
+      text = text.replace(/\b(?:key|signature|cookie)\b["']?\s*[:=]\s*["']?[\w.~+/-]{12,}=*/gi, "[redacted]");
       text = text.replace(/\bBearer\s+[a-z0-9._~+/-]{6,}=*/gi, "[redacted]");
       const safe = scrub(text, values).text;
-      return shortPattern ? safe.replace(shortPattern, "[redacted]") : safe;
+      return short.size ? safe.replace(/[\p{L}\p{N}_-]+/gu, word => short.has(word) ? "[redacted]" : word) : safe;
     }
     if (Array.isArray(value)) return value.map(clean);
     if (!value || typeof value !== "object") return value;
