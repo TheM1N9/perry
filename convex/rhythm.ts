@@ -64,7 +64,7 @@ const sources: Record<string, string> = {
 const fallback: Record<NoticeClass, string> = { news: "Good news", headsUp: "Other heads-ups", health: "Problems", brief: "Daily briefs" };
 function sourceOf(key: string) {
   const prefix = key.split(":", 1)[0];
-  return Object.hasOwn(sources, prefix) ? prefix : "other";
+  return Object.prototype.hasOwnProperty.call(sources, prefix) ? prefix : "other";
 }
 const label = (t: Taste) => sources[t.source] ?? fallback[t.kind];
 const decay = (t: Taste) => 0.5 ** (Math.max(0, Date.now() - t.at) / (21 * DAY));
