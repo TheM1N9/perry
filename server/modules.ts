@@ -107,6 +107,7 @@ import * as lib_usage from "../convex/lib/usage";
 import * as lib_whatsappFormat from "../convex/lib/whatsappFormat";
 import * as lib_workspace from "../convex/lib/workspace";
 import * as library from "../convex/library";
+import * as liveActivity from "../convex/liveActivity";
 import * as machines from "../convex/machines";
 import * as mcp from "../convex/mcp";
 import * as media from "../convex/media";
@@ -265,6 +266,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "lib/whatsappFormat": lib_whatsappFormat,
   "lib/workspace": lib_workspace,
   "library": library,
+  "liveActivity": liveActivity,
   "machines": machines,
   "mcp": mcp,
   "media": media,

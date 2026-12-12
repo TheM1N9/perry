@@ -7,7 +7,10 @@ import WidgetKit
 
 @main
 struct PerryRecordingBundle: WidgetBundle {
-  var body: some Widget { PerryRecordingActivity() }
+  var body: some Widget {
+    PerryRecordingActivity()
+    PerryChatActivity()
+  }
 }
 
 private struct Clock: View {

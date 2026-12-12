@@ -108,6 +108,7 @@ import type * as lib_usage from "../lib/usage.js";
 import type * as lib_whatsappFormat from "../lib/whatsappFormat.js";
 import type * as lib_workspace from "../lib/workspace.js";
 import type * as library from "../library.js";
+import type * as liveActivity from "../liveActivity.js";
 import type * as machines from "../machines.js";
 import type * as mcp from "../mcp.js";
 import type * as media from "../media.js";
@@ -268,6 +269,7 @@ declare const fullApi: ApiFromModules<{
   "lib/whatsappFormat": typeof lib_whatsappFormat;
   "lib/workspace": typeof lib_workspace;
   library: typeof library;
+  liveActivity: typeof liveActivity;
   machines: typeof machines;
   mcp: typeof mcp;
   media: typeof media;
