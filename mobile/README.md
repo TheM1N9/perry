@@ -44,7 +44,7 @@ stays installed for 7 days and can't have push. The push switch is read when
 again during the build, so keep it set for both:
 
 ```bash
-export PERRY_IOS_PUSH=off
+export PERRY_IOS_PUSH=off PERRY_IOS_SHARE=off
 pnpm exec expo prebuild --platform ios --clean
 pnpm exec expo run:ios --device --configuration Release
 ```
@@ -65,7 +65,7 @@ app already installed (`phone-app.tar.gz`). `scripts/app-update.mjs` makes it an
 runs packages never has the key. An update is only for a build whose native side has
 the same hash (`fingerprint.config.js`); a change to a native module, a permission
 or `app.json` needs the app built again. Nightlies make it for an iPhone app built
-with `PERRY_IOS_PUSH=off`, so one built with push gets none.
+with `PERRY_IOS_PUSH=off PERRY_IOS_SHARE=off`, so one built with push or the share sheet gets none.
 
 Perry serves it at `/api/phone-app` (`server/phone-app.ts`). A nightly of Perry
 carries the one made from its own commit. A stable release carries none yet, as the
