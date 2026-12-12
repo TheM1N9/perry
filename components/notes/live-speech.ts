@@ -96,7 +96,11 @@ function cannotHear(cause: unknown): string {
   return `Couldn't open the microphone: ${errorText(cause)}`;
 }
 
-export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject<HTMLElement | null>, onVoice?: () => void, onAudio?: (pcm: Uint8Array) => void) {
+export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject<HTMLElement | null>, live?: {
+  onVoice: () => void;
+  pauseCapture: () => boolean;
+  onAudio?: (pcm: Uint8Array) => void;
+}) {
   const { dashboardKey: key } = useSession();
   const dictate = useAction(api.speech.dictate);
   const checkModel = useAction(api.speech.dictationModel);
@@ -120,8 +124,6 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
   const polling = useRef<number>(0);
   /** Hide was pressed on the download's row: it stays away until the download ends or the owner asks again. */
   const hidden = useRef(false);
-  const voice = useRef(onVoice);
-  voice.current = onVoice;
   const words = useRef(onWords);
   words.current = onWords;
 
@@ -208,7 +210,7 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
       return;
     }
     if (!pcm || !mounted.current || tag !== epoch.current) return;
-    if (onAudio) onAudio(pcm);
+    if (live?.onAudio) live.onAudio(pcm);
     else await send(base64(pcm), tag);
   });
 
@@ -244,7 +246,15 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
   };
 
   const tick = (current: Session, wave: Float32Array<ArrayBuffer>) => {
-    if (current.closed || !current.piece) return;
+    if (current.closed) return;
+    // Never feed loudspeaker audio back as a user turn. Drop this piece, including any playback
+    // captured between ticks, and start a fresh recorder when the output has gone quiet.
+    if (live?.pauseCapture()) {
+      if (current.piece) finish(current.piece, false);
+      current.piece = null;
+      return;
+    }
+    if (!current.piece) current.piece = record(current.stream);
     // A meter that never started (the page had no gesture to start audio with) hears nothing, so it can't find the
     // pauses: every piece then counts as speech, cut by length alone.
     if (current.context.state !== "running") {
@@ -263,12 +273,12 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
     // The room's noise follows the quiet moments, slowly, so a fan or a hum is not taken for speech.
     if (!speaking) current.noise = current.noise * 0.95 + level * 0.05;
     if (meter?.current) {
-      if (voice.current) meter.current.style.setProperty("--voice-level", String(Math.min(1, level * 14)));
+      if (live) meter.current.style.setProperty("--voice-level", String(Math.min(1, level * 14)));
       else meter.current.style.transform = `scale(${1 + Math.min(0.35, level * 6)})`;
     }
     const age = now - piece.startedAt;
     if (speaking) {
-      if (!piece.speech) voice.current?.();
+      if (!piece.speech) live?.onVoice();
       current.lastVoice = now;
       piece.speech = true;
     }
@@ -336,7 +346,7 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
     }
     let opened = false;
     try {
-      if (!onAudio) {
+      if (!live?.onAudio) {
         // The model first: without it there is nothing to write the words down with. Asking also loads it, so the
         // first phrase need not wait.
         const status = await checkModel({ key, warm: true });
@@ -350,7 +360,7 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
       }
       // As voice.tsx does (from OpenWhispr): the browser's filters blur words, and Whisper copes with a room.
       // During a conversation the device is also playing replies. Remove those from the microphone input.
-      stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: Boolean(onVoice), noiseSuppression: Boolean(onVoice), autoGainControl: false } });
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: Boolean(live), noiseSuppression: Boolean(live), autoGainControl: false } });
       if (request.cancelled || !mounted.current) { for (const track of stream.getTracks()) track.stop(); return; }
       const analyser = context.createAnalyser();
       analyser.fftSize = 1024;

@@ -44,6 +44,14 @@ function useSpokenReply(chatId: string | null, messages: ChatMessage[]) {
   const [error, setError] = useState("");
   const utterance = useRef<SpeechSynthesisUtterance | null>(null);
   const read = useRef("");
+  const [talkOver, setTalkOver] = useState(false);
+  const quietAt = useRef(0);
+  const pauseCapture = useChatEvent(() => !talkOver && (utterance.current !== null || performance.now() < quietAt.current));
+  const finished = () => {
+    utterance.current = null;
+    quietAt.current = performance.now() + 250;
+    setSpeaking(false);
+  };
   const prompt = request ? messages.find(row => row.role === "user" && row.attachmentKey === request) : undefined;
   // A queued message can sit beside a different running turn. A steer joins its parent's saved
   // answer, but playing the parent's stream would repeat audio the owner just interrupted.
@@ -56,12 +64,11 @@ function useSpokenReply(chatId: string | null, messages: ChatMessage[]) {
     const current = utterance.current;
     if (current) {
       current.onend = current.onerror = null;
-      utterance.current = null;
+      finished();
       speechSynthesis.cancel();
     }
     setRequest(undefined);
     read.current = "";
-    setSpeaking(false);
   });
   useLayoutEffect(() => interrupt, [interrupt]);
 
@@ -86,7 +93,7 @@ function useSpokenReply(chatId: string | null, messages: ChatMessage[]) {
     const language = navigator.language.split("-")[0];
     next.voice = voices.find(v => v.localService && v.lang === navigator.language)
       ?? voices.find(v => v.localService && v.lang.split("-")[0] === language) ?? null;
-    next.onend = () => { utterance.current = null; setSpeaking(false); };
+    next.onend = finished;
     next.onerror = () => { interrupt(); setError("Couldn’t play the reply. Check your device’s speech voices."); };
     utterance.current = next;
     setSpeaking(true);
@@ -95,7 +102,7 @@ function useSpokenReply(chatId: string | null, messages: ChatMessage[]) {
   }, [request, prompt, answer, stream, speaking, interrupt]);
 
   const follow = useChatEvent((id: string) => { interrupt(); setError(""); setRequest(id); });
-  return { speaking, error, interrupt, follow };
+  return { speaking, error, interrupt, follow, talkOver, setTalkOver, pauseCapture };
 }
 
 function snapshot(video: HTMLVideoElement): Promise<File | undefined> {
@@ -128,9 +135,11 @@ export default function PerryLive({ typing, onTyping, options, onStop, chatId, m
   const enqueue = (text: string, audio?: File) => {
     setOutgoing(items => items.length < 4 ? [...items, { text, audio }] : items);
   };
-  const speech = useLiveSpeech(text => enqueue(text), meter, reply.interrupt, direct ? pcm => {
-    enqueue("", new File([speechWav(pcm)], LIVE_AUDIO_FILE, { type: "audio/wav" }));
-  } : undefined);
+  const speech = useLiveSpeech(text => enqueue(text), meter, {
+    onVoice: reply.interrupt,
+    pauseCapture: reply.pauseCapture,
+    onAudio: direct ? pcm => enqueue("", new File([speechWav(pcm)], LIVE_AUDIO_FILE, { type: "audio/wav" })) : undefined,
+  });
   const mute = useChatEvent(() => {
     setOutgoing([]); speech.abandon(true); setCamera(false);
   });
@@ -267,7 +276,7 @@ export default function PerryLive({ typing, onTyping, options, onStop, chatId, m
           title={model?.images ? cameraLabel : "This model doesn’t accept photos"} disabled={!listening || !model?.images}
           onClick={() => { setCameraError(""); setCamera(!camera); }}>{camera ? <VideoIcon /> : <VideoOffIcon />}</Button>
         <Button size="icon" variant={listening ? "default" : "secondary"} className={styles.mic} aria-label={micLabel} title={micLabel}
-          disabled={!listening && (!available || !engine || busy || speech.writing || speech.failed > 0)} onClick={listening ? mute : start}>
+          disabled={!listening && (!available || !engine || busy || outgoing.length >= 4 || speech.writing || speech.failed > 0)} onClick={listening ? mute : start}>
           {listening ? <MicIcon className="size-5" /> : <MicOffIcon className="size-5" />}
         </Button>
         <Popover>
@@ -283,7 +292,10 @@ export default function PerryLive({ typing, onTyping, options, onStop, chatId, m
                 onChange={event => { mute(); speech.clearModel(); setDirect(event.target.checked ? audioModel : undefined); }} />
               <span>Save recordings in chat and send them to {model?.name}. Resume the mic to apply.</span>
             </label>}
-            <p className="text-xs text-muted-foreground">Pause to send. Speak to interrupt.</p>
+            <label className="flex items-center gap-2 border-t pt-3 text-xs">
+              <input type="checkbox" checked={reply.talkOver} onChange={event => reply.setTalkOver(event.target.checked)} />
+              Speak to interrupt (use headphones)
+            </label>
           </PopoverContent>
         </Popover>
         <Button size="icon" variant="secondary" aria-label="Exit voice mode" title="Exit voice mode" onClick={end}><XIcon /></Button>

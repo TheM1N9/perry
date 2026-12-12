@@ -265,7 +265,8 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
   const carryVoiceSession = (scope: string, created: ChatId) => {
     setVoiceSession(current => current?.scope === scope ? { ...current, created } : current);
   };
-  const live = voiceSession && (voiceSession.scope === draftScope || voiceSession.created === draftScope) && !paused && connection === "connected";
+  // A quiet event stream reconnects routinely. Hold new turns until connected and end voice only on sustained outages.
+  const live = voiceSession && (voiceSession.scope === draftScope || voiceSession.created === draftScope) && !paused && offline === null;
   useEffect(() => {
     if (!live) setVoiceSession(null);
     else if (voiceSession.scope !== draftScope) setVoiceSession({ scope: draftScope, typing: voiceSession.typing });
@@ -1445,7 +1446,7 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
               onTyping={() => setVoiceSession(current => current && { ...current, typing: !current.typing })}
               onStop={selectedId ? stop : undefined}
               chatId={selectedId} messages={messages} waiting={waiting || replying} approvalId={here[0]?.id} access={access}
-              busy={busy || changingComputer || Boolean(uploading) || Boolean(selectedId ? !chat : voiceSession.created || defaultAccess === undefined)}
+              busy={busy || connection !== "connected" || changingComputer || Boolean(uploading) || Boolean(selectedId ? !chat : voiceSession.created || defaultAccess === undefined)}
               engine={engine ?? defaultEngine ?? undefined} model={modelInfo} models={models} onModel={applyModel}
               onSend={sendSpeech} onEnd={() => setVoiceSession(null)} /> : undefined}
             draft={draft}
