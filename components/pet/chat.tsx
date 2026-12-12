@@ -2,7 +2,7 @@
 
 import { randomUUID } from "@/lib/uuid";
 
-import { ArrowUpIcon, ChevronDownIcon, ExternalLinkIcon, FilePlusIcon, PlusIcon, ScanEyeIcon, SquareIcon, XIcon } from "lucide-react";
+import { ArrowUpIcon, ChevronDownIcon, FilePlusIcon, PlusIcon, ScanEyeIcon, SquareIcon, XIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useMutation, usePaginatedQuery, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
@@ -231,11 +231,6 @@ export function PetChat({ chatId, choosing = null, onChatId, draft, onDraft, ope
         <PetTip label="New chat">
           <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label="New chat" onClick={() => onChatId(null)}><PlusIcon /></Button>
         </PetTip>
-        {chatId && (
-          <PetTip label="Open in Perry">
-            <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label="Open this chat in Perry" onClick={() => open(`/chat/${chatId}`)}><ExternalLinkIcon /></Button>
-          </PetTip>
-        )}
       </div>
 
       <ScrollArea viewportRef={scroller} className="min-h-0 flex-1">

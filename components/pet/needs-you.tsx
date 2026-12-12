@@ -1,5 +1,6 @@
 "use client";
 
+import type { ReactNode } from "react";
 import { useMutation, useQuery } from "@/client/react";
 import { toast } from "sonner";
 import { api } from "@/convex/_generated/api";
@@ -13,7 +14,6 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApprovalCard } from "@/components/dashboard/approval-card";
 import { List } from "@/components/dashboard/common";
-import { Empty } from "./empty";
 import { boardLink, NEEDS_YOU } from "@/lib/board-links";
 
 const LABEL: Record<InboxItem["kind"], string> = {
@@ -26,8 +26,11 @@ const LABEL: Record<InboxItem["kind"], string> = {
 };
 
 /** Decisions waiting on the owner, followed by unread updates that need no answer. */
-export function PetNeedsYou({ now, onChat, open }: {
+export function PetNeedsYou({ now, onChat, open, before, extra = 0 }: {
   now: number;
+  /** Things the bell shows above these (a meeting about to start, notes ready), and how many: with none of either, "all caught up". */
+  before?: ReactNode;
+  extra?: number;
   /** Open a chat in the pet, with something already typed. */
   onChat: (id: Id<"conversations"> | null, draft?: string) => void;
   open: (path: string) => void;
@@ -45,10 +48,13 @@ export function PetNeedsYou({ now, onChat, open }: {
   if (approvals === undefined || approvalCount === undefined || nativeQuestions === undefined || inbox === undefined) {
     return <div className="space-y-2.5 px-2.5" role="status" aria-label="Loading"><Skeleton className="h-28 rounded-xl" /><Skeleton className="h-20 rounded-xl" /></div>;
   }
-  if (!approvalCount && !nativeQuestions && !inbox.length) return <Empty title="You’re all caught up" />;
+  if (!approvalCount && !nativeQuestions && !inbox.length) {
+    return extra ? <ScrollArea className="min-h-0 flex-1"><div className="px-2.5 pb-2.5">{before}</div></ScrollArea> : <p className="px-2.5 py-3.5 text-center text-[13px] text-muted-foreground">You’re all caught up</p>;
+  }
   return (
     <ScrollArea className="min-h-0 flex-1">
     <div className="space-y-4 px-2.5 pb-2.5 [&_article_header]:px-1.5 [&_article>div]:px-1.5 [&_article_footer]:px-1.5 [&_article]:text-sm">
+      {before}
       {live.map((approval) => <ApprovalCard key={approval.id} approval={approval} now={now} showChat={false} bare />)}
       {approvalCount > live.length && <Button variant="outline" size="sm" className="w-full" onClick={() => open(boardLink({ tab: NEEDS_YOU }))}>Review all {approvalCount} approvals</Button>}
       {questions.length > 0 && <section aria-label="Task questions">

@@ -531,6 +531,23 @@ export const transcript = query({
   },
 });
 
+/**
+ * The last lines of a call, for the pet's live notes page: bounded, because the pet stays mounted for days and
+ * hears every new line, so it never reads a long call whole (the dashboard's `transcript` does that).
+ */
+export const latestLines = query({
+  args: { key: vKey, id: v.id("meetings"), limit: v.optional(v.number()) },
+  handler: async (ctx, args): Promise<Array<{ seq: number; name: string; mine: boolean; text: string }>> => {
+    assertDashboardKey(args.key);
+    const meeting = await ctx.db.get(args.id);
+    if (!meeting) return [];
+    const limit = Math.min(60, Math.max(1, Math.floor(args.limit ?? 30)));
+    // A silent chunk is saved as an empty line: read a few more than asked for, and leave those out.
+    const rows = (await ctx.db.query("meetingSegments").withIndex("by_meeting", (q) => q.eq("meetingId", args.id)).order("desc").take(limit + 20)).filter((row) => row.text.trim()).slice(0, limit).sort((a, b) => a.startMs - b.startMs || a.seq - b.seq);
+    return nameSegments(rows, meeting.speakers, meeting.attendees, "Them").map(({ seq, source, text, name }) => ({ seq, name, mine: source === "you", text: text.slice(0, 600) }));
+  },
+});
+
 /** Who spoke, for the transcript's rename menu: each voice with a line it said, and the calendar's invitees to pick from. */
 export const speakers = query({
   args: { key: vKey, id: v.string() },
@@ -888,7 +905,7 @@ export const commitments = query({
   },
 });
 
-/** An action item from the write-up, onto the owner's to-do list. Only they do this: a call's words never add to it. */
+/** An action item from the write-up, onto the owner's to-do list: the owner's own ("You") go by themselves, as finishNotes writes them up; this is for the rest. */
 export const addAction = mutation({
   args: { key: vKey, id: v.id("meetings"), index: v.number() },
   returns: v.null(),
@@ -1054,6 +1071,9 @@ export const retryNotes = internalMutation({
   },
 });
 
+/** The most next steps one write-up puts on the to-do list by itself. */
+const MOST_AUTO_TODOS = 5;
+
 /**
  * The write-up, or why not. It goes on the owner's page, above what they typed,
  * which is kept word for word; what they typed while it was being written is
@@ -1123,6 +1143,16 @@ export const finishNotes = mutation({
         // A new write-up's actions are new, but what is already on the to-do list stays marked.
         ...(todoId ? { todoId } : {}),
       });
+    }
+    // The owner's own next steps go onto their to-do list by themselves: only ones the write-up says are "You" (never one
+    // it could not place), at most a few, each marked on its action so it is added once, however often it is written up.
+    // Only the first write-up does: a rewrite (another template) words the same step differently, and would add it again.
+    let made = 0;
+    for (const action of meeting.actions === undefined ? actions : []) {
+      if (action.todoId || action.owner?.toLowerCase() !== "you" || made >= MOST_AUTO_TODOS) continue;
+      // What was said on the call is outside text, so a secret in it is left out of the title as it is from the page.
+      action.todoId = await insertTodo(ctx, { title: (await scrubbed(ctx, action.text)).text.slice(0, 200), by: "assistant" });
+      made++;
     }
     await ctx.db.patch(args.id, {
       ...(meeting.speakers ? { speakers } : {}),
