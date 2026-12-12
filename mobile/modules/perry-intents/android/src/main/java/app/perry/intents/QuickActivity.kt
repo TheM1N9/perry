@@ -31,6 +31,8 @@ import java.util.concurrent.Executors
 class QuickActivity : Activity() {
   private var worker: ExecutorService? = null
   private var dialog: AlertDialog? = null
+  /** Which look at the list is the current one: a slower answer to an earlier link must not replace the dialog of a newer. */
+  private var looks = 0
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -43,6 +45,7 @@ class QuickActivity : Activity() {
     setIntent(intent)
     dialog?.setOnDismissListener(null)
     dialog?.dismiss()
+    looks++
     handle(intent)
   }
 
@@ -113,7 +116,7 @@ class QuickActivity : Activity() {
       index = next
     }
     val title = saved.toString().trim()
-    if (title.isEmpty()) return problem(Failure("There was nothing to add."))
+    if (title.isEmpty()) { Toast.makeText(applicationContext, "There was nothing to add.", Toast.LENGTH_LONG).show(); return }
     val context = applicationContext
     // The activity is gone a moment after the dialog, so the add is a thread of its own (it ends with the call, at most ~20 s) and
     // its answer a toast, which needs no activity.
@@ -134,6 +137,7 @@ class QuickActivity : Activity() {
 
   private fun showToday() {
     val context = applicationContext
+    val look = ++looks
     show(themed().setMessage("Looking at your list…").setNegativeButton("Close", null))
     work {
       try {
@@ -141,13 +145,16 @@ class QuickActivity : Activity() {
         val board = PerryClient.call("todos:board", JSONObject(), reached) as? JSONObject
         val text = today(board)
         runOnUiThread {
-          if (isFinishing || isDestroyed) return@runOnUiThread
+          if (isFinishing || isDestroyed || look != looks) return@runOnUiThread
           dialog?.setOnDismissListener(null)
           dialog?.dismiss()
           show(themed().setTitle("Today").setMessage(text).setPositiveButton("Open to-dos") { _, _ -> openPerry("perry:///todos") }.setNegativeButton("Close", null))
         }
       } catch (error: Throwable) {
-        runOnUiThread { dialog?.setOnDismissListener(null); dialog?.dismiss(); problem(error) }
+        runOnUiThread {
+          if (look != looks) return@runOnUiThread
+          dialog?.setOnDismissListener(null); dialog?.dismiss(); problem(error)
+        }
       }
     }
   }

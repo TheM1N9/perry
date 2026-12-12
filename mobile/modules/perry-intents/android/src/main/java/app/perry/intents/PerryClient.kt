@@ -27,8 +27,8 @@ internal object PerryClient {
   private fun unencrypted(origin: String): Boolean {
     val url = try { URL(origin) } catch (error: Exception) { return false }
     if (url.protocol != "http") return false
-    val host = url.host.lowercase()
-    if (host == "localhost" || host == "::1" || host == "[::1]" || host.startsWith("127.") || host.endsWith(".ts.net") || host.startsWith("fd7a:115c:a1e0:")) return false
+    val host = url.host.lowercase().removePrefix("[").removeSuffix("]")
+    if (host == "localhost" || host == "::1" || host.startsWith("127.") || host.endsWith(".ts.net") || host.startsWith("fd7a:115c:a1e0:")) return false
     val parts = host.split(".").mapNotNull { it.toIntOrNull() }
     if (parts.size == 4 && parts[0] == 100 && parts[1] in 64..127) return false
     return true

@@ -19,7 +19,7 @@ const ICONS: Record<string, string> = {
   today: "M3,13h2v-2H3v2zM3,17h2v-2H3v2zM3,9h2V7H3v2zM7,13h14v-2H7v2zM7,17h14v-2H7v2zM7,7v2h14V7H7z",
 };
 
-const strings = (pkg: string) => `<?xml version="1.0" encoding="utf-8"?>
+const strings = () => `<?xml version="1.0" encoding="utf-8"?>
 <resources>
   <string name="perry_shortcut_ask_short">Ask Perry</string>
   <string name="perry_shortcut_ask_long">Ask Perry a question</string>
@@ -54,7 +54,8 @@ const shortcuts = (pkg: string) => `<?xml version="1.0" encoding="utf-8"?>
   </capability>
   <capability android:name="actions.intent.OPEN_APP_FEATURE">
     <intent android:action="android.intent.action.VIEW" android:targetPackage="${pkg}" android:targetClass="${pkg}.MainActivity">
-      <url-template android:value="perry://intent/notes?do=start" />
+      <url-template android:value="perry://intent/notes?do=start{&amp;feature}" />
+      <parameter android:name="feature" android:key="feature" />
     </intent>
   </capability>
 
@@ -93,7 +94,7 @@ const withAndroidShortcuts: ConfigPlugin = (config) => {
     fs.mkdirSync(path.join(res, "drawable"), { recursive: true });
     fs.mkdirSync(path.join(res, "values"), { recursive: true });
     fs.writeFileSync(path.join(res, "xml/shortcuts.xml"), shortcuts(pkg));
-    fs.writeFileSync(path.join(res, "values/perry_shortcuts.xml"), strings(pkg));
+    fs.writeFileSync(path.join(res, "values/perry_shortcuts.xml"), strings());
     for (const [name, data] of Object.entries(ICONS)) fs.writeFileSync(path.join(res, `drawable/perry_shortcut_${name}.xml`), icon(data));
     return config;
   }]);

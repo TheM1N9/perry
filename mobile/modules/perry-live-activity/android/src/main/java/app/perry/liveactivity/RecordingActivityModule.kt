@@ -76,7 +76,8 @@ class RecordingActivityModule : Module() {
     for (delay in longArrayOf(400, 1_200, 3_000)) main.postDelayed({
       val notification = latest ?: return@postDelayed
       val manager = PerryNotify.manager(context)
-      val ours = manager.activeNotifications.any { it.id == PerryNotify.RECORDING_ID && it.notification.channelId == PerryNotify.RECORDING_CHANNEL }
+      // `channelId` is Android 8's: before it there is no one else's notification to tell this from, so it is posted again.
+      val ours = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && manager.activeNotifications.any { it.id == PerryNotify.RECORDING_ID && it.notification.channelId == PerryNotify.RECORDING_CHANNEL }
       if (!ours) manager.notify(PerryNotify.RECORDING_ID, notification)
     }, delay)
   }

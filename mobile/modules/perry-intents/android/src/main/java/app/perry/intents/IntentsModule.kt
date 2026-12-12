@@ -39,7 +39,13 @@ class IntentsModule : Module() {
     AsyncFunction("clearRecentChats") {
       val context = appContext.reactContext ?: return@AsyncFunction null
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N_MR1) {
-        try { context.getSystemService(ShortcutManager::class.java).removeAllDynamicShortcuts() } catch (error: Exception) {}
+        try {
+          val manager = context.getSystemService(ShortcutManager::class.java)
+          manager.removeAllDynamicShortcuts()
+          // A chat the owner pinned to the home screen stays there after the dynamic list goes: it is switched off, so its name does not.
+          val pinned = manager.pinnedShortcuts.filter { it.id.startsWith("chat-") }.map { it.id }
+          if (pinned.isNotEmpty()) manager.disableShortcuts(pinned, "Perry was unpaired")
+        } catch (error: Exception) {}
       }
     }
   }
@@ -62,8 +68,8 @@ class IntentsModule : Module() {
         .setIcon(if (today != 0) Icon.createWithResource(context, today) else icon)
         .setIntent(Intent(Intent.ACTION_VIEW, Uri.parse("perry://intent/today")).setClassName(context.packageName, "app.perry.intents.QuickActivity")).build()
     )
-    // Rate-limited when the app is in the background: the call throws then, and the next change tries again.
-    try { context.getSystemService(ShortcutManager::class.java).dynamicShortcuts = shortcuts } catch (error: Exception) {}
+    // Rate-limited when the app is in the background: the call throws then, JavaScript hears of it, and the next change tries again.
+    context.getSystemService(ShortcutManager::class.java).dynamicShortcuts = shortcuts
   }
 
   private companion object {

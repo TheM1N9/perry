@@ -21,7 +21,7 @@ export function ensureNotifications(): Promise<boolean> {
       return false;
     }
   })().then((granted) => {
-    // A refusal is asked about again only after the app restarts; a grant or a not-now is looked at again next time.
+    // Looked at again next time unless it was granted: a not-now (the app was in the background) may become a yes, and a no is answered at once.
     if (!granted) asked = null;
     return granted;
   });
