@@ -42,6 +42,7 @@ import * as jobs from "../convex/jobs";
 import * as lib_activity from "../convex/lib/activity";
 import * as lib_agent from "../convex/lib/agent";
 import * as lib_anywhere from "../convex/lib/anywhere";
+import * as lib_approvalLearning from "../convex/lib/approvalLearning";
 import * as lib_auth from "../convex/lib/auth";
 import * as lib_avatar from "../convex/lib/avatar";
 import * as lib_brief from "../convex/lib/brief";
@@ -67,6 +68,7 @@ import * as lib_meetings from "../convex/lib/meetings";
 import * as lib_notes from "../convex/lib/notes";
 import * as lib_notices from "../convex/lib/notices";
 import * as lib_pages from "../convex/lib/pages";
+import * as lib_petLiveness from "../convex/lib/petLiveness";
 import * as lib_plain from "../convex/lib/plain";
 import * as lib_price from "../convex/lib/price";
 import * as lib_provenance from "../convex/lib/provenance";
@@ -130,6 +132,7 @@ import * as push from "../convex/push";
 import * as questions from "../convex/questions";
 import * as queue from "../convex/queue";
 import * as reactions from "../convex/reactions";
+import * as recap from "../convex/recap";
 import * as recovery from "../convex/recovery";
 import * as riff from "../convex/riff";
 import * as routing from "../convex/routing";
@@ -203,6 +206,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "lib/activity": lib_activity,
   "lib/agent": lib_agent,
   "lib/anywhere": lib_anywhere,
+  "lib/approvalLearning": lib_approvalLearning,
   "lib/auth": lib_auth,
   "lib/avatar": lib_avatar,
   "lib/brief": lib_brief,
@@ -228,6 +232,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "lib/notes": lib_notes,
   "lib/notices": lib_notices,
   "lib/pages": lib_pages,
+  "lib/petLiveness": lib_petLiveness,
   "lib/plain": lib_plain,
   "lib/price": lib_price,
   "lib/provenance": lib_provenance,
@@ -291,6 +296,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "questions": questions,
   "queue": queue,
   "reactions": reactions,
+  "recap": recap,
   "recovery": recovery,
   "riff": riff,
   "routing": routing,

@@ -132,12 +132,22 @@ try {
       assert.equal(count("dashboard:listChats") - beforeShell, 2);
       check("transientSharedReadKeepsDashboardUsable", true);
 
-      const beforeChat = count("dashboard:getChatMessages");
+      const beforeChat = requests.length, beforeSeen = count("dashboard:markChatSeen");
       fault = { path: "dashboard:getChatMessages", status: 500, error: "Synthetic temporary chat-history failure", remaining: 1 };
       const chatRecovered = page.waitForResponse((reply: any) => reply.url().endsWith("/api/backend/call") && reply.request().postDataJSON()?.path === "dashboard:getChatMessages" && reply.status() === 200, { timeout: RECOVERY_MS });
       await visit(`${BASE}/chat/${chatId}`); await chatRecovered; await page.locator("#composer").waitFor();
       assert.equal(await boundary().count(), 0);
-      assert.equal(count("dashboard:getChatMessages") - beforeChat, 2);
+      // Opening a chat marks it seen, and that write changes `conversations`, so the page asks every query that reads it
+      // again (the mutation's own refresh and the change stream's event, each batched 250 ms). That is a correct
+      // refresh, not a second retry, and on a slow runner it lands after the retry has finished, so a raw request count
+      // depends on timing. What recovery guarantees: the failure was served once, the read was asked again, and it
+      // was asked no more often than the retry plus two refreshes for each of the page's own writes (they share a batch
+      // only when they arrive within 250 ms of each other).
+      const chatReads = requests.slice(beforeChat).filter(request => request.path === "dashboard:getChatMessages");
+      const ownWrites = count("dashboard:markChatSeen") - beforeSeen;
+      assert.equal(chatReads.filter(request => request.fault).length, 1, "the injected failure is served exactly once");
+      assert.ok(chatReads.length >= 2, "the failed read is asked again");
+      assert.ok(chatReads.length <= 2 + 2 * ownWrites, `chat history asked ${chatReads.length} times for ${ownWrites} own write(s)`);
       check("transientChatHistoryReadRestoresComposerWithoutBoundary", true);
 
       fault = undefined;

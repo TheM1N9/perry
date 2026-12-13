@@ -1,13 +1,14 @@
 import { v } from "convex/values";
 import { readFile, stat } from "node:fs/promises";
 import { internal } from "./_generated/api";
+import { petActiveAt } from "./lib/petLiveness";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalAction, internalMutation, internalQuery, type ActionCtx, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { APPROVAL_TTL_MS, asker, ASK, BRAIN_TTL_MS, ESCALATE_MS, isPendingForOwner } from "./approvals";
 import { DESK_ACTIVE_MS, deskUsedAt, recipientsFor, vPushKind, type PushKind, type Recipient } from "./push";
 import { questionWaiting } from "./questions";
 import { inCall, runningPets } from "./todos";
-import { collapseOf, NOTICE, noticeLive, noticeSaid, PUSH, noticeOn, NOTICE_TITLE, topicName, URGENT, vNoticeActions, vNoticeClass, type NoticeClass } from "./lib/notices";
+import { collapseOf, NOTICE, noticeLive, noticeSaid, PUSH, noticeOn, NOTICE_TITLE, topicName, URGENT, vNoticeActions, vNoticeClass, vRecap, type NoticeClass } from "./lib/notices";
 import { hide, savedValues } from "./vault";
 import type { PushMessage } from "../server/push";
 import { loadConversation } from "./brain";
@@ -139,10 +140,7 @@ export const reviewDecision = internalAction({
 });
 
 /** The phone push that carries each class of notice, where it has one. */
-const NOTICE_PUSH: Partial<Record<NoticeClass, PushKind>> = { health: "health", news: "news", headsUp: "headsup", brief: "brief" };
-/** The other way: which class of notice a push kind carries. */
-const NOTICE_OF: Partial<Record<PushKind, NoticeClass>> = { health: "health", news: "news", headsup: "headsUp", brief: "brief" };
-
+const NOTICE_PUSH: Partial<Record<NoticeClass, PushKind>> = { health: "health", news: "news", headsUp: "headsup", brief: "brief", recap: "brief" };
 export { noticeSaid };
 
 /**
@@ -157,7 +155,7 @@ export { noticeSaid };
  * says, and it is not counted against the day's limit. Answers whether it was raised now.
  */
 export const notice = internalAction({
-  args: { kind: vNoticeClass, key: v.string(), text: v.string(), topic: v.optional(v.string()), actions: v.optional(vNoticeActions), expiresAt: v.optional(v.number()) },
+  args: { kind: vNoticeClass, recap: v.optional(vRecap), key: v.string(), text: v.string(), topic: v.optional(v.string()), actions: v.optional(vNoticeActions), expiresAt: v.optional(v.number()) },
   returns: v.boolean(),
   handler: async (ctx, args): Promise<boolean> => {
     const recorded: Id<"sent"> | null = await ctx.runMutation(internal.notify.recordNotice, args);
@@ -165,7 +163,8 @@ export const notice = internalAction({
     const push = NOTICE_PUSH[args.kind];
     if (push) {
       await ctx.runMutation(internal.notify.app, { kind: push, id: recorded, askedAt: Date.now() });
-      if (await ctx.runQuery(internal.push.replaces, { kind: push })) return true;
+      // The weekly recap stays in Perry, even with a messaging channel paired.
+      if (args.kind === "recap" || await ctx.runQuery(internal.push.replaces, { kind: push })) return true;
     }
     const target: Target | null = await ctx.runQuery(internal.channels.target, {});
     if (!target) return true;
@@ -180,7 +179,7 @@ export const notice = internalAction({
 
 /** Makes the notice's record, and with it the dedupe: null when it is off, Perry is paused, or this key was said. */
 export const recordNotice = internalMutation({
-  args: { kind: vNoticeClass, key: v.string(), text: v.string(), topic: v.optional(v.string()), actions: v.optional(vNoticeActions), expiresAt: v.optional(v.number()) },
+  args: { kind: vNoticeClass, recap: v.optional(vRecap), key: v.string(), text: v.string(), topic: v.optional(v.string()), actions: v.optional(vNoticeActions), expiresAt: v.optional(v.number()) },
   returns: v.union(v.id("sent"), v.null()),
   handler: async (ctx, args) => {
     if (!args.key.trim() || args.key.length > 200) throw new Error("A notice needs a key of 1 to 200 characters.");
@@ -190,7 +189,7 @@ export const recordNotice = internalMutation({
     if (await ctx.db.query("sent").withIndex("by_from", (q) => q.eq("fromId", fromId)).first()) return null;
     const now = Date.now();
     // Not a message to anyone: the record of one, which a push reads its words from. Channel "web" is never held nor counted.
-    const id = await ctx.db.insert("sent", { from: "other", fromId, ...(args.topic ? { name: topicName(args.topic) } : {}), text: args.text, channel: "web", noticeClass: args.kind, ...(args.actions?.length ? { actions: args.actions.slice(0, 3) } : {}), ...(args.expiresAt ? { expiresAt: args.expiresAt } : {}), createdAt: now, sentAt: now, seenAt: now, deliveryState: "delivered" });
+    const id = await ctx.db.insert("sent", { from: "other", fromId, recap: args.recap, ...(args.topic ? { name: topicName(args.topic) } : {}), text: args.text, channel: "web", noticeClass: args.kind, ...(args.actions?.length ? { actions: args.actions.slice(0, 3) } : {}), ...(args.expiresAt ? { expiresAt: args.expiresAt } : {}), createdAt: now, sentAt: now, seenAt: now, deliveryState: "delivered" });
     await forgetOld(ctx);
     return id;
   },
@@ -770,11 +769,11 @@ async function pushItem(ctx: QueryCtx, kind: PushKind, id: string, askedAt: numb
       urgent: true, ttl: day,
     };
   }
-  const cls = NOTICE_OF[kind];
-  if (cls) {
+  if (Object.values(NOTICE_PUSH).includes(kind)) {
     const rowId = ctx.db.normalizeId("sent", id);
     const row = rowId ? await ctx.db.get(rowId) : null;
-    if (row?.noticeClass !== cls || !await noticeLive(ctx, row)) return null;
+    const cls = row?.noticeClass;
+    if (!row || !cls || NOTICE_PUSH[cls] !== kind || !await noticeLive(ctx, row)) return null;
     const title = NOTICE_TITLE[cls];
     // A notice about a to-do carries Done and Snooze on the notification itself, as a due to-do's does.
     const todoId = row.actions?.find((action) => action.kind === "done")?.todoId;
@@ -783,7 +782,7 @@ async function pushItem(ctx: QueryCtx, kind: PushKind, id: string, askedAt: numb
       collapse: collapseOf(row.name ?? row._id), thread: "notices", data: { kind, noticeId: row._id, ...(todoId ? { todoId } : {}) },
       ...(todoId ? { categoryId: TODO_CATEGORY } : {}),
       title, hidden: cls === "health" ? "Open Perry to see what's wrong." : "Open Perry to see it.",
-      shown: { title, body: preview(row.text, secrets) },
+      shown: { title, body: cls === "recap" ? "Open Perry to look back at last week." : preview(row.text, secrets) },
       ...(URGENT[cls] ? { urgent: true } : {}), notice: cls, ttl: day,
     };
   }
@@ -837,7 +836,7 @@ export const app = internalMutation({
     const [pet] = await runningPets(ctx, now);
     const escalating = args.kind === "approval" && now - args.askedAt >= ESCALATE_MS;
     // The daily brief is for the morning, at the desk or not: it does not wait for the owner to leave it.
-    if (!escalating && args.kind !== "brief" && now - Math.max(deskUsedAt(), pet?.activeAt ?? 0) < DESK_ACTIVE_MS) {
+    if (!escalating && args.kind !== "brief" && now - Math.max(deskUsedAt(), pet ? petActiveAt(pet, now) : 0) < DESK_ACTIVE_MS) {
       if (args.kind === "reply" || args.kind === "meeting") return null;
       return await later(args.kind === "approval" ? args.askedAt + ESCALATE_MS - now : undefined);
     }

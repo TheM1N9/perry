@@ -62,8 +62,8 @@ function base64(bytes: Uint8Array) {
   return btoa(text);
 }
 
-/** A recorded piece as 16 kHz mono PCM16, base64; null when there is nothing in it worth writing down. */
-async function pcmOf(blob: Blob): Promise<string | null> {
+/** A recorded piece as 16 kHz mono PCM16; null when there is nothing in it worth writing down. */
+async function pcmOf(blob: Blob): Promise<Uint8Array | null> {
   const audio = await new OfflineAudioContext(1, 1, SAMPLE_RATE).decodeAudioData(await blob.arrayBuffer());
   const length = Math.min(audio.length, SAMPLE_RATE * 29);
   if (length < SAMPLE_RATE / 4) return null;
@@ -78,7 +78,7 @@ async function pcmOf(blob: Blob): Promise<string | null> {
   }
   // Whisper makes words up out of silence ("Thank you."): a piece with nothing loud in it is not sent.
   if (loudest < FLOOR * 2) return null;
-  return base64(new Uint8Array(pcm.buffer));
+  return new Uint8Array(pcm.buffer);
 }
 
 /** Why the microphone would not open, and what to do next, in this browser or the desktop app. */
@@ -96,7 +96,11 @@ function cannotHear(cause: unknown): string {
   return `Couldn't open the microphone: ${errorText(cause)}`;
 }
 
-export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject<HTMLElement | null>) {
+export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject<HTMLElement | null>, live?: {
+  onVoice: () => void;
+  pauseCapture: () => boolean;
+  onAudio?: (pcm: Uint8Array) => void;
+}) {
   const { dashboardKey: key } = useSession();
   const dictate = useAction(api.speech.dictate);
   const checkModel = useAction(api.speech.dictationModel);
@@ -138,9 +142,12 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
     const piece = current.piece;
     current.piece = null;
     if (piece) finish(piece, keep && piece.speech);
-    for (const track of current.stream.getTracks()) track.stop();
+    for (const track of current.stream.getTracks()) { track.onended = null; track.stop(); }
     void current.context.close().catch(() => { /* already closed */ });
-    if (meter?.current) meter.current.style.transform = "";
+    if (meter?.current) {
+      meter.current.style.transform = "";
+      meter.current.style.removeProperty("--voice-level");
+    }
     settle();
   };
 
@@ -194,15 +201,17 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
   };
 
   /** Write one piece down, after those before it. */
-  const write = (audio: Promise<string | null>, tag: number) => enqueue(async () => {
-    let pcm: string | null;
+  const write = (audio: Promise<Uint8Array | null>, tag: number) => enqueue(async () => {
+    let pcm: Uint8Array | null;
     try { pcm = await audio; }
     catch {
       // One piece the browser can't read is skipped; dictation goes on with the next.
       if (mounted.current) setError("Part of what you said couldn't be read, so it was left out.");
       return;
     }
-    if (pcm && mounted.current) await send(pcm, tag);
+    if (!pcm || !mounted.current || tag !== epoch.current) return;
+    if (live?.onAudio) live.onAudio(pcm);
+    else await send(base64(pcm), tag);
   });
 
   /** Stop a piece's recorder; what it recorded is written down when `keep`. */
@@ -237,7 +246,15 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
   };
 
   const tick = (current: Session, wave: Float32Array<ArrayBuffer>) => {
-    if (current.closed || !current.piece) return;
+    if (current.closed) return;
+    // Never feed loudspeaker audio back as a user turn. Drop this piece, including any playback
+    // captured between ticks, and start a fresh recorder when the output has gone quiet.
+    if (live?.pauseCapture()) {
+      if (current.piece) finish(current.piece, false);
+      current.piece = null;
+      return;
+    }
+    if (!current.piece) current.piece = record(current.stream);
     // A meter that never started (the page had no gesture to start audio with) hears nothing, so it can't find the
     // pauses: every piece then counts as speech, cut by length alone.
     if (current.context.state !== "running") {
@@ -255,9 +272,16 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
     piece.peak = Math.max(piece.peak, level);
     // The room's noise follows the quiet moments, slowly, so a fan or a hum is not taken for speech.
     if (!speaking) current.noise = current.noise * 0.95 + level * 0.05;
-    if (meter?.current) meter.current.style.transform = `scale(${1 + Math.min(0.35, level * 6)})`;
+    if (meter?.current) {
+      if (live) meter.current.style.setProperty("--voice-level", String(Math.min(1, level * 14)));
+      else meter.current.style.transform = `scale(${1 + Math.min(0.35, level * 6)})`;
+    }
     const age = now - piece.startedAt;
-    if (speaking) { current.lastVoice = now; piece.speech = true; }
+    if (speaking) {
+      if (!piece.speech) live?.onVoice();
+      current.lastVoice = now;
+      piece.speech = true;
+    }
     const paused = now - current.lastVoice;
     if (piece.speech ? (paused >= PAUSE_MS && age >= SHORTEST_MS) || (age >= LONG_MS && paused >= 150) || age >= LONGEST_MS : age >= QUIET_MS) cut(current, piece.speech);
   };
@@ -322,18 +346,21 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
     }
     let opened = false;
     try {
-      // The model first: without it there is nothing to write the words down with. Asking also loads it, so the
-      // first phrase need not wait.
-      const status = await checkModel({ key, warm: true });
-      if (request.cancelled || !mounted.current) return;
-      hidden.current = false;
-      setModel(status);
-      if (status.state === "downloading") watchDownload();
-      if (status.state !== "ready") return;
-      // What failed before is written down first, so the new words land after it.
-      if (kept.current.length) retry();
+      if (!live?.onAudio) {
+        // The model first: without it there is nothing to write the words down with. Asking also loads it, so the
+        // first phrase need not wait.
+        const status = await checkModel({ key, warm: true });
+        if (request.cancelled || !mounted.current) return;
+        hidden.current = false;
+        setModel(status);
+        if (status.state === "downloading") watchDownload();
+        if (status.state !== "ready") return;
+        // What failed before is written down first, so the new words land after it.
+        if (kept.current.length) retry();
+      }
       // As voice.tsx does (from OpenWhispr): the browser's filters blur words, and Whisper copes with a room.
-      stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+      // During a conversation the device is also playing replies. Remove those from the microphone input.
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: Boolean(live), noiseSuppression: Boolean(live), autoGainControl: false } });
       if (request.cancelled || !mounted.current) { for (const track of stream.getTracks()) track.stop(); return; }
       const analyser = context.createAnalyser();
       analyser.fftSize = 1024;

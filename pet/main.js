@@ -234,6 +234,17 @@ function frame(spot, panel, pinned) {
   };
 }
 
+/**
+ * His window while nothing but he is shown: just his body, at the same place on the screen. The clear space round him, where
+ * his bubble and panel open, is not part of it, so the pointer's moves over it reach nothing: on a Mac, Chromium hears every
+ * move inside a window even while it lets clicks through. Where he is in it, and where his bubble and panel would open, are
+ * said as they are for the whole window (frame), less the offset: he stands in its bottom-right corner.
+ */
+function compactFrame(spot, whole) {
+  const bounds = { x: spot.x + SIZE.width - BODY.width, y: spot.y + SIZE.height - BODY.height, width: BODY.width, height: BODY.height };
+  return { bounds, place: { ...whole.place, x: 0, y: 0, below: false, spot: { x: spot.x - bounds.x, y: spot.y - bounds.y } } };
+}
+
 const keepPanel = (panel) => ({
   width: Math.round(clamp(Number(panel?.width) || PANEL.start.width, PANEL.min.width, PANEL.max.width)),
   height: Math.round(clamp(Number(panel?.height) || PANEL.start.height, PANEL.min.height, PANEL.max.height)),
@@ -364,25 +375,76 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
   let solid = false;
   /**
    * His window lets clicks through, or takes them, as ghost and his page say.
-   * While it lets them through, the pointer's moves still reach his page
-   * (forward), so it can tell when the pointer comes onto him. On Windows,
-   * Electron hears them with a low-level mouse hook, which Windows silently
-   * removes when this process is too busy to answer it in time (loading the
-   * voice model holds it for a second or more, longer at login); turning
-   * forwarding off and on again puts the hook back. So this is done again
+   * While it lets them through it forwards nothing (setIgnoreMouseEvents' forward), so no hook of Windows' is needed
+   * for him: it is silently removed when this process is too busy to answer it in time (loading the voice model holds
+   * it for a second or more, longer at login). Instead cursorWatch looks at where the pointer is a few times a second,
+   * and asks his page (pet:probe) only while it is inside his window; his page says if it is on something to click
+   * (pet:solid). On a Mac, Chromium hears every move inside a window even while it lets clicks through, and each one
+   * wakes his page, so his window is only as big as him while he shows nothing else (compactFrame). The Notetaker's
+   * pill still forwards while a card shows, and its hook is put back by turning that off and on again (reforward),
    * wherever it may have gone (see the ticks below).
    */
   const applyMouse = () => {
     if (!win || win.isDestroyed()) return;
-    // Hidden, he forwards nothing: a window that forwards keeps Windows' hook from coming back for the others (the Notetaker's pill).
-    // Locked or asleep he hears nothing: no one is there to point at him.
-    if (ghost || !win.isVisible() || away()) return win.setIgnoreMouseEvents(true);
-    if (solid) return win.setIgnoreMouseEvents(false);
-    win.setIgnoreMouseEvents(true, { forward: false });
-    // The Notetaker's pill forwards too, and the hook comes back only once no window does.
-    if (meetingPrompt) meetingPrompt.reforward(() => win.setIgnoreMouseEvents(true, { forward: true }));
-    else win.setIgnoreMouseEvents(true, { forward: true });
+    // Locked or asleep, hidden or let through, nobody is pointing at him: nothing is watched.
+    const watched = !ghost && win.isVisible() && !away();
+    if (!watched) {
+      clearTimeout(cursorTimer);
+      cursorTimer = null;
+      return win.setIgnoreMouseEvents(true);
+    }
+    if (solid) win.setIgnoreMouseEvents(false);
+    else {
+      probed = null;
+      if (probing) {
+        win.setIgnoreMouseEvents(true);
+        // The Notetaker's pill forwards, and its hook is put back by turning that off and on again.
+        meetingPrompt?.reforward(() => {});
+      } else {
+        // A page from before cursorWatch (this pet paired with an older Perry) answers no probe: it hears the pointer only if its moves are forwarded.
+        win.setIgnoreMouseEvents(true, { forward: false });
+        if (meetingPrompt) meetingPrompt.reforward(() => win.setIgnoreMouseEvents(true, { forward: true }));
+        else win.setIgnoreMouseEvents(true, { forward: true });
+      }
+    }
+    if (!probing) {
+      clearTimeout(cursorTimer);
+      cursorTimer = null;
+    } else if (!cursorTimer) cursorTimer = setTimeout(cursorWatch, CURSOR_MS.far);
   };
+  /**
+   * Where the pointer is, a few times a second, while he is on screen (applyMouse starts it and says when to stop):
+   * quickly while it is in his window or just by it, slowly elsewhere. In his window, and not on something to click,
+   * his page is asked what is under it. On something to click, his window takes the pointer, and it is his page that
+   * hears when it leaves; this only notices the pointer having left his window without his page hearing, and says so
+   * (not while he is being dragged or his panel resized, when his window trails the pointer).
+   */
+  let cursorTimer = null;
+  /** Whether his page answers probes (pet:probing): one from before does not, and has his window forward the pointer's moves instead. */
+  let probing = false;
+  const CURSOR_MS = { far: 250, near: 150, inside: 100 };
+  /** Where in his window the pointer was when his page was last asked, so a pointer that has not moved is not asked about again. */
+  let probed = null;
+  const CURSOR_NEAR = 40;
+  function cursorWatch() {
+    cursorTimer = null;
+    const target = liveWindow();
+    if (quitting || !probing || !target || !target.isVisible() || ghost || away()) return;
+    const point = screen.getCursorScreenPoint();
+    const box = target.getBounds();
+    const [dx, dy] = [point.x - box.x, point.y - box.y];
+    const inside = dx >= 0 && dy >= 0 && dx < box.width && dy < box.height;
+    const near = dx >= -CURSOR_NEAR && dy >= -CURSOR_NEAR && dx < box.width + CURSOR_NEAR && dy < box.height + CURSOR_NEAR;
+    if (inside && !solid) {
+      if (probed?.x !== dx || probed?.y !== dy) { probed = { x: dx, y: dy }; sendToPet("pet:probe", dx, dy); }
+    } else if (solid && !near && !dragging && !resizing) {
+      // The pointer is gone and his page did not hear it: it is told, or it would think it is still on him and not say so when it comes back.
+      solid = false;
+      sendToPet("pet:probe", null, null);
+      applyMouse();
+    }
+    cursorTimer = setTimeout(cursorWatch, inside ? CURSOR_MS.inside : near ? CURSOR_MS.near : CURSOR_MS.far);
+  }
   /**
    * His two ticks, which run only while he is on screen (his window's show and hide, and its going, call this):
    * other windows asking to be on top do not push him under for long; and on Windows, where the hook that brings
@@ -439,14 +501,18 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
   let saveTimer = null;
   /** Where he stands (see keepOnScreen), and his window for it (frame). */
   let spot = null;
+  /** His whole window (frame), and the one he has now: his body only (compactFrame) until his page says it has a bubble or panel to show (pet:room). */
+  let whole = null;
   let framed = null;
+  let roomy = true;
   /** His panel's size, as the owner last made it (pet.json), and while it is being made (pet:resize): which way it grows, held until it is let go. */
   let panel = keepPanel(readState().panel);
   let resizing = null;
   /** He stands at a spot: his window goes where it keeps all of him on screen, and his page hears where he is in it. */
   const standAt = (to) => {
     spot = to;
-    framed = frame(spot, panel, resizing);
+    whole = frame(spot, panel, resizing);
+    framed = roomy ? whole : compactFrame(spot, whole);
     // The size is set with the place each time: on a scaled screen, moving alone can grow a window a pixel at a time.
     liveWindow()?.setBounds(framed.bounds);
     sendToPet("pet:place", framed.place);
@@ -586,8 +652,12 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
   function makeWindow() {
     const old = win;
     solid = false;
+    // A new page has nothing to show yet, and says when it has (pet:room), and whether it answers probes (pet:probing).
+    roomy = true;
+    probing = false;
     // A page that was resizing his panel is gone: its end will not come.
-    if (resizing) { resizing = null; standAt(spot); }
+    if (resizing) { resizing = null; }
+    standAt(spot);
     clearDrag();
     const self = new BrowserWindow({
       ...framed.bounds,
@@ -625,7 +695,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     self.setAlwaysOnTop(true, "floating");
     // skipTransformProcessType: otherwise macOS turns him back into a regular app for this, and his Dock icon comes back.
     self.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: false, skipTransformProcessType: true });
-    // Clicks pass through until the page says the pointer is on him (pet:solid); forwarded, so it can tell.
+    // Clicks pass through until the page says the pointer is on him (pet:solid); cursorWatch has it asked.
     applyMouse();
 
     // He appears once his page is there, without taking the focus from what the owner is doing.
@@ -1074,7 +1144,8 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     }
 
     spot = startingPlace();
-    framed = frame(spot, panel, null);
+    whole = frame(spot, panel, null);
+    framed = whole;
     // A screen unplugged may take him with it; one changed (its size, its scale, the taskbar) may leave less room around him.
     const restand = () => { standAt(keepOnScreen(spot.x, spot.y)); applyMouse(); };
     screen.on("display-added", applyMouse);
@@ -1089,6 +1160,17 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       if (!ownPage(event)) return;
       solid = Boolean(on);
       applyMouse();
+    });
+    ipcMain.on("pet:probing", (event, on) => {
+      if (!ownPage(event) || probing === Boolean(on)) return;
+      probing = Boolean(on);
+      applyMouse();
+    });
+    // His page has a bubble or panel to show (or has none): his window is the whole of it, or only his body.
+    ipcMain.on("pet:room", (event, on) => {
+      if (!ownPage(event) || roomy === Boolean(on)) return;
+      roomy = Boolean(on);
+      standAt(spot);
     });
     ipcMain.on("pet:move", (event, x, y) => {
       if (!ownPage(event) || !Number.isFinite(x) || !Number.isFinite(y)) return;
@@ -1111,13 +1193,13 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     ipcMain.on("pet:resize", (event, phase, width, height) => {
       if (!ownPage(event)) return;
       if (phase === "start") {
-        resizing = { below: framed.place.below, toRight: framed.place.toRight };
+        resizing = { below: whole.place.below, toRight: whole.place.toRight };
         return;
       }
       if (phase === "end") {
         resizing = null;
       } else if (phase === "move" || phase === "reset") {
-        const room = framed.place.room;
+        const room = whole.place.room;
         const asked = phase === "reset" ? PANEL.start : { width: Number(width), height: Number(height) };
         if (!Number.isFinite(asked.width) || !Number.isFinite(asked.height)) return;
         panel = keepPanel({
@@ -1371,6 +1453,8 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       power?.dispose();
       power = null;
       if (recheckHold) app.off("browser-window-focus", recheckHold);
+      clearTimeout(cursorTimer);
+      cursorTimer = null;
       clearInterval(stallTimer);
       stallTimer = null;
       voiceModel?.dispose();

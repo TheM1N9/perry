@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUpIcon, MonitorIcon, PaperclipIcon, SlidersHorizontalIcon, SquareIcon, XIcon } from "lucide-react";
+import { AudioLinesIcon, ArrowUpIcon, MonitorIcon, PaperclipIcon, SlidersHorizontalIcon, SquareIcon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
 import { ACCESS_HINTS, ACCESS_LABELS, ACCESSES, typingSkill, type Access, type ModelOption } from "@/convex/lib/commands";
 import { cn } from "@/lib/utils";
@@ -91,7 +91,7 @@ type Pickers = {
 
 export function Composer({
   ref, assistant, scope, draft, onDraftChange, onCaret, onSubmit, onQueue, onStop, waiting, busy, uploading, files, onAddFiles, onRemoveFile,
-  suggestions, suggesting = "Commands", completing, pickers, above, editing, editingQueued, citations = [], onCitationsChange, onEditLast,
+  live, voiceOnly, onLive, suggestions, suggesting = "Commands", completing, pickers, above, editing, editingQueued, citations = [], onCitationsChange, onEditLast,
 }: {
   /** Up arrow in an empty box: edit your last message. */
   onEditLast?: () => void;
@@ -112,6 +112,9 @@ export function Composer({
   files: File[];
   onAddFiles: (files: File[]) => void;
   onRemoveFile: (file: File) => void;
+  live?: (options: ReactNode) => ReactNode;
+  voiceOnly?: boolean;
+  onLive?: () => void;
   suggestions: Suggestion[];
   /** What the suggestions are, for screen readers: commands, or skills. */
   suggesting?: string;
@@ -153,7 +156,11 @@ export function Composer({
   // Escape hides the list until there is nothing to suggest: a command or $name finished, or taken back.
   useEffect(() => { if (!suggestions.length) setDismissed(false); }, [suggestions.length]);
 
-  const shown = dismissed ? [] : suggestions;
+  const typingInVoice = Boolean(live && !voiceOnly);
+  useEffect(() => {
+    if (typingInVoice) editor.current?.focus();
+  }, [typingInVoice]);
+  const shown = dismissed || voiceOnly ? [] : suggestions;
   const index = Math.min(highlight, Math.max(0, shown.length - 1));
   const empty = !draft.trim() && citations.length === 0 && files.length === 0 && !editing?.attachments.some((file) => !file.removed);
   const stopping = waiting && empty && onStop;
@@ -198,7 +205,8 @@ export function Composer({
           ))}
         </div>
       )}
-      <div data-composer
+      {live?.(pickers && <ModelPickers {...pickers} />)}
+      <div data-composer hidden={voiceOnly}
         className={cn(
           "rounded-3xl border bg-background shadow-float transition-[border-color,box-shadow] dark:bg-card",
           editing && "rounded-xl shadow-none",
@@ -251,7 +259,12 @@ export function Composer({
           <input ref={picker} type="file" multiple hidden accept={ACCEPT} onChange={(event) => { onAddFiles(Array.from(event.target.files ?? [])); event.currentTarget.value = ""; }} />
           {pickers && <ModelPickers {...pickers} />}
           <span className="ml-auto" />
-          <MicButton dictation={dictation} disabled={Boolean(editing && (uploading || busy))} />
+          {!live && <MicButton dictation={dictation} disabled={Boolean(editing && (uploading || busy))} />}
+          {onLive && !live && <Hint label="Perry Live">
+            <Button type="button" size="icon" variant={empty && !waiting ? "default" : "secondary"} className="size-9 shrink-0 rounded-full" aria-label="Perry Live"
+              disabled={busy || Boolean(uploading) || dictation.listening || !!dictation.speech.writing || !!dictation.speech.failed}
+              onClick={() => { dictation.forget(); onLive(); }}><AudioLinesIcon /></Button>
+          </Hint>}
           {uploading && <span className="nums mr-1 flex items-center gap-1.5 text-xs text-muted-foreground" role="status"><Spinner className="size-3" />Uploading {uploading.index} of {uploading.total}</span>}
           {!editing && !editingQueued && waiting && !empty && <>
             {onStop && <Hint label="Stop the reply" keys="Esc"><Button type="button" size="icon" variant="secondary" className="size-9 shrink-0 rounded-full" aria-label="Stop the reply" onClick={onStop}><SquareIcon className="size-3.5 fill-current" /></Button></Hint>}
@@ -270,7 +283,7 @@ export function Composer({
                 <SquareIcon className="size-3.5 fill-current" />
               </Button>
             </Hint>
-          ) : (
+          ) : onLive && !live && empty && !uploading ? null : (
             // Nothing to send yet: a quiet grey circle, not a greyed-out teal one.
             <Hint label={waiting ? "Add to the reply" : "Send"} keys="Enter">
               <Button type="button" size="icon" variant={empty ? "secondary" : "default"} className={cn("size-9 rounded-full", empty && "text-muted-foreground disabled:opacity-100")} aria-label={waiting ? "Send into the reply" : "Send message"}
