@@ -441,7 +441,8 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       // The pointer is gone and his page did not hear it: it is told, or it would think it is still on him and not say so when it comes back.
       solid = false;
       sendToPet("pet:probe", null, null);
-      applyMouse();
+      // applyMouse schedules the next far check itself.
+      return applyMouse();
     }
     cursorTimer = setTimeout(cursorWatch, inside ? CURSOR_MS.inside : near ? CURSOR_MS.near : CURSOR_MS.far);
   }

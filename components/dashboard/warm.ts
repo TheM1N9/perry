@@ -20,7 +20,8 @@ const SCREENS: Record<string, string[]> = {
   "/settings/chats": ["settle:getRetention"],
   "/settings/notifications": ["dashboard:getManners"],
   "/settings/activity": ["dashboard:listActivitySessions", "dashboard:listRuns"],
-  "/settings/access": ["dashboard:getDefaultAccess", "approvals:rules", "approvals:recent"],
+  "/settings/access": ["dashboard:getDefaultAccess", "approvals:recent"],
+  "/settings/approval-rules": ["dashboard:getCompute", "approvals:rules"],
   "/settings/desktop-pet": ["screen:getSetting", "meetings:settings", "meetings:templates"],
 };
 const DETAILS: Record<string, string> = {
