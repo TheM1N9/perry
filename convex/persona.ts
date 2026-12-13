@@ -43,13 +43,18 @@ export type Persona = { user: string; name: string; personality: string };
 const aboutPage = async (ctx: { db: QueryCtx["db"] }) =>
   (await ctx.db.query("notes").withIndex("by_kind", (q) => q.eq("kind", "about")).collect()).find((page) => !page.projectId) ?? null;
 
-export async function readPersona(ctx: QueryCtx): Promise<Persona> {
-  const [user, identity, about] = await Promise.all([latest(ctx, "user"), latest(ctx, "identity"), aboutPage(ctx)]);
+/** The pet needs the assistant's name without reading the owner's About me page. */
+export async function readIdentity(ctx: QueryCtx) {
+  const identity = await latest(ctx, "identity");
   return {
-    user: about ? about.content : user?.text ?? "",
     name: identity?.name?.trim() || DEFAULT_NAME,
     personality: identity?.personality?.trim() ?? "",
   };
+}
+
+export async function readPersona(ctx: QueryCtx): Promise<Persona> {
+  const [user, identity, about] = await Promise.all([latest(ctx, "user"), readIdentity(ctx), aboutPage(ctx)]);
+  return { user: about ? about.content : user?.text ?? "", ...identity };
 }
 
 /**

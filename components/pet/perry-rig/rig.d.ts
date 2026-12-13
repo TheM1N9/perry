@@ -1,5 +1,5 @@
 /** What the animated Perry can be doing. */
-export type RigState = "idle" | "working" | "needs-you" | "done" | "failed" | "asleep" | "waving" | "dragged" | "pet-perry";
+export type RigState = "idle" | "working" | "needs-you" | "done" | "tip" | "failed" | "asleep" | "waving" | "dragged" | "pet-perry";
 
 export type Rig = {
   setState(state: RigState): void;

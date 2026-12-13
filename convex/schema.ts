@@ -371,6 +371,11 @@ export default defineSchema({
     notices: v.optional(vNotices),
     /** True lets an urgent notice (and an approval or question) through quiet hours: "important only". Unset: quiet hours hold everything. */
     quietImportant: v.optional(v.boolean()),
+    /** The desktop character. Voice defaults apply only on the computer running Perry. */
+    petOutfits: v.optional(v.boolean()),
+    petReactions: v.optional(v.boolean()),
+    petSounds: v.optional(v.boolean()),
+    petSend: v.optional(v.boolean()),
     /** False when the owner turned off Perry looking at the screen on his own (screen.ts). Unset: on. */
     screenLook: v.optional(v.boolean()),
     /** False once the owner turned off the pet's heads-up as a calendar meeting starts (meetings.ts). */

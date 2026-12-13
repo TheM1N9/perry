@@ -8,7 +8,7 @@ import { APPROVAL_TTL_MS, asker, ASK, BRAIN_TTL_MS, ESCALATE_MS, isPendingForOwn
 import { DESK_ACTIVE_MS, deskUsedAt, recipientsFor, vPushKind, type PushKind, type Recipient } from "./push";
 import { questionWaiting } from "./questions";
 import { inCall, runningPets } from "./todos";
-import { collapseOf, NOTICE, noticeLive, noticeSaid, PUSH, noticeOn, NOTICE_TITLE, topicName, URGENT, vNoticeActions, vNoticeClass, vRecap, type NoticeClass } from "./lib/notices";
+import { isQuiet, collapseOf, NOTICE, noticeLive, noticeSaid, PUSH, noticeOn, NOTICE_TITLE, topicName, URGENT, vNoticeActions, vNoticeClass, vRecap, type NoticeClass } from "./lib/notices";
 import { hide, savedValues } from "./vault";
 import type { PushMessage } from "../server/push";
 import { loadConversation } from "./brain";
@@ -304,22 +304,6 @@ async function offerPause(ctx: ActionCtx, target: Target, origin: Id<"conversati
     from: "offer", fromId: from.id!, ...(from.name ? { name: from.name } : {}), text, ...(origin ? { origin } : {}), channel: target.channel, ...(target.channel !== "web" ? { recipient: target.externalId } : {}),
   });
   if (offer) await send(ctx, target, text, undefined, [offer]);
-}
-
-/** Minutes past midnight on the owner's clock. */
-function clockMinutes(timezone: string, at = Date.now()): number {
-  const [hour, minute] = new Date(at).toLocaleTimeString("en-GB", { timeZone: timezone, hour: "2-digit", minute: "2-digit", hour12: false }).split(":").map(Number);
-  return (hour % 24) * 60 + minute;
-}
-const minutesOf = (clock: string) => { const [hour, minute] = clock.split(":").map(Number); return hour * 60 + minute; };
-
-/** Whether it is quiet now: between start and end, across midnight when end comes first. */
-export function isQuiet(quiet: { start: string; end: string } | undefined, timezone: string, at = Date.now()): boolean {
-  if (!quiet || quiet.start === quiet.end) return false;
-  const now = clockMinutes(timezone, at);
-  const start = minutesOf(quiet.start);
-  const end = minutesOf(quiet.end);
-  return start < end ? now >= start && now < end : now >= start || now < end;
 }
 
 /** Messages to the phone since midnight on the owner's clock, reminders aside. */

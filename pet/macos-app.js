@@ -25,7 +25,7 @@ function makeApp(app, config, title) {
   try
     do shell script ${JSON.stringify(command)}
   on error
-    display alert "Perry Pet could not start" message "Open the Perry app and turn on Desktop pet from its menu, or pair this Mac again from Perry's Settings → Desktop pet."
+    display alert "Perry Pet could not start" message "Open the Perry app and turn on Desktop pet from its menu, or pair this Mac again from Perry's Settings → Perry."
   end try
 end run`;
   execFileSync("/usr/bin/osacompile", ["-o", app, "-e", script], { stdio: "pipe" });
