@@ -409,7 +409,7 @@ export type TurnResult = {
 
 /** A quick side turn: no tools, no approvals, only an answer. */
 export type QuickTurn = {
-  purpose: "review" | "title" | "meeting";
+  purpose: "review" | "title" | "meeting" | "suggestion";
   instructions: string;
   text: string;
   /** JSON Schema the answer must match. */

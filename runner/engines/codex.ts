@@ -43,6 +43,7 @@ type ModelChoice = { model?: string; effort?: string };
 const PINNED: Record<QuickTurn["purpose"], () => string | undefined> = {
   review: () => process.env.PERRY_REVIEW_MODEL,
   title: () => process.env.PERRY_TITLE_MODEL,
+  suggestion: () => process.env.PERRY_SUGGESTION_MODEL,
   meeting: () => process.env.PERRY_MEETING_MODEL,
 };
 

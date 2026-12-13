@@ -347,6 +347,8 @@ export default defineSchema({
     homeChannel: v.optional(vMessenger),
     /** The access a new chat starts with. Unset means supervised. */
     defaultAccess: v.optional(vAccess),
+    /** Only generate follow-ups for replies since the latest opt-in. */
+    suggestSince: v.optional(v.number()),
     /**
      * The engine Perry uses unless a chat or job picks another, as the owner
      * chose it in `perry setup`, on the welcome page or in Settings → Engines
@@ -1399,6 +1401,7 @@ export default defineSchema({
   }).index("by_event", ["eventId"]),
 
   conversations: defineTable({
+    followUp: v.optional(v.object({ runId: v.id("runs"), text: v.string(), since: v.number() })),
     createRequestId: v.optional(v.string()),
     /** Idempotency key of the last atomic edit/resend. */
     lastRewindRequest: v.optional(v.string()),

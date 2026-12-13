@@ -1436,6 +1436,7 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
             ref={composer}
             assistant={assistant}
             scope={draftScope}
+            followUp={lastMessage?.role === "assistant" && !lastMessage.failure && chat?.followUp?.runId === lastMessage.runId ? chat?.followUp : undefined}
             onLive={!app && !queueEdit && !paused && connection === "connected" && !summary?.isAgent ? () => setVoiceSession({ scope: draftScope }) : undefined}
             voiceOnly={!!live && !voiceSession.typing}
             live={live && !app && !queueEdit ? options => <PerryLive

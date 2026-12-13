@@ -343,6 +343,7 @@ export const clearThread = internalMutation({
     await ctx.db.patch(args.id, {
       threadId: args.threadId,
       ...FORGET_SESSION,
+      followUp: undefined,
       recallDigest: undefined,
       lastMessageAt: Date.now(),
       ...(chat.channel === "web" && !chat.jobId ? { title: "New chat" } : {}),

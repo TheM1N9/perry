@@ -91,7 +91,7 @@ type Pickers = {
 
 export function Composer({
   ref, assistant, scope, draft, onDraftChange, onCaret, onSubmit, onQueue, onStop, waiting, busy, uploading, files, onAddFiles, onRemoveFile,
-  live, voiceOnly, onLive, suggestions, suggesting = "Commands", completing, pickers, above, editing, editingQueued, citations = [], onCitationsChange, onEditLast,
+  followUp, live, voiceOnly, onLive, suggestions, suggesting = "Commands", completing, pickers, above, editing, editingQueued, citations = [], onCitationsChange, onEditLast,
 }: {
   /** Up arrow in an empty box: edit your last message. */
   onEditLast?: () => void;
@@ -112,6 +112,7 @@ export function Composer({
   files: File[];
   onAddFiles: (files: File[]) => void;
   onRemoveFile: (file: File) => void;
+  followUp?: { runId: string; text: string };
   live?: (options: ReactNode) => ReactNode;
   voiceOnly?: boolean;
   onLive?: () => void;
@@ -164,9 +165,21 @@ export function Composer({
   const index = Math.min(highlight, Math.max(0, shown.length - 1));
   const empty = !draft.trim() && citations.length === 0 && files.length === 0 && !editing?.attachments.some((file) => !file.removed);
   const stopping = waiting && empty && onStop;
+  const [dismissedRun, setDismissedRun] = useState<string>();
+  const hint = !draft && empty && !busy && !waiting && !editing && !editingQueued && !dictation.listening && !dictation.speech.writing
+    && followUp?.runId !== dismissedRun ? followUp : undefined;
+  function acceptHint() {
+    if (!hint) return;
+    setDismissedRun(hint.runId);
+    editor.current?.replaceAroundCaret(0, 0, hint.text);
+  }
 
   /** Keys the box gives the composer first; true when one was taken. Enter that is not taken sends (prompt-editor.tsx). */
   function onKey(event: KeyboardEvent) {
+    if (hint && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
+      if (event.key === "Tab") { acceptHint(); return true; }
+      if (event.key === "Escape") { setDismissedRun(hint.runId); return true; }
+    }
     if (editing && event.key === "Escape" && !uploading) { editing.onCancel(); return true; }
     if (editingQueued && event.key === "Escape" && !shown.length) { editingQueued.onCancel(); return true; }
     if (!shown.length && !editing && !editingQueued) {
@@ -208,7 +221,7 @@ export function Composer({
       {live?.(pickers && <ModelPickers {...pickers} />)}
       <div data-composer hidden={voiceOnly}
         className={cn(
-          "rounded-3xl border bg-background shadow-float transition-[border-color,box-shadow] dark:bg-card",
+          "relative rounded-3xl border bg-background shadow-float transition-[border-color,box-shadow] dark:bg-card",
           editing && "rounded-xl shadow-none",
           dragging && "border-primary ring-3 ring-primary/20",
         )}
@@ -227,6 +240,10 @@ export function Composer({
           </ul>}
           <PickedFiles files={files} onRemove={onRemoveFile} disabled={Boolean(uploading || busy)} className="overflow-visible p-0" />
         </div> : <PickedFiles files={files} onRemove={onRemoveFile} disabled={Boolean(uploading)} />}
+        {hint && <button type="button" title={hint.text} aria-label={`Use suggestion: ${hint.text}`} onMouseDown={e => e.preventDefault()} onClick={acceptHint}
+          className="absolute top-4 left-5 z-10 flex max-w-[calc(100%-2.5rem)] items-center gap-2 text-left text-muted-foreground hover:text-foreground">
+          <span className="truncate">{hint.text}</span><Kbd className="shrink-0">Tab</Kbd>
+        </button>}
         <PromptEditor
           ref={editor}
           value={draft}
@@ -235,10 +252,11 @@ export function Composer({
           onSubmit={onSubmit}
           onKeyDown={onKey}
           onFiles={(pasted) => { if (!editingQueued) onAddFiles(pasted); return true; }}
-          placeholder={editingQueued ? "Edit the queued message" : waiting ? "Add to the reply, or stop it" : `Message ${assistant}`}
+          placeholder={hint ? "" : editingQueued ? "Edit the queued message" : waiting ? "Add to the reply, or stop it" : `Message ${assistant}`}
           attributes={{ id: editing ? "edit-composer" : "composer", role: "combobox", "aria-autocomplete": "list" }}
           aria={{
             "aria-label": editing ? "Edit your message" : editingQueued ? "Edit the queued message" : `Message ${assistant}`,
+            "aria-description": hint ? `Suggested follow-up: ${hint.text}. Tab to accept, Escape to dismiss.` : undefined,
             "aria-expanded": String(shown.length > 0),
             "aria-controls": shown.length ? "chat-commands" : undefined,
             "aria-activedescendant": shown.length ? `chat-command-${index}` : undefined,
