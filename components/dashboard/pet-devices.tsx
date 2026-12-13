@@ -189,7 +189,7 @@ function DeviceRow({ device, onRemove }: { device: PetDeviceView; onRemove?: () 
         </div>
         <p className="mt-0.5 flex flex-wrap gap-x-3 text-sm text-muted-foreground">
           {device.platform && <span>{PLATFORMS[device.platform] ?? device.platform}</span>}
-          {device.seenAt ? <span>Seen <RelativeTime at={device.seenAt} /></span> : <span>Not heard from yet</span>}
+          {device.running ? null : device.seenAt ? <span>Seen <RelativeTime at={device.seenAt} /></span> : <span>Not heard from yet</span>}
         </p>
       </div>
       {onRemove && (

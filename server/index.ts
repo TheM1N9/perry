@@ -248,12 +248,17 @@ function superviseDuties(runtime: Runtime, engine: SyncEngine) {
     } finally { busy = false; }
   };
   const unsubscribe = engine.onRole(() => void evaluate());
-  const timer = setInterval(() => void evaluate(), 5_000);
+  // A role change comes by onRole. What is left to look at is another computer taking WhatsApp (synced only) and a failed
+  // upkeep trying again after five minutes, so unsynced there is almost nothing to wake for.
+  // Read each time: a computer joining a group changes it without a restart.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const again = () => { timer = setTimeout(() => { void evaluate().finally(() => { if (!closed) again(); }); }, runtime.sync.enabled ? 5_000 : 60_000); };
+  again();
   void evaluate();
   return async () => {
     closed = true;
     unsubscribe();
-    clearInterval(timer);
+    clearTimeout(timer);
     for (const duty of Object.values(duties)) if (duty.stop) { const stop = duty.stop; duty.stop = null; await stop(); }
     if (whatsapp) { const stop = whatsapp; whatsapp = null; await stop(); }
   };
@@ -321,6 +326,9 @@ async function startParts(runtime: Runtime): Promise<SyncEngine> {
   try { await engine.start(); }
   catch (error) { await engine.stop(); throw error; }
   box.__perry!.sync = engine;
+  // No pet's change stream is open yet: any a stopped server left marked running are not (convex/todos.ts, link). After the
+  // engine started, so synced it lets go of this computer's own pet alone.
+  await runtime.runMutation("todos:unlinkAll", {}, { internal: true });
   // This computer's own files folder, on every computer (library.ts drops only what came from here).
   await runtime.runAction("library:sync", {}, { internal: true }).catch((error) => console.error(`[perry] could not bring the Library up to date: ${String(error)}`));
   // Held handoffs of the chats that run on this computer, after a restart (all of them, unsynced).

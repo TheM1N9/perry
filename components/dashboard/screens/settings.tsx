@@ -13,6 +13,7 @@ import { SIGN_IN_LABELS, type EngineKind, type EngineUpdate, type LoginInteracti
 import type { NoticeClass } from "@/convex/lib/notices";
 import type { PetCorner, PetPower, PetTheme } from "@/convex/pet";
 import type { SecretName } from "@/convex/secrets";
+import { Knowledge } from "./knowledge";
 import type { SettingsSection } from "@/lib/settings";
 import { ago, errorText, useNow } from "@/lib/format";
 import { DEVICE_REFUSAL, useSession } from "@/lib/session";
@@ -61,6 +62,7 @@ import { ChatRetention } from "../chat-retention";
  * under Advanced, in Connected apps (the connectors link there). People has pages of its own (people.tsx).
  */
 const SECTIONS: Record<Exclude<SettingsSection, "people">, () => ReactNode> = {
+  knowledge: Knowledge,
   general: () => <><Preferences /><Updates /></>,
   engines: () => <EnginesSection />,
   devices: () => <DevicesSection />,

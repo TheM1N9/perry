@@ -74,17 +74,15 @@ export const current = internalQuery({
   handler: async (ctx): Promise<Persona> => await readPersona(ctx),
 });
 
-/** What a turn's instructions open and close with: who the assistant is, and who the owner is. */
+/** About me goes through Brain's pinning and provenance checks separately. */
 export const forPrompt = internalQuery({
   args: {},
-  returns: v.object({ identity: v.string(), user: v.string() }),
+  returns: v.object({ identity: v.string() }),
   handler: async (ctx) => {
-    const persona = await readPersona(ctx);
-    return {
-      identity: `Your name is ${persona.name}.${persona.personality ? ` Your personality, as the owner set it: ${persona.personality}` : ""}`,
-      // Whole, however long: this is the owner's own account of themselves.
-      user: persona.user.trim() ? `## About the owner (USER.md)\n\n${persona.user.trim()}` : "",
-    };
+    const row = await latest(ctx, "identity");
+    const name = row?.name?.trim() || DEFAULT_NAME;
+    const personality = row?.personality?.trim();
+    return { identity: `Your name is ${name}.${personality ? ` Your personality, as the owner set it: ${personality}` : ""}` };
   },
 });
 
@@ -116,14 +114,15 @@ export async function recordUser(ctx: { db: MutationCtx["db"] }, text: string, b
 
 /** Save USER.md, unless it is unchanged: into the About me page when there is one, which keeps the version. */
 export const writeUser = internalMutation({
-  args: { text: v.string(), by: vBy, typing: v.optional(v.boolean()) },
+  args: { text: v.string(), by: vBy, typing: v.optional(v.boolean()), replacePreferences: v.optional(v.boolean()) },
   returns: v.object({ changed: v.boolean() }),
   handler: async (ctx, args) => {
     // What Perry or a job writes there never holds a secret (issue #137); the owner's own words are theirs.
     const text = args.by === "owner" ? args.text.trim() : (await scrubbed(ctx, args.text.trim())).text;
     const about = await aboutPage(ctx);
     if (about) {
-      const next = keepPreferences(text, about.content).trim();
+      // An explicit owner edit can also remove the last preference.
+      const next = args.by === "owner" && args.replacePreferences ? text : keepPreferences(text, about.content).trim();
       if (about.content.trim() === next) return { changed: false };
       await writePage(ctx, about, { content: next ? `${next}\n` : "" }, { by: args.by }, { typing: args.typing });
       return { changed: true };

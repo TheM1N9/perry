@@ -156,6 +156,8 @@ export const vEngineStatus = v.object({
   update: v.optional(v.string()),
   /** It can be locked down for a chat with someone else (runner/engine.ts, guestLockdown). Unset from a runner from before it said. */
   guestLockdown: v.optional(v.boolean()),
+  images: v.optional(v.boolean()),
+  audio: v.optional(v.boolean()),
   /** The ways in, for an engine with more than one (fx's providers, Gemini's key or Google): Settings shows a button each. */
   methods: v.optional(v.array(v.object({ id: v.string(), label: v.string() }))),
   /** The engine's desktop app is on that computer (runner/apps.ts): a sign-in there is usually the one its CLI takes. */
@@ -619,6 +621,12 @@ export default defineSchema({
     callingUntil: v.optional(v.number()),
     seenAt: v.number(),
     activeAt: v.number(),
+    /** The pet's change stream is open (app/api/backend/events): it is running for as long as that holds, with no check-ins (convex/lib/petLiveness.ts). */
+    linked: v.optional(v.boolean()),
+    /** When its last stream closed: a report from before that is not a pet still running (convex/lib/petLiveness.ts). */
+    stoppedAt: v.optional(v.number()),
+    /** At its last report the owner had touched the computer within PET_ACTIVE_MS; a linked pet says so again only when that changes. */
+    active: v.optional(v.boolean()),
     /** The Talk hotkey the pet holds, or why it could not take the one asked for (another app has it). */
     hotkey: v.optional(v.string()),
     hotkeyError: v.optional(v.string()),
@@ -2112,6 +2120,7 @@ export default defineSchema({
 
   /** Manual command/file rules and learned grants for an exact server-derived scope. */
   approvalRules: defineTable({
+    paused: v.optional(v.object({ scope: v.optional(vLearnable) })),
     runnerId: v.id("runners"),
     kind: v.union(v.literal("command"), v.literal("file"), v.literal("learned")),
     learnable: v.optional(vLearnable),

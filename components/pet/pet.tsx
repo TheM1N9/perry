@@ -108,11 +108,16 @@ declare global {
   interface Window { perryPet?: Bridge }
 }
 
-/** The owner's idle time, asked for now (the shell knows it; it is not kept), for a report that goes out between heartbeats. */
+/** The owner's idle time, asked for now (the shell knows it; it is not kept), for a report that goes out between changes. */
 const withIdle = <T,>(send: (idleSeconds: number) => Promise<T>) => Promise.resolve(window.perryPet?.idleSeconds() ?? 0).catch(() => 0).then(send);
 
 /** Where his body settles when he stands still: the bob, the fidgets and the breathing end (Body). */
 const STILL = { y: 0, rotate: 0, scale: 1, scaleY: 1, transition: { duration: 0.25 } };
+
+/** Idle this long and the owner has gone from the computer (convex/lib/petLiveness.ts, PET_ACTIVE_MS). */
+const PET_ACTIVE_SECONDS = 120;
+/** What a locked screen or a sleeping computer reports as idle: well past the server's away time. */
+const LOCKED_IDLE_SECONDS = 600;
 
 /** Nothing going on for this long (nothing to say, his panel shut, no work, no listening), and he naps. */
 const NAP_AFTER_MS = 30_000;
@@ -179,7 +184,7 @@ export function PetScreen() {
       if (fromLink) window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
     }
     // The change stream takes the key as a header: this window has no dashboard session.
-    client.authorize(unlocked ?? undefined);
+    client.authorize(unlocked ?? undefined, { pet: true });
     setKey(unlocked);
     setReady(true);
     return () => {
@@ -588,29 +593,39 @@ function Pet() {
   // of the shell or the server on a timer of its own: he reports when something changes (he is shown or hidden, the screen
   // locks or unlocks, the computer sleeps or wakes, the window gains or loses focus, the Talk keys change, the connection
   // comes back), and the shell tells him when holding to talk starts or stops working (pet:hotkey-state).
-  // The one thing that cannot be pushed is that he is still there: the server counts a pet gone after 150 s without a
-  // report (convex/todos.ts), and no system tells an app when the owner goes idle. So a heartbeat, as slow as is safe
-  // (power.heartbeatMs: 60 to 110 s) and none at all while the screen is locked or the computer asleep.
+  // That he is still there the server knows from his open change stream (convex/lib/petLiveness.ts), so there is no
+  // heartbeat. What no system tells an app is when the owner goes idle or comes back: that is looked at here, on this
+  // computer, as often as is safe (every 30 s at most; not at all while the screen is locked or the computer
+  // asleep), and said to the server only when it changes.
   // Refused (this computer removed from Perry's Settings, or the key changed), he is locked out from then on.
   const [refused, setRefused] = useState<string | null>(null);
   if (refused) throw new Error(refused);
   const power = usePower();
   const deviceAway = power.locked || power.suspended;
-  const report = useRef<() => void>(() => {});
+  const report = useRef<(force?: boolean) => void>(() => {});
+  /** Whether the owner was active (idle under PET_ACTIVE_SECONDS) at the last report. */
+  const wasActive = useRef<boolean | null>(null);
+  /** Locked or asleep: the owner is away whatever the keyboard last said, and no poll runs to find it out. */
+  const awayNow = useRef(false);
+  useEffect(() => { awayNow.current = deviceAway; }, [deviceAway]);
   useEffect(() => {
     const bridge = window.perryPet;
     if (!bridge) return;
     let gone = false;
     let lastReport = 0;
-    report.current = () => {
-      // Events can come in bunches (focus and visibility together): one report serves them.
-      if (Date.now() - lastReport < 5_000) return;
+    report.current = (force) => {
+      // Events can come in bunches (focus and visibility together): one report serves them, unless it is forced (the screen locking must not be dropped for a blur just before it).
+      if (!force && Date.now() - lastReport < 5_000) return;
       lastReport = Date.now();
       void bridge.idleSeconds().catch(() => 0).then((seconds) => {
         if (gone) return;
-        idleNow.current = seconds;
-        return presence({ key, idleSeconds: seconds, talking: busy.current, ...reported(hotkeyNow.current, lookKeyNow.current, listenKeyNow.current, pasteKeyNow.current) });
+        const idle = awayNow.current ? Math.max(seconds, LOCKED_IDLE_SECONDS) : seconds;
+        idleNow.current = idle;
+        wasActive.current = idle < PET_ACTIVE_SECONDS;
+        return presence({ key, idleSeconds: idle, talking: busy.current, ...reported(hotkeyNow.current, lookKeyNow.current, listenKeyNow.current, pasteKeyNow.current) });
       }).catch((error: unknown) => {
+        // Not said: the next look at the owner's idle time says it.
+        wasActive.current = null;
         if (/dashboard key|removed from Perry/i.test(errorText(error))) setRefused(errorText(error));
       });
     };
@@ -637,11 +652,17 @@ function Pet() {
   }, [key, presence]);
   // Locking, unlocking, sleeping and waking are said the moment they happen; so is the connection coming back (the one catch-up).
   const online = connection === "connected";
-  useEffect(() => { report.current(); }, [deviceAway, online]);
+  useEffect(() => { report.current(true); }, [deviceAway, online]);
   useEffect(() => {
     if (!power.heartbeatMs || connection !== "connected") return;
-    const timer = window.setInterval(() => report.current(), power.heartbeatMs);
-    return () => window.clearInterval(timer);
+    let gone = false;
+    const timer = window.setInterval(() => {
+      void Promise.resolve(window.perryPet?.idleSeconds() ?? 0).catch(() => 0).then((seconds) => {
+        if (!gone && (seconds < PET_ACTIVE_SECONDS) !== wasActive.current) report.current();
+      });
+    // Local only (nothing leaves this computer unless it changed), and often enough that his word that the owner left is not late.
+    }, Math.min(power.heartbeatMs, 30_000));
+    return () => { gone = true; window.clearInterval(timer); };
   }, [power.heartbeatMs, connection]);
 
   // Something Perry added from a chat is news: he says so.

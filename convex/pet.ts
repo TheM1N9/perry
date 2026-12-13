@@ -9,6 +9,7 @@ import type { Id } from "./_generated/dataModel";
 import { action, internalMutation, mutation, query, type ActionCtx, type QueryCtx } from "./_generated/server";
 import { forgetDevice, takePairingCode } from "./devices";
 import { assertDashboardKey } from "./lib/auth";
+import { petActiveAt, petRunning } from "./lib/petLiveness";
 import { hashOf, listensOnNetwork, newCode, newKey, PAIRING_MISSES, PAIRING_MS, perryPort, PET_KEY_PREFIX, reachableAddresses } from "./lib/devices";
 import { readIdentity } from "./persona";
 import { presenceOf } from "./todos";
@@ -33,8 +34,6 @@ import { ArgumentError } from "../server/validate";
  * key away.
  */
 
-/** He checks in every minute; one that has not for this long is gone. */
-const PET_GONE_MS = 150_000;
 /** A setup this old that never said how it ended is taken to have died with the server. */
 const STALE_MS = 20 * 60_000;
 /** A page he asked to open that nobody took in this long is let go, so a tab opened later does not jump to it. */
@@ -129,7 +128,7 @@ export const status = query({
     const config = readConfig();
     const stale = setup?.state === "working" && Date.now() - setup.startedAt > STALE_MS;
     return {
-      running: Boolean(presence && Date.now() - presence.seenAt < PET_GONE_MS),
+      running: Boolean(presence && petRunning(presence, Date.now())),
       theme: themeOf(config),
       power: powerOf(config),
       corner: cornerOf(config),
@@ -398,10 +397,10 @@ export const devices = query({
     assertDashboardKey(args.key);
     const now = Date.now();
     const presence = await ctx.db.query("petPresence").collect();
-    const [current] = presence.filter((row) => now - row.seenAt < PET_GONE_MS).sort((a, b) => b.activeAt - a.activeAt || b.seenAt - a.seenAt);
+    const [current] = presence.filter((row) => petRunning(row, now)).sort((a, b) => petActiveAt(b, now) - petActiveAt(a, now) || b.seenAt - a.seenAt);
     const seen = (id: Id<"petDevices"> | null) => {
       const row = presence.find((pet) => (pet.device ?? null) === id);
-      return { seenAt: row?.seenAt, running: Boolean(row && now - row.seenAt < PET_GONE_MS), current: Boolean(current && (current.device ?? null) === id) };
+      return { seenAt: row?.seenAt, running: Boolean(row && petRunning(row, now)), current: Boolean(current && (current.device ?? null) === id) };
     };
     // Phones and desktop apps are listed in Settings → Devices (devices.ts); here, the pets.
     const paired = (await ctx.db.query("petDevices").order("desc").collect()).filter((device) => (device.kind ?? "pet") === "pet");
