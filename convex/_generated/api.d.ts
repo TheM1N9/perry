@@ -132,6 +132,7 @@ import type * as push from "../push.js";
 import type * as questions from "../questions.js";
 import type * as queue from "../queue.js";
 import type * as reactions from "../reactions.js";
+import type * as recap from "../recap.js";
 import type * as recovery from "../recovery.js";
 import type * as riff from "../riff.js";
 import type * as routing from "../routing.js";
@@ -296,6 +297,7 @@ declare const fullApi: ApiFromModules<{
   questions: typeof questions;
   queue: typeof queue;
   reactions: typeof reactions;
+  recap: typeof recap;
   recovery: typeof recovery;
   riff: typeof riff;
   routing: typeof routing;
