@@ -100,6 +100,11 @@ const check = async (name, work) => {
 const pendingFor = id => all("whatsappOutbox").then(rows => rows.filter(row => row.notificationId === id));
 try {
   installation = await insert("installation", { defaultEngine: "codex", onboarding: "skipped", claimedAt: Date.now(), whatsappOwner: OWNER, ownerChannel: "telegram", ownerExternalId: "42", createdAt: Date.now() });
+  // Quiet hours exclude the end minute. Center the window on this run, including across midnight.
+  const { ownerClock } = await import("../../convex/jobs.ts");
+  const timezone = await call("jobs:ownerTimezone");
+  const now = Date.now();
+  const quietHours = { start: ownerClock(timezone, now - 3 * 3_600_000), end: ownerClock(timezone, now + 3 * 3_600_000) };
   whatsappLink = await insert("whatsappLink", { mode: "separate", wanted: true, status: "connected", updatedAt: Date.now() });
   runnerId = await insert("runners", { name: "Synthetic runner", token, createdAt: Date.now(), lastSeenAt: Date.now(), engines: [{ kind: "codex", installed: true, signedIn: true, auth: {}, models: [], updatedAt: Date.now() }] });
   writeFileSync(join(scratch, "runner.json"), JSON.stringify({ token, url: "http://synthetic" }));
@@ -132,7 +137,7 @@ try {
     assert.equal(sent.at(-1).method, "sendMessage");
   });
   await check("quiet hours retain files until release", async () => {
-    await patch(installation, { quietHours: { start: "00:00", end: "23:59" } });
+    await patch(installation, { quietHours });
     const r = await run();
     assert.equal(r.receipt.deliveryState, "held");
     assert.equal((await pendingFor(r.receipt._id)).length, 0);
@@ -214,7 +219,7 @@ try {
     assert.equal((await get(r.receipt._id)).deliveryState, "failed");
   });
   await check("a changed recipient cannot receive an earlier held run's files", async () => {
-    await patch(installation, { quietHours: { start: "00:00", end: "23:59" } });
+    await patch(installation, { quietHours });
     const r = await run();
     await patch(installation, { quietHours: undefined, whatsappOwner: "200@s.whatsapp.net" });
     await call("notify:releaseHeld");
