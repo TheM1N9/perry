@@ -2126,7 +2126,9 @@ export const saveUserMd = mutation({
     if (args.previous !== undefined && args.previous !== (await readPersona(ctx)).user) {
       throw new ArgumentError("Your profile has changed. Reopen it before saving.");
     }
-    return await ctx.runMutation(internal.persona.writeUser, { text: args.text, by: "owner", typing: true, replacePreferences: args.previous !== undefined });
+    // Only autosaves share a history entry. Explicit saves and clears are separate versions.
+    const explicit = args.previous !== undefined;
+    return await ctx.runMutation(internal.persona.writeUser, { text: args.text, by: "owner", typing: !explicit, replacePreferences: explicit });
   },
 });
 
