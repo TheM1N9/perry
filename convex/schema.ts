@@ -4,6 +4,11 @@ import { v } from "convex/values";
 import { vLearnable } from "./lib/approvalLearning";
 import { vNotices, vNoticeActions, vNoticeClass, vRecap } from "./lib/notices";
 
+export const vRoutineOffer = v.union(
+  v.object({ kind: v.literal("job"), prompt: v.string(), schedule: v.optional(v.string()) }),
+  v.object({ kind: v.literal("skill"), name: v.string(), inputs: v.string(), steps: v.array(v.string()) }),
+);
+
 export const vTurnErrorCode = v.union(...TURN_ERROR_CODES.map((code) => v.literal(code)));
 
 export const vChannel = v.union(v.literal("telegram"), v.literal("web"), v.literal("whatsapp"));
@@ -86,6 +91,7 @@ export const vTrigger = v.union(
     instanceId: v.string(),
     label: v.string(),
   }),
+  v.object({ kind: v.literal("meeting"), label: v.string() }),
   v.object({ kind: v.literal("folder"), path: v.string(), label: v.string() }),
 );
 /** How a runner decides what needs the owner. See approvals.ts. */
@@ -1826,8 +1832,13 @@ export default defineSchema({
     /** A run's steps in the order they started, so the newest are read first (dashboard.getRunSteps). */
     .index("by_run_started", ["runId", "startedAt"]),
 
+  // The owner's decision outlives a notice, without keeping the chat text.
+  routineOffers: defineTable({ digest: v.string() }).index("by_digest", ["digest"]),
+
   /** Scheduled prompts, run as Codex turns. See jobs.ts. */
   jobs: defineTable({
+    /** Learned schedules always run in read-only preparation mode. */
+    routine: v.optional(v.boolean()),
     name: v.string(),
     /** A cron expression in the owner's timezone. Absent for a one-time job. */
     schedule: v.optional(v.string()),
@@ -1992,6 +2003,7 @@ export default defineSchema({
     recap: v.optional(vRecap),
     /** What the screens offer as a button on a notice (lib/notices.ts, vNoticeAction). */
     actions: v.optional(vNoticeActions),
+    offer: v.optional(vRoutineOffer),
     /** After this a notice is no longer worth saying, to a phone it waited for or on a screen (a brief once the meeting began). */
     expiresAt: v.optional(v.number()),
     /** The owner put it away on a screen. */

@@ -136,6 +136,7 @@ import type * as reactions from "../reactions.js";
 import type * as recap from "../recap.js";
 import type * as recovery from "../recovery.js";
 import type * as riff from "../riff.js";
+import type * as routines from "../routines.js";
 import type * as routing from "../routing.js";
 import type * as runner from "../runner.js";
 import type * as runs from "../runs.js";
@@ -303,6 +304,7 @@ declare const fullApi: ApiFromModules<{
   recap: typeof recap;
   recovery: typeof recovery;
   riff: typeof riff;
+  routines: typeof routines;
   routing: typeof routing;
   runner: typeof runner;
   runs: typeof runs;

@@ -1172,6 +1172,9 @@ export const finishNotes = mutation({
       actions,
     });
     if (!meeting.peopleIds) await indexMeeting(ctx, args.id);
+    // Regenerating the same notes must not trigger another run. Only pass
+    // the internal id. Titles, notes and transcripts are untrusted data.
+    if (!meeting.writtenAt) await ctx.runMutation(internal.jobs.onEvent, { meeting: args.id, event: `Meeting id: ${args.id}` });
     await ctx.scheduler.runAfter(0, internal.notify.app, { kind: "meeting", id: args.id, askedAt: Date.now() });
     return null;
   },
