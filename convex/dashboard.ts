@@ -2709,29 +2709,6 @@ export const connectToolkitWithToken = action({
   },
 });
 
-/** Lets the owner see exactly which operations a connection exposes. */
-export const searchActions = action({
-  args: { key: vKey, query: v.string(), toolkits: v.optional(v.array(v.string())) },
-  handler: async (
-    ctx,
-    args,
-  ): Promise<{
-    actions: Array<{
-      slug: string;
-      description?: string;
-      toolkit?: string;
-      inputSchema?: unknown;
-    }>;
-    error?: string;
-  }> => {
-    assertDashboardKey(args.key);
-    return await ctx.runAction(internal.composio.search, {
-      query: args.query,
-      toolkits: args.toolkits,
-    });
-  },
-});
-
 // --- Keys ----------------------------------------------------------------
 
 export type SecretView = {

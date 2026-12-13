@@ -290,6 +290,7 @@ html[data-desktop] body::before {
 html[data-desktop] [data-desktop-bar] {
   -webkit-app-region: drag;
 }
+html[data-desktop] [data-slot="sidebar-rail"],
 html[data-desktop] [data-desktop-bar] :is(a, button, input, select, textarea, label, summary, [role="button"], [role="link"], [role="tab"], [tabindex="0"]),
 html[data-desktop] :is([role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-slot="popover-content"], [data-slot="tooltip-content"], [data-sonner-toaster]) {
   -webkit-app-region: no-drag;

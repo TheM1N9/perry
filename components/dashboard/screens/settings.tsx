@@ -10,6 +10,7 @@ import type { Id } from "@/convex/_generated/dataModel";
 import type { EngineUpdating, EngineView } from "@/convex/engines";
 import { ACCESS_HINTS, ACCESS_LABELS, ACCESSES, type Access } from "@/convex/lib/commands";
 import { SIGN_IN_LABELS, type EngineKind, type EngineUpdate, type LoginInteraction } from "@/convex/lib/engines";
+import type { NoticeClass } from "@/convex/lib/notices";
 import type { PetPower, PetTheme } from "@/convex/pet";
 import type { SecretName } from "@/convex/secrets";
 import type { SettingsSection } from "@/lib/settings";
@@ -58,19 +59,21 @@ import { Writing } from "./writing";
 /**
  * What each section of Settings holds (lib/settings.ts names them and puts
  * them in groups). Each key sits beside what it unlocks; the Composio key is
- * with the connectors, in Apps & skills. People has pages of its own (people.tsx).
+ * under Advanced, in Connected apps (the connectors link there). People has pages of its own (people.tsx).
  */
 const SECTIONS: Record<Exclude<SettingsSection, "people">, () => ReactNode> = {
   general: () => <><YourAssistant /><Preferences /><Updates /></>,
   engines: () => <EnginesSection />,
   devices: () => <DevicesSection />,
-  access: () => <><NewChatAccess /><ApprovalRules /><RecentRequests /></>,
+  access: () => <><NewChatAccess /><RecentRequests /></>,
+  "approval-rules": ApprovalRules,
   chats: () => <ChatRetention />,
   writing: () => <Writing />,
   notifications: () => <Manners />,
   telegram: () => <Telegram />,
   whatsapp: () => <WhatsApp />,
   "desktop-pet": () => <><DesktopPet /><Shortcuts /><MeetingSettings groqKey={<KeyRow name="GROQ_API_KEY" className="mt-3 border-t" />} /></>,
+  composio: () => <Section title="Composio" description="The key Perry connects your apps with. Saving or clearing it starts the connectors over."><KeyRow name="COMPOSIO_API_KEY" className="pt-0" /></Section>,
   activity: () => <Activity />,
   internet: () => <Internet />,
   logins: () => <Logins />,
@@ -560,6 +563,7 @@ const LIMITS = [
 /** Perry's own notices, each its own switch (convex/lib/notices.ts). None counts against the daily limit; a call holds all but the first. */
 const NOTICE_SWITCHES = [
   { kind: "health", label: "Problems", tip: "When Perry can't work until you act: an engine signed out or out of plan, a connector to sign in again, your computer offline for long." },
+  { kind: "recap", label: "Weekly recap", tip: "A look back at last week, on Monday at your brief time or when Perry is next available." },
   { kind: "brief", label: "Daily brief", tip: "What is on today, once a day: meetings, overdue and undated to-dos, what waits on you. Nothing is sent on a day with nothing on." },
   { kind: "headsUp", label: "Heads-ups", tip: "A meeting moved or cancelled, its brief a few minutes before it starts, what to follow up after one, and a to-do from a call that is overdue." },
   { kind: "news", label: "Good news", tip: "A problem fixed, or a long task finished." },
@@ -589,7 +593,7 @@ function Manners() {
   const briefLatest = useRef(briefAt);
   useEffect(() => { if (manners) { briefLatest.current = manners.briefAt; setBriefAt(manners.briefAt); } }, [manners?.briefAt]);
   const setNotices = useMutation(api.dashboard.setNotices);
-  const notices = (next: { notices?: Partial<Record<"health" | "brief" | "headsUp" | "news", boolean>>; quietImportant?: boolean; briefAt?: string }, success: string) =>
+  const notices = (next: { notices?: Partial<Record<NoticeClass, boolean>>; quietImportant?: boolean; briefAt?: string }, success: string) =>
     void setNotices({ key: dashboardKey, ...next }).then(() => toast.success(success), (cause) => toast.error(errorText(cause)));
   const limit = manners?.dailyLimit;
   const hours =(on: boolean, start = latest.current.start, end = latest.current.end) => on ? { quietHours: { start, end } } : {};
@@ -626,10 +630,10 @@ function Manners() {
           <SettingRow key={item.kind} label={item.label} tip={item.tip} htmlFor={`notice-${item.kind}`}
             control={<Switch id={`notice-${item.kind}`} checked={manners?.notices[item.kind] !== false} disabled={!manners} aria-label={item.label}
               onCheckedChange={(on) => notices({ notices: { [item.kind]: on } }, `${item.label} ${on ? "on" : "off"}.`)} />}>
-            {item.kind === "brief" && manners && manners.notices.brief !== false && <div className="mt-3 flex flex-wrap items-center gap-3">
-              <span className="text-sm text-muted-foreground">Sent at</span>
-              <TimePicker aria-label="Daily brief time" value={briefAt} onValueChange={(next) => { briefLatest.current = next; setBriefAt(next); }}
-                onBlur={() => { if (briefLatest.current !== manners?.briefAt) notices({ briefAt: briefLatest.current }, `Daily brief at ${briefLatest.current}.`); }} />
+            {manners && (item.kind === "brief" ? manners.notices.brief : item.kind === "recap" && !manners.notices.brief && manners.notices.recap) && <div className="mt-3 flex flex-wrap items-center gap-3">
+              <span className="text-sm text-muted-foreground">Brief and recap time</span>
+              <TimePicker aria-label="Brief and recap time" value={briefAt} onValueChange={(next) => { briefLatest.current = next; setBriefAt(next); }}
+                onBlur={() => { if (briefLatest.current !== manners?.briefAt) notices({ briefAt: briefLatest.current }, `Brief and recap time set to ${briefLatest.current}.`); }} />
             </div>}
           </SettingRow>
         ))}
@@ -748,8 +752,8 @@ function ThemeChoice<Value extends string>({ label, value, onChange }: { label: 
 
 /**
  * One service key, entered beside what it unlocks: the Telegram bot token in
- * Telegram, the Gemini API key with the engines, the Composio key with the
- * connectors. A key entered here is write-only: it is saved on this computer,
+ * Telegram, the Gemini API key with the engines, the Composio key under
+ * Settings › Connected apps. A key entered here is write-only: it is saved on this computer,
  * and nothing reads one back to the page. You see whether it is set, where it
  * came from, and its last four characters. One saved here overrides one in
  * .env.local; clearing it falls back to that one.

@@ -1,7 +1,8 @@
 import { TURN_ERROR_CODES } from "../lib/turn-errors";
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
-import { vNotices, vNoticeActions, vNoticeClass } from "./lib/notices";
+import { vLearnable } from "./lib/approvalLearning";
+import { vNotices, vNoticeActions, vNoticeClass, vRecap } from "./lib/notices";
 
 export const vTurnErrorCode = v.union(...TURN_ERROR_CODES.map((code) => v.literal(code)));
 
@@ -356,6 +357,8 @@ export default defineSchema({
     briefAt: v.optional(v.string()),
     /** The day (YYYY-MM-DD, the owner's) a brief was last sent or let go, so there is one a day. */
     briefDay: v.optional(v.string()),
+    /** Monday ending the most recent week considered for a recap, in the owner's timezone. */
+    recapWeek: v.optional(v.string()),
     /** Which of Perry's own notices may speak (lib/notices.ts); a class left out is on. */
     notices: v.optional(vNotices),
     /** True lets an urgent notice (and an approval or question) through quiet hours: "important only". Unset: quiet hours hold everything. */
@@ -1779,7 +1782,8 @@ export default defineSchema({
   })
     .index("by_conversation", ["conversationId"])
     .index("by_started", ["startedAt"])
-    .index("by_status_started", ["status", "startedAt"]),
+    .index("by_status_started", ["status", "startedAt"])
+    .index("by_finished", ["finishedAt"]),
 
   /**
    * What Codex did inside a run, one row per item: a command, a file change,
@@ -1977,6 +1981,7 @@ export default defineSchema({
     heldFor: v.optional(v.union(v.literal("quiet"), v.literal("limit"), v.literal("call"))),
     /** A notice of one of Perry's own classes (lib/notices.ts): it is not counted against the daily limit. */
     noticeClass: v.optional(vNoticeClass),
+    recap: v.optional(vRecap),
     /** What the screens offer as a button on a notice (lib/notices.ts, vNoticeAction). */
     actions: v.optional(vNoticeActions),
     /** After this a notice is no longer worth saying, to a phone it waited for or on a screen (a brief once the meeting began). */
@@ -2071,6 +2076,7 @@ export default defineSchema({
     cwd: v.optional(v.string()),
     /** Files a change touches, which file rules match on. */
     paths: v.optional(v.array(v.string())),
+    learnable: v.optional(vLearnable),
     /** What "Always allow" would remember for this request. Unset means it cannot be remembered. */
     alwaysAllow: v.optional(v.object({
       command: v.optional(v.string()),
@@ -2106,14 +2112,23 @@ export default defineSchema({
     decidedByName: v.optional(v.string()),
   }).index("by_status", ["status", "createdAt"]).index("by_connected_request", ["conversationId", "connectedAction.requestId"]),
 
-  /**
-   * What the owner said to always allow on one runner: an exact command, or a
-   * command prefix, within a folder; or file changes under a folder. Only a
-   * yes is remembered. A decline is asked again next time.
-   */
+  /** Bounded evidence for suggestions, separate from the owner's durable grants. */
+  approvalCounts: defineTable({
+    runnerId: v.id("runners"),
+    learnable: vLearnable,
+    approvals: v.number(),
+    denials: v.number(),
+    updatedAt: v.number(),
+    state: v.union(v.literal("counting"), v.literal("offered"), v.literal("closed")),
+  }).index("by_scope", ["runnerId", "learnable.action", "learnable.where"])
+    .index("by_updated", ["updatedAt"]).index("by_state", ["state"]),
+
+  /** Manual command/file rules and learned grants for an exact server-derived scope. */
   approvalRules: defineTable({
     runnerId: v.id("runners"),
-    kind: v.union(v.literal("command"), v.literal("file")),
+    kind: v.union(v.literal("command"), v.literal("file"), v.literal("learned")),
+    learnable: v.optional(vLearnable),
+    approvals: v.optional(v.number()),
     command: v.optional(v.string()),
     /** Matches commands that start with `command` and chain nothing after it. */
     prefix: v.optional(v.boolean()),
@@ -2123,7 +2138,7 @@ export default defineSchema({
     lastUsedAt: v.optional(v.number()),
     createdFrom: v.optional(v.id("approvals")),
     createdAt: v.number(),
-  }).index("by_runner", ["runnerId"]),
+  }).index("by_runner", ["runnerId"]).index("by_scope", ["runnerId", "learnable.action", "learnable.where"]),
 
   /** Subscription turns are queued for the owner's outbound local runner. */
   codexTurns: defineTable({

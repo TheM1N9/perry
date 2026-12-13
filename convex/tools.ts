@@ -1300,7 +1300,7 @@ const browser = createTool({
       return await shown({ ...found, blockedAction: true }, found);
     };
     /** Ask the owner before a step like this; true once they said yes. */
-    const allowed = async (title: string, detail: string): Promise<boolean> => {
+    const allowed = async (title: string, detail: string, searchOrigin?: string): Promise<boolean> => {
       const active = async () => {
         ctx.signal?.throwIfAborted();
         if (ctx.turnId && !await ctx.runQuery(internal.codex.internetMayRead, { turnId: ctx.turnId })) throw new Error("This reply was stopped. Send a new message to continue.");
@@ -1308,7 +1308,7 @@ const browser = createTool({
       };
       await active();
       const asked: { id: Id<"approvals">; status: string } = await ctx.runMutation(internal.approvals.askForBrowser, {
-        title, detail, turnId: ctx.turnId as Id<"codexTurns"> | undefined, ...(ctx.conversationId ? { conversationId: ctx.conversationId as Id<"conversations"> } : {}),
+        title, detail, searchOrigin, turnId: ctx.turnId as Id<"codexTurns"> | undefined, ...(ctx.conversationId ? { conversationId: ctx.conversationId as Id<"conversations"> } : {}),
       });
       let status = asked.status;
       try {
@@ -1364,9 +1364,12 @@ const browser = createTool({
           const element = await web.describe(ref);
           if (element.password) return { error: "That is a password box: use sign_in with a saved login, so the password never passes through you." };
           if (input.submit) { const blocked = await blockedSubmission(ref); if (blocked) return blocked; }
-          if (!(await allowed(`Type into ${element.label}${input.submit ? " and submit" : ""}`, `${input.text}\nOn ${element.url}`))) return declined;
+          // Only filling a native search input without submitting is reusable.
+          // Click labels, forms, sends and session grants cannot establish intent.
+          const searchOrigin = ctx.firstOutside && !input.submit && element.nativeSearch && !/[\r\n]/.test(input.text) ? element.origin : undefined;
+          if (!(await allowed(`Type into ${element.label}${input.submit ? " and submit" : ""}`, `${input.text}\nOn ${element.url}`, searchOrigin))) return declined;
           if (input.submit) { const blocked = await blockedSubmission(ref); if (blocked) return blocked; }
-          return await page(web.type(ref, input.text, input.submit === true));
+          return await page(web.type(ref, input.text, input.submit === true, searchOrigin));
         }
         case "choose": {
           if (!input.option) return { error: "choose needs option." };
@@ -1476,7 +1479,7 @@ const run_action = createTool({
       slug: input.slug,
       accountId: input.accountId,
       args: input.args ?? {},
-      readOnly: ctx.readOnly,
+      readOnly: ctx.readOnly, firstOutside: ctx.firstOutside,
       conversationId: ctx.conversationId, turnId: ctx.turnId, requestId: input.requestId,
     };
     const result = await ctx.runAction(internal.composio.execute, operation);

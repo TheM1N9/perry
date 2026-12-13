@@ -6,9 +6,8 @@ import { useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import { useSession } from "@/lib/session";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ListSkeleton, Page, PageInPage, Section } from "../common";
+import { ListSkeleton, Page, PageInPage } from "../common";
 import { Connectors } from "./connectors";
-import { KeyRow } from "./settings";
 
 const TABS = [
   { value: "connectors", label: "Connectors" },
@@ -37,20 +36,14 @@ export function AppsShell({ children }: { children: ReactNode }) {
 }
 
 /**
- * The Connectors tab: the connectors themselves, and below them the Composio
- * key they need, which used to be under Settings › Keys. Saving or clearing
- * the key starts the connectors over, so they read it at once.
+ * The Connectors tab: the connectors alone. The Composio key they need is in
+ * Settings › Connected apps; saving or clearing it starts them over, so they
+ * read it at once.
  */
 export function AppsConnectors() {
   const { dashboardKey } = useSession();
   const composio = useQuery(api.dashboard.getKeys, { key: dashboardKey })?.find((entry) => entry.name === "COMPOSIO_API_KEY");
   if (!composio) return <ListSkeleton />;
-  return (
-    <>
-      <Connectors key={`${composio.source}${composio.preview ?? ""}`} composioKey={`${composio.source}${composio.preview ?? ""}`} />
-      <Section title="Composio">
-        <KeyRow name="COMPOSIO_API_KEY" className="pt-0" />
-      </Section>
-    </>
-  );
+  const version = `${composio.source}${composio.preview ?? ""}`;
+  return <Connectors key={version} composioKey={version} />;
 }
