@@ -203,7 +203,7 @@ git checkout main && perry update
 
 Enter each service key beside the feature that uses it: the bot token in
 **Settings → Telegram**, the Gemini API key in **Settings → Engines**, and the
-Composio key in **Apps & skills**. Changes apply on the next turn; a new bot
+Composio key in **Settings › Connected apps**. Changes apply on the next turn; a new bot
 token takes effect within a few seconds.
 
 Service keys entered there are write-only. The control shows whether one is set, where it
@@ -242,8 +242,10 @@ pnpm run connect -- --url <address> --token <token> --dir <folder> --service
 What Codex wants to do beyond its sandbox is asked in the runner's terminal, in
 the dashboard and, if you own Perry from Telegram, as a Telegram message with
 Approve, Decline and Always allow buttons. Turn Telegram prompts off in Settings
-→ Access & approvals, where the requests answered with Always allow are listed
-too.
+→ Approval rules. After 12 approvals of the same eligible action in the same
+place with no declines, Perry offers to remember it. Choose **No, keep asking**
+to dismiss the offer. Settings → Approval rules lists both learned and manual
+rules and lets you revoke either.
 
 Each machine has a policy, set when starting it:
 
@@ -465,10 +467,10 @@ avatar, which opens the account menu (Pause, the theme, Report a problem and Sig
 out), icons for Settings, Brain, Apps & skills and Usage, and the update button.
 With the sidebar folded to icons, the avatar's menu also holds those four. Settings
 puts everything else in sections down its left: General, Engines, Devices,
-Access & approvals, Notifications, Telegram, WhatsApp, Desktop pet,
+Access & approvals, Approval rules, Notifications, Telegram, WhatsApp, Desktop pet,
 People, Logins & secrets, Dashboard key, Internet and Activity log. Each key is entered
 beside what it unlocks: the Telegram bot token in Telegram, the Gemini API key
-in Engines, and the Composio key in Apps & skills. Engines shows the default engine,
+in Engines, and the Composio key in Settings › Connected apps. Engines shows the default engine,
 and each engine's account on each connected machine with how much of its plan is used; Devices holds paired phones and desktop apps, connected computers and sync; the activity log lists every run with session filters,
 tools, tokens, errors, and a link back to each web chat.
 

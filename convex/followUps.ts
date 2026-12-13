@@ -17,7 +17,7 @@ const MOST_LISTED = 3;
 const ME = /^(me|i|myself|you|owner|the owner)$/i;
 
 /** An action is the owner's when it names them: as "me", or by their own name or first name. */
-function isMine(owner: string | undefined, ownerName: string | undefined): boolean {
+export function isMine(owner: string | undefined, ownerName: string | undefined): boolean {
   const who = owner?.trim();
   if (!who) return false;
   if (ME.test(who)) return true;
