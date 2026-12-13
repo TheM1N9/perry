@@ -17,12 +17,12 @@ const SCREENS: Record<string, string[]> = {
   "/settings/engines": ["engines:list", "dashboard:getDefaultEngine", "dashboard:getGuestEngine", "usage:overview"],
   "/settings/devices": ["devices:list", "dashboard:getCompute", "sync:status"],
   "/settings/people": ["contacts:listForDashboard", "contacts:othersForDashboard"],
+  "/settings/meetings": ["meetings:settings", "meetings:templates"],
   "/settings/chats": ["settle:getRetention"],
   "/settings/notifications": ["dashboard:getManners"],
   "/settings/activity": ["dashboard:listActivitySessions", "dashboard:listRuns"],
-  "/settings/access": ["dashboard:getDefaultAccess", "approvals:recent"],
-  "/settings/approval-rules": ["dashboard:getCompute", "approvals:rules"],
-  "/settings/desktop-pet": ["screen:getSetting", "meetings:settings", "meetings:templates"],
+  "/settings/access": ["dashboard:getDefaultAccess", "dashboard:getCompute", "approvals:rules", "approvals:recent"],
+  "/settings/desktop-pet": ["screen:getSetting"],
 };
 const DETAILS: Record<string, string> = {
   "/brain": "notes:get",
@@ -76,8 +76,8 @@ export function warmScreen(client: BackendClient, key: string, href: string, nav
   const queries: Array<[string, Record<string, unknown>]> = (SCREENS[path] ?? []).map((name) => [name, { key }]);
   // Wait for actual navigation before asking for login metadata or contacts.
   if (navigating && path === "/settings/logins") queries.push(["dashboard:getVault", { key }]);
-  if (navigating && path === "/people") queries.push(["people:list", { key, search: "", limit: 50 }]);
-  if (navigating && parent === "/people" && id) queries.push(["people:get", { key, id }]);
+  if (navigating && path === "/settings/people") queries.push(["people:list", { key, search: "", limit: 50 }]);
+  if (navigating && parent === "/settings/people" && id) queries.push(["people:get", { key, id }]);
   if (path === "/brain") queries.push(["dashboard:listMemories", { key, query: "" }]);
   if (DETAILS[parent]) queries.push([DETAILS[parent], { key, id }]);
   if (parent === "/projects") queries.push(["notes:list", { key, projectId: id }], ["pages:memoryPages", { key }]);

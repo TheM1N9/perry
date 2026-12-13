@@ -33,7 +33,7 @@ const PAGES = [
   // Riff is retired (issue #557): hidden, its pages kept.
   // { href: "/live", label: "Riff", icon: FileTextIcon },
   { href: "/year", label: "A year with Perry", icon: BookHeartIcon },
-  { href: "/people", label: "People", icon: BookUserIcon },
+  { href: "/settings/people", label: "People", icon: BookUserIcon },
   { href: "/meetings", label: "Meetings", icon: HeadphonesIcon },
   { href: "/board", label: "Board", icon: LayoutDashboardIcon },
   // What Needs you and Work were, now on the Board, under the names they had.
@@ -50,7 +50,7 @@ const PAGES = [
   { href: "/settings/general", label: "Settings", icon: SettingsIcon },
   { href: "/settings/engines", label: "Engines and usage", icon: CpuIcon },
   { href: "/settings/devices", label: "Devices and computers", icon: MonitorSmartphoneIcon },
-  { href: "/settings/access", label: "Access & approvals", icon: ShieldCheckIcon },
+  { href: "/settings/access", label: "Approvals", icon: ShieldCheckIcon },
   { href: "/settings/logins", label: "Logins & secrets", icon: KeyRoundIcon },
   { href: "/settings/activity", label: "Activity log", icon: ActivityIcon },
   { href: "/settings/desktop-pet?find=Keyboard%20shortcuts", label: "Keyboard shortcuts", icon: KeyboardIcon },

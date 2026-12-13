@@ -169,7 +169,12 @@ export function mailEnvelopes(data: unknown) {
     const subject = text(entry.subject ?? record(entry.preview)?.subject ?? header("subject"), 140);
     const sent = Array.isArray(entry.labelIds) && entry.labelIds.includes("SENT");
     const inbox = Array.isArray(entry.labelIds) && entry.labelIds.includes("INBOX");
-    return [{ id, thread: first(entry, ["threadId", "conversationId"]) || id, at, sent, inbox, subject, from, to }];
+    // Sent by a machine to many: a mailing list, a newsletter, a notification or an auto-reply. Its sender is no one to know.
+    const auto = text(header("auto-submitted"), 40).toLowerCase();
+    const bulk = Boolean(header("list-unsubscribe") || header("list-id")) || /^(?:bulk|list|junk)$/i.test(text(header("precedence"), 20))
+      || (auto !== "" && auto !== "no")
+      || (Array.isArray(entry.labelIds) && entry.labelIds.some(label => /^CATEGORY_(?:PROMOTIONS|SOCIAL|FORUMS|UPDATES)$/.test(String(label))));
+    return [{ id, thread: first(entry, ["threadId", "conversationId"]) || id, at, sent, inbox, subject, from, to, ...(bulk ? { bulk } : {}) }];
   });
 }
 

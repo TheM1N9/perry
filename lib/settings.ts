@@ -4,31 +4,34 @@
  * browser for the nav and the phone's switcher.
  */
 export const SETTINGS_GROUPS = [
-  { label: "Workspace", sections: [
+  { label: "General", sections: [
     { slug: "general", label: "General" },
-    { slug: "knowledge", label: "What Perry knows about you" },
     { slug: "engines", label: "Engines" },
     { slug: "devices", label: "Devices" },
   ] },
-  { label: "Preferences", sections: [
-    { slug: "chats", label: "Chats" },
+  { label: "You", sections: [
+    { slug: "knowledge", label: "What Perry knows about you" },
+    { slug: "people", label: "People" },
     { slug: "writing", label: "How you write & like answers" },
-    { slug: "notifications", label: "Notifications" },
     { slug: "rhythm", label: "Your rhythm" },
-    { slug: "desktop-pet", label: "Perry" },
+  ] },
+  { label: "Perry", sections: [
+    { slug: "chats", label: "Chats" },
+    { slug: "meetings", label: "Meetings" },
+    { slug: "notifications", label: "Notifications" },
+    { slug: "desktop-pet", label: "Desktop pet" },
   ] },
   { label: "Connections", sections: [
+    { slug: "composio", label: "Connected apps" },
     { slug: "telegram", label: "Telegram" },
     { slug: "whatsapp", label: "WhatsApp" },
-    { slug: "people", label: "People" },
   ] },
   { label: "Security", sections: [
-    { slug: "access", label: "Access & approvals" },
-    { slug: "approval-rules", label: "Approval rules" },
+    { slug: "access", label: "Approvals" },
     { slug: "logins", label: "Logins & secrets" },
     { slug: "security", label: "Dashboard key" },
   ] },
-  { label: "System", sections: [{ slug: "composio", label: "Connected apps" }, { slug: "internet", label: "Internet" }, { slug: "activity", label: "Activity log" }] },
+  { label: "System", sections: [{ slug: "internet", label: "Internet" }, { slug: "activity", label: "Activity log" }] },
 ] as const;
 
 export type SettingsSection = (typeof SETTINGS_GROUPS)[number]["sections"][number]["slug"];
@@ -40,7 +43,7 @@ export const SETTINGS_SECTIONS: ReadonlyArray<{ slug: SettingsSection; label: st
  * The sections the nav folds under Advanced (Hick's law: the everyday ones first). Search, the palette and a
  * link still reach them, and the fold opens by itself on one of them.
  */
-export const ADVANCED_SECTIONS: ReadonlySet<SettingsSection> = new Set(["security", "composio", "internet", "activity"]);
+export const ADVANCED_SECTIONS: ReadonlySet<SettingsSection> = new Set(["security", "internet", "activity"]);
 
 /**
  * What each section holds, by the title its block shows (a section's, or one setting's name), with the words someone might look for it by, for
@@ -48,9 +51,9 @@ export const ADVANCED_SECTIONS: ReadonlySet<SettingsSection> = new Set(["securit
  * something inside the block that people look for by a name of its own.
  */
 export const SETTINGS_ITEMS: ReadonlyArray<{ section: SettingsSection; find: string; label?: string; words: string }> = [
-  { section: "knowledge", find: "Export your data", words: "download archive backup zip json markdown" },
+  { section: "general", find: "Export your data", words: "download archive backup zip json markdown" },
   { section: "knowledge", find: "Memories", words: "personalization profile forget people rhythm preferences vocabulary style rules" },
-  { section: "desktop-pet", find: "Assistant", words: "name persona personality voice who perry is" },
+  { section: "general", find: "Assistant", words: "name persona personality voice who perry is" },
   { section: "general", find: "Theme", words: "appearance theme dark light mode colours font text size" },
   { section: "general", find: "Share usage diagnostics", words: "privacy analytics usage data tracking" },
   { section: "general", find: "Archive unused memories", words: "memory archive forget old memories brain" },
@@ -63,7 +66,7 @@ export const SETTINGS_ITEMS: ReadonlyArray<{ section: SettingsSection; find: str
   { section: "devices", find: "Connected computers", words: "computers runner machine connect revoke" },
   { section: "devices", find: "Sync", words: "sync computers copy main computer" },
   { section: "access", find: "Access for new chats", words: "permissions full access ask approve" },
-  { section: "approval-rules", find: "Always allowed", words: "rules approvals learned manual revoke always allow telegram" },
+  { section: "access", find: "Always allowed", words: "rules approvals learned manual revoke always allow telegram" },
   { section: "access", find: "Recent requests", words: "approvals history answered declined" },
   { section: "chats", find: "Prompt suggestions", words: "suggest my next message follow-up autocomplete tab" },
   { section: "chats", find: "Settled chats", words: "settle auto-settle archive done tidy delete old chats retention keep clean up" },
@@ -77,13 +80,17 @@ export const SETTINGS_ITEMS: ReadonlyArray<{ section: SettingsSection; find: str
   { section: "notifications", find: "Deliver to", words: "delivery app telegram whatsapp phone push where messages go" },
   { section: "telegram", find: "Bot", words: "telegram bot token pair" },
   { section: "whatsapp", find: "WhatsApp", words: "whatsapp link qr number" },
-  { section: "people", find: "Contacts", words: "people guests block allow share" },
+  { section: "people", find: "On WhatsApp and Telegram", words: "people contacts guests block allow share whatsapp telegram" },
+  { section: "people", find: "People you know", words: "people contacts learn mail calendar meetings merge forget" },
+  { section: "meetings", find: "Meetings", words: "heads-ups notice calls microphone notes engine" },
+  { section: "meetings", find: "Who said what", words: "speakers voices remember names" },
+  { section: "meetings", find: "Note templates", words: "meeting notes layout template" },
   { section: "desktop-pet", find: "Desktop pet", words: "pet platypus theme power on off" },
   { section: "desktop-pet", find: "Screen position", words: "corner place drag move where perry sits" },
   { section: "desktop-pet", find: "Seasonal outfits", words: "look scarf hat accessories holidays new year" },
   { section: "desktop-pet", find: "Reactions", words: "cheer tasks to-dos meetings hat tip sleep" },
   { section: "desktop-pet", find: "Voice", words: "talk microphone sounds listening dictation send" },
-  { section: "desktop-pet", find: "Transcription", words: "voice speech language talk" },
+  { section: "meetings", find: "Transcription", words: "voice speech language talk" },
   { section: "desktop-pet", find: "Keyboard shortcuts", words: "shortcuts hotkeys keys talk dictate search new chat" },
   { section: "logins", find: "Saved logins", words: "passwords secrets api keys logins credentials" },
   { section: "security", find: "Dashboard key", words: "key password unlock" },
@@ -142,7 +149,7 @@ export function oldSettingsTab(tab?: string, key?: string): string {
     usage: "/settings/engines?find=Engines",
     keys: "/settings/logins",
     people: "/settings/people",
-    shortcuts: "/settings/desktop-pet#shortcuts",
+    shortcuts: "/settings/desktop-pet?find=Keyboard%20shortcuts",
     telegram: "/settings/telegram",
     whatsapp: "/settings/whatsapp",
   };

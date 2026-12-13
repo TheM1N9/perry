@@ -20,19 +20,20 @@ import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { SaveStatus, useAutosave, type AutosaveSave } from "../autosave";
 import { ActionButton, APPS, ChannelIcon, EmptyState, List, ListSkeleton, Section, SettingRow, StatusBadge } from "../common";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { KnownPeople, KnownPerson, useKnownPerson } from "./people-directory";
 import { PersonAvatar } from "../person-avatar";
 
 const PEOPLE_STATUS = { allowed: { label: "Talks with Perry", tone: "success" }, pending: { label: "Waiting for you", tone: "warning" }, blocked: { label: "Blocked", tone: "neutral" }, known: { label: "Not yet", tone: "neutral" } } as const;
 const LIST = "/settings/people";
-/** Past this many, the list gets a search. */
-const SEARCH_FROM = 8;
 
 /** A person's one short line: how they are told apart. */
 const handleOf = (person: Pick<PersonRow, "kind" | "handle" | "channel">) => person.kind === "group" ? "Group" : person.handle ?? APPS[person.channel];
 
 /**
- * Who Perry talks with besides the owner, on WhatsApp and Telegram (convex/contacts.ts): allowed once, by the
- * owner, then both ways. One calm row each, a picture, a name and one line; everything else is on their page.
+ * Settings → People, the one place for everyone Perry knows: who talks with him on WhatsApp and Telegram (allowed once,
+ * by the owner, convex/contacts.ts), the people he learned from meetings, calendar and mail (people-directory.tsx), and
+ * the Brain pages about anyone else. One search for all three; each person opens on their own page here.
  */
 export function People() {
   const { dashboardKey } = useSession();
@@ -40,66 +41,72 @@ export function People() {
   const told = useQuery(api.contacts.othersForDashboard, { key: dashboardKey });
   const now = useNow();
   const [query, setQuery] = useState("");
-  const others = told ?? [];
-  const searchable = (people?.length ?? 0) + others.length > SEARCH_FROM;
-  // The search box goes when the list gets short again; what was typed in it stops filtering then too.
-  const typed = useDeferredValue(query.trim().toLocaleLowerCase());
-  const needle = searchable ? typed : "";
+  const typed = useDeferredValue(query.trim());
+  const needle = typed.toLocaleLowerCase();
   const matches = (text: string) => !needle || text.toLocaleLowerCase().includes(needle);
   const shown = people?.filter((person) => matches(`${person.name} ${person.handle ?? ""}`));
-  const shownOthers = others.filter((person) => matches(person.name));
+  const shownOthers = (told ?? []).filter((person) => matches(person.name));
 
   return (
-    <Section title="Contacts" tip="What Perry learns about someone in your chats stays in yours, and from theirs in theirs. You're asked before Perry first talks with anyone.">
-      {searchable && (
-        <div className="relative mb-2">
-          <SearchIcon aria-hidden className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input type="search" aria-label="Search people" placeholder="Search people" value={query} onChange={(event) => setQuery(event.target.value)} className="pl-8" />
-        </div>
-      )}
-      {people === undefined ? <ListSkeleton /> : people.length === 0 && !others.length ? <EmptyState title="Nobody yet" /> : (
-        <>
-          {shown && shown.length > 0 && (
-            <List label="People" className="-mx-2 divide-y-0">
-              {shown.map((person) => (
-                <li key={person.id}>
-                  <WarmLink href={`${LIST}/${person.id}`} className={ROW}>
-                    <PersonAvatar avatar={person.avatar} />
-                    <span className="grid min-w-0 flex-1">
-                      <span className="truncate text-sm font-medium">{person.name}</span>
-                      <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-                        <ChannelIcon channel={person.channel} className="size-3" />
-                        <span className="truncate">{handleOf(person)}</span>
-                      </span>
+    <>
+      <div className="relative mb-6">
+        <SearchIcon aria-hidden className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+        <Input type="search" aria-label="Search people" placeholder="Search by name, company, email or number" value={query} onChange={(event) => setQuery(event.target.value)} className="pl-8" />
+      </div>
+      {people === undefined ? <ListSkeleton /> : shown && shown.length > 0 && (
+        <Section title="On WhatsApp and Telegram" tip="People and groups who message Perry. You're asked before he first talks with anyone. What he learns in their chat stays in theirs.">
+          <List label="On WhatsApp and Telegram" className="-mx-2 divide-y-0">
+            {shown.map((person) => (
+              <li key={person.id}>
+                <WarmLink href={`${LIST}/${person.id}`} className={ROW}>
+                  <PersonAvatar avatar={person.avatar} />
+                  <span className="grid min-w-0 flex-1">
+                    <span className="truncate text-sm font-medium">{person.name}</span>
+                    <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+                      <ChannelIcon channel={person.channel} className="size-3" />
+                      <span className="truncate">{handleOf(person)}</span>
                     </span>
-                    {person.status === "allowed" ? <time dateTime={new Date(person.updatedAt).toISOString()} className="nums shrink-0 text-xs text-muted-foreground">{ago(person.updatedAt, now)}</time>
-                      : <StatusBadge tone={PEOPLE_STATUS[person.status].tone}>{PEOPLE_STATUS[person.status].label}</StatusBadge>}
-                    <ChevronRightIcon aria-hidden className="size-4 shrink-0 text-muted-foreground/60" />
-                  </WarmLink>
-                </li>
-              ))}
-            </List>
-          )}
-          {shownOthers.length > 0 && (
-            <div className="mt-5">
-              <h3 className="mb-1 text-xs font-medium text-muted-foreground">Others you&apos;ve told Perry about</h3>
-              <List label="Others you've told Perry about" className="-mx-2 divide-y-0">
-                {shownOthers.map((person) => (
-                  <li key={person.pageId}>
-                    <WarmLink href={noteHref(person.pageId)} className={ROW}>
-                      <PersonAvatar avatar={{ seed: `page:${person.pageId}` }} className="size-8" />
-                      <span className="min-w-0 flex-1 truncate text-sm font-medium">{person.name}</span>
-                      {person.remembered > 0 && <span className="nums shrink-0 text-xs text-muted-foreground">{person.remembered} remembered</span>}
-                      <ChevronRightIcon aria-hidden className="size-4 shrink-0 text-muted-foreground/60" />
-                    </WarmLink>
-                  </li>
-                ))}
-              </List>
-            </div>
-          )}
-          {needle && !shown?.length && !shownOthers.length && <p className="py-6 text-center text-sm text-muted-foreground">Nobody matches.</p>}
-        </>
+                  </span>
+                  {person.status === "allowed" ? <time dateTime={new Date(person.updatedAt).toISOString()} className="nums shrink-0 text-xs text-muted-foreground">{ago(person.updatedAt, now)}</time>
+                    : <StatusBadge tone={PEOPLE_STATUS[person.status].tone}>{PEOPLE_STATUS[person.status].label}</StatusBadge>}
+                  <ChevronRightIcon aria-hidden className="size-4 shrink-0 text-muted-foreground/60" />
+                </WarmLink>
+              </li>
+            ))}
+          </List>
+        </Section>
       )}
+      <KnownPeople search={typed} />
+      {shownOthers.length > 0 && <OtherPeople people={shownOthers} open={Boolean(needle)} />}
+    </>
+  );
+}
+
+/** Brain pages about people who are not on the lists above, folded: they are notes, opened in Brain. */
+function OtherPeople({ people, open }: { people: Array<{ name: string; pageId: Id<"notes">; remembered: number }>; open: boolean }) {
+  const [shown, setShown] = useState(false);
+  return (
+    <Section title="In your Brain" description="Pages about people you've told Perry about.">
+      <Collapsible open={open || shown} onOpenChange={setShown}>
+        <CollapsibleTrigger className="group flex min-h-9 cursor-pointer items-center gap-1.5 rounded-md text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50">
+          <ChevronRightIcon aria-hidden className="size-4 transition-transform group-data-panel-open:rotate-90 motion-reduce:transition-none" />
+          {open || shown ? "Hide" : `Show ${people.length} ${people.length === 1 ? "page" : "pages"}`}
+        </CollapsibleTrigger>
+        <CollapsibleContent>
+          <List label="In your Brain" className="-mx-2 divide-y-0">
+            {people.map((person) => (
+              <li key={person.pageId}>
+                <WarmLink href={noteHref(person.pageId)} className={ROW}>
+                  <PersonAvatar avatar={{ seed: `page:${person.pageId}` }} className="size-8" />
+                  <span className="min-w-0 flex-1 truncate text-sm font-medium">{person.name}</span>
+                  {person.remembered > 0 && <span className="nums shrink-0 text-xs text-muted-foreground">{person.remembered} remembered</span>}
+                  <ChevronRightIcon aria-hidden className="size-4 shrink-0 text-muted-foreground/60" />
+                </WarmLink>
+              </li>
+            ))}
+          </List>
+        </CollapsibleContent>
+      </Collapsible>
     </Section>
   );
 }
@@ -124,11 +131,13 @@ function useBackToList() {
   };
 }
 
-/** One person's own page, /settings/people/<id>: their picture, who they are, what Perry may share and remembers, and whether Perry talks with them. */
+/** One person's own page, /settings/people/<id>. Someone on WhatsApp or Telegram: their picture, who they are, what Perry may share and remembers, and whether Perry talks with them. */
 export function PersonScreen() {
   const { dashboardKey } = useSession();
   const { id } = useParams<{ id: string }>()!;
   const person = useQuery(api.contacts.personForDashboard, { key: dashboardKey, id });
+  // Not someone on WhatsApp or Telegram: someone Perry learned about from meetings, calendar and mail.
+  const known = useKnownPerson(id);
   const set = useMutation(api.contacts.setForDashboard);
   const answer = useMutation(api.contacts.answerForDashboard);
   const back = useBackToList();
@@ -141,7 +150,7 @@ export function PersonScreen() {
       <WarmLink href={LIST} onClick={back} aria-label="Back to People" className="-ml-2 mb-4 inline-flex min-h-9 items-center gap-1 rounded-md px-2 text-sm font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50">
         <ChevronLeftIcon aria-hidden className="size-4" />People
       </WarmLink>
-      {person === undefined ? <PersonSkeleton /> : person === null ? (
+      {person === undefined || (person === null && known === undefined) ? <PersonSkeleton /> : person === null && known ? <KnownPerson person={known} /> : person === null ? (
         <EmptyState title="Not here anymore" action={<Button variant="outline" size="sm" render={<WarmLink href={LIST} />}>All people</Button>} />
       ) : (
         <>

@@ -9,14 +9,19 @@ import { Textarea } from "@/components/ui/textarea";
 import { useSession } from "@/lib/session";
 import { ActionButton, ListSkeleton, Section, SettingRow, SettingRows } from "../common";
 
+/** Settings → General: everything Perry holds, as a ZIP. */
+export function ExportData() {
+  return <Section title="Export your data" description="Chats, meetings, notes and more in JSON and Markdown. Keep the ZIP private."
+    actions={<Button variant="outline" size="sm" nativeButton={false} render={<a href="/api/export" download />}><DownloadIcon />Export</Button>}>{null}</Section>;
+}
+
+/** Settings → What Perry knows about you. Perry's own name and personality are edited in General (Assistant). */
 export function Knowledge() {
   const { dashboardKey } = useSession();
   const groups = useKnowledge(dashboardKey);
   if (!groups) return <ListSkeleton />;
   return <>
-    <Section title="Export your data" description="Chats, meetings, notes and more in JSON and Markdown. Keep the ZIP private."
-      actions={<Button variant="outline" size="sm" nativeButton={false} render={<a href="/api/export" download />}><DownloadIcon />Export</Button>}>{null}</Section>
-    {groups.map(group => <Section key={group.title} title={group.title}>
+    {groups.map(group => ({ ...group, items: group.items.filter(item => item.id !== "identity") })).map(group => <Section key={group.title} title={group.title}>
       {group.items.length ? <SettingRows>{group.items.map(item => <KnowledgeRow key={item.id} item={item} />)}</SettingRows>
         : <p className="text-muted-foreground">{group.empty}</p>}
       {group.more && <Button className="mt-3" size="sm" variant="outline" onClick={group.more}>Show more</Button>}

@@ -80,6 +80,11 @@ const config = {
       { source: "/settings/usage", destination: "/settings/engines?find=Engines", permanent: false },
       { source: "/settings/computers", destination: "/settings/devices", permanent: false },
       { source: "/activity", destination: "/settings/activity", permanent: false },
+      // People has one home, in Settings; the directory's old addresses (bookmarks, the year page's past links) land there.
+      { source: "/people", destination: "/settings/people", permanent: false },
+      { source: "/people/:id", destination: "/settings/people/:id", permanent: false },
+      // Approval rules joined Approvals.
+      { source: "/settings/approval-rules", destination: "/settings/access?find=Always%20allowed", permanent: false },
     ];
   },
 };

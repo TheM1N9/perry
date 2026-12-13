@@ -13,7 +13,7 @@ import { SIGN_IN_LABELS, type EngineKind, type EngineUpdate, type LoginInteracti
 import type { NoticeClass } from "@/convex/lib/notices";
 import type { PetCorner, PetPower, PetTheme } from "@/convex/pet";
 import type { SecretName } from "@/convex/secrets";
-import { Knowledge } from "./knowledge";
+import { ExportData, Knowledge } from "./knowledge";
 import type { SettingsSection } from "@/lib/settings";
 import { ago, errorText, useNow } from "@/lib/format";
 import { DEVICE_REFUSAL, useSession } from "@/lib/session";
@@ -60,24 +60,28 @@ import { Writing } from "./writing";
 
 /**
  * What each section of Settings holds (lib/settings.ts names them and puts
- * them in groups). Each key sits beside what it unlocks; the Composio key is
- * under Advanced, in Connected apps (the connectors link there). People has pages of its own (people.tsx).
+ * them in groups). Each key sits beside what it unlocks. People has pages of its own (people.tsx).
  */
 const SECTIONS: Record<Exclude<SettingsSection, "people">, () => ReactNode> = {
+  general: () => <><YourAssistant /><Preferences /><Updates /><ExportData /></>,
   knowledge: Knowledge,
-  general: () => <><Preferences /><Updates /></>,
   engines: () => <EnginesSection />,
   devices: () => <DevicesSection />,
-  access: () => <><NewChatAccess /><RecentRequests /></>,
-  "approval-rules": ApprovalRules,
+  access: () => <><NewChatAccess /><ApprovalRules /><RecentRequests /></>,
   chats: () => <><FollowUpSettings /><ChatRetention /></>,
+  meetings: () => <MeetingSettings groqKey={<KeyRow name="GROQ_API_KEY" className="mt-3 border-t" />} />,
   writing: () => <Writing />,
   notifications: () => <Manners />,
   rhythm: () => <YourRhythm />,
   telegram: () => <Telegram />,
   whatsapp: () => <WhatsApp />,
-  "desktop-pet": () => <><YourAssistant /><DesktopPet /><PetVoice /><Shortcuts /><MeetingSettings groqKey={<KeyRow name="GROQ_API_KEY" className="mt-3 border-t" />} /></>,
-  composio: () => <Section title="Composio" description="The key Perry connects your apps with. Saving or clearing it starts the connectors over."><KeyRow name="COMPOSIO_API_KEY" className="pt-0" /></Section>,
+  "desktop-pet": () => <><DesktopPet /><PetVoice /><Shortcuts /></>,
+  composio: () => (
+    <Section title="Composio" description="Perry connects Gmail, Calendar, Slack and your other apps through Composio. Saving or clearing the key starts the connections over."
+      actions={<Button variant="outline" size="sm" nativeButton={false} render={<Link href="/apps/connectors" />}>Manage apps</Button>}>
+      <KeyRow name="COMPOSIO_API_KEY" className="pt-0" />
+    </Section>
+  ),
   activity: () => <Activity />,
   internet: () => <Internet />,
   logins: () => <Logins />,

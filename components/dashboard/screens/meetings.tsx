@@ -321,7 +321,7 @@ function ComingUp() {
       <button type="button" disabled={refreshing} onClick={() => void refreshNow()} className="inline-flex items-center gap-1 rounded-sm underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60">
         {refreshing ? <Spinner className="size-3" /> : <RefreshCwIcon className="size-3" aria-hidden />}Refresh
       </button>
-      {!data.enabled && <><span aria-hidden>·</span><span>Desktop heads-ups are off in <WarmLink href="/settings/desktop-pet" className="underline-offset-2 hover:text-foreground hover:underline">Settings</WarmLink></span></>}
+      {!data.enabled && <><span aria-hidden>·</span><span>Desktop heads-ups are off in <WarmLink href="/settings/meetings" className="underline-offset-2 hover:text-foreground hover:underline">Settings</WarmLink></span></>}
     </p>
   </section>;
 }
