@@ -26,6 +26,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { micTrouble, microphoneAllowed, settingsPage } from "../listen.js";
+import { stopSpeechWorker } from "../transcriber.js";
 import { hotkeys } from "../voice.js";
 import { call, reachable } from "./server.js";
 import { throttle } from "../throttle.js";
@@ -200,7 +201,7 @@ export function createTalk({ petDir, models, state, fetch, connection, openRoute
     worker = null;
     clearTimeout(stuckTimer);
     files.clear();
-    gone?.kill();
+    stopSpeechWorker(gone);
   }
   const idleLater = () => {
     clearTimeout(idleTimer);
@@ -267,7 +268,7 @@ export function createTalk({ petDir, models, state, fetch, connection, openRoute
     }
     job = next;
     try {
-      speaker(job.speech).postMessage({ seq: job.seq, samples: job.samples });
+      speaker(job.speech).postMessage({ seq: job.seq, samples: job.samples, vocabulary: job.speech.vocabulary });
       watchForStuck();
     } catch (error) {
       finishJob(null, error instanceof Error ? error : new Error(String(error)));
@@ -331,8 +332,7 @@ export function createTalk({ petDir, models, state, fetch, connection, openRoute
   }
 
   const speechSettings = async (session) => {
-    const speech = (await ask(session, "meetings:settings", {}).catch(() => null))?.speech;
-    return { model: speech?.model ?? "small", language: speech?.language ?? "en" };
+    return await ask(session, "writing:speech", {}).catch(() => null) ?? { model: "small", language: "en" };
   };
 
   async function send(session) {

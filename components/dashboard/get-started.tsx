@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { WarmLink } from "./warm-link";
 import { CheckIcon, XIcon } from "lucide-react";
 import { useMemo } from "react";
 import { toast } from "sonner";
@@ -10,7 +10,7 @@ import { hasUserMd } from "@/convex/lib/pages";
 import { errorText } from "@/lib/format";
 import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
-import { SidebarGroup, useSidebar } from "@/components/ui/sidebar";
+import { SidebarGroup } from "@/components/ui/sidebar";
 import { PerryMark } from "./common";
 
 export type ChecklistItem = { id: "engine" | "persona" | "app" | "phone" | "hello" | "permissions"; label: string; done: boolean; href: string };
@@ -55,10 +55,9 @@ export function useChecklist(): { items: ChecklistItem[]; begun: boolean; dismis
  */
 export function GetStarted() {
   const { dashboardKey } = useSession();
-  const { state } = useSidebar();
   const list = useChecklist();
   const update = useMutation(api.dashboard.updateGetStarted);
-  if (!list || !list.begun || list.dismissed || state === "collapsed") return null;
+  if (!list) return null;
   const left = list.items.filter((item) => !item.done);
   if (left.length === 0) return null;
   const done = list.items.length - left.length;
@@ -82,7 +81,7 @@ export function GetStarted() {
             <li key={item.id}>
               {item.done
                 ? <span className="flex items-center gap-1.5 px-1 py-1 text-muted-foreground"><CheckIcon className="size-3.5 text-brand" aria-hidden /><s>{item.label}</s></span>
-                : <Link href={item.href} className={cn("flex items-center gap-1.5 rounded-md px-1 py-1 outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50")}><span className="size-3.5 rounded-full border border-muted-foreground/40" aria-hidden />{item.label}</Link>}
+                : <WarmLink href={item.href} className={cn("flex items-center gap-1.5 rounded-md px-1 py-1 outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50")}><span className="size-3.5 rounded-full border border-muted-foreground/40" aria-hidden />{item.label}</WarmLink>}
             </li>
           ))}
         </ul>

@@ -4,6 +4,7 @@ import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { internalAction, internalMutation, internalQuery, mutation, type QueryCtx } from "./_generated/server";
 import { setReaction } from "./lib/telegram";
+import { reaction } from "./writing";
 import { pausedAt } from "./pause";
 import { assertDashboardKey } from "./lib/auth";
 
@@ -25,6 +26,7 @@ export const setWeb = mutation({
     const message = await ctx.db.get(args.messageId);
     if (!chat || chat.channel !== "web" || chat.contactId || !message || message.threadId !== chat.threadId || !["user", "assistant"].includes(message.message.role)) throw new Error("That message is not in this web chat.");
     if ((message.ownerReaction ?? "") === args.emoji) return null;
+    if (message.message.role === "assistant" && !chat.jobId && !chat.taskId) await reaction(ctx, message._id, message.text, args.emoji);
     await ctx.db.patch(message._id, { ownerReaction: args.emoji || undefined });
     if (!chat.jobId && !chat.taskId && !(await pausedAt(ctx))) await ctx.scheduler.runAfter(0, internal.brain.handleTurn, {
       channel: "web", externalId: chat.externalId, reactionEvent: true, outside: true,
@@ -231,6 +233,7 @@ export const changed = internalMutation({
     }
     // A self-chat shares the owner's WhatsApp identity: an echo of our own update is not new feedback.
     if (args.selfChat && existing?.perryReaction !== undefined && existing.perryReaction === (emojis[0] ?? "")) return null;
+    if (existing?.isPerry) await reaction(ctx, existing._id, existing.text, emojis.join(""));
     const state = { ownerReaction: emojis, ownerReactionAt: args.at, ...(args.selfChat ? { perryReaction: undefined } : {}) };
     if (existing) await ctx.db.patch(existing._id, state);
     else await ctx.db.insert("channelMessages", { channel: args.channel, externalId: args.externalId, messageId: args.messageId, text: "(original message unavailable locally)", fromMe: args.fromMe, remoteJid: args.remoteJid, ...state, createdAt: Date.now() });

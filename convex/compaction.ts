@@ -121,6 +121,7 @@ export async function propose(ctx: MutationCtx, input: {
     const id = ctx.db.normalizeId("memories", raw);
     const line = id ? await ctx.db.get(id) : null;
     if (!line || line.supersededBy) return { error: `Line ${raw} is not a current line.` };
+    if (line.answerSlot) return { error: "Only the owner changes confirmed answer preferences." };
     if (input.kind !== "rollup" && input.kind !== "topic" && line.pageId !== page._id) return { error: `Line ${raw} is not on "${page.title}".` };
     if (MOVES.includes(input.kind) && target && scopeOfLine(line) !== scopeOfPage(target)) return { error: `Line ${raw} is read in other chats than "${target.title}" is: it cannot move there.` };
     if ((input.kind === "split" || input.kind === "topic") && (line.conversationId || scopeOfLine(line) !== (firstScope ??= scopeOfLine(line)))) return { error: "Those lines are read in different chats: they cannot go on one page." };
@@ -169,6 +170,7 @@ export const decided = internalMutation({
 });
 
 async function applyUpkeep(ctx: MutationCtx, proposal: Proposal) {
+  if (proposal.answerSlot) return;
   await apply(ctx, proposal);
   const approval = proposal.approvalId ? await ctx.db.get(proposal.approvalId) : null;
   if (approval?.status === "pending") await ctx.db.patch(approval._id, { status: "auto", decidedBy: "trust", decidedAt: Date.now() });
@@ -179,7 +181,7 @@ export const applyPendingUpkeep = internalMutation({
   args: {},
   handler: async (ctx) => {
     const pending = (await ctx.db.query("brainProposals").withIndex("by_status", (q) => q.eq("status", "pending")).collect())
-      .filter((proposal) => proposal.kind !== "outside");
+      .filter((proposal) => proposal.kind !== "outside" && !proposal.answerSlot);
     for (const proposal of pending.slice(0, 100)) await applyUpkeep(ctx, proposal);
     if (pending.length > 100) await ctx.scheduler.runAfter(0, internal.compaction.applyPendingUpkeep, {});
     return null;
@@ -195,6 +197,7 @@ export async function editProposal(ctx: MutationCtx, id: Id<"brainProposals">, a
   const lines = editedLines(after);
   // Lines that move keep their words: there is nothing to edit.
   if (!proposal || proposal.status !== "pending" || !lines.length || MOVES.includes(proposal.kind)) return false;
+  if (proposal.answerSlot && (lines.length !== 1 || lines[0].length > 160)) return false;
   if (await secretIn(ctx, lines.join("\n"))) return false;
   await ctx.db.patch(id, { after: lines, edited: true });
   return true;
@@ -205,6 +208,15 @@ const authorOf = (proposal: Proposal, by: "owner" | "job" = "owner"): Author => 
 
 async function apply(ctx: MutationCtx, proposal: Proposal) {
   const now = Date.now();
+  // A suggestion can be approved on another device after a sync. Downrank a
+  // conflicting insertion to stale instead of silently adding a second default.
+  if (proposal.answerSlot && !proposal.before.length) {
+    const existing = await ctx.db.query("memories").withIndex("by_answer", q => q.eq("answerSlot", proposal.answerSlot)).collect();
+    if (existing.some(line => line.pageId && !line.supersededBy && !line.archivedAt)) {
+      await ctx.db.patch(proposal._id, { status: "stale", decidedAt: now });
+      return;
+    }
+  }
   // What it changes must be as it was when the owner read it.
   const lines: Line[] = [];
   for (const item of proposal.before) {
@@ -263,6 +275,9 @@ async function apply(ctx: MutationCtx, proposal: Proposal) {
   const made = await writePage(ctx, (await ctx.db.get(page._id))!, { content }, authorOf(proposal));
   const wanted = new Set(proposal.after.map(sameKey));
   const added = [...made].filter(([key]) => wanted.has(key)).map(([, id]) => id);
+  if (proposal.answerSlot) for (const id of added) {
+    await ctx.db.patch(id, { answerSlot: proposal.answerSlot, type: "preference", confirmedAt: now });
+  }
   if (lines.length) for (const id of added) await ctx.db.patch(id, { basedOn: lines.map((line) => line._id), relation: { to: lines[0]._id, how: proposal.kind === "infer" ? "derives" as const : "updates" as const } });
   if (proposal.kind !== "infer" && proposal.kind !== "outside") for (const line of lines) await ctx.db.patch(line._id, { supersededBy: added[0] ?? line._id });
   await ctx.db.patch(proposal._id, { status: "applied", decidedAt: now, appliedAt: now, added });

@@ -7,6 +7,7 @@ import { chatLabel, chatLine, when } from "~/chats/labels";
 import { useChatPages } from "~/chats/pages";
 import { useProjects } from "~/chats/projects";
 import { useSettleChat } from "~/chats/settle";
+import { prepareChat } from "~/chats/warm";
 import { usePerry } from "~/perry/provider";
 import { AppActivityIndicator } from "~/t3/components/ui/AppActivityIndicator";
 import { AppText } from "~/t3/components/ui/AppText";
@@ -64,7 +65,7 @@ export default function Settled() {
       preview: chat.preview,
       accessibilityLabel: [chat.title, "settled", kind.label, chat.preview, time].filter(Boolean).join(", "),
       accessibilityHint: swipeAction ? swipeAction.swipeHint : "Opens the chat. It can be unsettled when Perry is back.",
-      onPress: () => router.push(`/chat/${chat.id}`),
+      onPress: () => { prepareChat(session!.client, key, chat); router.push(`/chat/${chat.id}`); },
       resetKey: String(chat.settledAt ?? ""),
       swipeAction,
     };

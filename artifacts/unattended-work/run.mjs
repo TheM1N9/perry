@@ -175,6 +175,11 @@ const remoteReply = async (channel, snapshot = false) => {
 };
 try {
   installation = await insert('installation', { defaultEngine: 'codex', defaultAccess: 'full', onboarding: 'skipped', claimedAt: Date.now(), homeChannel: 'telegram', ownerChannel: 'telegram', ownerExternalId: '42', createdAt: Date.now() });
+  // Quiet hours exclude the end minute. Center the window on this run, including across midnight.
+  const { ownerClock } = await import('../../convex/jobs.ts');
+  const timezone = await call('jobs:ownerTimezone');
+  const now = Date.now();
+  const quietHours = { start: ownerClock(timezone, now - 3 * 3_600_000), end: ownerClock(timezone, now + 3 * 3_600_000) };
   runner = await insert('runners', { name: 'Synthetic runner', token, createdAt: Date.now(), lastSeenAt: Date.now(), engines: [{ kind: 'codex', installed: true, signedIn: true, auth: {}, models: [], updatedAt: Date.now() }] });
   writeFileSync(join(home, 'runner.json'), JSON.stringify({ token, url: base }));
   ownerChat = await insert('conversations', { threadId: await call('agentStore:createThread'), channel: 'telegram', externalId: '42', createdAt: Date.now() });
@@ -248,7 +253,7 @@ try {
   });
   await check('snooze invalidates old controls and a held follow-up never leaks afterward', async () => {
     const task = await blocked(), turnId = await heartbeat(), before = report.telegram.length;
-    await patch(installation, { quietHours: { start: '00:00', end: '23:59' } });
+    await patch(installation, { quietHours });
     assert.equal((await review(task, turnId)).status, 'queued');
     const receipt = (await get(task._id)).decision.deliveryId;
     await call('taskDecisions:snoozeFromDashboard', { key: process.env.DASHBOARD_KEY, id: task._id, version: task.decision.version, until: Date.now() + 3600_000 });
@@ -284,7 +289,7 @@ try {
   });
   await check('held follow-up survives restart and concurrent releases send it once', async () => {
     const task = await blocked(), before = report.telegram.length;
-    await patch(installation, { quietHours: { start: '00:00', end: '23:59' } });
+    await patch(installation, { quietHours });
     await review(task, await heartbeat());
     const receipt = (await get(task._id)).decision.deliveryId;
     await restart();
@@ -295,7 +300,7 @@ try {
   });
   await check('paired destination change refuses a held message before external IO', async () => {
     const task = await blocked(), before = report.telegram.length;
-    await patch(installation, { quietHours: { start: '00:00', end: '23:59' } });
+    await patch(installation, { quietHours });
     await review(task, await heartbeat());
     const receipt = (await get(task._id)).decision.deliveryId;
     await patch(installation, { quietHours: undefined, ownerExternalId: '43' });
@@ -344,7 +349,7 @@ try {
   await check('paused goals hold decisions without sending and owner answers wait for resume', async () => {
     const task = await blocked(), goalId = await call('work:createGoal', { title: 'Renewal outcome', milestones: [] });
     await patch(task._id, { goalId });
-    await patch(installation, { quietHours: { start: '00:00', end: '23:59' } });
+    await patch(installation, { quietHours });
     await review(task, await heartbeat());
     const receipt = (await get(task._id)).decision.deliveryId, before = report.telegram.length;
     await call('work:updateGoal', { id: goalId, status: 'paused' });

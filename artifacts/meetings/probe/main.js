@@ -128,10 +128,11 @@ app.whenReady().then(async () => {
       worker.once("exit", (code) => { report.workerExit = { code, at: Date.now() }; save(); });
       const kill = worker.kill.bind(worker);
       worker.kill = () => {
-        const operation = { type: "worker.kill", enteredAt: Date.now() };
+        const operation = { type: "worker.kill", pid: worker.pid ?? null, enteredAt: Date.now() };
         report.nativeOperations.push(operation);
         save();
         const result = kill();
+        operation.accepted = result;
         operation.returnedAt = Date.now();
         save();
         return result;

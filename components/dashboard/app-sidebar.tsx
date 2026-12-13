@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import {
@@ -8,7 +7,7 @@ import {
   LifeBuoyIcon, MoreHorizontalIcon, PencilIcon, PinIcon, PinOffIcon, PowerIcon, PowerOffIcon, SearchIcon, SettingsIcon, SquarePenIcon, SunMoonIcon, Trash2Icon,
   RotateCcwIcon, TimerOffIcon, TimerIcon,
 } from "lucide-react";
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type FocusEvent, type MouseEvent } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type FocusEvent, type MouseEvent } from "react";
 import { useAction, useConvex, useMutation, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { ChatSummary } from "@/convex/dashboard";
@@ -36,7 +35,7 @@ import {
 import { usePalette } from "./command-palette";
 import { useChats } from "./chat-list";
 import { removeWithUndo, useRemoving } from "./undo-remove";
-import { warmScreen } from "./warm";
+import { WarmLink } from "./warm-link";
 import { ChannelIcon, PerryMark } from "./common";
 import { HistoryButtons } from "./history-buttons";
 import { StatusIndicator, statusLabel } from "./status-indicator";
@@ -57,11 +56,14 @@ export function AppSidebar() {
   const { dashboardKey } = useSession();
   const pathname = usePathname()!;
   const palette = usePalette();
-  const { setOpenMobile, isMobile } = useSidebar();
+  const { setOpenMobile, isMobile, state } = useSidebar();
   const { label } = useShortcuts();
   const status = useQuery(api.dashboard.getStatus, { key: dashboardKey });
   const assistant = status?.assistantName ?? "Perry";
-  const count = useNeedsYouCount();
+  // At / the app is still choosing a destination. Leave room on the connection for that
+  // page before asking for badge counts, pet state and update notices.
+  const opening = pathname === "/";
+  const count = useNeedsYouCount(!opening);
   const peek = useBoardRail(pathname.startsWith("/board"));
 
   // On a phone the sidebar is a sheet; going somewhere closes it.
@@ -74,7 +76,7 @@ export function AppSidebar() {
         <SidebarMenu>
           <SidebarMenuItem className="flex items-center gap-2 group-data-[collapsible=icon]:flex-col">
             {/* Peeking open over the Board, each row stays where its icon was in the rail: the name's row is the mark's height, and Search keeps a row of its own. */}
-            <SidebarMenuButton size="lg" render={<Link href="/chat" />} tooltip={assistant} className="min-w-0 flex-1 gap-2.5 group-data-[collapsible=icon]:flex-none group-data-peek:h-8 group-data-peek:p-0">
+            <SidebarMenuButton size="lg" render={<WarmLink href="/chat" />} tooltip={assistant} className="min-w-0 flex-1 gap-2.5 group-data-[collapsible=icon]:flex-none group-data-peek:h-8 group-data-peek:p-0">
               <PerryMark art="sm" className="size-8" />
               <span className="truncate text-md font-semibold tracking-[-0.01em]" translate="no">{assistant}</span>
             </SidebarMenuButton>
@@ -90,7 +92,7 @@ export function AppSidebar() {
               {/* New chat and Search share a row: New chat the most of it, Search an icon beside it; stacked when the sidebar is icons. */}
               <SidebarMenuItem className="flex items-center gap-1 group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:gap-0.5 group-data-peek:flex-col group-data-peek:items-stretch group-data-peek:gap-0.5" data-new-chat-row>
                 <div className="relative min-w-0 flex-1 group-data-[collapsible=icon]:flex-none group-data-peek:flex-none">
-                  <SidebarMenuButton render={<Link href="/chat" />} isActive={pathname === "/chat"} tooltip="New chat">
+                  <SidebarMenuButton render={<WarmLink href="/chat" />} isActive={pathname === "/chat"} tooltip="New chat">
                     <SquarePenIcon />
                     <span>New chat</span>
                   </SidebarMenuButton>
@@ -136,7 +138,7 @@ export function AppSidebar() {
                 </SidebarMenuButton>
               </SidebarMenuItem>
               <SidebarMenuItem>
-                <SidebarMenuButton render={<Link href="/people" />} isActive={pathname.startsWith("/people")} tooltip="People">
+                <SidebarMenuButton render={<WarmLink href="/people" />} isActive={pathname.startsWith("/people")} tooltip="People">
                   <UsersIcon />
                   <span>People</span>
                 </SidebarMenuButton>
@@ -152,29 +154,15 @@ export function AppSidebar() {
         </SidebarGroup>
         <ChatGroups />
       </SidebarContent>
-      <SidebarFooter className="gap-0.5">
-        <GetStarted />
+      {!opening && <SidebarFooter className="gap-0.5">
+        {state !== "collapsed" && status?.getStarted && !status.getStarted.dismissed && <GetStarted />}
         <PauseNotice />
         <DesktopPet />
         <AccountMenu />
-      </SidebarFooter>
+      </SidebarFooter>}
       <SidebarRail />
     </Sidebar>
   );
-}
-
-/** A link to a screen that starts loading it on hover, focus or press (warm.ts). */
-function WarmLink({ href, onPointerEnter, onPointerLeave, onFocus, onPointerDown, ...props }: ComponentProps<typeof Link> & { href: string }) {
-  const client = useConvex();
-  const { dashboardKey } = useSession();
-  const cancel = useRef<(() => void) | undefined>(undefined);
-  useEffect(() => () => cancel.current?.(), []);
-  const warm = () => { cancel.current?.(); cancel.current = warmScreen(client, dashboardKey, href); };
-  const stop = () => { cancel.current?.(); cancel.current = undefined; };
-  // A caller's own handlers still run (a tooltip opens on the same focus and pointer events).
-  return <Link {...props} href={href}
-    onPointerEnter={(event) => { onPointerEnter?.(event); warm(); }} onPointerLeave={(event) => { onPointerLeave?.(event); stop(); }}
-    onFocus={(event) => { onFocus?.(event); warm(); }} onPointerDown={(event) => { onPointerDown?.(event); warm(); }} />;
 }
 
 /**
@@ -307,15 +295,6 @@ type RowProps = {
 /** One chat in the sidebar. Memoized: its props keep their identity unless this chat, or whether it is open, changed. */
 const ChatRow = memo(function ChatRow({ chat, active, onRename, onDelete, onNewProject, onSettle }: RowProps) {
   const { dashboardKey } = useSession();
-  const client = useConvex();
-  const cancelWarm = useRef<(() => void) | undefined>(undefined);
-  const cancel = () => { cancelWarm.current?.(); cancelWarm.current = undefined; };
-  // Hover, focus or a press starts loading the chat (client/backend.ts waits a moment, so passing over does not).
-  const warm = () => {
-    cancel();
-    cancelWarm.current = client.scheduleChatPrefetch(dashboardKey, chat.id);
-  };
-  useEffect(() => () => cancelWarm.current?.(), [client, dashboardKey, chat.id]);
   const setPinned = useMutation(api.dashboard.setChatPinned).withOptimisticUpdate((store, args) => {
     const list = store.getQuery(api.dashboard.listChats, { key: args.key });
     if (list) store.setQuery(api.dashboard.listChats, { key: args.key }, list.map((item) => item.id === args.id ? { ...item, pinned: args.pinned } : item));
@@ -327,7 +306,7 @@ const ChatRow = memo(function ChatRow({ chat, active, onRename, onDelete, onNewP
   const cannotSettle = settled ? null : whyNotSettle(chat);
   const said = statusLabel(chat.status, chat.unseen && !active) || (chat.deletesAt !== undefined ? deletesIn(chat.deletesAt) : "");
   const row = (
-    <SidebarMenuButton render={<Link href={`/chat/${chat.id}`} onPointerEnter={warm} onPointerLeave={cancel} onFocus={warm} onBlur={cancel} />} isActive={active}
+    <SidebarMenuButton render={<WarmLink href={`/chat/${chat.id}`} />} isActive={active}
       className={cn(chat.unseen && !active && "font-semibold")}
       aria-current={active ? "page" : undefined} data-chat-row={chat.id}>
       {chat.pinned && <PinIcon role="img" aria-label="Pinned" className="text-muted-foreground" />}
@@ -541,6 +520,18 @@ function useSignedIn(): SignedIn[] | undefined {
   }, [computers, preferred]);
 }
 
+/** Only the menu shows the plan and account. Let its portal own those subscriptions. */
+function AccountStatus() {
+  const { dashboardKey } = useSession();
+  const status = useQuery(api.dashboard.getStatus, { key: dashboardKey });
+  const engines = useSignedIn();
+  const { paused } = usePause();
+  const pairing = Boolean(status?.telegramConfigured && !status.claimed);
+  const first = engines?.[0];
+  return status === undefined || engines === undefined ? " " : paused ? "Perry is paused" : pairing ? "Telegram not paired"
+    : first ? (first.account ? `${first.account} · ${first.label}` : first.label) : "No engine signed in";
+}
+
 /** Where Usage lives: with the engines, in Settings (it has no page of its own to mark as open). */
 const USAGE_HREF = "/settings/engines?find=Engines";
 
@@ -565,13 +556,7 @@ function AccountMenu() {
   const { isMobile, setOpenMobile } = useSidebar();
   const folded = useSidebarFolded();
   const status = useQuery(api.dashboard.getStatus, { key: dashboardKey });
-  const engines = useSignedIn();
-  const { paused } = usePause();
   const name = status?.displayName ?? "You";
-  const pairing = Boolean(status?.telegramConfigured && !status.claimed);
-  const first = engines?.[0];
-  const line = status === undefined || engines === undefined ? " " : paused ? "Perry is paused" : pairing ? "Telegram not paired"
-    : first ? (first.account ? `${first.account} · ${first.label}` : first.label) : "No engine signed in";
   const go = (href: string) => router.push(href);
   // The menu keeps the layout it opened in, through its fade-out too: opening it moves focus off the sidebar, which ends a peek and would change its items under the pointer.
   const [openedFolded, setOpenedFolded] = useState<boolean | null>(null);
@@ -592,7 +577,7 @@ function AccountMenu() {
             <DropdownMenuGroup>
               <DropdownMenuLabel className="grid font-normal">
                 <span className="truncate text-sm font-medium text-foreground">{name}</span>
-                <span className="truncate text-xs text-muted-foreground">{line}</span>
+                <span className="truncate text-xs text-muted-foreground"><AccountStatus /></span>
               </DropdownMenuLabel>
             </DropdownMenuGroup>
             <DropdownMenuSeparator />

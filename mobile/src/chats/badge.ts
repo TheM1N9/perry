@@ -26,7 +26,8 @@ function usePage(key: string, personal: boolean, wanted: boolean): { page?: Chat
   return { page: state?.value as ChatsPage | undefined, error: state?.error };
 }
 
-export function useUnseenBadge(key: string): string | undefined {
+/** The badge and New chat both need this page, without previews or a settled filter. */
+export function usePersonalChats(key: string): ChatsPage | undefined {
   const [refusedFor, setRefusedFor] = useState(refusedKey);
   const known = refusedFor === key;
   const own = usePage(key, true, !known);
@@ -39,8 +40,12 @@ export function useUnseenBadge(key: string): string | undefined {
   }, [refusedNow, key]);
   const refused = known || refusedNow;
   const all = usePage(key, false, refused);
-  // An error leaves no badge rather than taking the tabs down: the list itself says what went wrong.
-  const page = refused ? all.page : own.page;
+  const state = refused ? all : own;
+  return state.error ? undefined : state.page;
+}
+
+export function useUnseenBadge(key: string): string | undefined {
+  const page = usePersonalChats(key);
   const count = page?.page.filter((chat) => chat.unseen).length ?? 0;
   return count === 0 ? undefined : count > 9 ? "9+" : String(count);
 }

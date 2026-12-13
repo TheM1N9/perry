@@ -10,9 +10,9 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import { app, shell } from "electron";
-import electronUpdater from "electron-updater";
 import { channelOf, RELEASES } from "./version.js";
 
 /** The first look waits until the app has settled; then one every few hours, for an app left open for days. */
@@ -39,7 +39,7 @@ function replacesItself(platform = process.platform, env = process.env) {
  */
 export function appUpdates({ onChange, onError }) {
   if (!app.isPackaged || !existsSync(join(process.resourcesPath, "app-update.yml"))) return null;
-  const { autoUpdater } = electronUpdater;
+  let autoUpdater = null;
   const replaces = replacesItself();
   let found = { version: null, ready: false };
   const tell = (next) => {
@@ -47,10 +47,6 @@ export function appUpdates({ onChange, onError }) {
     found = next;
     onChange(found);
   };
-  // Its own log goes to the console, which an installed app has nowhere; what matters comes through `error`.
-  autoUpdater.logger = null;
-  autoUpdater.autoDownload = replaces;
-  autoUpdater.autoInstallOnAppQuit = replaces;
   const listeners = {
     // A look after the download finds the same version again: it stays ready, rather than said ready once more.
     "update-available": (info) => tell({ version: info.version, ready: found.ready && found.version === info.version }),
@@ -58,9 +54,22 @@ export function appUpdates({ onChange, onError }) {
     "update-not-available": () => tell({ version: null, ready: false }),
     error: (error) => onError("Could not update the Perry app", error),
   };
-  for (const [event, listener] of Object.entries(listeners)) autoUpdater.on(event, listener);
-  // A failed look (offline) is said by `error` too, and the next one tries again.
-  const look = () => { autoUpdater.checkForUpdates().catch(() => { /* said by the error event */ }); };
+  // The updater and its dependencies are first needed a minute after launch, and never by a standalone pet.
+  const look = () => {
+    if (!autoUpdater) {
+      try {
+        autoUpdater = createRequire(import.meta.url)("electron-updater").autoUpdater;
+        autoUpdater.logger = null;
+        autoUpdater.autoDownload = replaces;
+        autoUpdater.autoInstallOnAppQuit = replaces;
+        for (const [event, listener] of Object.entries(listeners)) autoUpdater.on(event, listener);
+      } catch (error) {
+        onError("Could not load the Perry updater", error);
+        return;
+      }
+    }
+    autoUpdater.checkForUpdates().catch(() => { /* said by the error event */ });
+  };
   const first = setTimeout(look, FIRST_LOOK_MS);
   const every = setInterval(look, LOOK_EVERY_MS);
 
@@ -78,7 +87,7 @@ export function appUpdates({ onChange, onError }) {
     dispose() {
       clearTimeout(first);
       clearInterval(every);
-      for (const [event, listener] of Object.entries(listeners)) autoUpdater.off(event, listener);
+      for (const [event, listener] of Object.entries(listeners)) autoUpdater?.off(event, listener);
     },
   };
 }

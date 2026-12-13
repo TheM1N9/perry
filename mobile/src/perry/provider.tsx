@@ -234,6 +234,7 @@ export function PerryProvider({ children }: { children: ReactNode }) {
       removed: async () => server.anywhere ? removedAnywhere() : false,
       serverId: server.serverId, key: server.key, client, gate,
       signal: controller.signal, network: () => network.current, seen: seen.current, warm: warm.current, found, launch: launchProbe,
+      launchCoversAll: !server.anywhere,
       report: (connection) => {
         setConnection(duringUpdate(connection, server.serverId));
         // An address that answered for the first time is kept, so the next cold start waits no longer for it than usual.

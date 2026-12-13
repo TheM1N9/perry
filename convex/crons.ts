@@ -66,6 +66,9 @@ crons.interval("keep the Library up to date", { minutes: 10 }, internal.library.
 crons.interval("look after meetings", { minutes: 1 }, internal.meetings.sweep, {});
 crons.interval("read the calendar for meetings", { minutes: 5 }, internal.meetings.syncCalendar, {});
 
+// Look for routines in recent owner chats. No engine calls or per-message work.
+crons.interval("spot routines", { hours: 6 }, internal.routines.sweep, {});
+
 // Settled chats (settle.ts): settle chats idle past the owner's days, and delete settled ones kept past theirs.
 crons.interval("settle idle chats", { hours: 1 }, internal.settle.sweep, {});
 

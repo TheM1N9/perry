@@ -43,7 +43,8 @@ export const voiceNote = internalAction({
         : args.localPath ? await readFile(args.localPath).catch(() => Buffer.alloc(0)) : Buffer.alloc(0);
       if (!audio.length) throw new Error(gone);
       const settings = (await ctx.runQuery(internal.installation.get, {}))?.meetingSpeech;
-      const text = await transcribeWhatsAppVoice(audio, controller.signal, { language: settings?.language ?? "auto", model: process.env.PERRY_VOICE_MODEL ?? `onnx-community/whisper-${settings?.model ?? "small"}` });
+      const vocabulary = await ctx.runQuery(internal.writing.vocabularyPrompt, {});
+      const text = await transcribeWhatsAppVoice(audio, controller.signal, { vocabulary, language: settings?.language ?? "auto", model: process.env.PERRY_VOICE_MODEL ?? `onnx-community/whisper-${settings?.model ?? "small"}` });
       controller.signal.throwIfAborted();
       return { text };
     } catch (error) {
@@ -133,12 +134,13 @@ export const phonePiece = internalAction({
       const speech = context.speech;
       const model = process.env.PERRY_VOICE_MODEL ?? `onnx-community/whisper-${speech.model}`;
       // Who said what is told apart on this computer, with the words from either model; without it, the words are the owner's, as before.
+      const vocabulary = speech.provider === "local" ? await ctx.runQuery(internal.writing.vocabularyPrompt, {}) : undefined;
       const apart = process.env.PERRY_DIARIZE !== "0";
       const signal = new AbortController().signal;
       const inTurns = async (write: boolean) => {
         if (!apart) return null;
         try {
-          const found = await diarizePiece(args.id, audio, signal, { language: speech.language, model, write, memory: context.memory });
+          const found = await diarizePiece(args.id, audio, signal, { vocabulary, language: speech.language, model, write, memory: context.memory });
           speakers = found.speakers;
           return found.parts;
         } catch (error) {
@@ -165,7 +167,7 @@ export const phonePiece = internalAction({
           : pieceSegments(answer.text, args.piece, args.startMs, args.durationMs);
       } else {
         const turns = await inTurns(true);
-        segments = turns ? linesOfTurns(turns, args.piece, args.startMs) : pieceSegments(await transcribeWhatsAppVoice(audio, signal, { language: speech.language, model }), args.piece, args.startMs, args.durationMs);
+        segments = turns ? linesOfTurns(turns, args.piece, args.startMs) : pieceSegments(await transcribeWhatsAppVoice(audio, signal, { vocabulary, language: speech.language, model }), args.piece, args.startMs, args.durationMs);
       }
     } catch (error) {
       failed = true;
@@ -275,7 +277,8 @@ export const dictate = action({
     const pcm = Buffer.from(args.audio, "base64");
     if (pcm.length < 3_200 || pcm.length % 2) throw new ArgumentError("That piece of speech couldn't be read.");
     const options = await dictationOptions(ctx);
-    const text = await transcribePiece(pcm, options).catch((error: unknown) => { throw new ArgumentError(error instanceof Error ? error.message : String(error)); });
+    const vocabulary = await ctx.runQuery(internal.writing.vocabularyPrompt, {});
+    const text = await transcribePiece(pcm, options, vocabulary).catch((error: unknown) => { throw new ArgumentError(error instanceof Error ? error.message : String(error)); });
     return text === null ? { missing: true } : { text: text.slice(0, 4_000) };
   },
 });

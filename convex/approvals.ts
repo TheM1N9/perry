@@ -340,7 +340,7 @@ async function settleRow(ctx: MutationCtx, row: Doc<"approvals">, answer: { appr
   if (answer.by === "timeout" && answer.followUp !== false) await ctx.runMutation(internal.taskDecisions.expiredApproval, { id: row._id });
   // A change to Brain, made or not (compaction.ts).
   if (row.kind === "brain" && row.proposalId) {
-    await ctx.scheduler.runAfter(0, internal.compaction.decided, { id: row.proposalId, approved: answer.approved && answer.by !== "timeout", ...(answer.by === "timeout" ? { expired: true } : {}) });
+    await ctx.runMutation(internal.compaction.decided, { id: row.proposalId, approved: answer.approved && answer.by !== "timeout", ...(answer.by === "timeout" ? { expired: true } : {}) });
   }
   // Someone Perry may now talk with, or not (contacts.ts). In the same step, so nobody is found answered yet still waiting.
   if ((row.kind === "contact" || row.kind === "message") && row.contactId) {
@@ -370,7 +370,7 @@ export async function accessChanged(ctx: MutationCtx, conversationId: Id<"conver
   const pending = await ctx.db.query("approvals").withIndex("by_status", (q) => q.eq("status", "pending")).take(200);
   const now = Date.now();
   for (const row of pending) {
-    if (row.phoneInput || row.conversationId !== conversationId || !await activeRequest(ctx, row)) continue;
+    if (row.phoneInput || row.connectedAction?.requiresConfirmation || row.conversationId !== conversationId || !await activeRequest(ctx, row)) continue;
     await ctx.db.patch(row._id, { status: "auto", decidedBy: "trust", decidedAt: now });
     if (row.telegramMessageId) await ctx.scheduler.runAfter(0, internal.approvals.showOutcomeOnTelegram, { id: row._id });
   }
@@ -427,13 +427,16 @@ export const connected = internalMutation({
       return { id: existing._id };
     }
     const now = Date.now();
+    // Sending mail is never approved by full access: the owner sees this account, the recipients and the exact message.
+    // A scoped rule the owner chose for this recipient still applies, and they can revoke it in Settings.
+    const requiresConfirmation = /^(?:GMAIL|OUTLOOK)_(?:SEND|REPLY|FORWARD)(?:_|$)/i.test(args.slug);
     const learnable = turn.ownerTasks ? args.learnable : undefined;
-    const grant = chat.access === "full" ? { status: "auto" as const, decidedBy: "trust" as const, decidedAt: now }
+    const grant = chat.access === "full" && !requiresConfirmation ? { status: "auto" as const, decidedBy: "trust" as const, decidedAt: now }
       : await learnedRule(ctx, turn.runnerId, learnable);
     const id = await ctx.db.insert("approvals", {
       runnerId: turn.runnerId, turnId: args.turnId, conversationId: args.conversationId, kind: "tool", title: `Run ${args.slug}`,
       detail: args.scope, createdAt: now, learnable, status: "pending", ...grant,
-      connectedAction: { requestId: args.requestId, scope: args.scope, turnId: args.turnId, state: "ready" },
+      connectedAction: { requestId: args.requestId, scope: args.scope, turnId: args.turnId, state: "ready", requiresConfirmation },
     });
     if (!grant) await ask(ctx, id);
     return { id };
@@ -601,6 +604,19 @@ export async function answerAboutContact(ctx: MutationCtx, args: { contactId: Id
     open = await ctx.db.get(await ctx.db.insert("approvals", { runnerId, kind: "contact", contactId: args.contactId, title: args.title.slice(0, 900), status: "pending", createdAt: Date.now() }));
   }
   await settleRow(ctx, open!, { approved: args.approved, by, device, name });
+}
+
+/** Answer preferences always need an explicit decision, even in full access.
+ * Keep them quiet in Brain, Settings and the approval list. */
+export async function askPreference(ctx: MutationCtx, proposalId: Id<"brainProposals">, detail: string) {
+  const runner = await ctx.db.query("runners").first();
+  if (!runner) return; // Settings can still settle the proposal on an unpaired install.
+  const approvalId = await ctx.db.insert("approvals", {
+    runnerId: runner._id, kind: "brain", proposalId, title: "Remember this answer preference?",
+    detail, status: "pending", createdAt: Date.now(),
+  });
+  await ctx.db.patch(proposalId, { approvalId });
+  await ctx.scheduler.runAfter(BRAIN_TTL_MS + 1, internal.approvals.expireUnanswered, { id: approvalId });
 }
 
 // --- Asking the owner ---------------------------------------------------

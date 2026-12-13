@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { WarmLink } from "../warm-link";
 import { useParams, useRouter } from "next/navigation";
 import { useDeferredValue, useRef, useState, type MouseEvent } from "react";
 import { ChevronLeftIcon, ChevronRightIcon, ImageUpIcon, PencilIcon, RotateCcwIcon, SearchIcon, ShuffleIcon } from "lucide-react";
@@ -63,7 +63,7 @@ export function People() {
             <List label="People" className="-mx-2 divide-y-0">
               {shown.map((person) => (
                 <li key={person.id}>
-                  <Link href={`${LIST}/${person.id}`} className={ROW}>
+                  <WarmLink href={`${LIST}/${person.id}`} className={ROW}>
                     <PersonAvatar avatar={person.avatar} />
                     <span className="grid min-w-0 flex-1">
                       <span className="truncate text-sm font-medium">{person.name}</span>
@@ -75,7 +75,7 @@ export function People() {
                     {person.status === "allowed" ? <time dateTime={new Date(person.updatedAt).toISOString()} className="nums shrink-0 text-xs text-muted-foreground">{ago(person.updatedAt, now)}</time>
                       : <StatusBadge tone={PEOPLE_STATUS[person.status].tone}>{PEOPLE_STATUS[person.status].label}</StatusBadge>}
                     <ChevronRightIcon aria-hidden className="size-4 shrink-0 text-muted-foreground/60" />
-                  </Link>
+                  </WarmLink>
                 </li>
               ))}
             </List>
@@ -86,12 +86,12 @@ export function People() {
               <List label="Others you've told Perry about" className="-mx-2 divide-y-0">
                 {shownOthers.map((person) => (
                   <li key={person.pageId}>
-                    <Link href={noteHref(person.pageId)} className={ROW}>
+                    <WarmLink href={noteHref(person.pageId)} className={ROW}>
                       <PersonAvatar avatar={{ seed: `page:${person.pageId}` }} className="size-8" />
                       <span className="min-w-0 flex-1 truncate text-sm font-medium">{person.name}</span>
                       {person.remembered > 0 && <span className="nums shrink-0 text-xs text-muted-foreground">{person.remembered} remembered</span>}
                       <ChevronRightIcon aria-hidden className="size-4 shrink-0 text-muted-foreground/60" />
-                    </Link>
+                    </WarmLink>
                   </li>
                 ))}
               </List>
@@ -138,11 +138,11 @@ export function PersonScreen() {
 
   return (
     <div>
-      <Link href={LIST} onClick={back} aria-label="Back to People" className="-ml-2 mb-4 inline-flex min-h-9 items-center gap-1 rounded-md px-2 text-sm font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50">
+      <WarmLink href={LIST} onClick={back} aria-label="Back to People" className="-ml-2 mb-4 inline-flex min-h-9 items-center gap-1 rounded-md px-2 text-sm font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50">
         <ChevronLeftIcon aria-hidden className="size-4" />People
-      </Link>
+      </WarmLink>
       {person === undefined ? <PersonSkeleton /> : person === null ? (
-        <EmptyState title="Not here anymore" action={<Button variant="outline" size="sm" render={<Link href={LIST} />}>All people</Button>} />
+        <EmptyState title="Not here anymore" action={<Button variant="outline" size="sm" render={<WarmLink href={LIST} />}>All people</Button>} />
       ) : (
         <>
           <header className="flex items-center gap-4">
@@ -154,8 +154,8 @@ export function PersonScreen() {
                 <span className="truncate">{[APPS[person.channel], person.kind === "group" ? "Group" : person.handle].filter(Boolean).join(" · ")}</span>
               </p>
               <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                {person.chatId && <Button variant="outline" size="sm" render={<Link href={`/chat/${person.chatId}`} />}>Open chat</Button>}
-                {person.pageId && <Button variant="outline" size="sm" render={<Link href={noteHref(person.pageId)} />}>Brain page</Button>}
+                {person.chatId && <Button variant="outline" size="sm" render={<WarmLink href={`/chat/${person.chatId}`} />}>Open chat</Button>}
+                {person.pageId && <Button variant="outline" size="sm" render={<WarmLink href={noteHref(person.pageId)} />}>Brain page</Button>}
               </div>
             </div>
           </header>

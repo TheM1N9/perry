@@ -55,6 +55,7 @@ import { dashboardAnalyticsAllowed, setDashboardAnalyticsConsent } from "@/lib/a
 import { ActionButton, attempt, CodeDisplay, CommandLine, EmptyState, InfoTip, List, ListSkeleton, SecretInput, Section, SettingRow, SettingRows, StatusBadge } from "../common";
 import { Internet } from "./internet";
 import { ChatRetention } from "../chat-retention";
+import { Writing } from "./writing";
 
 /**
  * What each section of Settings holds (lib/settings.ts names them and puts
@@ -69,6 +70,7 @@ const SECTIONS: Record<Exclude<SettingsSection, "people">, () => ReactNode> = {
   access: () => <><NewChatAccess /><RecentRequests /></>,
   "approval-rules": ApprovalRules,
   chats: () => <ChatRetention />,
+  writing: () => <Writing />,
   notifications: () => <Manners />,
   telegram: () => <Telegram />,
   whatsapp: () => <WhatsApp />,
@@ -103,14 +105,14 @@ function EnginesSection() {
   return <><DefaultEngine /><GuestEngine /><Engines /><PerryUsed /></>;
 }
 
-/** Settings → Devices: what is paired, the computers Perry works on, and sync. Shown together, as Engines is, so a jump to Sync lands on it. */
+/** Start the network checks alongside the device list. Wait for the lists before placing the Sync jump target. */
 function DevicesSection() {
   const { dashboardKey } = useSession();
   const devices = useQuery(api.devices.list, { key: dashboardKey });
   const compute = useQuery(api.dashboard.getCompute, { key: dashboardKey });
   const sync = useQuery(api.sync.status, { key: dashboardKey });
-  if (devices === undefined || compute === undefined || sync === undefined) return <div aria-busy data-section-loading><ListSkeleton rows={4} /></div>;
-  return <><Devices /><Computers /><SyncDevices /></>;
+  const loading = devices === undefined || compute === undefined || sync === undefined;
+  return <><Devices />{loading ? <div aria-busy data-section-loading><ListSkeleton rows={4} /></div> : <><Computers /><SyncDevices /></>}</>;
 }
 
 /**

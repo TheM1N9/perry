@@ -137,6 +137,7 @@ import type * as reactions from "../reactions.js";
 import type * as recap from "../recap.js";
 import type * as recovery from "../recovery.js";
 import type * as riff from "../riff.js";
+import type * as routines from "../routines.js";
 import type * as routing from "../routing.js";
 import type * as runner from "../runner.js";
 import type * as runs from "../runs.js";
@@ -166,6 +167,7 @@ import type * as whatsappInbox from "../whatsappInbox.js";
 import type * as work from "../work.js";
 import type * as workers from "../workers.js";
 import type * as workspace from "../workspace.js";
+import type * as writing from "../writing.js";
 
 import type { ApiFromModules, FilterApi, FunctionReference } from "convex/server";
 
@@ -304,6 +306,7 @@ declare const fullApi: ApiFromModules<{
   recap: typeof recap;
   recovery: typeof recovery;
   riff: typeof riff;
+  routines: typeof routines;
   routing: typeof routing;
   runner: typeof runner;
   runs: typeof runs;
@@ -333,6 +336,7 @@ declare const fullApi: ApiFromModules<{
   work: typeof work;
   workers: typeof workers;
   workspace: typeof workspace;
+  writing: typeof writing;
 }>;
 
 /** Functions the dashboard, the runner and scripts can call, e.g. `api.dashboard.getChat`. */

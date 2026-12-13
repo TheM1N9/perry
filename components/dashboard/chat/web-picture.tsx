@@ -37,7 +37,7 @@ function webAddress(src: string): string | null {
  */
 export function WebPicture({ src, alt, site }: { src: string; alt: string; site: string }) {
   const key = useDashboardKey();
-  const load = useAction(api.web.picture);
+  const load = useAction(api.web.picture, { refresh: false });
   const [state, setState] = useState<"waiting" | "loading" | "failed" | { image: string }>("waiting");
   if (typeof state === "object") return <img src={state.image} alt={alt} title={src} decoding="async" onError={() => setState("failed")} />;
   const failed = state === "failed";

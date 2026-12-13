@@ -229,11 +229,18 @@ export async function dashboardUp(): Promise<boolean> {
   }
 }
 
-export async function waitFor(check: () => Promise<boolean>, seconds: number): Promise<boolean> {
-  const deadline = Date.now() + seconds * 1000;
+/** Pick up a quick launch promptly, then fall back to the normal polling interval. */
+function startupDelay(started: number, interval: number) {
+  const elapsed = Date.now() - started;
+  return elapsed < 1500 ? 100 : elapsed < 5000 ? 400 : interval;
+}
+
+export async function waitFor(check: () => Promise<boolean>, seconds: number, starting = false): Promise<boolean> {
+  const started = Date.now();
+  const deadline = started + seconds * 1000;
   while (Date.now() < deadline) {
     if (await check()) return true;
-    await new Promise((r) => setTimeout(r, 1000));
+    await new Promise((r) => setTimeout(r, starting ? startupDelay(started, 1000) : 1000));
   }
   return false;
 }
@@ -245,6 +252,8 @@ export async function runnerReady(): Promise<boolean> {
   const config = readRunnerConfig();
   if (!config.token || !runnerHeldBy(config.token)) return false;
   try {
+    // A check-in from before a quick restart belongs to the previous runner.
+    const lockedAt = Math.floor(statSync(runnerLock(config.token)).mtimeMs);
     const response = await fetch(`http://127.0.0.1:${PORT}/api/backend/admin`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-perry-key": readEnvFile().DASHBOARD_KEY ?? "" },
@@ -253,7 +262,8 @@ export async function runnerReady(): Promise<boolean> {
     });
     if (!response.ok) return false;
     const body = runnerHealth.safeParse(await response.json());
-    return body.success && body.data.value.some((runner) => runner.token === config.token && !runner.revoked && (runner.lastSeenAt ?? 0) > Date.now() - 90_000);
+    return body.success && body.data.value.some((runner) => runner.token === config.token && !runner.revoked &&
+      (runner.lastSeenAt ?? 0) >= lockedAt && (runner.lastSeenAt ?? 0) > Date.now() - 90_000);
   } catch { return false; }
 }
 
@@ -583,12 +593,18 @@ async function runForeground(background = false) {
   };
   report("starting", "Waiting for the dashboard and local runner");
 
+  let healthTimer: ReturnType<typeof setTimeout>;
+  let checking = false;
   const launch = (child: Managed) => {
     child.ending = undefined;
     child.startedAt = Date.now();
     if (child === dashboard) {
       dashboardWasUp = false;
       missedDashboardChecks = 0;
+      if (!checking) {
+        clearTimeout(healthTimer);
+        healthTimer = setTimeout(checkHealth, 100);
+      }
     }
     const proc = spawn(child.argv[0], child.argv.slice(1), { cwd: REPO, env: typeof child.env === "function" ? child.env() : child.env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
     child.proc = proc;
@@ -647,10 +663,8 @@ async function runForeground(background = false) {
   const resume = () => {
     if (stopping) return;
     paused = false;
-    for (const child of children) {
-      child.failures = 0;
-      launch(child);
-    }
+    for (const child of children) child.failures = 0;
+    launch(dashboard);
   };
   // An update the dashboard asked for, looked for every couple of seconds.
   const updateTimer = setInterval(() => {
@@ -689,7 +703,7 @@ async function runForeground(background = false) {
     stopping = true;
     clearInterval(updateTimer);
     clearInterval(restartTimer);
-    clearInterval(healthTimer);
+    clearTimeout(healthTimer);
     report("stopped", "Perry was stopped");
     process.stdout.write(`${stamp()} [perry] stopping\n`);
     await endChildren();
@@ -700,11 +714,9 @@ async function runForeground(background = false) {
   process.on("SIGTERM", stop);
 
   process.stdout.write(`${stamp()} [perry] starting the runner and the dashboard on ${dashboardUrl()}\n`);
-  for (const child of children) launch(child);
-  let checking = false;
   const startedAt = Date.now();
-  const healthTimer = setInterval(async () => {
-    if (checking || stopping) return;
+  const checkHealth = async () => {
+    if (stopping) return;
     checking = true;
     try {
       if (paused) return report("starting", "Updating Perry");
@@ -715,7 +727,7 @@ async function runForeground(background = false) {
       // It answered, then ended before this went on: its answer is not the next one's, which has its own time to start.
       if (up && (proc.exitCode !== null || proc.signalCode !== null)) return;
       if (up) {
-        // The runner can't do without the dashboard, and died for as long as it was away: its wait, minutes by now, is over.
+        // First launch, or a runner that died while the dashboard was down and is waiting to retry.
         for (const child of dashboardWasUp ? [] : children.filter((one) => one !== dashboard)) {
           if (child.proc?.pid && child.proc.exitCode === null && child.proc.signalCode === null) continue;
           clearTimeout(child.retry);
@@ -741,8 +753,18 @@ async function runForeground(background = false) {
       else if (!dashboardWasUp && proc?.pid && proc.exitCode === null && proc.signalCode === null && Date.now() - dashboard.startedAt < 90_000) report("starting", "Waiting for the dashboard and local runner");
       else if (lastState.startsWith("ready:") || lastState.startsWith("failed:") || Date.now() - startedAt > 90_000) report("failed", "Dashboard or local runner is unavailable; open logs for diagnostics");
       else report("starting", "Waiting for the dashboard and local runner");
-    } finally { checking = false; }
-  }, 3000);
+    } finally {
+      // Only poll quickly during launch. Keep one timer and the usual cadence once healthy.
+      checking = false;
+      if (!stopping) {
+        const starting = !paused && !restarting && (!dashboardWasUp || lastState.startsWith("starting:"));
+        healthTimer = setTimeout(checkHealth, starting ? startupDelay(dashboard.startedAt, 3000) : 3000);
+      }
+    }
+  };
+  // The server pairs the runner during boot. Launch the runner on the first successful health
+  // check so it sees the new token and its first recovery write has a server to reach.
+  launch(dashboard);
 }
 
 // --- Updates Perry does on himself ---------------------------------------------
@@ -875,7 +897,7 @@ async function selfUpdate({ pause, resume, note }: { pause: () => Promise<unknow
   }
   if (!outcome.ok) return;
   // The desktop pet, when there is one, is its own install, and shows the page just rebuilt.
-  await waitFor(dashboardUp, 120);
+  await waitFor(dashboardUp, 120, true);
   try {
     const pet = await import("./pet");
     await pet.refresh({ restart: pet.changedSince(from) });
@@ -1277,7 +1299,7 @@ async function start({ pet = true, unlessStopped = false } = {}): Promise<boolea
   // Nor one who was stopped meanwhile.
   const stopped = () => stoppedBy() !== null;
   let up = false;
-  await waitFor(async () => stopped() || (up = await runnerReady()) || await dying(), 90);
+  await waitFor(async () => stopped() || (up = await runnerReady()) || await dying(), 90, true);
   up &&= !stopped();
   if (!up && stopped()) {
     waiting.fail(yellow("Perry was stopped while he was starting."));
