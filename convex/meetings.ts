@@ -89,7 +89,7 @@ export type PetMeetings = {
   /** This pet's meeting, and whether Stop was pressed in the dashboard. */
   listening?: { id: Id<"meetings">; title: string; stopAsked: boolean };
   /** This pet's meeting whose notes were written last, lately: "Your notes are ready". */
-  written?: { id: Id<"meetings">; title: string };
+  written?: { id: Id<"meetings">; title: string; at: number; clear: boolean };
   /** Calendar meetings still to come or just started, soonest first. */
   upcoming: Array<{ eventId: string; title: string; startsAt: number; endsAt: number; joinUrl?: string; attendees?: string[] }>;
   headsUp: boolean;
@@ -421,6 +421,13 @@ export const phoneContext = internalQuery({
   },
 });
 
+/** A promise stays open until the owner ticks off or removes its linked to-do. */
+async function promiseOpen(ctx: QueryCtx, todoId?: Id<"todos">): Promise<boolean> {
+  if (!todoId) return true;
+  const todo = await ctx.db.get(todoId);
+  return todo !== null && todo.doneAt === undefined;
+}
+
 /** What the pet's page watches: small, because he stays mounted for days. No transcripts. */
 export const pet = query({
   args: { key: vKey, device: vDevice },
@@ -436,9 +443,14 @@ export const pet = query({
     const [written] = (await ctx.db.query("meetings").withIndex("by_status", (q) => q.eq("status", "done").gt("startedAt", now - 12 * 60 * 60_000)).collect())
       .filter((row) => row.device === args.device && !row.phone && row.writtenAt !== undefined && now - row.writtenAt < ANNOUNCE_MS)
       .sort((a, b) => b.writtenAt! - a.writtenAt!);
+    // An untracked promise is still open. A rewrite can retain a to-do that is already done.
+    let clear = true;
+    for (const action of written?.actions ?? []) {
+      if (await promiseOpen(ctx, action.todoId)) { clear = false; break; }
+    }
     return {
       ...(asked ? { asked: { id: asked._id, title: asked.title } } : {}),
-      ...(written ? { written: { id: written._id, title: written.title } } : {}),
+      ...(written ? { written: { id: written._id, title: written.title, at: written.writtenAt!, clear } } : {}),
       ...(listening ? { listening: { id: listening._id, title: listening.title, stopAsked: listening.stopAsked === true } } : {}),
       upcoming: rows.filter((row) => !row.dismissedAt && row.endsAt > now).sort((a, b) => a.startsAt - b.startsAt).slice(0, 5)
         .map((row) => ({ eventId: row.eventId, title: row.title, startsAt: row.startsAt, endsAt: row.endsAt, ...(row.joinUrl ? { joinUrl: row.joinUrl } : {}), ...(row.attendees ? { attendees: row.attendees.slice(0, 5) } : {}) })),
@@ -1422,9 +1434,7 @@ async function briefOf(ctx: QueryCtx, event: Doc<"upcomingMeetings">, headsUp = 
       const note = meeting.noteId ? await ctx.db.get(meeting.noteId) : null;
       before.push({ id: meeting._id, title: meeting.title, startedAt: meeting.startedAt, decisions: note ? decisionsIn(note.content) : [] });
       for (const action of meeting.actions ?? []) {
-        const todo = action.todoId ? await ctx.db.get(action.todoId) : null;
-        // Ticked off, or a to-do the owner deleted: not open.
-        if (action.todoId && (!todo || todo.doneAt !== undefined)) continue;
+        if (!await promiseOpen(ctx, action.todoId)) continue;
         if (open.length < 8) open.push({ text: action.text, ...(action.owner ? { owner: action.owner } : {}), meeting: meeting._id, title: meeting.title });
       }
     }

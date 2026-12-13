@@ -36,14 +36,15 @@ final class ShareModel: ObservableObject {
 
   /// What is being shared, in a few words, from the types alone: nothing is loaded to show it.
   var summary: String {
-    var links = 0, photos = 0, files = 0, texts = 0
+    var links = 0, photos = 0, videos = 0, files = 0, texts = 0
     for provider in providers {
-      if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) { photos += 1 }
+      if provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier) { videos += 1 }
+      else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) { photos += 1 }
       else if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) || provider.hasItemConformingToTypeIdentifier(UTType.pdf.identifier) { files += 1 }
       else if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) { links += 1 }
       else { texts += 1 }
     }
-    return [(links, "link"), (photos, "photo"), (files, "file"), (texts, "text")].filter { $0.0 > 0 }
+    return [(links, "link"), (photos, "photo"), (videos, "video"), (files, "file"), (texts, "text")].filter { $0.0 > 0 }
       .map { "\($0.0) \($0.1)\($0.0 == 1 ? "" : "s")" }.joined(separator: ", ")
   }
 
@@ -59,7 +60,8 @@ final class ShareModel: ObservableObject {
       try FileManager.default.createDirectory(at: files, withIntermediateDirectories: true)
       var links: [String] = [], texts: [String] = [], saved: [[String: String]] = []
       for provider in providers {
-        if let type = provider.registeredTypeIdentifiers.first(where: { UTType($0)?.conforms(to: .image) == true })
+        if let type = provider.registeredTypeIdentifiers.first(where: { UTType($0)?.conforms(to: .movie) == true })
+            ?? provider.registeredTypeIdentifiers.first(where: { UTType($0)?.conforms(to: .image) == true })
             ?? provider.registeredTypeIdentifiers.first(where: { UTType($0)?.conforms(to: .pdf) == true })
             ?? (provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) ? UTType.fileURL.identifier : nil) {
           if let entry = try await Self.copyFile(of: provider, type: type, into: files, index: saved.count) { saved.append(entry) }

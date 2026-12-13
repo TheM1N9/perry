@@ -53,8 +53,8 @@ const probes = (chat: string): Probe[] => [
   { name: "Composer hint", page: `/chat/${chat}`, find: { css: "main", text: "Type" }, t3: 12, t3Class: "text-xs" },
   // Settings.
   { name: "Settings nav item", page: "/settings/general", find: { css: "main a", text: "Engines" }, t3: 14, t3Class: "text-sm", viewports: ["desktop"] },
-  { name: "Settings section title", page: "/settings/general", find: { css: "main section h2", text: "Assistant" }, t3: 16, t3Class: "text-base" },
-  { name: "Settings row label", page: "/settings/general", find: { css: "main label", text: "Name" }, t3: 14, t3Class: "text-sm" },
+  { name: "Settings section title", page: "/settings/desktop-pet", find: { css: "main section h2", text: "Assistant" }, t3: 16, t3Class: "text-base" },
+  { name: "Settings row label", page: "/settings/desktop-pet", find: { css: "main label", text: "Name" }, t3: 14, t3Class: "text-sm" },
   { name: "Settings description", page: "/settings/general", find: { css: "main", text: "To update, choose Update Perry" }, t3: 12, t3Class: "text-xs" },
   { name: "Small button", page: "/settings/general", find: { css: "main button", text: "Check" }, t3: 14, t3Class: "Button sm (text-sm)" },
   // Board.

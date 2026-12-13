@@ -6,6 +6,8 @@
 import * as Network from "expo-network";
 import { createContext, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AppState } from "react-native";
+import { api } from "@/convex/_generated/api";
+import { android, localAccess, stopPhone } from "~/phone/access";
 import { BackendClient } from "@/client/backend";
 import { anywhereAddress, forgetAnywhere, removedAnywhere, type Anywhere } from "./anywhere";
 import { watchConnection, type Connection, type Found, type LaunchProbe, type NetworkState, type Seen } from "./connection";
@@ -287,7 +289,18 @@ export function PerryProvider({ children }: { children: ReactNode }) {
     open(server);
   }, [open]);
 
-  const unpair = useCallback(() => forget(null), [forget]);
+  const unpair = useCallback(async () => {
+    // Stop locally first. Give the computer a bounded chance to remove this phone before closing its client.
+    if (session && connection.status === "online" && localAccess()) {
+      try {
+        stopPhone();
+        await session.client.call(api.phoneUse.configure, {
+          key: session.server.key, platform: android ? "android" : "ios", enabled: false,
+        }, { timeoutMs: 1500 });
+      } catch { /* Offline unpairing still clears the local credentials. */ }
+    }
+    await forget(null);
+  }, [connection.status, forget, session]);
   const retry = useCallback(() => { setConnection({ status: "connecting" }); setAttempt((count) => count + 1); }, []);
 
   const value = useMemo(() => ({ ready, session, connection, notice, pair, unpair, retry }), [ready, session, connection, notice, pair, unpair, retry]);

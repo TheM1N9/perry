@@ -373,6 +373,11 @@ export default defineSchema({
     notices: v.optional(vNotices),
     /** True lets an urgent notice (and an approval or question) through quiet hours: "important only". Unset: quiet hours hold everything. */
     quietImportant: v.optional(v.boolean()),
+    /** The desktop character. Voice defaults apply only on the computer running Perry. */
+    petOutfits: v.optional(v.boolean()),
+    petReactions: v.optional(v.boolean()),
+    petSounds: v.optional(v.boolean()),
+    petSend: v.optional(v.boolean()),
     /** False when the owner turned off Perry looking at the screen on his own (screen.ts). Unset: on. */
     screenLook: v.optional(v.boolean()),
     screenRevision: v.optional(v.number()),
@@ -674,6 +679,11 @@ export default defineSchema({
    * key's hash is kept: the key itself is on that device alone.
    */
   petDevices: defineTable({
+    /** Opt-in for this pairing. Only an opaque wake-up id crosses the change stream. */
+    phoneUse: v.optional(v.object({
+      platform: v.union(v.literal("android"), v.literal("ios")),
+      generation: v.string(), frameHash: v.optional(v.string()), request: v.optional(v.string()),
+    })),
     name: v.string(),
     /** What it is; missing on rows paired before phones and desktop apps, which are all pets. */
     kind: v.optional(v.union(v.literal("pet"), v.literal("phone"), v.literal("desktop"))),
@@ -2084,6 +2094,8 @@ export default defineSchema({
   approvals: defineTable({
     /** Review desktop details only in Perry, and discard them as soon as the question is answered. */
     desktop: v.optional(v.boolean()),
+    /** Accessibility input always needs the owner's decision, even if the chat switches to Full. */
+    phoneInput: v.optional(v.boolean()),
     runnerId: v.id("runners"),
     turnId: v.optional(v.id("codexTurns")),
     conversationId: v.optional(v.id("conversations")),

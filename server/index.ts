@@ -92,10 +92,10 @@ async function pairThisMachine(runtime: Runtime) {
   }
   const token = randomBytes(32).toString("base64url");
   const name = config.name ?? hostname();
-  const dir = config.dir ?? join(HOME, "workspace");
-  mkdirSync(dir, { recursive: true });
   await runtime.runMutation("runner:createToken", { name, token }, { internal: true });
-  writeRunnerConfig({ ...config, url: LOCAL_URL, token, name, dir });
+  // The server now starts before the runner. Leave the folder to the runner, which works in the release in use
+  // (or the checkout `perry run` starts it from), never a folder of the server's choosing.
+  writeRunnerConfig({ ...config, url: LOCAL_URL, token, name });
   console.log(`[perry] connected this computer (${name}) to the local backend`);
 }
 

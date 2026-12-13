@@ -129,6 +129,7 @@ import type * as persona from "../persona.js";
 import type * as pet from "../pet.js";
 import type * as phoneApp from "../phoneApp.js";
 import type * as phoneInbox from "../phoneInbox.js";
+import type * as phoneUse from "../phoneUse.js";
 import type * as projects from "../projects.js";
 import type * as push from "../push.js";
 import type * as questions from "../questions.js";
@@ -298,6 +299,7 @@ declare const fullApi: ApiFromModules<{
   pet: typeof pet;
   phoneApp: typeof phoneApp;
   phoneInbox: typeof phoneInbox;
+  phoneUse: typeof phoneUse;
   projects: typeof projects;
   push: typeof push;
   questions: typeof questions;

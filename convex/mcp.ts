@@ -14,6 +14,7 @@ import { PAUSED_ERROR } from "./lib/commands";
 import { ALWAYS_LOADED_TOOLS, GUEST_TOOLS as GUEST_TOOL_NAMES, PREPARATION_TOOLS } from "./lib/engines";
 import { HELD_FOR_OWNER } from "./lib/provenance";
 import { desktopTools } from "./lib/desktop";
+import { phoneTool, usePhone } from "./phoneUse";
 import { TAKE_LONGER_MAX_MIN, TURN_IDLE_MIN, TURN_MAX_MIN } from "./lib/turnLimits";
 import { ALL_TOOLS, type ToolName } from "./tools";
 import { enabled as interactiveEnabled } from "./interactive";
@@ -233,6 +234,7 @@ async function handleRpc(ctx: ActionCtx, request: Request): Promise<Response> {
           ...(access.guest || bounded ? [] : [
             { name: SHARE_FILE.name, description: SHARE_FILE.description, inputSchema: z.toJSONSchema(SHARE_FILE.inputSchema), ...alwaysLoaded(SHARE_FILE.name) },
             { name: TAKE_LONGER.name, description: TAKE_LONGER.description, inputSchema: z.toJSONSchema(TAKE_LONGER.inputSchema) },
+            ...(access.fromJob ? [] : [{ name: phoneTool.name, description: phoneTool.description, inputSchema: z.toJSONSchema(phoneTool.inputSchema) }]),
           ]),
         ],
       });
@@ -256,6 +258,17 @@ async function handleRpc(ctx: ActionCtx, request: Request): Promise<Response> {
         try {
           const { until } = await ctx.runMutation(internal.codex.takeLonger, { turnId: access.turnId, minutes: parsed.data.minutes, why: parsed.data.why });
           return reply(message.id, { content: [{ type: "text", text: JSON.stringify({ granted: true, until: new Date(until).toISOString() }) }] });
+        } catch (error) {
+          return toolError(message.id, error);
+        }
+      }
+      if (!access.guest && !bounded && !access.fromJob && message.params?.name === phoneTool.name) {
+        try {
+          const answer = await usePhone(ctx, access.turnId, phoneTool.command.parse(message.params.arguments), request.signal);
+          return reply(message.id, { content: [
+            { type: "text", text: JSON.stringify({ note: UNTRUSTED, result: answer.text }) },
+            ...(answer.jpeg ? [{ type: "image", mimeType: "image/jpeg", data: answer.jpeg }] : []),
+          ] });
         } catch (error) {
           return toolError(message.id, error);
         }

@@ -3,7 +3,7 @@
 import {
   CheckIcon, ChevronDownIcon, ClockIcon, ExternalLinkIcon, ListTodoIcon, MessageCircleIcon, MoonIcon, XIcon,
 } from "lucide-react";
-import { AnimatePresence, motion, useAnimationControls, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion, useAnimationControls } from "motion/react";
 import { catchError, type ErrorInfo } from "next/error";
 import { toast, useSonner } from "sonner";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
@@ -26,7 +26,7 @@ import { Kbd } from "@/components/ui/kbd";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { PerryFigure, PerryHead, type PerryFigureHandle, type PerryPose } from "@/components/dashboard/perry-image";
+import { PerryFigure, PerryHead, type PerryFigureHandle, type PerryOutfit, type PerryPose } from "@/components/dashboard/perry-image";
 import { useUpdates } from "@/components/dashboard/updates";
 import { useUpdateFailure } from "@/components/dashboard/update-run";
 import { updateWords } from "@/lib/update-text";
@@ -41,6 +41,8 @@ import { PetBell, type BellMeeting } from "./bell";
 import { PetTip } from "./tip";
 import { useVoice, type HotkeyState, type VoiceBridge } from "./voice";
 import { onPetStir, stirPet, usePower, type PetPowerState } from "./power";
+import { isQuiet } from "@/convex/lib/notices";
+import { outfitFor, useCharacter, usePetReducedMotion, useReaction, type LocalVoice, type Reaction } from "./character";
 import { useMeetings, type MeetingBridge } from "./meetings";
 import { NotesButton } from "./notes-button";
 import { PetNotesPage, type NotesAsk } from "./notes-page";
@@ -57,7 +59,7 @@ import { clockOf } from "@/convex/lib/meetings";
  * while, then it is left in his chat), a chat with something new. Talk to
  * him with a hotkey from anywhere, or his mic button; what you say goes into
  * his chat (voice.tsx, pet/voice.js).
- * With nothing going on he naps, hat off. He tells the server when the owner
+ * With nothing going on he naps. He tells the server when the owner
  * is away, and the phone gets the reminders instead (convex/todos.ts).
  *
  * This page is what the pet's window shows (pet/main.js): a transparent,
@@ -121,7 +123,7 @@ const PET_ACTIVE_SECONDS = 120;
 /** What a locked screen or a sleeping computer reports as idle: well past the server's away time. */
 const LOCKED_IDLE_SECONDS = 600;
 
-/** Nothing going on for this long (nothing to say, his panel shut, no work, no listening), and he takes his hat off and naps. */
+/** Nothing going on for this long (nothing to say, his panel shut, no work, no listening), and he naps. */
 const NAP_AFTER_MS = 30_000;
 /** Heads-ups before a to-do is due, once each; the last five minutes are a countdown held on screen. */
 const HEADS_UP_MIN = [15, 10];
@@ -143,10 +145,6 @@ const TAB_CLAIMS_MS = 1_500;
 /** A reply held up goes by itself once it has been up this long, and a little longer for each letter of it. */
 const REPLY_SHOWS_MS = 8_000;
 const REPLY_MS_PER_LETTER = 60;
-/** How talking works on this computer: the microphone, the sounds, whether what is said goes at once. */
-const VOICE_STORAGE = "perry.pet.voice";
-type LocalVoice = { microphone?: string; sounds: boolean; sendsAtOnce: boolean };
-const DEFAULT_VOICE: LocalVoice = { sounds: true, sendsAtOnce: true };
 /** Whether the owner has talked to him here, and how many times he has offered to show them. */
 const TRIED_STORAGE = "perry.pet.voiceTried";
 const OFFERS_STORAGE = "perry.pet.voiceOffers";
@@ -227,7 +225,7 @@ export function PetScreen() {
   );
 }
 
-function LockedOut({ detail = "Pair me from Settings → Desktop pet on Perry's computer, and I'll have the key." }: { detail?: string }) {
+function LockedOut({ detail = "Pair me from Settings → Perry on Perry's computer, and I'll have the key." }: { detail?: string }) {
   return (
     <Stage bubble={<Bubble title="I'm locked out." detail={detail} />}>
       <Body mood="idle" asleep={false} onClick={() => {}} />
@@ -249,7 +247,7 @@ function PetErrorFallback(_props: object, { error, reset }: ErrorInfo) {
     const timer = window.setTimeout(reset, 15_000);
     return () => window.clearTimeout(timer);
   }, [locked, reset]);
-  if (locked) return <LockedOut detail={/removed from Perry/i.test(message) ? "Pair this computer again from Settings → Desktop pet." : undefined} />;
+  if (locked) return <LockedOut detail={/removed from Perry/i.test(message) ? "Pair this computer again from Settings → Perry." : undefined} />;
   return (
     <Stage bubble={<Bubble title="Perry is reconnecting" detail="Click Perry to try again now." />}>
       <Body mood="idle" asleep={false} onClick={reset} />
@@ -373,17 +371,8 @@ function Pet() {
     const timer = window.setTimeout(() => setOffline(true), OFFLINE_AFTER_MS);
     return () => window.clearTimeout(timer);
   }, [connection]);
-  const [localVoice, setLocalVoice] = useState<LocalVoice>(DEFAULT_VOICE);
-  const localVoiceNow = useRef(localVoice);
-  localVoiceNow.current = localVoice;
-  useEffect(() => {
-    try { setLocalVoice({ ...DEFAULT_VOICE, ...JSON.parse(preferences.getItem(VOICE_STORAGE) ?? "{}") as Partial<LocalVoice> }); } catch { /* The defaults will do. */ }
-  }, [preferences]);
-  const changeVoice = useCallback((change: Partial<LocalVoice>) => {
-    const next = { ...localVoiceNow.current, ...change };
-    setLocalVoice(next);
-    preferences.setItem(VOICE_STORAGE, JSON.stringify(next));
-  }, [preferences]);
+  const { character, localVoice, localVoiceNow, changeVoice } = useCharacter(key, paired, preferences);
+  const name = character?.name ?? "Perry";
   const [quietUntil, setQuietUntil] = useState(0);
   useEffect(() => { setQuietUntil(Number(preferences.getItem(QUIET_STORAGE) ?? 0) || 0); }, [preferences]);
   const quietFor = useCallback((until: number) => {
@@ -431,16 +420,15 @@ function Pet() {
   /** The reply whose bubble the pointer is on, which holds it up. */
   const [pointerOn, setPointerOn] = useState<string | null>(null);
   const [cheer, setCheer] = useState(0);
-  /** The Notetaker's pill at the top of the screen asked something (he looks up at it) or has the notes ready (he nods). */
+  /** The Notetaker's pill at the top of the screen asked something (he looks up at it). */
   const [glance, setGlance] = useState(false);
-  const [nod, setNod] = useState(0);
   const lastBusy = useRef(Date.now());
   const cheerSeen = useRef(0);
   // Touched (a click, a drag), he wakes, and stays up a while after.
-  const [, setTouched] = useState(0);
+  const [awakeUntil, setAwakeUntil] = useState(0);
   const wake = useCallback(() => {
     lastBusy.current = Date.now();
-    setTouched((count) => count + 1);
+    setAwakeUntil(lastBusy.current + NAP_AFTER_MS);
   }, []);
   const headsUp = useRef(new Map<string, { dueAt: number; steps: Map<number, number> }>());
   const notified = useRef(new Map<string, number>());
@@ -878,7 +866,6 @@ function Pet() {
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const off = window.perryPet?.onMeetingNotice?.((kind) => {
-      if (kind === "ready") setNod((count) => count + 1);
       if (kind !== "ask") return;
       clearTimeout(timer);
       setGlance(true);
@@ -1004,7 +991,6 @@ function Pet() {
   }, [stopTalking]);
 
   const celebrateDone = (todo: TodoView) => {
-    setCheer((count) => count + 1);
     const streak = (board?.streak ?? 0) || 1;
     say("Done!", streak > 1 ? `${plural(streak, "day")} in a row` : undefined, 5000, undefined, { undo: () => attempt(setDone({ key, id: todo.id, done: false })) });
   };
@@ -1105,7 +1091,7 @@ function Pet() {
     const key = `${reply.id}:${reply.since}`;
     replyUp = { key, ms: REPLY_SHOWS_MS + (words.length + did.length) * REPLY_MS_PER_LETTER };
     ambient = true;
-    bubble = <Bubble title="Perry" detail={words} note={did || undefined} onOpen={() => openChat(reply.id)} onClose={() => setReply(null)}
+    bubble = <Bubble title={name} detail={words} note={did || undefined} onOpen={() => openChat(reply.id)} onClose={() => setReply(null)}
       onPointer={(on) => setPointerOn(on ? key : null)} />;
   } else if (working) {
     const writing = step?.label === "Writing the reply" && petStream;
@@ -1194,19 +1180,27 @@ function Pet() {
   useEffect(() => { if (!shownKey) setPointerOn(null); }, [shownKey]);
   useGoesBy(shownKey, shown?.ms ?? 0, pointerOn !== shownKey, dropReply);
 
-  // Off duty, as in the show: with nothing going on he naps, hat off; anything at all and the fedora goes back on.
+  // Follow quiet hours on the owner's clock, including on paired computers.
   // A meeting question (glance) wakes him too, so he can be seen to look up at it.
-  const onDuty = Boolean(bubble) || open || urgent || glance || Boolean(petChat?.isRunning) || voice.state !== "idle" || cheer !== cheerSeen.current;
+  const timezone = board?.timezone;
+  const minute = Math.floor(now / 60_000) * 60_000;
+  const quietHours = useMemo(() => timezone !== undefined && isQuiet(character?.quietHours, timezone, minute), [timezone, character?.quietHours, minute]);
+  const offDuty = character?.reactions && (quiet || quietHours);
+  const reaction = useReaction(board, meeting.written, meeting.loaded,
+    Boolean(character?.reactions && online && !pausedAt && !offDuty && power.restMs && !urgent && !failed
+      && !needs && !glance && !petChat?.isRunning && voice.state === "idle" && meeting.state.phase === "off"));
+  const outfit = useMemo(() => character?.outfits && timezone ? outfitFor(minute, timezone) : undefined, [character?.outfits, timezone, minute]);
+  const onDuty = reaction || Boolean(bubble) || open || urgent || glance || Boolean(petChat?.isRunning) || voice.state !== "idle" || cheer !== cheerSeen.current;
   if (onDuty) {
     // The time now, not the page's last (up to IDLE_TICK_MS old): his nap is counted from the end of what kept him up.
     lastBusy.current = Date.now();
     cheerSeen.current = cheer;
   }
   // Paused, he is off duty whatever else goes on, unless something needs the owner now.
-  const asleep = meeting.state.phase !== "off" ? false : pausedAt ? !urgent && !open : !onDuty && now - lastBusy.current >= NAP_AFTER_MS;
+  const asleep = meeting.state.phase !== "off" ? false : pausedAt ? !urgent && !open : !onDuty && now >= awakeUntil && (offDuty || now - lastBusy.current >= NAP_AFTER_MS);
   // The next moment what he shows changes: an approval expiring, a to-do coming up, late or worth a heads-up, a
   // bubble's time ending, his nap. Steps and the panel's own times are looked at more often while they show.
-  const moments: number[] = [lastBusy.current + NAP_AFTER_MS, quietUntil, updateNews ?? 0, limitNews?.until ?? 0, noticeUp?.until ?? 0, said?.until ?? 0];
+  const moments: number[] = [lastBusy.current + NAP_AFTER_MS, awakeUntil, quietUntil, updateNews ?? 0, limitNews?.until ?? 0, noticeUp?.until ?? 0, said?.until ?? 0];
   for (const item of approvals ?? []) moments.push(item.expiresAt);
   for (const todo of timed) {
     const due = todo.dueAt!;
@@ -1270,7 +1264,7 @@ function Pet() {
           shown={bellOpen} onShown={setBellOpen} />
       }
       mode={meeting.state.phase === "listening" ? "call" : voice.state === "listening" ? "you" : petChat?.isRunning || voice.state === "transcribing" ? "busy" : "idle"}
-      menu={<PerryMenu voice={localVoice} onVoice={changeVoice} quiet={quiet} onQuiet={() => quietFor(quiet ? 0 : Date.now() + QUIET_MS)}
+      menu={<PerryMenu name={name} voice={localVoice} onVoice={changeVoice} quiet={quiet} onQuiet={() => quietFor(quiet ? 0 : Date.now() + QUIET_MS)}
         chat={tab === "chat" && !page ? chatId : null} onOpenPath={openPath} />}
       page={page}>
       {tab === "chat" ? (
@@ -1287,7 +1281,7 @@ function Pet() {
   return (
     <Stage bubble={open ? panel : bubble}>
       <Body mood={meeting.state.phase === "listening" || voice.state === "listening" ? "listening" : urgent ? "urgent" : petChat?.isRunning || voice.state === "transcribing" ? "thinking" : "idle"}
-        asleep={asleep} cheer={cheer} glance={glance} nod={nod} badge={open ? 0 : waiting} onTouch={wake}
+        asleep={asleep} cheer={cheer} glance={glance} reaction={reaction} outfit={outfit} badge={open ? 0 : waiting} onTouch={wake}
         status={status}
         recording={!open && meeting.state.phase === "listening" && window.perryPet?.startMeeting ? elapsed : undefined}
         pose={voice.state === "idle" ? (step ?? awayStep)?.pose : undefined}
@@ -1457,39 +1451,41 @@ function BubbleButton({ primary, onClick, children }: { primary?: boolean; onCli
  * moves him, and dropped on the circle that shows at the bottom middle of the
  * screen while he is dragged, he hides.
  */
-function Body({ mood, pose, status, level = 0, asleep, cheer = 0, glance = false, nod = 0, badge = 0, recording, onClick, onTouch }: {
+function Body({ mood, pose, status, level = 0, asleep, cheer = 0, glance = false, reaction, outfit, badge = 0, recording, onClick, onTouch }: {
   mood: "idle" | "urgent" | "thinking" | "listening";
   /** Whether a step is going on (he is at work); what it is is in his bubble. */
   pose?: Pose;
   /** What is waiting on the owner, as the chip beside him: something needs them, a reply is ready, something failed. */
   status?: Status;
   level?: number;
-  /** Off duty: hat off, napping. */
+  /** Off duty, napping. */
   asleep: boolean;
   cheer?: number; badge?: number; onClick: () => void;
   /** Notes are being taken and his panel is shut: how long, under him, and a red dot on him. Clicking him opens the panel, where Stop is. */
   recording?: ReactNode;
-  /** Looking up at the Notetaker's pill; a nod when its notes are ready. */
-  glance?: boolean; nod?: number;
+  glance?: boolean;
+  reaction?: Reaction;
+  outfit?: PerryOutfit;
   /** Pressed on: he wakes. */
   onTouch?: () => void;
 }) {
   const ref = useRef<HTMLButtonElement>(null);
-  const reduced = useReducedMotion();
+  const reduced = usePetReducedMotion();
   const controls = useAnimationControls();
-  const [tip, setTip] = useState(false);
+  const [hopping, setHopping] = useState(false);
   const figure = useRef<PerryFigureHandle>(null);
   // Standing still: after `power.restMs` with no pointer over him, no new event and no change of what he is doing, his endless
   // loops (the rig's, and the bob below) stop. Hover cues and the animation of anything new still play, then he settles again.
   const power = usePower();
   const [resting, setResting] = useState(false);
   const last = useRef(0);
-  const forced = useRef(false);
-  forced.current = power.restMs === 0;
+  const forced = power.restMs === 0;
+  const stayStill = useRef(false);
+  stayStill.current = forced || reduced || asleep || Boolean(reaction);
   const stir = useCallback(() => {
     last.current = performance.now();
     // Locked, asleep or hot: he stays still whatever happens.
-    if (forced.current) return;
+    if (stayStill.current) return;
     figure.current?.wake();
     setResting(false);
   }, []);
@@ -1507,35 +1503,33 @@ function Body({ mood, pose, status, level = 0, asleep, cheer = 0, glance = false
   // Dragged, he goes from his spot, which is where the window is only while he stands in its corner.
   const place = useContext(PlaceContext);
 
-  // Woken, he hops, a little squashed, then up. His own
-  // moves (this, the cheer) play even where the system asks for less motion; only the endless bob stops.
+  // Woken, he hops unless the wake-up has its own cue.
   const wasAsleep = useRef(asleep);
   useEffect(() => {
     const woke = wasAsleep.current && !asleep;
     wasAsleep.current = asleep;
-    if (!woke) return;
+    if (reduced || forced) {
+      controls.stop();
+      controls.set({ y: 0, scaleX: 1, scaleY: 1 });
+      return;
+    }
+    if (!woke || reaction) return;
     void controls.start({
       y: [0, 0, -14, 0, -3, 0],
       scaleY: [1, 0.9, 1.08, 0.95, 1.02, 1],
       scaleX: [1, 1.08, 0.94, 1.04, 0.99, 1],
       transition: { duration: 0.75, times: [0, 0.3, 0.5, 0.7, 0.85, 1], ease: "easeOut" },
     });
-  }, [asleep, controls]);
+  }, [asleep, controls, reduced, reaction, forced]);
 
-  // Done: a hop, in the cheering pose.
+  // The first voice interaction still gets its own hop.
   useEffect(() => {
-    if (!cheer) return;
-    setTip(true);
-    const timer = setTimeout(() => setTip(false), 1100);
-    void controls.start({ y: [0, -26, 0, -8, 0], transition: { duration: 0.7, ease: "easeOut" } });
+    if (!cheer || forced) return;
+    setHopping(true);
+    const timer = setTimeout(() => setHopping(false), 1100);
+    if (!reduced) void controls.start({ y: [0, -26, 0, -8, 0], transition: { duration: 0.7, ease: "easeOut" } });
     return () => clearTimeout(timer);
-  }, [cheer, controls]);
-
-  // Notes ready: a small nod, smaller than the cheer's hop.
-  useEffect(() => {
-    if (!nod) return;
-    void controls.start({ y: [0, 4, 0, 3, 0], transition: { duration: 0.6, ease: "easeOut" } });
-  }, [nod, controls]);
+  }, [cheer, controls]); // Only a new cheer, never a change of motion preference.
 
   const down = (event: ReactPointerEvent<HTMLButtonElement>) => {
     if (event.button !== 0 || !event.isPrimary) return;
@@ -1588,9 +1582,10 @@ function Body({ mood, pose, status, level = 0, asleep, cheer = 0, glance = false
   // What he is doing, as the animation he plays: off duty, something failed, something needs the owner, a reply is
   // ready, at work, or just standing there. Dragged and waving are his own (figure).
   const rigPose: PerryPose = asleep ? "asleep" : status === "failed" ? "failed" : mood === "urgent" || glance || status === "needs" ? "needs-you"
-    : tip || status === "done" ? "done" : mood === "thinking" || pose ? "working" : "idle";
-  // At rest only the rig's occasional gestures move. A second perpetual bob would keep the whole window drawing.
-  const bob = asleep || reduced || mood === "idle" ? { rotate: 0, y: 0, scale: 1 }
+    : reaction ?? (hopping || status === "done" ? "done" : mood === "thinking" || pose ? "working" : "idle");
+  // At rest only the rig's occasional gestures move, and a reaction settles onto his paws once. A second perpetual
+  // bob would keep the whole window drawing.
+  const bob = asleep || reaction || reduced || mood === "idle" ? STILL
       // A few fidgets, then still: his bubble and badge go on saying it, and motion that never stops stops being seen.
       : mood === "urgent" ? { rotate: [0, -5, 5, -3, 0, 0, 0], y: [0, -4, 0, 0, 0, 0, 0], transition: { duration: 2.4, repeat: 2 } }
         : mood === "thinking" ? { rotate: [0, 3, 0, -3, 0], transition: { duration: 2.8, repeat: Infinity, ease: "easeInOut" as const } }
@@ -1607,7 +1602,15 @@ function Body({ mood, pose, status, level = 0, asleep, cheer = 0, glance = false
     return () => { controller.abort(); unstir(); };
   }, [stir]);
   // What he is doing, or what is waiting on the owner, changed: he moves, and the clock starts again.
-  useLayoutEffect(() => { stir(); }, [stir, rigPose, mood, status, badge, glance, nod, cheer, asleep, Boolean(recording)]); // eslint-disable-line react-hooks/exhaustive-deps
+  const reacting = useRef(false);
+  useLayoutEffect(() => {
+    const settling = reacting.current && (rigPose === "idle" || rigPose === "done");
+    reacting.current = Boolean(reaction);
+    if (reaction || settling || asleep || forced || reduced) {
+      figure.current?.rest();
+      setResting(true);
+    } else stir();
+  }, [stir, rigPose, mood, status, badge, glance, reaction, cheer, asleep, reduced, power.restMs, Boolean(recording)]); // eslint-disable-line react-hooks/exhaustive-deps
   // Nothing for this long, and he stands still. One timer, set again when it wakes, and gone with him; none while he listens.
   useEffect(() => {
     if (resting || mood === "listening") return;
@@ -1648,10 +1651,10 @@ function Body({ mood, pose, status, level = 0, asleep, cheer = 0, glance = false
           onClick();
         }}
         className="block w-[104px] cursor-pointer touch-none rounded-3xl outline-none focus-visible:ring-3 focus-visible:ring-ring/40"
-        animate={resting && mood !== "urgent" ? STILL : bob}
+        animate={reduced || forced ? { ...STILL, transition: { duration: 0 } } : resting && mood !== "urgent" ? STILL : bob}
         style={{ transformOrigin: "50% 100%" }}
       >
-        <PerryFigure ref={figure} pose={rigPose} dim={asleep} className="pointer-events-none h-auto w-full" />
+        <PerryFigure ref={figure} pose={rigPose} outfit={outfit} still={forced} dim={asleep} className="pointer-events-none h-auto w-full" />
       </motion.button>
       </motion.div>
       <StatusBadge status={asleep ? undefined : status} />
@@ -1851,15 +1854,15 @@ function ResizeGrips({ size }: { size: Size }) {
 }
 
 /** His menu, his name: how talking works on this computer, keeping quiet for a while, and the way on to Perry himself. */
-function PerryMenu({ voice, onVoice, quiet, onQuiet, chat, onOpenPath }: { voice: LocalVoice; onVoice: (change: Partial<LocalVoice>) => void; quiet: boolean; onQuiet: () => void; chat: PetChatId; onOpenPath: (path: string) => void }) {
+function PerryMenu({ name, voice, onVoice, quiet, onQuiet, chat, onOpenPath }: { name: string; voice: LocalVoice; onVoice: (change: Partial<LocalVoice>) => void; quiet: boolean; onQuiet: () => void; chat: PetChatId; onOpenPath: (path: string) => void }) {
   const [microphones, setMicrophones] = useState<MediaDeviceInfo[]>([]);
   const load = () => void navigator.mediaDevices.enumerateDevices().then((devices) => setMicrophones(devices.filter((device) => device.kind === "audioinput" && device.deviceId !== "default" && device.deviceId !== "communications")), () => {});
   const here = Boolean(window.perryPet);
   return (
     <DropdownMenu onOpenChange={(open) => { if (open && here) load(); }}>
-      <DropdownMenuTrigger render={<button type="button" aria-label="Perry's menu" title="Voice, quiet for an hour, open Perry"
-        className="-my-0.5 -ml-1.5 inline-flex items-center gap-px rounded-lg py-px pr-1 pl-1.5 text-sm font-semibold tracking-[-0.01em] outline-none hover:bg-accent aria-expanded:bg-accent focus-visible:ring-3 focus-visible:ring-ring/40" />}>
-        Perry<ChevronDownIcon className="size-3.5 text-muted-foreground" aria-hidden />
+      <DropdownMenuTrigger render={<button type="button" aria-label={`${name}'s menu`} title="Voice, quiet for an hour, open Perry"
+        className="-my-0.5 -ml-1.5 inline-flex max-w-full items-center gap-px rounded-lg py-px pr-1 pl-1.5 text-sm font-semibold tracking-[-0.01em] outline-none hover:bg-accent aria-expanded:bg-accent focus-visible:ring-3 focus-visible:ring-ring/40" />}>
+        <span className="truncate">{name}</span><ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
       </DropdownMenuTrigger>
       <DropdownMenuContent data-solid align="start" className="w-[252px]">
         {here && (

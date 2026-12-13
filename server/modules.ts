@@ -128,6 +128,7 @@ import * as persona from "../convex/persona";
 import * as pet from "../convex/pet";
 import * as phoneApp from "../convex/phoneApp";
 import * as phoneInbox from "../convex/phoneInbox";
+import * as phoneUse from "../convex/phoneUse";
 import * as projects from "../convex/projects";
 import * as push from "../convex/push";
 import * as questions from "../convex/questions";
@@ -295,6 +296,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "pet": pet,
   "phoneApp": phoneApp,
   "phoneInbox": phoneInbox,
+  "phoneUse": phoneUse,
   "projects": projects,
   "push": push,
   "questions": questions,

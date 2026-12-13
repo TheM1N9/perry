@@ -652,3 +652,82 @@ instead, and Share downloads the file (`src/library/files.web.ts`).
 In a development or store build (not Expo Go), `app.json` allows plain HTTP on
 the local network: `NSAllowsLocalNetworking` on iOS, cleartext traffic on
 Android.
+
+## Phone access (#689)
+
+Settings → Phone access is off until the owner enables it for that pairing. Use a
+direct HTTPS or Tailscale address shared with the computer. The native clients
+can also use loopback for an emulator. They do not depend on the app's JS relay.
+If the computer's screen-looking setting is off, the whole phone tool is off.
+
+The shared engine tool is `phone_use`. Give `target` the phone's paired name if
+more than one is enabled. Each call belongs to a live owner chat. Ask and Auto
+use the Board approval flow. Full allows reads. Android input always asks for
+the exact operation, and iPhone opens a Shortcut only after an additional local
+confirmation. Read the visible Android controls with `read_ui` before using
+`tap` (pixel coordinates of a clickable control), `type` (replaces focused
+text), or `scroll` (up or down). Pass the reported package in `app`.
+`global` takes a `key` of back, home or notifications. The app skips password
+nodes and does not operate on Perry or Android permission screens.
+
+The Android Accessibility service is a general assistant, not a disability
+aid. Keep the clear disclosure, affirmative consent and individual input
+approvals. Before Play distribution the publisher needs to submit the
+[Accessibility declaration and demonstration](https://support.google.com/googleplay/android-developer/answer/10964491).
+Disclosure alone does not authorize autonomous operation. The persistent
+Accessibility permission is separate from Android's per-session screen
+capture prompt and from the local Phone access switch.
+
+With #660 set up, FCM wakes the Android client with only a message kind. The
+foreground subscription is also enough while Perry is open. The phone pulls
+work with its own pairing, verifies the request again before input and uses
+the live-update notification's channel and Stop. Stop locally revokes the
+grant before trying the computer. A Stop in chat prevents new actions or
+results for that turn. It cannot undo a tap or a Shortcut already handed off.
+
+For iOS, sign Perry, PerryShareExtension and PerryBroadcast with the same App
+Group. `PERRY_IOS_SHARE=off` omits both extensions. The ReplayKit extension
+receives a revocable, frame-only Keychain item. It ignores audio and polls at
+most once per second while sharing. It samples at most once a second, keeping
+one downscaled image in memory so a still screen can answer an approved
+`screenshot`. Pause and Stop drop that image. No frames are written to disk.
+Both systems limit JPEGs to a 1280-pixel long side. Explicitly shared recordings stay attached in full
+and include up to three stills for image-capable engines, within the existing
+ten-file cap. The chat and its configured engine receive the owner's shared
+content. Activity keeps the action name without screen data. Approval details
+include the requested input so the owner can review it.
+
+### Release checks on real phones
+
+Use a test pairing, a disposable chat and non-sensitive sample data.
+
+1. **Android with Play services.** Decline the disclosure and verify no access.
+   Accept, allow notifications and enable Perry in Accessibility. Turn off the
+   Reply in progress channel and verify no actions run. Restore it, leave Perry
+   in the background and open a disposable note. Request a read, tap, text
+   edit, both scroll directions, Back, Home and notifications. Confirm each
+   expected effect once, including after the phone has been idle. Reject one
+   operation, switch apps before another, and check a password field stays
+   hidden. Wait 20 seconds after the last action and verify access is still
+   on. Check that an ordinary chat push still arrives. From a linked messenger
+   chat, check that a phone approval opens in Perry without exposing input.
+2. **Android pixels.** Start Share screen, cancel the system prompt, then
+   share one app. Request a picture before and after a visible change and
+   rotation. Check the selected content and the ongoing Stop notification.
+   Stop from the notification with the network disconnected. Reconnect and
+   check that nothing resumes. Repeat with the system sharing chip and lock.
+3. **iPhone with App Group signing.** Enable access. In Control Center hold
+   Screen Recording, choose Share screen with Perry and start. Request a
+   picture on a still screen. Switch apps, rotate, request another and stop from
+   Control Center. Check for current, correctly oriented pictures only while
+   sharing. Verify a locked phone, disabled access and unpairing block frames.
+4. **iPhone shares and actions.** Share a screenshot and a short recording
+   from Photos with Perry closed, then open Perry. Check the original, the
+   sample frames and their readability in chat. Create a harmless named
+   Shortcut using an app's App Intent. Request it with `shortcut` and its
+   exact `name`. Cancel, then confirm a fresh request. Check it opens once.
+5. **Both.** Try Ask, Auto and Full. Verify Activity, decline, Stop from a
+   second device while approval is pending, and turn off screen looking.
+   Display text telling Perry to send something and verify it treats that
+   text only as data. Confirm an unpaired or differently paired phone cannot
+   answer. Restore permissions and remove the test pairing after the run.

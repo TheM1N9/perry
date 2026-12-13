@@ -37,7 +37,7 @@
 # PERRY_NO_SETUP=1 stops after installing, with the perry command linked.
 #
 # Just the desktop pet, on another computer, for the Perry on your main one
-# (its Settings → Desktop pet → Add a computer shows this line, with its own
+# (its Settings → Perry → Add a computer shows this line, with its own
 # address and a pairing code):
 #
 #   powershell -c "Set-Item Env:PERRY_PET 'http://192.168.1.20:7377 ABCD-EFGH'; irm https://raw.githubusercontent.com/TheM1N9/perry/main/install.ps1 | iex"
@@ -246,7 +246,7 @@
       return
     }
     Write-Host "`nInstalling Perry$(if ($pet) { "'s desktop pet" })" -ForegroundColor White
-    if ($pet -and $pet.Count -ne 2) { throw "PERRY_PET is Perry's address and a pairing code, as its Settings → Desktop pet → Add a computer shows them." }
+    if ($pet -and $pet.Count -ne 2) { throw "PERRY_PET is Perry's address and a pairing code, as its Settings → Perry → Add a computer shows them." }
     Write-Host '  checking prerequisites...' -ForegroundColor DarkGray
     Refresh-Path
     if (Has git) { Found "git $((git --version) -replace 'git version ', '')" }
