@@ -169,7 +169,7 @@ async function main() {
     if (pet?.running) ok("desktop pet", `on ${pet.host}`);
     else note("desktop pet", "not running (optional): perry pet");
     const talk = shortcuts?.pet?.keys?.talk;
-    if (pet?.running && talk?.error) warn("talk hotkey", `${shortcuts.shortcuts.talk} is taken by another app. Pick other keys in Settings → Desktop pet`);
+    if (pet?.running && talk?.error) warn("talk hotkey", `${shortcuts.shortcuts.talk} is taken by another app. Pick other keys in Settings → Perry`);
     else if (pet?.running && talk?.hold === "access") warn("talk hotkey", "only tapping works; holding needs Accessibility for Electron in System Settings → Privacy & Security");
     else if (pet?.running && talk?.hold) warn("talk hotkey", "only tapping works; his window can't hear keys come up on this computer");
     else if (pet?.running && talk?.hotkey) ok("talk hotkey", talk.hotkey);

@@ -1,5 +1,7 @@
 import { deliverTurnInOrder } from "./lib/turn-delivery";
 import { settleAfterTurn } from "./settle";
+import { writingInstructions } from "./assistant";
+import { preferences } from "./writing";
 import { mainDevice, thisDevice } from "./lib/sync";
 import { queueProgress, queueText } from "./whatsapp";
 import { createHash, randomBytes } from "node:crypto";
@@ -30,7 +32,7 @@ import { isHeartbeat, QUIET } from "./jobs";
 import { HIDDEN, hide, savedValues } from "./vault";
 import { takeFromOutbox } from "./conversations";
 import { assertQueueRoom, byQueuePosition, queuePosition, steerable, waitingCount, MAX_QUEUED_PER_CHAT, QUEUE_FULL } from "./queue";
-import { summarize } from "./lib/activity";
+import { isDesktopTool, summarize } from "./lib/activity";
 import { HANDOFF_INSTRUCTIONS, handoffHistory, moveChat, resetWaitFor, retryable } from "./routing";
 import { FORGET_SESSION, engineLockable, engineReady, engineUsable, isOnline, recordEngines, resumeOf, statusesOf, tooOld } from "./engines";
 import { vAccess, vCodexModel, vEngine, vGuestMessage, vRoute, vSpanKind, vSpanStatus, vTurnAttachment, vUsage, vTurnErrorCode, vFileDelivery } from "./schema";
@@ -159,15 +161,16 @@ export async function pickRunner(ctx: MutationCtx, conversation: Doc<"conversati
     return runner._id;
   }
   const pinned = conversation.codexRunnerId ? await ctx.db.get(conversation.codexRunnerId) : null;
-  const online = (item: Doc<"runners">) => isOnline(item) && engineUsable(item, engine) && (!conversation.contactId || engineLockable(item, engine));
+  const job = conversation.jobId ? await ctx.db.get(conversation.jobId) : null;
+  const locked = conversation.contactId || isHeartbeat(job) || job?.routine;
+  const online = (item: Doc<"runners">) => isOnline(item) && engineUsable(item, engine) && (!locked || engineLockable(item, engine));
   if (pinned && online(pinned)) { if (project) await ctx.db.patch(project._id, { runnerId: pinned._id }); return pinned._id; }
   const sameComputer = (item: Doc<"runners">) => !!pinned?.hostname && item.hostname === pinned.hostname && item.platform === pinned.platform;
-  const job = conversation.jobId ? await ctx.db.get(conversation.jobId) : null;
   const roams = Boolean(job?.builtin) && !project;
   // Synced, a new chat starts on the computer it was started from (failure-cases.md, 32); a built-in job's on the main one.
   const here = (roams ? mainDevice() : undefined) ?? thisDevice();
   const runner = (await ctx.db.query("runners").order("desc").take(20))
-    .filter((item) => online(item) && (!conversation.codexRunnerId || roams || sameComputer(item)) && (!isHeartbeat(job) || engineLockable(item, engine)))
+    .filter((item) => online(item) && (!conversation.codexRunnerId || roams || sameComputer(item)))
     .sort((a, b) => Number(sameComputer(b)) - Number(sameComputer(a))
       || Number(Boolean(here) && b.device === here) - Number(Boolean(here) && a.device === here) || (b.lastSeenAt ?? 0) - (a.lastSeenAt ?? 0))[0];
   if (!runner) return null;
@@ -363,7 +366,7 @@ export const enqueueTurn = internalMutation({
       // Every turn in a chat with someone else is one, whoever queued it.
       ...(args.guest || conversation.contactId ? { guest: true } : {}),
       ...(conversation.contactId && args.guestMessage ? { guestMessage: args.guestMessage } : {}),
-      preparation: Boolean(task?.initiative && !task.initiative.ownerDirectedAt) || isHeartbeat(job),
+      preparation: Boolean(task?.initiative && !task.initiative.ownerDirectedAt) || isHeartbeat(job) || Boolean(job?.routine),
       requestedModel: args.model,
       requestedEffort: args.effort,
       access: args.access,
@@ -759,8 +762,12 @@ export const claimTurn = mutation({
     const prompt = job.prompt.replace(ATTACHMENTS_MARKER, "");
     // Routing's pick of model, not the owner's: an engine that no longer offers it runs the turn on its own model.
     const route = (await ctx.db.get(job.runId))?.route;
+    // The local style notes are never copied into the synced turn or its retries.
+    const writing = job.guest || conversation.contactId || conversation.jobId || job.preparation || job.stateless || job.hidden || job.flush || job.checkpoint
+      ? "" : writingInstructions(await preferences(ctx));
     return {
       ...job,
+      recalled: writing ? [job.recalled, writing].filter(Boolean).join("\n\n") : job.recalled,
       ...(job.requestedModel && route?.model === job.requestedModel && route.by !== "owner" ? { modelFallback: true } : {}),
       prompt: job.resetResumes ? `Continue the previous request after the usage reset. Use the recorded progress and do not repeat completed actions.\n\nOriginal owner request:\n${prompt}` : prompt,
       mcpGrant,
@@ -984,7 +991,8 @@ export const traceTurn = mutation({
     const runner = await authenticate(ctx, token);
     const job = await ctx.db.get(id);
     if (!job || job.runnerId !== runner._id || job.status !== "running") return null;
-    await recordTrace(ctx, job, trace);
+    // The server records phone actions itself. Never persist a provider's copy of the screen or input.
+    await recordTrace(ctx, job, { ...trace, spans: trace.spans.filter(span => span.name !== "phone_use") });
     return null;
   },
 });
@@ -1048,6 +1056,17 @@ async function recordAgents(ctx: MutationCtx, job: Doc<"codexTurns">, agents: No
   }
 }
 
+/** A provider can omit MCP spans or include sensitive content. Log only the operation, once. */
+export const phoneActivity = internalMutation({
+  args: { turnId: v.id("codexTurns"), callId: v.string(), action: v.string(), startedAt: v.number(), status: vSpanStatus },
+  handler: async (ctx, { turnId, callId, action, startedAt, status }) => {
+    const job = await ctx.db.get(turnId);
+    if (job) await recordTrace(ctx, job, { spans: [{
+      kind: "mcpToolCall", name: "phone_use", input: JSON.stringify({ action }), callId, startedAt, status,
+    }] });
+  },
+});
+
 async function recordTrace(ctx: MutationCtx, job: Doc<"codexTurns">, trace: Infer<typeof vTrace>) {
   await recordAgents(ctx, job, trace.agents ?? []);
 
@@ -1057,6 +1076,8 @@ async function recordTrace(ctx: MutationCtx, job: Doc<"codexTurns">, trace: Infe
   // use_secret's answer, and a password typed into a sign-in form, are kept out of the trace.
   const values = await savedValues(ctx);
   for (const span of trace.spans) {
+    // The server records desktop calls even on engines with no trace. Never duplicate a step or store a provider's preview.
+    if (span.kind === "mcpToolCall" && isDesktopTool(span.name)) continue;
     // Provider item ids are local to an engine session. A continuation shares
     // the run, so scope its ids to the turn before looking up persisted steps.
     const callId = job.retryOf ? `${job._id}:${span.callId}` : span.callId;
@@ -1924,11 +1945,14 @@ export const heldHandOff = internalQuery({
 /** Record outside evidence for memory provenance and standing-instruction protections (mcp.ts). */
 export const markOutside = internalMutation({
   args: { turnId: v.id("codexTurns") },
-  returns: v.null(),
+  // Only the call which atomically marked a clean owner turn can use a
+  // learned rule. Its own result still taints every subsequent call (#351).
+  returns: v.boolean(),
   handler: async (ctx, args) => {
     const turn = await ctx.db.get(args.turnId);
-    if (turn && turn.outsideAt === undefined) await ctx.db.patch(turn._id, { outsideAt: Date.now() });
-    return null;
+    if (!turn || turn.outsideAt !== undefined) return false;
+    await ctx.db.patch(turn._id, { outsideAt: Date.now() });
+    return turn.ownerTasks !== undefined;
   },
 });
 
@@ -1978,7 +2002,7 @@ export const preparingMayRun = internalQuery({
  */
 export const mcpAccess = internalQuery({
   args: { token: v.string(), threads: v.optional(v.array(v.string())), chat: v.optional(v.string()), turn: v.optional(v.string()), grant: v.optional(v.string()), session: v.optional(v.string()) },
-  handler: async (ctx, args): Promise<{ turnId: Id<"codexTurns">; userId: string; threadId: string; fromJob: boolean; conversationId: Id<"conversations">; guest: boolean; initiativeTaskId?: Id<"tasks">; heartbeat?: boolean; unknown?: true; paused?: true; stopped?: true } | null> => {
+  handler: async (ctx, args): Promise<{ turnId: Id<"codexTurns">; userId: string; threadId: string; fromJob: boolean; conversationId: Id<"conversations">; guest: boolean; initiativeTaskId?: Id<"tasks">; heartbeat?: boolean; preparation?: boolean; unknown?: true; paused?: true; stopped?: true } | null> => {
     const runner = await authenticate(ctx, args.token).catch(() => null);
     if (!runner || !args.grant) return null;
     const grantId = args.turn ? ctx.db.normalizeId("codexTurns", args.turn) : null;
@@ -2007,6 +2031,7 @@ export const mcpAccess = internalQuery({
       userId: conversation.channel === "web" ? "web:dashboard" : `${conversation.channel}:${conversation.externalId}`,
       threadId: conversation.threadId,
       fromJob: Boolean(conversation.jobId),
+      ...(job.preparation ? { preparation: true } : {}),
       ...(job.preparation && task?.initiative ? { initiativeTaskId: task._id } : {}),
       ...(isHeartbeat(schedule) ? { heartbeat: true } : {}),
       conversationId: conversation._id,

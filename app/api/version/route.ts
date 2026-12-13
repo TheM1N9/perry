@@ -29,7 +29,7 @@ const PHONE_RECORDING = 1;
  * one this list lacks is a Perry older than the app (offered an update of Perry), one it adds is a Perry newer than the
  * app (offered an update of the app). Add a name here with the server side of each new phone feature.
  */
-const FEATURES = ["phoneRecording"];
+const FEATURES = ["phoneRecording", "knowledge", "phoneUse"];
 
 export async function GET() {
   backend(); // Opens the database, whose computer id the server id comes from.

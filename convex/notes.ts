@@ -685,6 +685,13 @@ export const updateForAgent = internalMutation({
       content = edited.content;
     } else if (args.mode === "replace_section") return { error: "replace_section needs section, the heading of the section to replace." };
     else content = appended(note.content, args.content);
+    if (note.kind === "about") {
+      const confirmed = (await linesOf(ctx, note._id)).filter(line => line.answerSlot);
+      const blocks = blocksOf(content);
+      if (confirmed.some(line => !blocks.some(block => block.text === line.text))) {
+        return { error: "Only the owner changes confirmed answer preferences. Leave those lines as they are." };
+      }
+    }
     const riffEdit = note.liveChatId && (!onlyAdds(note.content, content) || args.title !== undefined && args.title !== note.title);
     const full = args.chat && (await ctx.db.get(args.chat))?.access === "full";
     if (riffEdit && !full) {

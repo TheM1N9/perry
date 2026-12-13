@@ -131,3 +131,88 @@ export function quietNote(collected: Collected[]): string {
   const read = collected.length - problems.length;
   return `Quiet check, no model turn: nothing new in ${read} account${read === 1 ? "" : "s"}${problems.length ? `. Not checked: ${problems.join("; ")}` : ""}`.slice(0, 500);
 }
+
+/** Only envelope fields cross into People. Never hand it an arbitrary provider
+ * reply, the Heartbeat's line, a snippet, a body or attachment contents. */
+function addresses(value: unknown) {
+  return (Array.isArray(value) ? value.slice(0, 20) : [value]).flatMap(entry => {
+    const address = record(record(entry)?.emailAddress) ?? record(entry);
+    const raw = text(address?.address ?? address?.email ?? entry, 2000);
+    return [...raw.matchAll(/(?:^|[,;])\s*(?:(?:"([^"]{1,120})"|([^<,;]{1,120}))?\s*<)?([^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+)>?/g)].map(match => {
+      const email = match[3].toLowerCase();
+      return { name: text(address?.name ?? match[1] ?? match[2], 120) || email, email };
+    });
+  }).slice(0, 20);
+}
+
+export function mailEnvelopes(data: unknown) {
+  const outer = record(data);
+  const body = record(outer?.data) ?? outer;
+  if (!body) return [];
+  const list = body.messages ?? body.emails ?? body.value ?? body.threads;
+  const entries = Array.isArray(list) ? list : [body];
+  return entries.slice(0, 30).flatMap(item => {
+    const messages = record(item)?.messages;
+    return Array.isArray(messages) ? messages.slice(0, 30) : [item];
+  }).slice(0, 30).flatMap(item => {
+    const entry = record(item);
+    if (!entry) return [];
+    const id = first(entry, ["messageId", "id"]);
+    if (!id) return [];
+    const headers = record(entry.payload)?.headers ?? entry.headers;
+    const header = (name: string) => Array.isArray(headers) ? record(headers.find(h => text(record(h)?.name).toLowerCase() === name))?.value : record(headers)?.[name];
+    const from = addresses(entry.from ?? entry.sender ?? header("from"));
+    const to = [...addresses(entry.toRecipients ?? entry.to ?? entry.recipient ?? header("to")), ...addresses(entry.ccRecipients ?? entry.cc ?? header("cc"))];
+    const date = String(entry.internalDate ?? entry.messageTimestamp ?? entry.receivedDateTime ?? entry.sentDateTime ?? entry.date ?? header("date") ?? "");
+    const at = /^\d{10,13}$/.test(date) ? Number(date) * (date.length === 10 ? 1000 : 1) : Date.parse(date);
+    if (!Number.isFinite(at) || at <= 0 || at > Date.now() + 60_000 || !from.length) return [];
+    const subject = text(entry.subject ?? record(entry.preview)?.subject ?? header("subject"), 140);
+    const sent = Array.isArray(entry.labelIds) && entry.labelIds.includes("SENT");
+    const inbox = Array.isArray(entry.labelIds) && entry.labelIds.includes("INBOX");
+    return [{ id, thread: first(entry, ["threadId", "conversationId"]) || id, at, sent, inbox, subject, from, to }];
+  });
+}
+
+// Gmail can return MIME parts instead of messageText. Skip attachments and
+// forwarded messages, and decode only the beginning of the first text part.
+function gmailText(value: unknown, depth = 0): string | undefined {
+  const part = record(value);
+  if (!part || part.filename || depth > 3) return;
+  if (part.mimeType === "text/plain" || part.mimeType === "text/html") {
+    const data = record(part.body)?.data;
+    if (typeof data === "string" && data) return Buffer.from(data.slice(0, 8000), "base64url").toString("utf8");
+  }
+  if (Array.isArray(part.parts) && String(part.mimeType).startsWith("multipart/")) {
+    for (const child of part.parts.slice(0, 8)) {
+      const text = gmailText(child, depth + 1);
+      if (text) return text;
+    }
+  }
+}
+
+/** Read once in the connector action. Nothing from the message can become a
+ * note: only counts select from these fixed descriptions. Ignore quoted replies. */
+export function sentStyle(data: unknown, toolkit: string): string[] {
+  const samples = listIn(data, ["messages", "emails", "value"]).slice(0, 8).flatMap(entry => {
+    if (entry.isDraft || (toolkit === "gmail" && (!Array.isArray(entry.labelIds) || !entry.labelIds.includes("SENT") || entry.labelIds.includes("DRAFT")))) return [];
+    const raw = first(entry, ["messageText", "body"]) ?? first(record(entry.body) ?? {}, ["content"]) ?? gmailText(entry.payload) ?? first(entry, ["bodyPreview", "snippet"]);
+    if (!raw) return [];
+    const body = raw.slice(0, 4000).split(/<blockquote|<div[^>]+(?:gmail_quote|divRplyFwdMsg)/i)[0]
+      .replace(/<br\s*\/?>|<\/(?:p|div)>/gi, "\n").replace(/<[^>]+>/g, "").replace(/&nbsp;/gi, " ")
+      .split(/^\s*(?:>|On .{1,200} wrote:|--+ ?(?:Original|Forwarded) Message|From:|Sent from my )/im)[0].trim();
+    return body.length >= 12 ? [body] : [];
+  });
+  if (!samples.length) return [];
+  const common = (pattern: RegExp) => samples.filter(body => pattern.test(body)).length > samples.length / 2;
+  const notes = [common(/^(?:\S+\s+){50}/) ? "Give context in a few short paragraphs." : "Keep the message brief and get to the point."];
+  for (const greeting of ["Hey", "Hi", "Hello", "Dear"]) {
+    if (common(new RegExp("^" + greeting + "\\b", "i"))) notes.push("Open with “" + greeting + "”.");
+  }
+  for (const close of ["Cheers", "Thanks", "Thank you", "Best", "Regards", "Best regards", "Warm regards"]) {
+    if (common(new RegExp("(?:^|\\n)\\s*" + close + "[,! .]*\\s*(?:\\n[^\\n]{1,48})?$", "i"))) notes.push("Sign off with “" + close + "”.");
+  }
+  if (common(/\b(?:i['’]m|we['’]ll|let['’]s|can['’]t|don['’]t|it['’]s|i['’]ll)\b/i)) notes.push("Use conversational contractions.");
+  if (common(/!/)) notes.push("Use an occasional exclamation point for warmth.");
+  if (common(/^\s*[-*•]\s/m)) notes.push("Put next steps in bullets.");
+  return notes;
+}

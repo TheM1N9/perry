@@ -13,22 +13,28 @@ import type { MutationCtx, QueryCtx } from "../_generated/server";
  * quiet hours too once the owner asked for "important only". While Perry is
  * paused none speaks: the owner stopped him on purpose.
  */
-export const NOTICE_CLASSES = ["health", "brief", "headsUp", "news"] as const;
+export const NOTICE_CLASSES = ["health", "brief", "recap", "headsUp", "news"] as const;
 export type NoticeClass = (typeof NOTICE_CLASSES)[number];
-export const vNoticeClass = v.union(v.literal("health"), v.literal("brief"), v.literal("headsUp"), v.literal("news"));
+export const vNoticeClass = v.union(v.literal("health"), v.literal("brief"), v.literal("recap"), v.literal("headsUp"), v.literal("news"));
 
 /** Perry can't work (an engine signed out, a computer offline, a connector expired) and the owner has to act: urgent. */
-export const URGENT: Record<NoticeClass, boolean> = { health: true, brief: false, headsUp: false, news: false };
+export const URGENT: Record<NoticeClass, boolean> = { health: true, brief: false, recap: false, headsUp: false, news: false };
 
 export const vNotices = v.object({
-  health: v.optional(v.boolean()), brief: v.optional(v.boolean()), headsUp: v.optional(v.boolean()), news: v.optional(v.boolean()),
+  health: v.optional(v.boolean()), brief: v.optional(v.boolean()), recap: v.optional(v.boolean()), headsUp: v.optional(v.boolean()), news: v.optional(v.boolean()),
 });
+
+/** Counts alone travel with the weekly card, so its local share image never needs to read notice text. */
+export const vRecap = v.object({
+  replies: v.number(), jobs: v.number(), meetings: v.number(), todos: v.number(), promises: v.number(), minutes: v.number(),
+});
+export type Recap = Infer<typeof vRecap>;
 
 /** Missing means on. */
 export const noticeOn = (notices: Partial<Record<NoticeClass, boolean>> | undefined, kind: NoticeClass) => notices?.[kind] !== false;
 
 /** What a phone shows for a notice of this class when it hides previews, and the title it is shown with. */
-export const NOTICE_TITLE: Record<NoticeClass, string> = { health: "Perry needs you", brief: "Your day", headsUp: "Heads-up", news: "Good news" };
+export const NOTICE_TITLE: Record<NoticeClass, string> = { health: "Perry needs you", brief: "Your day", recap: "Your week with Perry", headsUp: "Heads-up", news: "Good news" };
 
 /** What a later notice replaces, as kept on the notice's record: short, so the same name is found again. */
 export const topicName = (topic: string) => topic.slice(0, 40);
@@ -96,7 +102,7 @@ export type NoticeAction = Infer<typeof vNoticeAction>;
 export const vNoticeActions = v.array(vNoticeAction);
 
 /** How long a notice stays on the screens unless it says otherwise; a problem stays until it is over. */
-export const SHOWN_FOR_MS: Record<NoticeClass, number> = { health: 3 * 86_400_000, brief: 86_400_000, headsUp: 86_400_000, news: 86_400_000 };
+export const SHOWN_FOR_MS: Record<NoticeClass, number> = { health: 3 * 86_400_000, brief: 86_400_000, recap: 2 * 86_400_000, headsUp: 86_400_000, news: 86_400_000 };
 
 /**
  * Whether a notice is still worth showing or pushing: not settled, not put away, not past its time, and a to-do it asks
@@ -116,4 +122,20 @@ export async function noticeLive(ctx: QueryCtx, row: Doc<"sent">, now = Date.now
 /** Whether a notice for this key was already raised, so a sweep need not ask again. */
 export async function noticeSaid(ctx: QueryCtx, key: string): Promise<boolean> {
   return Boolean(await ctx.db.query("sent").withIndex("by_from", (q) => q.eq("fromId", `${NOTICE}${key}`)).first());
+}
+
+/** Minutes past midnight on the owner's clock. */
+function clockMinutes(timezone: string, at = Date.now()): number {
+  const [hour, minute] = new Date(at).toLocaleTimeString("en-GB", { timeZone: timezone, hour: "2-digit", minute: "2-digit", hour12: false }).split(":").map(Number);
+  return (hour % 24) * 60 + minute;
+}
+const minutesOf = (clock: string) => { const [hour, minute] = clock.split(":").map(Number); return hour * 60 + minute; };
+
+/** Whether it is quiet now: between start and end, across midnight when end comes first. */
+export function isQuiet(quiet: { start: string; end: string } | undefined, timezone: string, at = Date.now()): boolean {
+  if (!quiet || quiet.start === quiet.end) return false;
+  const now = clockMinutes(timezone, at);
+  const start = minutesOf(quiet.start);
+  const end = minutesOf(quiet.end);
+  return start < end ? now >= start && now < end : now >= start || now < end;
 }

@@ -42,8 +42,33 @@ function host(url: unknown): string {
   try { return new URL(String(url)).hostname.replace(/^www\./, ""); } catch { return "a page"; }
 }
 
+const DESKTOP: Record<string, () => Step> = {
+  screenshot: () => ({ label: "Taking a screenshot", pose: "reading" }),
+  look_at_screen: () => ({ label: "Taking a screenshot", pose: "reading" }),
+  read_ui: () => ({ label: "Reading app controls", pose: "reading" }),
+  click: () => ({ label: "Clicking in an app", pose: "running" }),
+  type: () => ({ label: "Typing in an app", pose: "typing" }),
+  key: () => ({ label: "Using the keyboard", pose: "typing" }),
+  scroll: () => ({ label: "Scrolling in an app", pose: "reading" }),
+  open_app: () => ({ label: "Opening an app", pose: "running" }),
+};
+
+export const isDesktopTool = (name: string) => Object.prototype.hasOwnProperty.call(DESKTOP, name);
+
 /** Perry's own tools (convex/tools.ts), as the owner would say what it is doing. */
 const OWN_TOOLS: Record<string, (input: Record<string, unknown>) => Step> = {
+  ...DESKTOP,
+  phone_use: (input) => {
+    switch (input.action) {
+      case "read_ui": return { label: "Reading phone controls", pose: "reading" };
+      case "screenshot": return { label: "Looking at the shared phone screen", pose: "reading" };
+      case "tap": return { label: "Tapping a phone control", pose: "typing" };
+      case "type": return { label: "Typing on the phone", pose: "typing" };
+      case "scroll": return { label: "Scrolling on the phone", pose: "reading" };
+      case "shortcut": return { label: "Opening a Shortcut", pose: "running" };
+      default: return { label: "Navigating the phone", pose: "running" };
+    }
+  },
   brain_search: () => ({ label: "Checking what I remember", pose: "remembering" }),
   search_memory: () => ({ label: "Checking what I remember", pose: "remembering" }),
   brain_list: () => ({ label: "Looking through your pages", pose: "reading" }),
@@ -131,6 +156,7 @@ const PAST: Record<string, string> = {
   Looking: "Looked", Reading: "Read", Writing: "Wrote", Adding: "Added", Linking: "Linked", Pinning: "Pinned", Unpinning: "Unpinned",
   Summing: "Summed", Proposing: "Proposed", Noting: "Noted", Forgetting: "Forgot", Updating: "Updated", Changing: "Changed",
   Putting: "Put", Getting: "Got", Scheduling: "Scheduled", Starting: "Started", Removing: "Removed", Opening: "Opened", Uploading: "Uploaded",
+  Tapping: "Tapped", Scrolling: "Scrolled", Navigating: "Navigated",
   Clicking: "Clicked", Typing: "Typed", Picking: "Picked", Signing: "Signed", Taking: "Took", Going: "Went", Closing: "Closed",
   Finding: "Found", Making: "Made", Wrapping: "Wrapped", Setting: "Set", Sending: "Sent", Preparing: "Prepared", Revising: "Revised",
 };

@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { WarmLink } from "../warm-link";
 import { useRouter } from "next/navigation";
 import { BookmarkIcon, CalendarDaysIcon, ChevronRightIcon, FileTextIcon, FolderIcon, MessageSquareIcon, RouteIcon, SearchIcon, UserIcon, UserRoundIcon, XIcon } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
@@ -174,7 +174,7 @@ export function OlderMemories() {
                     {memory.chat && <TextTip tip="Kept to one chat: no other chat sees it." spoken="kept to one chat">Only in {memory.chat}</TextTip>}
                     {memory.project && (
                       <Tooltip>
-                        <TooltipTrigger render={<Link href={`/projects/${memory.projectId}`} />} className="rounded-sm underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring/50">
+                        <TooltipTrigger render={<WarmLink href={`/projects/${memory.projectId}`} />} className="rounded-sm underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring/50">
                           Only in {memory.project}<span className="sr-only"> (kept to a project)</span>
                         </TooltipTrigger>
                         <TooltipContent>Kept to a project: only its chats see it.</TooltipContent>
@@ -268,7 +268,7 @@ export function MemoryPages({ filter = "", projectId }: { filter?: string; proje
                   <li key={page.id} className="relative py-2.5" data-journey={page.kind === "journey" ? page.projectId : undefined}>
                     <div className="flex items-center gap-3">
                       <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                      <Link href={noteHref(page.id)} data-memory-page={page.kind} className="min-w-0 flex-1 truncate text-md font-medium after:absolute after:inset-0 hover:underline underline-offset-2">{page.title}</Link>
+                      <WarmLink href={noteHref(page.id)} data-memory-page={page.kind} className="min-w-0 flex-1 truncate text-md font-medium after:absolute after:inset-0 hover:underline underline-offset-2">{page.title}</WarmLink>
                       {page.project && !projectId && <span className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground" data-project-chip><FolderIcon className="size-3" />{page.project}</span>}
                       {!page.pinned && page.pinnedSections && <span className="shrink-0 truncate text-xs text-muted-foreground">{page.pinnedSections.join(", ")}</span>}
                     </div>
@@ -298,7 +298,7 @@ export function MemoryPages({ filter = "", projectId }: { filter?: string; proje
 const BY = { owner: "You", assistant: "Your assistant", job: "A schedule" } as const;
 
 /**
- * Settings → General: the assistant's name and personality, each saved as you
+ * Settings → Perry: the assistant's name and personality, each saved as you
  * type. Their earlier versions are under Brain → About me, with its own.
  */
 export function YourAssistant() {

@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { setTimeout as delay } from "node:timers/promises";
 import crons from "../convex/crons";
 import http from "../convex/http";
 import schema from "../convex/schema";
@@ -91,10 +92,10 @@ async function pairThisMachine(runtime: Runtime) {
   }
   const token = randomBytes(32).toString("base64url");
   const name = config.name ?? hostname();
-  const dir = config.dir ?? join(HOME, "workspace");
-  mkdirSync(dir, { recursive: true });
   await runtime.runMutation("runner:createToken", { name, token }, { internal: true });
-  writeRunnerConfig({ ...config, url: LOCAL_URL, token, name, dir });
+  // The server now starts before the runner. Leave the folder to the runner, which works in the release in use
+  // (or the checkout `perry run` starts it from), never a folder of the server's choosing.
+  writeRunnerConfig({ ...config, url: LOCAL_URL, token, name });
   console.log(`[perry] connected this computer (${name}) to the local backend`);
 }
 
@@ -248,12 +249,17 @@ function superviseDuties(runtime: Runtime, engine: SyncEngine) {
     } finally { busy = false; }
   };
   const unsubscribe = engine.onRole(() => void evaluate());
-  const timer = setInterval(() => void evaluate(), 5_000);
+  // A role change comes by onRole. What is left to look at is another computer taking WhatsApp (synced only) and a failed
+  // upkeep trying again after five minutes, so unsynced there is almost nothing to wake for.
+  // Read each time: a computer joining a group changes it without a restart.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const again = () => { timer = setTimeout(() => { void evaluate().finally(() => { if (!closed) again(); }); }, runtime.sync.enabled ? 5_000 : 60_000); };
+  again();
   void evaluate();
   return async () => {
     closed = true;
     unsubscribe();
-    clearInterval(timer);
+    clearTimeout(timer);
     for (const duty of Object.values(duties)) if (duty.stop) { const stop = duty.stop; duty.stop = null; await stop(); }
     if (whatsapp) { const stop = whatsapp; whatsapp = null; await stop(); }
   };
@@ -304,6 +310,12 @@ export async function startBackend() {
   // On every computer that has it on, main or not: a phone dials the computer it paired with. Its worker goes with this process.
   const stopAnywhere = runAnywhere(runtime, (mark) => { box.__perry!.anywhereMark = mark; });
   box.__perry!.shutdown?.addEventListener("abort", () => void stopAnywhere(), { once: true });
+  // Let the dashboard and runner connect before scanning up to 5,000 local files. Opening
+  // the Library sooner still requests an immediate refresh, on every computer.
+  const signal = dashboardShutdownSignal();
+  void delay(1000, undefined, { signal, ref: false })
+    .then(() => runtime.runAction("library:sync", { startup: true }, { internal: true }))
+    .catch((error) => { if (!signal?.aborted) console.error(`[perry] could not bring the Library up to date: ${String(error)}`); });
   console.log(`[perry] backend ready: ${runtime.functions().length} functions, data in ${HOME}${runtime.sync.enabled ? `, syncing as ${engine.device}` : ""}`);
 }
 
@@ -321,8 +333,9 @@ async function startParts(runtime: Runtime): Promise<SyncEngine> {
   try { await engine.start(); }
   catch (error) { await engine.stop(); throw error; }
   box.__perry!.sync = engine;
-  // This computer's own files folder, on every computer (library.ts drops only what came from here).
-  await runtime.runAction("library:sync", {}, { internal: true }).catch((error) => console.error(`[perry] could not bring the Library up to date: ${String(error)}`));
+  // No pet's change stream is open yet: any a stopped server left marked running are not (convex/todos.ts, link). After the
+  // engine started, so synced it lets go of this computer's own pet alone.
+  await runtime.runMutation("todos:unlinkAll", {}, { internal: true });
   // Held handoffs of the chats that run on this computer, after a restart (all of them, unsynced).
   await runtime.runMutation("tasks:resumeHandoffs", { on: "this" }, { internal: true });
   runtime.start();

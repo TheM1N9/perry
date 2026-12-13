@@ -3,9 +3,9 @@
 import {
   CheckIcon, ChevronDownIcon, ClockIcon, ExternalLinkIcon, ListTodoIcon, MessageCircleIcon, MoonIcon, XIcon,
 } from "lucide-react";
-import { AnimatePresence, motion, useAnimationControls, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion, useAnimationControls } from "motion/react";
 import { catchError, type ErrorInfo } from "next/error";
-import { toast } from "sonner";
+import { toast, useSonner } from "sonner";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useConnection, useConvex, useMutation, useOptionalQuery, usePaginatedQuery, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
@@ -26,7 +26,7 @@ import { Kbd } from "@/components/ui/kbd";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { PerryFigure, PerryHead, type PerryFigureHandle, type PerryPose } from "@/components/dashboard/perry-image";
+import { PerryFigure, PerryHead, type PerryFigureHandle, type PerryOutfit, type PerryPose } from "@/components/dashboard/perry-image";
 import { useUpdates } from "@/components/dashboard/updates";
 import { useUpdateFailure } from "@/components/dashboard/update-run";
 import { updateWords } from "@/lib/update-text";
@@ -41,6 +41,8 @@ import { PetBell, type BellMeeting } from "./bell";
 import { PetTip } from "./tip";
 import { useVoice, type HotkeyState, type VoiceBridge } from "./voice";
 import { onPetStir, stirPet, usePower, type PetPowerState } from "./power";
+import { isQuiet } from "@/convex/lib/notices";
+import { outfitFor, useCharacter, usePetReducedMotion, useReaction, type LocalVoice, type Reaction } from "./character";
 import { useMeetings, type MeetingBridge } from "./meetings";
 import { NotesButton } from "./notes-button";
 import { PetNotesPage, type NotesAsk } from "./notes-page";
@@ -57,7 +59,7 @@ import { clockOf } from "@/convex/lib/meetings";
  * while, then it is left in his chat), a chat with something new. Talk to
  * him with a hotkey from anywhere, or his mic button; what you say goes into
  * his chat (voice.tsx, pet/voice.js).
- * With nothing going on he naps, hat off. He tells the server when the owner
+ * With nothing going on he naps. He tells the server when the owner
  * is away, and the phone gets the reminders instead (convex/todos.ts).
  *
  * This page is what the pet's window shows (pet/main.js): a transparent,
@@ -70,6 +72,10 @@ import { clockOf } from "@/convex/lib/meetings";
 type Bridge = VoiceBridge & MeetingBridge & {
   /** Whether the pointer is over something to click; elsewhere clicks pass through. */
   solid: (on: boolean) => void;
+  /** Whether there is a bubble or panel to show: the window is the whole of it, or only his body (and the pointer's moves over the clear space round him go nowhere). Absent in a pet window from before. */
+  room?: (on: boolean) => void;
+  /** The shell asks, while the pointer is in the window and not on something to click, what is under it: where in the window it is. Answered with solid(); with no place, the pointer has gone from him. Absent in a pet window from before. */
+  onProbe?: (listener: (x: number | null, y: number | null) => void) => () => void;
   /** Where he goes: his spot, the window's top-left corner with him in its bottom-right one, in screen points. */
   moveTo: (x: number, y: number) => void;
   /** Where he stands in the window, now and each time that changes. Absent in a pet window from before, which keeps him in its corner. */
@@ -89,10 +95,14 @@ type Bridge = VoiceBridge & MeetingBridge & {
   onHotkeyState?: (listener: (state: HotkeyState) => void) => () => void;
   /** A page of the dashboard (a path), opened unlocked in the browser. */
   openDashboard: (path?: string) => void;
+  openInApp?: (path: string) => Promise<boolean>;
   reportRenderError?: () => void;
   /** A note's save, for the window to wait on before it closes (quit, update): registered by note id, the last wins; the returned function takes it back. Absent in a pet window from before. */
   setNotesFlush?: (id: string, flush: () => Promise<unknown>) => () => void;
   /** Showing him the screen (pet/look.js): a picture now, for the owner (`byOwner`) or for Perry; one taken with the Look hotkey; which keys that is on. Absent in a pet window from before. */
+  desktopSupport?: { control: boolean; namedWindow: boolean };
+  desktop?: (id: string) => Promise<{ result: string; image?: string } | null>;
+  cancelDesktop?: (id: string) => void;
   look?: (byOwner?: boolean) => Promise<TakenShot>;
   onLook?: (listener: (shot: TakenShot) => void) => () => void;
   setLookHotkey?: (accelerator: string) => Promise<HotkeyState>;
@@ -102,13 +112,18 @@ declare global {
   interface Window { perryPet?: Bridge }
 }
 
-/** The owner's idle time, asked for now (the shell knows it; it is not kept), for a report that goes out between heartbeats. */
+/** The owner's idle time, asked for now (the shell knows it; it is not kept), for a report that goes out between changes. */
 const withIdle = <T,>(send: (idleSeconds: number) => Promise<T>) => Promise.resolve(window.perryPet?.idleSeconds() ?? 0).catch(() => 0).then(send);
 
 /** Where his body settles when he stands still: the bob, the fidgets and the breathing end (Body). */
 const STILL = { y: 0, rotate: 0, scale: 1, scaleY: 1, transition: { duration: 0.25 } };
 
-/** Nothing going on for this long (nothing to say, his panel shut, no work, no listening), and he takes his hat off and naps. */
+/** Idle this long and the owner has gone from the computer (convex/lib/petLiveness.ts, PET_ACTIVE_MS). */
+const PET_ACTIVE_SECONDS = 120;
+/** What a locked screen or a sleeping computer reports as idle: well past the server's away time. */
+const LOCKED_IDLE_SECONDS = 600;
+
+/** Nothing going on for this long (nothing to say, his panel shut, no work, no listening), and he naps. */
 const NAP_AFTER_MS = 30_000;
 /** Heads-ups before a to-do is due, once each; the last five minutes are a countdown held on screen. */
 const HEADS_UP_MIN = [15, 10];
@@ -130,10 +145,6 @@ const TAB_CLAIMS_MS = 1_500;
 /** A reply held up goes by itself once it has been up this long, and a little longer for each letter of it. */
 const REPLY_SHOWS_MS = 8_000;
 const REPLY_MS_PER_LETTER = 60;
-/** How talking works on this computer: the microphone, the sounds, whether what is said goes at once. */
-const VOICE_STORAGE = "perry.pet.voice";
-type LocalVoice = { microphone?: string; sounds: boolean; sendsAtOnce: boolean };
-const DEFAULT_VOICE: LocalVoice = { sounds: true, sendsAtOnce: true };
 /** Whether the owner has talked to him here, and how many times he has offered to show them. */
 const TRIED_STORAGE = "perry.pet.voiceTried";
 const OFFERS_STORAGE = "perry.pet.voiceOffers";
@@ -177,7 +188,7 @@ export function PetScreen() {
       if (fromLink) window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
     }
     // The change stream takes the key as a header: this window has no dashboard session.
-    client.authorize(unlocked ?? undefined);
+    client.authorize(unlocked ?? undefined, { pet: true });
     setKey(unlocked);
     setReady(true);
     return () => {
@@ -214,7 +225,7 @@ export function PetScreen() {
   );
 }
 
-function LockedOut({ detail = "Pair me from Settings → Desktop pet on Perry's computer, and I'll have the key." }: { detail?: string }) {
+function LockedOut({ detail = "Pair me from Settings → Perry on Perry's computer, and I'll have the key." }: { detail?: string }) {
   return (
     <Stage bubble={<Bubble title="I'm locked out." detail={detail} />}>
       <Body mood="idle" asleep={false} onClick={() => {}} />
@@ -236,7 +247,7 @@ function PetErrorFallback(_props: object, { error, reset }: ErrorInfo) {
     const timer = window.setTimeout(reset, 15_000);
     return () => window.clearTimeout(timer);
   }, [locked, reset]);
-  if (locked) return <LockedOut detail={/removed from Perry/i.test(message) ? "Pair this computer again from Settings → Desktop pet." : undefined} />;
+  if (locked) return <LockedOut detail={/removed from Perry/i.test(message) ? "Pair this computer again from Settings → Perry." : undefined} />;
   return (
     <Stage bubble={<Bubble title="Perry is reconnecting" detail="Click Perry to try again now." />}>
       <Body mood="idle" asleep={false} onClick={reset} />
@@ -247,23 +258,30 @@ function PetErrorFallback(_props: object, { error, reset }: ErrorInfo) {
 const PetErrorBoundary = catchError(PetErrorFallback);
 
 /**
- * Only what is marked data-solid takes the pointer. The window hears the
- * pointer everywhere (forwarded while it lets clicks through), so it can
- * tell the shell each time it crosses onto or off something to click.
+ * Only what is marked data-solid takes the pointer. While the window lets
+ * clicks through it hears no moves, so the shell asks (onProbe) a few times a
+ * second while the pointer is in it; once it takes the pointer, the moves come
+ * by themselves. Either way this tells the shell each time the pointer crosses
+ * onto or off something to click.
  */
 function useClickThrough() {
   useEffect(() => {
     const bridge = window.perryPet;
     if (!bridge) return;
     let solid = false;
-    const move = (event: MouseEvent) => {
-      const over = Boolean((event.target as Element | null)?.closest?.("[data-solid]"));
-      if (over !== solid) bridge.solid((solid = over));
-    };
-    const leave = () => { if (solid) bridge.solid((solid = false)); };
+    const say = (over: boolean) => { if (over !== solid) bridge.solid((solid = over)); };
+    const move = (event: MouseEvent) => say(Boolean((event.target as Element | null)?.closest?.("[data-solid]")));
+    const leave = () => say(false);
+    // While the window lets clicks through it hears no moves, so the shell asks what is under the pointer.
+    const stopProbe = bridge.onProbe?.((x, y) => {
+      // No place: the shell has seen the pointer go from him, and let clicks through again; he is no longer on him either.
+      if (x === null || y === null) solid = false;
+      else say(Boolean(document.elementFromPoint(x, y)?.closest("[data-solid]")));
+    });
     window.addEventListener("mousemove", move);
     document.addEventListener("mouseleave", leave);
     return () => {
+      stopProbe?.();
       window.removeEventListener("mousemove", move);
       document.removeEventListener("mouseleave", leave);
     };
@@ -353,17 +371,8 @@ function Pet() {
     const timer = window.setTimeout(() => setOffline(true), OFFLINE_AFTER_MS);
     return () => window.clearTimeout(timer);
   }, [connection]);
-  const [localVoice, setLocalVoice] = useState<LocalVoice>(DEFAULT_VOICE);
-  const localVoiceNow = useRef(localVoice);
-  localVoiceNow.current = localVoice;
-  useEffect(() => {
-    try { setLocalVoice({ ...DEFAULT_VOICE, ...JSON.parse(preferences.getItem(VOICE_STORAGE) ?? "{}") as Partial<LocalVoice> }); } catch { /* The defaults will do. */ }
-  }, [preferences]);
-  const changeVoice = useCallback((change: Partial<LocalVoice>) => {
-    const next = { ...localVoiceNow.current, ...change };
-    setLocalVoice(next);
-    preferences.setItem(VOICE_STORAGE, JSON.stringify(next));
-  }, [preferences]);
+  const { character, localVoice, localVoiceNow, changeVoice } = useCharacter(key, paired, preferences);
+  const name = character?.name ?? "Perry";
   const [quietUntil, setQuietUntil] = useState(0);
   useEffect(() => { setQuietUntil(Number(preferences.getItem(QUIET_STORAGE) ?? 0) || 0); }, [preferences]);
   const quietFor = useCallback((until: number) => {
@@ -389,9 +398,9 @@ function Pet() {
     setPadState(text);
     if (text) preferences.setItem(PAD_STORAGE, text); else preferences.removeItem(PAD_STORAGE);
   }, [preferences]);
-  const [selectedChatId, setChatIdState] = useState<PetChatId>(null);
+  const [selectedChatId, setChatIdState] = useState<PetChatId>(() => preferences.getItem(CHAT_STORAGE) as PetChatId);
   // A saved selection can belong to a deleted chat or a previous install. getChat answers null for those (an id
-  // of another install too), and only a chat it found goes to the other queries and the panel. Not the chat
+  // of another install too), and only a chat it found is shown in the panel. Not the chat
   // list: his chat can be older than its newest page.
   const petChat = useQuery(api.dashboard.getChat, selectedChatId ? { key, id: selectedChatId } : "skip");
   // While it is asked, one in the list (just picked from the menu) is trusted, so the panel does not blink; one
@@ -411,16 +420,15 @@ function Pet() {
   /** The reply whose bubble the pointer is on, which holds it up. */
   const [pointerOn, setPointerOn] = useState<string | null>(null);
   const [cheer, setCheer] = useState(0);
-  /** The Notetaker's pill at the top of the screen asked something (he looks up at it) or has the notes ready (he nods). */
+  /** The Notetaker's pill at the top of the screen asked something (he looks up at it). */
   const [glance, setGlance] = useState(false);
-  const [nod, setNod] = useState(0);
   const lastBusy = useRef(Date.now());
   const cheerSeen = useRef(0);
   // Touched (a click, a drag), he wakes, and stays up a while after.
-  const [, setTouched] = useState(0);
+  const [awakeUntil, setAwakeUntil] = useState(0);
   const wake = useCallback(() => {
     lastBusy.current = Date.now();
-    setTouched((count) => count + 1);
+    setAwakeUntil(lastBusy.current + NAP_AFTER_MS);
   }, []);
   const headsUp = useRef(new Map<string, { dueAt: number; steps: Map<number, number> }>());
   const notified = useRef(new Map<string, number>());
@@ -486,31 +494,42 @@ function Pet() {
     if (id) preferences.setItem(CHAT_STORAGE, id);
     else preferences.removeItem(CHAT_STORAGE);
   }, [preferences]);
-  useEffect(() => { setChatIdState(preferences.getItem(CHAT_STORAGE) as PetChatId); }, [preferences]);
   useEffect(() => {
     if (selectedChatId && petChat === null) setChatId(null);
   }, [selectedChatId, petChat, setChatId]);
-  const askToOpen = useMutation(api.pet.askToOpen);
-  const claimOpen = useMutation(api.pet.claimOpen);
+  const client = useConvex();
+  const opening = useRef<{ timer?: number } | null>(null);
+  useEffect(() => () => {
+    window.clearTimeout(opening.current?.timer);
+    opening.current = null;
+  }, [key]);
   /**
-   * A page of the dashboard, in the browser, unlocked: in a dashboard tab
+   * The desktop app can take the link immediately. Otherwise, in a dashboard tab
    * already open, which takes it (components/dashboard/shell.tsx), or, when
    * none does in a moment, a new one. He claims it himself to open it, so it
    * is one or the other, never both. On another computer, always a new one there:
    * the tabs open elsewhere may be on Perry's computer, across the room.
    */
   const openPath = useCallback((path: string) => {
+    window.clearTimeout(opening.current?.timer);
+    const pending: { timer?: number } = {};
+    opening.current = pending;
     const openNew = () => {
+      if (opening.current !== pending) return;
       if (window.perryPet) window.perryPet.openDashboard(path);
       else window.open(path, "_blank");
     };
     if (paired) return openNew();
     void (async () => {
-      const request = await askToOpen({ key, path });
-      await new Promise((resolve) => window.setTimeout(resolve, TAB_CLAIMS_MS));
-      if (await claimOpen({ key, request })) openNew();
+      if (await window.perryPet?.openInApp?.(path) || opening.current !== pending) return;
+      const request = await client.mutation(api.pet.askToOpen, { key, path, ifWatching: true }, { waitForQueries: false });
+      if (opening.current !== pending) return;
+      if (request === null) return openNew();
+      pending.timer = window.setTimeout(() => {
+        void client.mutation(api.pet.claimOpen, { key, request }, { waitForQueries: false }).then((won) => { if (won) openNew(); }, openNew);
+      }, TAB_CLAIMS_MS);
     })().catch(openNew);
-  }, [key, paired, askToOpen, claimOpen]);
+  }, [key, paired, client]);
   /** A chat in his panel, maybe with something already typed. */
   const openChat = useCallback((id: PetChatId, text?: string) => {
     setChatId(id);
@@ -555,10 +574,11 @@ function Pet() {
   // What Perry raised on his own and is still open, with the button each carries. The server keeps what is open (and said it to the phone
   // once); here only the id of the one bubble is kept, so a pet started again within minutes of a notice says it once more.
   const notices = useOptionalQuery(api.notices.open, { key }, { missingOk: true }).value;
+  const respondNotice = useMutation(api.notices.respond);
   const dismissNotice = useMutation(api.notices.dismiss);
   const dismissUpcoming = useMutation(api.meetings.dismissUpcoming);
   const [noticeUp, setNoticeUp] = useState<{ id: Id<"sent">; until: number } | null>(null);
-  const freshNotice = notices?.find((notice) => now - notice.at < NOTICE_FRESH_MS)?.id;
+  const freshNotice = notices?.find((notice) => !notice.quiet && now - notice.at < NOTICE_FRESH_MS)?.id;
   useEffect(() => {
     if (freshNotice) setNoticeUp((before) => before?.id === freshNotice ? before : { id: freshNotice, until: Date.now() + NOTICE_SHOWS_MS });
   }, [freshNotice]);
@@ -589,29 +609,39 @@ function Pet() {
   // of the shell or the server on a timer of its own: he reports when something changes (he is shown or hidden, the screen
   // locks or unlocks, the computer sleeps or wakes, the window gains or loses focus, the Talk keys change, the connection
   // comes back), and the shell tells him when holding to talk starts or stops working (pet:hotkey-state).
-  // The one thing that cannot be pushed is that he is still there: the server counts a pet gone after 150 s without a
-  // report (convex/todos.ts), and no system tells an app when the owner goes idle. So a heartbeat, as slow as is safe
-  // (power.heartbeatMs: 60 to 110 s) and none at all while the screen is locked or the computer asleep.
+  // That he is still there the server knows from his open change stream (convex/lib/petLiveness.ts), so there is no
+  // heartbeat. What no system tells an app is when the owner goes idle or comes back: that is looked at here, on this
+  // computer, as often as is safe (every 30 s at most; not at all while the screen is locked or the computer
+  // asleep), and said to the server only when it changes.
   // Refused (this computer removed from Perry's Settings, or the key changed), he is locked out from then on.
   const [refused, setRefused] = useState<string | null>(null);
   if (refused) throw new Error(refused);
   const power = usePower();
   const deviceAway = power.locked || power.suspended;
-  const report = useRef<() => void>(() => {});
+  const report = useRef<(force?: boolean) => void>(() => {});
+  /** Whether the owner was active (idle under PET_ACTIVE_SECONDS) at the last report. */
+  const wasActive = useRef<boolean | null>(null);
+  /** Locked or asleep: the owner is away whatever the keyboard last said, and no poll runs to find it out. */
+  const awayNow = useRef(false);
+  useEffect(() => { awayNow.current = deviceAway; }, [deviceAway]);
   useEffect(() => {
     const bridge = window.perryPet;
     if (!bridge) return;
     let gone = false;
     let lastReport = 0;
-    report.current = () => {
-      // Events can come in bunches (focus and visibility together): one report serves them.
-      if (Date.now() - lastReport < 5_000) return;
+    report.current = (force) => {
+      // Events can come in bunches (focus and visibility together): one report serves them, unless it is forced (the screen locking must not be dropped for a blur just before it).
+      if (!force && Date.now() - lastReport < 5_000) return;
       lastReport = Date.now();
       void bridge.idleSeconds().catch(() => 0).then((seconds) => {
         if (gone) return;
-        idleNow.current = seconds;
-        return presence({ key, idleSeconds: seconds, talking: busy.current, ...reported(hotkeyNow.current, lookKeyNow.current, listenKeyNow.current, pasteKeyNow.current) });
+        const idle = awayNow.current ? Math.max(seconds, LOCKED_IDLE_SECONDS) : seconds;
+        idleNow.current = idle;
+        wasActive.current = idle < PET_ACTIVE_SECONDS;
+        return presence({ key, idleSeconds: idle, talking: busy.current, ...reported(hotkeyNow.current, lookKeyNow.current, listenKeyNow.current, pasteKeyNow.current) });
       }).catch((error: unknown) => {
+        // Not said: the next look at the owner's idle time says it.
+        wasActive.current = null;
         if (/dashboard key|removed from Perry/i.test(errorText(error))) setRefused(errorText(error));
       });
     };
@@ -638,11 +668,17 @@ function Pet() {
   }, [key, presence]);
   // Locking, unlocking, sleeping and waking are said the moment they happen; so is the connection coming back (the one catch-up).
   const online = connection === "connected";
-  useEffect(() => { report.current(); }, [deviceAway, online]);
+  useEffect(() => { report.current(true); }, [deviceAway, online]);
   useEffect(() => {
     if (!power.heartbeatMs || connection !== "connected") return;
-    const timer = window.setInterval(() => report.current(), power.heartbeatMs);
-    return () => window.clearInterval(timer);
+    let gone = false;
+    const timer = window.setInterval(() => {
+      void Promise.resolve(window.perryPet?.idleSeconds() ?? 0).catch(() => 0).then((seconds) => {
+        if (!gone && (seconds < PET_ACTIVE_SECONDS) !== wasActive.current) report.current();
+      });
+    // Local only (nothing leaves this computer unless it changed), and often enough that his word that the owner left is not late.
+    }, Math.min(power.heartbeatMs, 30_000));
+    return () => { gone = true; window.clearInterval(timer); };
   }, [power.heartbeatMs, connection]);
 
   // Something Perry added from a chat is news: he says so.
@@ -831,7 +867,6 @@ function Pet() {
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const off = window.perryPet?.onMeetingNotice?.((kind) => {
-      if (kind === "ready") setNod((count) => count + 1);
       if (kind !== "ask") return;
       clearTimeout(timer);
       setGlance(true);
@@ -877,35 +912,33 @@ function Pet() {
   }, [say]);
   useEffect(() => window.perryPet?.onLook?.(showShot), [showShot]);
 
-  // Perry asking to see the screen in a chat (convex/screen.ts): the picture is taken here, kept, and handed back.
-  const lookRequests = useQuery(api.screen.asked, window.perryPet ? { key } : "skip");
+  // Stop, pause, a lost turn and the desktop switch all withdraw this ID.
+  const desktopId = useQuery(api.screen.pending, window.perryPet ? { key } : "skip");
   const fulfilLook = useMutation(api.screen.fulfil);
-  const looking = useRef(new Set<string>());
   useEffect(() => {
-    for (const request of lookRequests ?? []) {
-      if (looking.current.has(request.id)) continue;
-      looking.current.add(request.id);
-      void (async () => {
-        try {
-          if (!window.perryPet?.look) throw new Error("This desktop pet is from before Perry could look at the screen; ask the owner to restart it (Quit from its tray icon, then turn it on again).");
-          const taken = await window.perryPet.look();
-          const picture = taken[request.which] ?? taken.screen ?? taken.window;
-          // Perry is told, and says so in the chat; the owner may be looking at him instead, so he says it too.
-          if (!picture && taken.needs) say("I couldn't see the screen", taken.error, 30_000);
-          if (!picture) throw new Error(taken.error ?? "The desktop pet could not take the picture.");
-          const kept = await keepPicture(picture.image);
-          await fulfilLook({ key, id: request.id, path: kept.path, name: picture.name });
-          if (mayRemark("looked")) say("I looked at your screen", request.why, 6000, undefined, { ambient: true });
-        } catch (error) {
-          await fulfilLook({ key, id: request.id, error: error instanceof Error ? error.message : String(error) }).catch(() => {});
-        }
-      })();
-    }
-  }, [lookRequests, key, fulfilLook, say, mayRemark]);
-  const lookNow = useCallback(async () => {
-    const taken = await window.perryPet?.look?.(true).catch((error: unknown) => ({ error: String(error) }));
-    if (taken) showShot(taken);
-  }, [showShot]);
+    const pet = window.perryPet;
+    if (!desktopId || !pet) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const id = desktopId;
+    void (async () => {
+      try {
+        if (!pet.desktop) throw new Error("Restart or update the desktop pet to use this computer.");
+        const reply = await pet.desktop(id);
+        if (signal.aborted || !reply) return;
+        const kept = reply.image ? await keepPicture(reply.image, signal) : null;
+        if (signal.aborted) return;
+        if (kept && mayRemark("looked")) say("I looked at your screen", undefined, 6000, undefined, { ambient: true });
+        await fulfilLook({ key, id, result: reply.result, path: kept?.path });
+      } catch (error) {
+        if (signal.aborted) return;
+        const message = error instanceof Error ? error.message.replace(/^Error invoking remote method .*?: (?:Error: )?/, "") : String(error);
+        if (message.includes("System Settings")) say("Perry needs permission", message, 30000);
+        await fulfilLook({ key, id, error: message }).catch(() => {});
+      }
+    })();
+    return () => { controller.abort(); pet.cancelDesktop?.(id); };
+  }, [desktopId, key, fulfilLook, say, mayRemark]);
 
   // The notes page. Listening starting anywhere (its round button, the Listen keys, the dashboard) brings him to it, so
   // the stop is where he looks; the header's Notes button only opens it.
@@ -959,7 +992,6 @@ function Pet() {
   }, [stopTalking]);
 
   const celebrateDone = (todo: TodoView) => {
-    setCheer((count) => count + 1);
     const streak = (board?.streak ?? 0) || 1;
     say("Done!", streak > 1 ? `${plural(streak, "day")} in a row` : undefined, 5000, undefined, { undo: () => attempt(setDone({ key, id: todo.id, done: false })) });
   };
@@ -1060,7 +1092,7 @@ function Pet() {
     const key = `${reply.id}:${reply.since}`;
     replyUp = { key, ms: REPLY_SHOWS_MS + (words.length + did.length) * REPLY_MS_PER_LETTER };
     ambient = true;
-    bubble = <Bubble title="Perry" detail={words} note={did || undefined} onOpen={() => openChat(reply.id)} onClose={() => setReply(null)}
+    bubble = <Bubble title={name} detail={words} note={did || undefined} onOpen={() => openChat(reply.id)} onClose={() => setReply(null)}
       onPointer={(on) => setPointerOn(on ? key : null)} />;
   } else if (working) {
     const writing = step?.label === "Writing the reply" && petStream;
@@ -1109,11 +1141,13 @@ function Pet() {
     ambient = true;
     urgent = noticeShown.kind === "health";
     bubble = (
-      <Bubble id="notice" title={NOTICE_HEADING[noticeShown.kind]} detail={noticeWords(noticeShown.text)} onClose={() => setNoticeUp(null)}>
+      <Bubble id="notice" title={noticeShown.choice ? "Your rhythm" : NOTICE_HEADING[noticeShown.kind]} detail={noticeWords(noticeShown.text)} onClose={() => setNoticeUp(null)}>
+        {noticeShown.choice && <BubbleButton primary onClick={() => attempt(respondNotice({ key, id: noticeShown.id, choice: true }))}>{noticeShown.choice}</BubbleButton>}
+        {noticeShown.offer && <BubbleButton primary onClick={() => { setNoticeUp(null); openPath("/chat"); }}>Review</BubbleButton>}
         {noticeShown.actions.map((action, index) => (
           <BubbleButton key={action.label} primary={index === 0} onClick={() => {
-            if (action.kind === "open") { setNoticeUp(null); openPath(noticePath(action)); }
-            else attempt(action.kind === "done" ? setDone({ key, id: action.todoId, done: true }) : pushBack({ key, id: action.todoId, minutes: action.minutes }));
+            if (action.kind === "open") setNoticeUp(null);
+            runNotice(noticeShown, action);
           }}>{action.label}</BubbleButton>
         ))}
         <BubbleButton onClick={() => { setNoticeUp(null); void dismissNotice({ key, id: noticeShown.id }).catch(() => {}); }}>Dismiss</BubbleButton>
@@ -1148,19 +1182,27 @@ function Pet() {
   useEffect(() => { if (!shownKey) setPointerOn(null); }, [shownKey]);
   useGoesBy(shownKey, shown?.ms ?? 0, pointerOn !== shownKey, dropReply);
 
-  // Off duty, as in the show: with nothing going on he naps, hat off; anything at all and the fedora goes back on.
+  // Follow quiet hours on the owner's clock, including on paired computers.
   // A meeting question (glance) wakes him too, so he can be seen to look up at it.
-  const onDuty = Boolean(bubble) || open || urgent || glance || Boolean(petChat?.isRunning) || voice.state !== "idle" || cheer !== cheerSeen.current;
+  const timezone = board?.timezone;
+  const minute = Math.floor(now / 60_000) * 60_000;
+  const quietHours = useMemo(() => timezone !== undefined && isQuiet(character?.quietHours, timezone, minute), [timezone, character?.quietHours, minute]);
+  const offDuty = character?.reactions && (quiet || quietHours);
+  const reaction = useReaction(board, meeting.written, meeting.loaded,
+    Boolean(character?.reactions && online && !pausedAt && !offDuty && power.restMs && !urgent && !failed
+      && !needs && !glance && !petChat?.isRunning && voice.state === "idle" && meeting.state.phase === "off"));
+  const outfit = useMemo(() => character?.outfits && timezone ? outfitFor(minute, timezone) : undefined, [character?.outfits, timezone, minute]);
+  const onDuty = reaction || Boolean(bubble) || open || urgent || glance || Boolean(petChat?.isRunning) || voice.state !== "idle" || cheer !== cheerSeen.current;
   if (onDuty) {
     // The time now, not the page's last (up to IDLE_TICK_MS old): his nap is counted from the end of what kept him up.
     lastBusy.current = Date.now();
     cheerSeen.current = cheer;
   }
   // Paused, he is off duty whatever else goes on, unless something needs the owner now.
-  const asleep = meeting.state.phase !== "off" ? false : pausedAt ? !urgent && !open : !onDuty && now - lastBusy.current >= NAP_AFTER_MS;
+  const asleep = meeting.state.phase !== "off" ? false : pausedAt ? !urgent && !open : !onDuty && now >= awakeUntil && (offDuty || now - lastBusy.current >= NAP_AFTER_MS);
   // The next moment what he shows changes: an approval expiring, a to-do coming up, late or worth a heads-up, a
   // bubble's time ending, his nap. Steps and the panel's own times are looked at more often while they show.
-  const moments: number[] = [lastBusy.current + NAP_AFTER_MS, quietUntil, updateNews ?? 0, limitNews?.until ?? 0, noticeUp?.until ?? 0, said?.until ?? 0];
+  const moments: number[] = [lastBusy.current + NAP_AFTER_MS, awakeUntil, quietUntil, updateNews ?? 0, limitNews?.until ?? 0, noticeUp?.until ?? 0, said?.until ?? 0];
   for (const item of approvals ?? []) moments.push(item.expiresAt);
   for (const todo of timed) {
     const due = todo.dueAt!;
@@ -1206,8 +1248,10 @@ function Pet() {
       onStart={startNotes} onStop={meeting.stop} onOpenApp={openPath} />
   ) : null;
   const runNotice = (notice: OpenNoticeView, action: OpenNoticeView["actions"][number]) => {
-    if (action.kind === "open") openPath(noticePath(action));
-    else attempt(action.kind === "done" ? setDone({ key, id: action.todoId, done: true }) : pushBack({ key, id: action.todoId, minutes: action.minutes }));
+    if (action.kind === "open") {
+      void respondNotice({ key, id: notice.id }).catch(() => {});
+      openPath(noticePath(action));
+    } else attempt(action.kind === "done" ? setDone({ key, id: action.todoId, done: true }) : pushBack({ key, id: action.todoId, minutes: action.minutes }));
   };
   const panel = (
     <Panel tab={tab} onTab={setTab} onClose={() => setOpen(false)}
@@ -1220,11 +1264,11 @@ function Pet() {
           onTakeNotes={(event) => { openNotes(); void meeting.start({ title: event.title, eventId: event.eventId }); }}
           onNotNow={(event) => void dismissUpcoming({ key, eventId: event.eventId }).catch(() => {})}
           onOpenReady={(id) => { setReadySeen(id); openNotes(id); }}
-          onNotice={runNotice} onDismissNotice={(notice) => void dismissNotice({ key, id: notice.id }).catch(() => {})}
+          onNotice={runNotice} onChoice={(notice) => attempt(respondNotice({ key, id: notice.id, choice: true }))} onDismissNotice={(notice) => void dismissNotice({ key, id: notice.id }).catch(() => {})}
           shown={bellOpen} onShown={setBellOpen} />
       }
       mode={meeting.state.phase === "listening" ? "call" : voice.state === "listening" ? "you" : petChat?.isRunning || voice.state === "transcribing" ? "busy" : "idle"}
-      menu={<PerryMenu voice={localVoice} onVoice={changeVoice} quiet={quiet} onQuiet={() => quietFor(quiet ? 0 : Date.now() + QUIET_MS)}
+      menu={<PerryMenu name={name} voice={localVoice} onVoice={changeVoice} quiet={quiet} onQuiet={() => quietFor(quiet ? 0 : Date.now() + QUIET_MS)}
         chat={tab === "chat" && !page ? chatId : null} onOpenPath={openPath} />}
       page={page}>
       {tab === "chat" ? (
@@ -1233,7 +1277,7 @@ function Pet() {
           onTalk={() => talk(false)} onTalkSend={() => void heard()} onTalkCancel={() => stopTalking()} onRetry={retryHeard} onSent={sentText} teachKeys={teachKeys}
           notice={firstWords ? "Well done! That's all it takes. Talk to me from anywhere." : undefined}
           learned={learned ? { text: learned.words.map(([, to]) => to).join(", "), undo: unlearn, dismiss: () => setLearned(null) } : null}
-          shot={shot} onShot={setShot} onLook={window.perryPet?.look ? () => void lookNow() : undefined} lookKeys={lookKey.hotkey} />
+          shot={shot} onShot={setShot} />
       )
         : <PetTodos board={board} now={now} onDone={celebrateDone} onAdded={(title, dueAt) => say(`Got it: ${title}`, dueAt ? dueLabel(dueAt) : undefined, 2500)} />}
     </Panel>
@@ -1241,7 +1285,7 @@ function Pet() {
   return (
     <Stage bubble={open ? panel : bubble}>
       <Body mood={meeting.state.phase === "listening" || voice.state === "listening" ? "listening" : urgent ? "urgent" : petChat?.isRunning || voice.state === "transcribing" ? "thinking" : "idle"}
-        asleep={asleep} cheer={cheer} glance={glance} nod={nod} badge={open ? 0 : waiting} onTouch={wake}
+        asleep={asleep} cheer={cheer} glance={glance} reaction={reaction} outfit={outfit} badge={open ? 0 : waiting} onTouch={wake}
         status={status}
         recording={!open && meeting.state.phase === "listening" && window.perryPet?.startMeeting ? elapsed : undefined}
         pose={voice.state === "idle" ? (step ?? awayStep)?.pose : undefined}
@@ -1254,7 +1298,7 @@ function Pet() {
 const standing = (state: HotkeyState) => ({ ...(state.hotkey ? { hotkey: state.hotkey } : {}), ...(state.error ? { error: state.error } : {}) });
 const reported = (talk: HotkeyState, look: HotkeyState, listen: HotkeyState, paste: HotkeyState) => {
   const { hotkey, error } = standing(talk);
-  return { ...(hotkey ? { hotkey } : {}), ...(error ? { hotkeyError: error } : {}), ...(talk.hold ? { hotkeyHold: talk.hold } : {}), keys: { look: standing(look), listen: standing(listen), paste: standing(paste) } };
+  return { desktop: window.perryPet?.desktopSupport, ...(hotkey ? { hotkey } : {}), ...(error ? { hotkeyError: error } : {}), ...(talk.hold ? { hotkeyHold: talk.hold } : {}), keys: { look: standing(look), listen: standing(listen), paste: standing(paste) } };
 };
 
 /** A line or two of a reply, for a bubble: its start, or while it is being written, its end. */
@@ -1309,6 +1353,17 @@ const PlaceContext = createContext<Place>(CORNER);
 function Stage({ bubble, children }: { bubble: ReactNode; children: ReactNode }) {
   const [place, setPlace] = useState(CORNER);
   useEffect(() => window.perryPet?.onPlace?.(setPlace), []);
+  // The window has room round him only while there is something to show in it (a bubble, the panel, a toast), and for a moment after the last has gone, so an exit is not cut short.
+  const { toasts } = useSonner();
+  const shown = Boolean(bubble) || toasts.length > 0;
+  const [roomy, setRoomy] = useState(shown);
+  if (shown && !roomy) setRoomy(true);
+  useEffect(() => window.perryPet?.room?.(roomy), [roomy]);
+  useEffect(() => {
+    if (shown) return;
+    const timer = window.setTimeout(() => setRoomy(false), 700);
+    return () => window.clearTimeout(timer);
+  }, [shown]);
   return (
     <PlaceContext.Provider value={place}>
       <main className="fixed inset-0 grid select-none overflow-hidden p-3" style={{ gridTemplateRows: `minmax(0, 1fr) auto ${-place.y}px` }}>
@@ -1400,39 +1455,41 @@ function BubbleButton({ primary, onClick, children }: { primary?: boolean; onCli
  * moves him, and dropped on the circle that shows at the bottom middle of the
  * screen while he is dragged, he hides.
  */
-function Body({ mood, pose, status, level = 0, asleep, cheer = 0, glance = false, nod = 0, badge = 0, recording, onClick, onTouch }: {
+function Body({ mood, pose, status, level = 0, asleep, cheer = 0, glance = false, reaction, outfit, badge = 0, recording, onClick, onTouch }: {
   mood: "idle" | "urgent" | "thinking" | "listening";
   /** Whether a step is going on (he is at work); what it is is in his bubble. */
   pose?: Pose;
   /** What is waiting on the owner, as the chip beside him: something needs them, a reply is ready, something failed. */
   status?: Status;
   level?: number;
-  /** Off duty: hat off, napping. */
+  /** Off duty, napping. */
   asleep: boolean;
   cheer?: number; badge?: number; onClick: () => void;
   /** Notes are being taken and his panel is shut: how long, under him, and a red dot on him. Clicking him opens the panel, where Stop is. */
   recording?: ReactNode;
-  /** Looking up at the Notetaker's pill; a nod when its notes are ready. */
-  glance?: boolean; nod?: number;
+  glance?: boolean;
+  reaction?: Reaction;
+  outfit?: PerryOutfit;
   /** Pressed on: he wakes. */
   onTouch?: () => void;
 }) {
   const ref = useRef<HTMLButtonElement>(null);
-  const reduced = useReducedMotion();
+  const reduced = usePetReducedMotion();
   const controls = useAnimationControls();
-  const [tip, setTip] = useState(false);
+  const [hopping, setHopping] = useState(false);
   const figure = useRef<PerryFigureHandle>(null);
   // Standing still: after `power.restMs` with no pointer over him, no new event and no change of what he is doing, his endless
   // loops (the rig's, and the bob below) stop. Hover cues and the animation of anything new still play, then he settles again.
   const power = usePower();
   const [resting, setResting] = useState(false);
   const last = useRef(0);
-  const forced = useRef(false);
-  forced.current = power.restMs === 0;
+  const forced = power.restMs === 0;
+  const stayStill = useRef(false);
+  stayStill.current = forced || reduced || asleep || Boolean(reaction);
   const stir = useCallback(() => {
     last.current = performance.now();
     // Locked, asleep or hot: he stays still whatever happens.
-    if (forced.current) return;
+    if (stayStill.current) return;
     figure.current?.wake();
     setResting(false);
   }, []);
@@ -1450,35 +1507,33 @@ function Body({ mood, pose, status, level = 0, asleep, cheer = 0, glance = false
   // Dragged, he goes from his spot, which is where the window is only while he stands in its corner.
   const place = useContext(PlaceContext);
 
-  // Woken, he hops, a little squashed, then up. His own
-  // moves (this, the cheer) play even where the system asks for less motion; only the endless bob stops.
+  // Woken, he hops unless the wake-up has its own cue.
   const wasAsleep = useRef(asleep);
   useEffect(() => {
     const woke = wasAsleep.current && !asleep;
     wasAsleep.current = asleep;
-    if (!woke) return;
+    if (reduced || forced) {
+      controls.stop();
+      controls.set({ y: 0, scaleX: 1, scaleY: 1 });
+      return;
+    }
+    if (!woke || reaction) return;
     void controls.start({
       y: [0, 0, -14, 0, -3, 0],
       scaleY: [1, 0.9, 1.08, 0.95, 1.02, 1],
       scaleX: [1, 1.08, 0.94, 1.04, 0.99, 1],
       transition: { duration: 0.75, times: [0, 0.3, 0.5, 0.7, 0.85, 1], ease: "easeOut" },
     });
-  }, [asleep, controls]);
+  }, [asleep, controls, reduced, reaction, forced]);
 
-  // Done: a hop, in the cheering pose.
+  // The first voice interaction still gets its own hop.
   useEffect(() => {
-    if (!cheer) return;
-    setTip(true);
-    const timer = setTimeout(() => setTip(false), 1100);
-    void controls.start({ y: [0, -26, 0, -8, 0], transition: { duration: 0.7, ease: "easeOut" } });
+    if (!cheer || forced) return;
+    setHopping(true);
+    const timer = setTimeout(() => setHopping(false), 1100);
+    if (!reduced) void controls.start({ y: [0, -26, 0, -8, 0], transition: { duration: 0.7, ease: "easeOut" } });
     return () => clearTimeout(timer);
-  }, [cheer, controls]);
-
-  // Notes ready: a small nod, smaller than the cheer's hop.
-  useEffect(() => {
-    if (!nod) return;
-    void controls.start({ y: [0, 4, 0, 3, 0], transition: { duration: 0.6, ease: "easeOut" } });
-  }, [nod, controls]);
+  }, [cheer, controls]); // Only a new cheer, never a change of motion preference.
 
   const down = (event: ReactPointerEvent<HTMLButtonElement>) => {
     if (event.button !== 0 || !event.isPrimary) return;
@@ -1531,15 +1586,14 @@ function Body({ mood, pose, status, level = 0, asleep, cheer = 0, glance = false
   // What he is doing, as the animation he plays: off duty, something failed, something needs the owner, a reply is
   // ready, at work, or just standing there. Dragged and waving are his own (figure).
   const rigPose: PerryPose = asleep ? "asleep" : status === "failed" ? "failed" : mood === "urgent" || glance || status === "needs" ? "needs-you"
-    : tip || status === "done" ? "done" : mood === "thinking" || pose ? "working" : "idle";
-  // Asleep, he breathes, even with less motion asked for; awake, the bob and fidgets stop then.
-  const bob = asleep ? { y: [0, 2, 0], scaleY: [1, 0.97, 1], transition: { duration: 4.5, repeat: Infinity, ease: "easeInOut" as const } }
-    : reduced ? undefined
+    : reaction ?? (hopping || status === "done" ? "done" : mood === "thinking" || pose ? "working" : "idle");
+  // At rest only the rig's occasional gestures move, and a reaction settles onto his paws once. A second perpetual
+  // bob would keep the whole window drawing.
+  const bob = asleep || reaction || reduced || mood === "idle" ? STILL
       // A few fidgets, then still: his bubble and badge go on saying it, and motion that never stops stops being seen.
       : mood === "urgent" ? { rotate: [0, -5, 5, -3, 0, 0, 0], y: [0, -4, 0, 0, 0, 0, 0], transition: { duration: 2.4, repeat: 2 } }
         : mood === "thinking" ? { rotate: [0, 3, 0, -3, 0], transition: { duration: 2.8, repeat: Infinity, ease: "easeInOut" as const } }
-          : mood === "listening" ? { y: -2, scale: 1 + level * 0.06, transition: { duration: 0.08 } }
-          : { y: [0, -3, 0], transition: { duration: 3.2, repeat: Infinity, ease: "easeInOut" as const } };
+          : { y: -2, scale: 1 + level * 0.06, transition: { duration: 0.08 } };
 
   // The pointer over him, his bubble or his panel, a key, or anything new for him to say.
   useEffect(() => {
@@ -1552,7 +1606,15 @@ function Body({ mood, pose, status, level = 0, asleep, cheer = 0, glance = false
     return () => { controller.abort(); unstir(); };
   }, [stir]);
   // What he is doing, or what is waiting on the owner, changed: he moves, and the clock starts again.
-  useLayoutEffect(() => { stir(); }, [stir, rigPose, mood, status, badge, glance, nod, cheer, asleep, Boolean(recording)]); // eslint-disable-line react-hooks/exhaustive-deps
+  const reacting = useRef(false);
+  useLayoutEffect(() => {
+    const settling = reacting.current && (rigPose === "idle" || rigPose === "done");
+    reacting.current = Boolean(reaction);
+    if (reaction || settling || asleep || forced || reduced) {
+      figure.current?.rest();
+      setResting(true);
+    } else stir();
+  }, [stir, rigPose, mood, status, badge, glance, reaction, cheer, asleep, reduced, power.restMs, Boolean(recording)]); // eslint-disable-line react-hooks/exhaustive-deps
   // Nothing for this long, and he stands still. One timer, set again when it wakes, and gone with him; none while he listens.
   useEffect(() => {
     if (resting || mood === "listening") return;
@@ -1593,10 +1655,10 @@ function Body({ mood, pose, status, level = 0, asleep, cheer = 0, glance = false
           onClick();
         }}
         className="block w-[104px] cursor-pointer touch-none rounded-3xl outline-none focus-visible:ring-3 focus-visible:ring-ring/40"
-        animate={resting && mood !== "urgent" ? STILL : bob}
+        animate={reduced || forced ? { ...STILL, transition: { duration: 0 } } : resting && mood !== "urgent" ? STILL : bob}
         style={{ transformOrigin: "50% 100%" }}
       >
-        <PerryFigure ref={figure} pose={rigPose} dim={asleep} className="pointer-events-none h-auto w-full" />
+        <PerryFigure ref={figure} pose={rigPose} outfit={outfit} still={forced} dim={asleep} className="pointer-events-none h-auto w-full" />
       </motion.button>
       </motion.div>
       <StatusBadge status={asleep ? undefined : status} />
@@ -1796,15 +1858,15 @@ function ResizeGrips({ size }: { size: Size }) {
 }
 
 /** His menu, his name: how talking works on this computer, keeping quiet for a while, and the way on to Perry himself. */
-function PerryMenu({ voice, onVoice, quiet, onQuiet, chat, onOpenPath }: { voice: LocalVoice; onVoice: (change: Partial<LocalVoice>) => void; quiet: boolean; onQuiet: () => void; chat: PetChatId; onOpenPath: (path: string) => void }) {
+function PerryMenu({ name, voice, onVoice, quiet, onQuiet, chat, onOpenPath }: { name: string; voice: LocalVoice; onVoice: (change: Partial<LocalVoice>) => void; quiet: boolean; onQuiet: () => void; chat: PetChatId; onOpenPath: (path: string) => void }) {
   const [microphones, setMicrophones] = useState<MediaDeviceInfo[]>([]);
   const load = () => void navigator.mediaDevices.enumerateDevices().then((devices) => setMicrophones(devices.filter((device) => device.kind === "audioinput" && device.deviceId !== "default" && device.deviceId !== "communications")), () => {});
   const here = Boolean(window.perryPet);
   return (
     <DropdownMenu onOpenChange={(open) => { if (open && here) load(); }}>
-      <DropdownMenuTrigger render={<button type="button" aria-label="Perry's menu" title="Voice, quiet for an hour, open Perry"
-        className="-my-0.5 -ml-1.5 inline-flex items-center gap-px rounded-lg py-px pr-1 pl-1.5 text-sm font-semibold tracking-[-0.01em] outline-none hover:bg-accent aria-expanded:bg-accent focus-visible:ring-3 focus-visible:ring-ring/40" />}>
-        Perry<ChevronDownIcon className="size-3.5 text-muted-foreground" aria-hidden />
+      <DropdownMenuTrigger render={<button type="button" aria-label={`${name}'s menu`} title="Voice, quiet for an hour, open Perry"
+        className="-my-0.5 -ml-1.5 inline-flex max-w-full items-center gap-px rounded-lg py-px pr-1 pl-1.5 text-sm font-semibold tracking-[-0.01em] outline-none hover:bg-accent aria-expanded:bg-accent focus-visible:ring-3 focus-visible:ring-ring/40" />}>
+        <span className="truncate">{name}</span><ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
       </DropdownMenuTrigger>
       <DropdownMenuContent data-solid align="start" className="w-[252px]">
         {here && (

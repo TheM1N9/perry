@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { WarmLink } from "../warm-link";
 import { useParams, useRouter } from "next/navigation";
 import { ArrowUpIcon, CheckIcon, ChevronDownIcon, CopyIcon, FileTextIcon, MailIcon, MessageSquareIcon, MicIcon, MoreHorizontalIcon, PencilIcon, PlusIcon, RefreshCwIcon, SearchIcon, SquareIcon, TextQuoteIcon, Trash2Icon, TriangleAlertIcon, VideoIcon, XIcon } from "lucide-react";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -163,7 +163,7 @@ function Commitments({ removing }: { removing: ReadonlySet<string> }) {
             <p className={cn("font-medium", item.todo?.done && "text-muted-foreground line-through")}>{item.owner && group.title === "Others" ? <span>{item.owner}: </span> : null}{item.text}</p>
             {item.quote && <p className="mt-0.5 text-sm text-muted-foreground">“{item.quote}”</p>}
             <p className="mt-0.5 text-xs text-muted-foreground">
-              <Link href={item.at !== undefined ? `/meetings/${item.meeting}?t=${item.at}` : `/meetings/${item.meeting}`} className="underline-offset-2 hover:underline">{item.title}</Link>
+              <WarmLink href={item.at !== undefined ? `/meetings/${item.meeting}?t=${item.at}` : `/meetings/${item.meeting}`} className="underline-offset-2 hover:underline">{item.title}</WarmLink>
               {" · "}{new Date(item.startedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}{item.at !== undefined ? ` · ${clockOf(item.at)}` : ""}
             </p>
           </div>
@@ -192,15 +192,15 @@ function SearchResults({ q, removing }: { q: string; removing: ReadonlySet<strin
     <p role="status" className="mb-1 text-xs text-muted-foreground">{results.length === 1 ? "1 meeting" : `${results.length}${shown?.more ? "+" : ""} meetings`}</p>
     <List label="Search results">{results.map((meeting) => <li key={meeting.id} className="py-4">
       <div className="flex items-baseline gap-3">
-        <Link href={`/meetings/${meeting.id}`} className="min-w-0 truncate font-medium underline-offset-2 hover:underline"><Marked text={meeting.title} q={q} /></Link>
+        <WarmLink href={`/meetings/${meeting.id}`} className="min-w-0 truncate font-medium underline-offset-2 hover:underline"><Marked text={meeting.title} q={q} /></WarmLink>
         <time dateTime={new Date(meeting.startedAt).toISOString()} className="shrink-0 text-xs tabular-nums text-muted-foreground">{new Date(meeting.startedAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })} · {timeOf(meeting.startedAt)}</time>
       </div>
       {meeting.note && <p className="mt-1 text-sm text-muted-foreground"><Marked text={meeting.note} q={q} /></p>}
       {meeting.said.length > 0 && <ul className="mt-1.5 space-y-0.5">{meeting.said.map((said, index) => <li key={`${said.startMs}-${index}`}>
-        <Link href={`/meetings/${meeting.id}?t=${said.startMs}`} className="-mx-2 flex items-baseline gap-3 rounded-md px-2 py-1 text-sm hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:outline-none">
+        <WarmLink href={`/meetings/${meeting.id}?t=${said.startMs}`} className="-mx-2 flex items-baseline gap-3 rounded-md px-2 py-1 text-sm hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:outline-none">
           <span className="w-12 shrink-0 text-xs tabular-nums text-muted-foreground">{clockOf(said.startMs)}</span>
           <span className="min-w-0"><span className="text-xs font-medium text-muted-foreground">{said.source === "you" ? "You" : "Others"}: </span><Marked text={said.snippet} q={q} /></span>
-        </Link>
+        </WarmLink>
       </li>)}</ul>}
       {meeting.moreSaid > 0 && <p className="mt-1 text-xs text-muted-foreground">{meeting.moreSaid} more in the transcript</p>}
     </li>)}</List>
@@ -221,7 +221,7 @@ function MeetingRow({ meeting }: { meeting: MeetingSummary }) {
     <time dateTime={new Date(meeting.startedAt).toISOString()} className="w-16 shrink-0 text-xs tabular-nums text-muted-foreground">{timeOf(meeting.startedAt)}</time>
     <div className="min-w-0 flex-1">
       {/* The whole row opens it; the link's box is stretched over the row. */}
-      <Link href={`/meetings/${meeting.id}`} className="font-medium underline-offset-2 outline-none after:absolute after:inset-0 after:rounded-md group-hover:underline focus-visible:after:ring-2 focus-visible:after:ring-ring">{meeting.title}</Link>
+      <WarmLink href={`/meetings/${meeting.id}`} className="font-medium underline-offset-2 outline-none after:absolute after:inset-0 after:rounded-md group-hover:underline focus-visible:after:ring-2 focus-visible:after:ring-ring">{meeting.title}</WarmLink>
       {meeting.preview && <p className="mt-0.5 truncate text-sm text-muted-foreground">{meeting.preview}</p>}
     </div>
     <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
@@ -237,13 +237,15 @@ function EventBrief({ eventId }: { eventId: string }) {
   const brief = useQuery(api.meetings.brief, { key, eventId });
   if (brief === undefined) return <Skeleton className="mt-3 h-20 w-full rounded-xl" />;
   if (brief === null) return null;
-  const empty = !brief.agenda && !brief.before.length && !brief.open.length;
+  const empty = !brief.agenda && !brief.people.length && !brief.before.length && !brief.open.length;
   return <section aria-label="Brief" className="mt-3 rounded-xl border bg-card p-3.5 text-sm">
     {empty && <p className="text-muted-foreground">Nothing from earlier meetings with these people.</p>}
     {brief.agenda && <div><h3 className="text-xs font-medium text-muted-foreground">About</h3><p className="mt-0.5">{brief.agenda}</p></div>}
+    {brief.people.length > 0 && <div className="mt-3 first:mt-0"><h3 className="text-xs font-medium text-muted-foreground">People</h3>
+      {brief.people.map((line, i) => <p className="mt-1" key={i}>{line}</p>)}</div>}
     {brief.before.length > 0 && <div className="mt-3 first:mt-0"><h3 className="text-xs font-medium text-muted-foreground">Last time</h3>
       <ul className="mt-0.5 grid gap-1.5">{brief.before.map((meeting) => <li key={meeting.id}>
-        <Link href={`/meetings/${meeting.id}`} className="font-medium underline-offset-2 hover:underline">{meeting.title}</Link>
+        <WarmLink href={`/meetings/${meeting.id}`} className="font-medium underline-offset-2 hover:underline">{meeting.title}</WarmLink>
         <span className="text-xs text-muted-foreground"> · {new Date(meeting.startedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</span>
         {meeting.decisions.length > 0 && <ul className="mt-0.5 list-disc pl-5 text-muted-foreground">{meeting.decisions.map((line, index) => <li key={index}>{line}</li>)}</ul>}
       </li>)}</ul></div>}
@@ -263,7 +265,7 @@ function LiveMeeting({ meeting }: { meeting: MeetingSummary & { stopAsked?: true
       <p className="truncate font-medium">{meeting.title}</p>
       <p className="text-xs text-muted-foreground">{listening ? "Recording" : statusOf.asked} · <span className="tabular-nums" ref={tickText((now) => clockOf(now - meeting.startedAt))} /></p>
     </div>
-    <Button size="sm" variant="outline" render={<Link href={`/meetings/${meeting.id}`} />}>Open</Button>
+    <Button size="sm" variant="outline" render={<WarmLink href={`/meetings/${meeting.id}`} />}>Open</Button>
     {listening && <ActionButton size="sm" variant="destructive" disabled={meeting.stopAsked} action={() => stop({ key, id: meeting.id })}><SquareIcon className="fill-current" />{meeting.stopAsked ? "Stopping…" : "Stop"}</ActionButton>}
   </section>;
 }
@@ -314,12 +316,12 @@ function ComingUp() {
     {data.calendar?.error && <p role="status" className="mt-3 text-sm text-destructive">{data.calendar.error}</p>}
     <p className="mt-3 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
       {sources.length > 0 ? <>{names}{data.calendar && <> · checked <RelativeTime at={data.calendar.at} /></>}</>
-        : <>Connect Google Calendar or Outlook to see what’s coming up. <Link href="/apps/connectors" className="font-medium text-foreground underline-offset-2 hover:underline">Connect calendars</Link></>}
+        : <>Connect Google Calendar or Outlook to see what’s coming up. <WarmLink href="/apps/connectors" className="font-medium text-foreground underline-offset-2 hover:underline">Connect calendars</WarmLink></>}
       <span aria-hidden>·</span>
       <button type="button" disabled={refreshing} onClick={() => void refreshNow()} className="inline-flex items-center gap-1 rounded-sm underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60">
         {refreshing ? <Spinner className="size-3" /> : <RefreshCwIcon className="size-3" aria-hidden />}Refresh
       </button>
-      {!data.enabled && <><span aria-hidden>·</span><span>Desktop heads-ups are off in <Link href="/settings/desktop-pet" className="underline-offset-2 hover:text-foreground hover:underline">Settings</Link></span></>}
+      {!data.enabled && <><span aria-hidden>·</span><span>Desktop heads-ups are off in <WarmLink href="/settings/desktop-pet" className="underline-offset-2 hover:text-foreground hover:underline">Settings</WarmLink></span></>}
     </p>
   </section>;
 }
@@ -329,7 +331,7 @@ export function MeetingScreen() {
   const { id } = useParams<{ id: string }>()!;
   const meeting = useQuery(api.meetings.get, { key, id });
   if (meeting === undefined) return <Page title="Meeting"><ListSkeleton rows={4} /></Page>;
-  if (!meeting) return <Page title="Meeting"><EmptyState title="This meeting isn’t here" action={<Button render={<Link href="/meetings" />}>Meetings</Button>}>It may have been deleted, or no computer answered the listening request. Check that the Perry desktop app is open.</EmptyState></Page>;
+  if (!meeting) return <Page title="Meeting"><EmptyState title="This meeting isn’t here" action={<Button render={<WarmLink href="/meetings" />}>Meetings</Button>}>It may have been deleted, or no computer answered the listening request. Check that the Perry desktop app is open.</EmptyState></Page>;
   return <MeetingDetail key={meeting.id} meeting={meeting} />;
 }
 
@@ -428,7 +430,7 @@ function MeetingDetail({ meeting }: { meeting: MeetingView }) {
           <DropdownMenuItem disabled={live || writing} onClick={() => setRewriting(true)}><RefreshCwIcon />{meeting.status === "failed" ? "Retry write-up…" : "Write up again…"}</DropdownMenuItem>
           <DropdownMenuItem disabled={meeting.status !== "done"} onClick={openFollowUp}><MailIcon />Draft follow-up…</DropdownMenuItem>
           <DropdownMenuItem onClick={() => void attempt(askPerry)}><MessageSquareIcon />Ask Perry</DropdownMenuItem>
-          {note && <DropdownMenuItem render={<Link href={noteHref(note.id)} />}><FileTextIcon />Edit in Brain</DropdownMenuItem>}
+          {note && <DropdownMenuItem render={<WarmLink href={noteHref(note.id)} />}><FileTextIcon />Edit in Brain</DropdownMenuItem>}
           <DropdownMenuItem onClick={() => void copyTranscript().catch((error) => error instanceof Error && error.message === NO_SPEECH ? toast.info(NO_SPEECH) : toast.error(errorText(error)))}><CopyIcon />Copy transcript</DropdownMenuItem>
           <DropdownMenuSeparator />
           {/* Deleted with Undo (undo-remove.ts): the transcript and its notes page go once the Undo runs out. */}
@@ -439,7 +441,7 @@ function MeetingDetail({ meeting }: { meeting: MeetingView }) {
         </DropdownMenuContent>
       </DropdownMenu>
     </>}>
-      <Link href="/meetings" className="text-muted-foreground hover:text-foreground">Meetings</Link>
+      <WarmLink href="/meetings" className="text-muted-foreground hover:text-foreground">Meetings</WarmLink>
       <span className="text-muted-foreground/60" aria-hidden>/</span>
       <span className="truncate">{meeting.title}</span>
     </TopBar>
@@ -613,7 +615,7 @@ function ChatPanel({ meeting, onMoment, onClose }: { meeting: MeetingView; onMom
   }, [meetingId, onMoment]);
   const header = <div className="flex h-12 shrink-0 items-center gap-2 px-4">
     <h2 className="flex-1 text-sm font-semibold">Chat</h2>
-    {chatId && <Button size="xs" variant="ghost" className="text-muted-foreground" nativeButton={false} render={<Link href={`/chat/${chatId}`} />}>Open in Chats</Button>}
+    {chatId && <Button size="xs" variant="ghost" className="text-muted-foreground" nativeButton={false} render={<WarmLink href={`/chat/${chatId}`} />}>Open in Chats</Button>}
     <Button variant="ghost" size="icon-sm" aria-label="Close chat" onClick={onClose}><XIcon /></Button>
   </div>;
   const embed = useMemo<ChatEmbed | undefined>(() => chatId === undefined ? undefined : {

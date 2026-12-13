@@ -9,7 +9,7 @@ import { spawn } from "node:child_process";
 const [modelsDir, language, model] = process.argv.slice(2);
 let decoder;
 process.on("disconnect", () => { decoder?.kill(); process.exit(1); });
-process.once("message", async ({ audio, write, state, people, owner }) => {
+process.once("message", async ({ vocabulary, audio, write, state, people, owner }) => {
   try {
     const samples = await new Promise((done, fail) => {
       const ffmpeg = spawn(process.env.PERRY_FFMPEG ?? "ffmpeg", ["-v", "error", "-read_ahead_limit", "-1", "-i", "cache:pipe:0", "-t", "721", "-ac", "1", "-ar", "16000", "-f", "f32le", "pipe:1"], { windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
@@ -36,7 +36,7 @@ process.once("message", async ({ audio, write, state, people, owner }) => {
       const { env } = await import("@huggingface/transformers");
       env.allowRemoteModels = false;
       const { transcribe } = await import("../pet/whisper.js");
-      writer = (slice) => transcribe(modelsDir, slice, undefined, { language, model });
+      writer = (slice) => transcribe(modelsDir, slice, undefined, { language, model, vocabulary });
     }
     // The meeting's speakers so far, the people to know by voice, and (a phone has only the one microphone) the owner's own.
     const cluster = clusterer({ state, people: (people ?? []).map((person) => ({ name: person.name, vector: Float32Array.from(person.vector) })), owner: owner ? Float32Array.from(owner) : null, allowOwner: true });

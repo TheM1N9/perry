@@ -10,8 +10,10 @@ import type { Id } from "@/convex/_generated/dataModel";
 import type { EngineUpdating, EngineView } from "@/convex/engines";
 import { ACCESS_HINTS, ACCESS_LABELS, ACCESSES, type Access } from "@/convex/lib/commands";
 import { SIGN_IN_LABELS, type EngineKind, type EngineUpdate, type LoginInteraction } from "@/convex/lib/engines";
-import type { PetPower, PetTheme } from "@/convex/pet";
+import type { NoticeClass } from "@/convex/lib/notices";
+import type { PetCorner, PetPower, PetTheme } from "@/convex/pet";
 import type { SecretName } from "@/convex/secrets";
+import { Knowledge } from "./knowledge";
 import type { SettingsSection } from "@/lib/settings";
 import { ago, errorText, useNow } from "@/lib/format";
 import { DEVICE_REFUSAL, useSession } from "@/lib/session";
@@ -52,23 +54,30 @@ import { DefaultEngine, GuestEngine, isConnected } from "./engine-default";
 import { dashboardAnalyticsAllowed, setDashboardAnalyticsConsent } from "@/lib/analytics";
 import { ActionButton, attempt, CodeDisplay, CommandLine, EmptyState, InfoTip, List, ListSkeleton, SecretInput, Section, SettingRow, SettingRows, StatusBadge } from "../common";
 import { Internet } from "./internet";
+import { YourRhythm } from "./rhythm";
 import { ChatRetention } from "../chat-retention";
+import { Writing } from "./writing";
 
 /**
  * What each section of Settings holds (lib/settings.ts names them and puts
  * them in groups). Each key sits beside what it unlocks; the Composio key is
- * with the connectors, in Apps & skills. People has pages of its own (people.tsx).
+ * under Advanced, in Connected apps (the connectors link there). People has pages of its own (people.tsx).
  */
 const SECTIONS: Record<Exclude<SettingsSection, "people">, () => ReactNode> = {
-  general: () => <><YourAssistant /><Preferences /><Updates /></>,
+  knowledge: Knowledge,
+  general: () => <><Preferences /><Updates /></>,
   engines: () => <EnginesSection />,
   devices: () => <DevicesSection />,
-  access: () => <><NewChatAccess /><ApprovalRules /><RecentRequests /></>,
+  access: () => <><NewChatAccess /><RecentRequests /></>,
+  "approval-rules": ApprovalRules,
   chats: () => <><FollowUpSettings /><ChatRetention /></>,
+  writing: () => <Writing />,
   notifications: () => <Manners />,
+  rhythm: () => <YourRhythm />,
   telegram: () => <Telegram />,
   whatsapp: () => <WhatsApp />,
-  "desktop-pet": () => <><DesktopPet /><Shortcuts /><MeetingSettings groqKey={<KeyRow name="GROQ_API_KEY" className="mt-3 border-t" />} /></>,
+  "desktop-pet": () => <><YourAssistant /><DesktopPet /><PetVoice /><Shortcuts /><MeetingSettings groqKey={<KeyRow name="GROQ_API_KEY" className="mt-3 border-t" />} /></>,
+  composio: () => <Section title="Composio" description="The key Perry connects your apps with. Saving or clearing it starts the connectors over."><KeyRow name="COMPOSIO_API_KEY" className="pt-0" /></Section>,
   activity: () => <Activity />,
   internet: () => <Internet />,
   logins: () => <Logins />,
@@ -98,14 +107,14 @@ function EnginesSection() {
   return <><DefaultEngine /><GuestEngine /><Engines /><PerryUsed /></>;
 }
 
-/** Settings → Devices: what is paired, the computers Perry works on, and sync. Shown together, as Engines is, so a jump to Sync lands on it. */
+/** Start the network checks alongside the device list. Wait for the lists before placing the Sync jump target. */
 function DevicesSection() {
   const { dashboardKey } = useSession();
   const devices = useQuery(api.devices.list, { key: dashboardKey });
   const compute = useQuery(api.dashboard.getCompute, { key: dashboardKey });
   const sync = useQuery(api.sync.status, { key: dashboardKey });
-  if (devices === undefined || compute === undefined || sync === undefined) return <div aria-busy data-section-loading><ListSkeleton rows={4} /></div>;
-  return <><Devices /><Computers /><SyncDevices /></>;
+  const loading = devices === undefined || compute === undefined || sync === undefined;
+  return <><Devices />{loading ? <div aria-busy data-section-loading><ListSkeleton rows={4} /></div> : <><Computers /><SyncDevices /></>}</>;
 }
 
 /**
@@ -572,6 +581,7 @@ const LIMITS = [
 /** Perry's own notices, each its own switch (convex/lib/notices.ts). None counts against the daily limit; a call holds all but the first. */
 const NOTICE_SWITCHES = [
   { kind: "health", label: "Problems", tip: "When Perry can't work until you act: an engine signed out or out of plan, a connector to sign in again, your computer offline for long." },
+  { kind: "recap", label: "Weekly recap", tip: "A look back at last week, on Monday at your brief time or when Perry is next available." },
   { kind: "brief", label: "Daily brief", tip: "What is on today, once a day: meetings, overdue and undated to-dos, what waits on you. Nothing is sent on a day with nothing on." },
   { kind: "headsUp", label: "Heads-ups", tip: "A meeting moved or cancelled, its brief a few minutes before it starts, what to follow up after one, and a to-do from a call that is overdue." },
   { kind: "news", label: "Good news", tip: "A problem fixed, or a long task finished." },
@@ -601,7 +611,7 @@ function Manners() {
   const briefLatest = useRef(briefAt);
   useEffect(() => { if (manners) { briefLatest.current = manners.briefAt; setBriefAt(manners.briefAt); } }, [manners?.briefAt]);
   const setNotices = useMutation(api.dashboard.setNotices);
-  const notices = (next: { notices?: Partial<Record<"health" | "brief" | "headsUp" | "news", boolean>>; quietImportant?: boolean; briefAt?: string }, success: string) =>
+  const notices = (next: { notices?: Partial<Record<NoticeClass, boolean>>; quietImportant?: boolean; briefAt?: string }, success: string) =>
     void setNotices({ key: dashboardKey, ...next }).then(() => toast.success(success), (cause) => toast.error(errorText(cause)));
   const limit = manners?.dailyLimit;
   const hours =(on: boolean, start = latest.current.start, end = latest.current.end) => on ? { quietHours: { start, end } } : {};
@@ -638,10 +648,11 @@ function Manners() {
           <SettingRow key={item.kind} label={item.label} tip={item.tip} htmlFor={`notice-${item.kind}`}
             control={<Switch id={`notice-${item.kind}`} checked={manners?.notices[item.kind] !== false} disabled={!manners} aria-label={item.label}
               onCheckedChange={(on) => notices({ notices: { [item.kind]: on } }, `${item.label} ${on ? "on" : "off"}.`)} />}>
-            {item.kind === "brief" && manners && manners.notices.brief !== false && <div className="mt-3 flex flex-wrap items-center gap-3">
-              <span className="text-sm text-muted-foreground">Sent at</span>
-              <TimePicker aria-label="Daily brief time" value={briefAt} onValueChange={(next) => { briefLatest.current = next; setBriefAt(next); }}
-                onBlur={() => { if (briefLatest.current !== manners?.briefAt) notices({ briefAt: briefLatest.current }, `Daily brief at ${briefLatest.current}.`); }} />
+            {manners && (item.kind === "brief" ? manners.notices.brief : item.kind === "recap" && !manners.notices.brief && manners.notices.recap) && <div className="mt-3 flex flex-wrap items-center gap-3">
+              <span className="text-sm text-muted-foreground">{manners.rhythm?.enabled && !manners.rhythm.fixedBrief ? "Automatic" : "Brief and recap time"}</span>
+              <TimePicker aria-label="Brief and recap time" value={briefAt} onValueChange={(next) => { briefLatest.current = next; setBriefAt(next); }}
+                onBlur={() => { if (briefLatest.current !== manners?.briefAt) notices({ briefAt: briefLatest.current }, `Brief and recap time set to ${briefLatest.current}.`); }} />
+              <Link href="/settings/rhythm" className="text-xs text-muted-foreground underline underline-offset-4">Your rhythm</Link>
             </div>}
           </SettingRow>
         ))}
@@ -651,12 +662,46 @@ function Manners() {
   );
 }
 
-/** Perry on the desktop: the platypus, turned on or off here. */
+const CORNERS = [
+  { value: "top-left", label: "Top left" }, { value: "top-right", label: "Top right" },
+  { value: "bottom-left", label: "Bottom left" }, { value: "bottom-right", label: "Bottom right" },
+] as const;
+
+function CharacterChoice({ setting, label, description }: {
+  setting: "outfits" | "reactions" | "sounds" | "sendsAtOnce"; label: string; description?: string;
+}) {
+  const { dashboardKey: key } = useSession();
+  const character = useQuery(api.pet.character, { key });
+  const save = useMutation(api.pet.setCharacter);
+  const id = `pet-${setting}`;
+  return <SettingRow label={label} htmlFor={id} description={description}
+    control={<Switch id={id} checked={character?.[setting] ?? true} disabled={!character}
+      aria-describedby={description ? `${id}-description` : undefined}
+      onCheckedChange={(enabled) => void save({ key, setting, enabled }).catch((cause) => toast.error(errorText(cause)))} />} />;
+}
+
+function PetVoice() {
+  return (
+    <Section title="Voice" description="On Perry’s computer. Choose a microphone from the menu under his name.">
+      <SettingRows>
+        <CharacterChoice setting="sounds" label="Sounds when listening" />
+        <CharacterChoice setting="sendsAtOnce" label="Send what I say right away" description="Turn off to review dictation before sending." />
+      </SettingRows>
+    </Section>
+  );
+}
+
+/** The desktop pet on Perry's own computer. */
 function DesktopPet() {
   const { dashboardKey } = useSession();
   const pet = useQuery(api.pet.status, { key: dashboardKey });
   const setTheme = useAction(api.pet.setTheme);
   const setPower = useAction(api.pet.setPower);
+  const setCorner = useAction(api.pet.setCorner);
+  const [pickedCorner, setPickedCorner] = useState<{ from: PetCorner | "custom"; to: PetCorner } | null>(null);
+  // A subsequent drag or a change from another dashboard supersedes the local choice.
+  if (pickedCorner && pet?.corner !== pickedCorner.from) setPickedCorner(null);
+  const corner = pickedCorner?.to ?? pet?.corner;
   const [pickedPower, setPickedPower] = useState<PetPower | null>(null);
   const power = pickedPower ?? pet?.power;
   const screenLook = useQuery(api.screen.getSetting, { key: dashboardKey });
@@ -668,6 +713,18 @@ function DesktopPet() {
     <Section title="Desktop pet">
       <SettingRows>
         <PetControl />
+        <SettingRow label="Screen position" description="Choose a corner on the main screen or drag Perry anywhere."
+          control={<Select modal={false} items={CORNERS} value={corner === "custom" ? null : corner ?? null} disabled={!pet}
+            onValueChange={(value) => {
+              if (!value || !pet) return;
+              setPickedCorner({ from: pet.corner, to: value });
+              void setCorner({ key: dashboardKey, corner: value }).catch((cause) => { setPickedCorner(null); toast.error(errorText(cause)); });
+            }}>
+            <SelectTrigger aria-label="Screen position" className="min-h-11 w-40 sm:min-h-9"><SelectValue placeholder={corner === "custom" ? "Custom" : "Loading…"} /></SelectTrigger>
+            <SelectContent>{CORNERS.map(({ value, label }) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent>
+          </Select>} />
+        <CharacterChoice setting="outfits" label="Seasonal outfits" description="A December scarf and a gold star on December 31 and January 1." />
+        <CharacterChoice setting="reactions" label="Reactions" description="Perry cheers when you clear your list, tips his hat after meetings with no open promises and naps during quiet hours." />
         <SettingRow label="Pet theme" tip="This computer only. Others follow their system theme."
           control={<ThemeChoice<PetTheme> label="Pet theme" value={theme} onChange={(value) => {
             setPicked(value);
@@ -684,10 +741,10 @@ function DesktopPet() {
               <ToggleGroupItem key={value} value={value} className="min-h-11 rounded-md px-2.5 text-sm text-muted-foreground hover:bg-transparent aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm sm:min-h-8">{name}</ToggleGroupItem>
             ))}
           </ToggleGroup>} />
-        <SettingRow label="Screen access in chats" htmlFor="screen-look" tip="Perry may look when a question needs it. Captures show in the chat."
+        <SettingRow label="Screen access in chats" htmlFor="screen-look" tip="Perry can see your screen and use apps. Ask and Auto request approval for each step. Full acts directly. Stop ends control. Screenshots appear in chat."
           control={<Switch id="screen-look" checked={screenLook ?? true} disabled={screenLook === undefined}
             onCheckedChange={(enabled) => void setScreenLook({ key: dashboardKey, enabled }).then(
-              () => toast.success(enabled ? "Perry can look at your screen when a question needs it." : "Perry sees the screen only when you show him."),
+              () => toast.success(enabled ? "Perry can see your screen and use apps in chats." : "Perry sees the screen only when you show him."),
               (cause) => toast.error(errorText(cause)))} />} />
       </SettingRows>
       <PetDevices />
@@ -760,8 +817,8 @@ function ThemeChoice<Value extends string>({ label, value, onChange }: { label: 
 
 /**
  * One service key, entered beside what it unlocks: the Telegram bot token in
- * Telegram, the Gemini API key with the engines, the Composio key with the
- * connectors. A key entered here is write-only: it is saved on this computer,
+ * Telegram, the Gemini API key with the engines, the Composio key under
+ * Settings › Connected apps. A key entered here is write-only: it is saved on this computer,
  * and nothing reads one back to the page. You see whether it is set, where it
  * came from, and its last four characters. One saved here overrides one in
  * .env.local; clearing it falls back to that one.

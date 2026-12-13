@@ -31,6 +31,7 @@ import { ENGINE_LABELS, type EngineKind } from "@/convex/lib/engines";
 import { noteHref } from "@/convex/lib/notes";
 import { describeUsage, limitWarning } from "@/convex/lib/usage";
 import { copyText, errorText, timeOf } from "@/lib/format";
+import { visibleInterval } from "@/lib/visible-interval";
 import { cn } from "@/lib/utils";
 import { ACTIVE_CHAT, useSession } from "@/lib/session";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -77,6 +78,8 @@ import { useUpdateRestarting } from "../update-run";
 
 /** Only a task's own chat needs it, so it loads with one (it brings the Board's answers and forms). */
 const TaskBar = dynamic(() => import("../task-bar").then((module) => module.TaskBar), { ssr: false });
+
+const PerryLive = dynamic(() => import("./perry-live"), { ssr: false });
 
 const messageKey = (message: ChatMessage) => message.id;
 const agentKey = (agent: ChatAgent) => agent.id;
@@ -185,8 +188,6 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
   // A blink of the connection is nothing; a few seconds out of reach is worth saying.
   const connection = useConnection();
   const updating = useUpdateRestarting();
-  const connectionNow = useRef(connection);
-  useLayoutEffect(() => { connectionNow.current = connection; }, [connection]);
   // When it was last in touch, said with "Offline": what is on screen is what Perry had then.
   const [offline, setOffline] = useState<number | null>(null);
   useEffect(() => {
@@ -257,7 +258,17 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
   /** Messages not confirmed sent yet, by request id (chat-store.ts keeps them on disk too); each leaves once listed or discarded. */
   const outbox = useRef(new Map<string, OutboxJob>());
   const newChatRequest = useRef(new Map<string, string>());
-  const { setPaused } = usePause();
+  const { setPaused, paused } = usePause();
+  // The first send replaces /chat with its new id. Only that transition keeps voice mode active.
+  const [voiceSession, setVoiceSession] = useState<{ scope: string; created?: string; typing?: boolean } | null>(null);
+  // A quiet event stream reconnects routinely. Hold new turns until connected and end voice only on sustained outages.
+  // A meeting's query can publish its first chat id before createChat resolves. Its request id
+  // identifies that particular meeting even while the draft scope changes.
+  const openingMeeting = embed?.chatId && voiceSession?.scope === `new:${embed.requestId}`;
+  const live = voiceSession && !paused && offline === null &&
+    (voiceSession.scope === draftScope || voiceSession.created === draftScope || !!openingMeeting);
+  if (voiceSession && !live) setVoiceSession(null);
+  else if (live && voiceSession.scope !== draftScope) setVoiceSession({ scope: draftScope, typing: voiceSession.typing });
   const stopChat = useMutation(api.dashboard.stopChat);
   const compactChat = useAction(api.dashboard.compactChat);
   const registerAttachment = useMutation(api.dashboard.registerAttachment);
@@ -284,8 +295,7 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
   const [suggestClock, setSuggestClock] = useState(() => Math.floor(Date.now() / SUGGESTION_REFRESH_MS));
   useEffect(() => {
     if (selectedId || embed) return;
-    const timer = setInterval(() => setSuggestClock(Math.floor(Date.now() / SUGGESTION_REFRESH_MS)), SUGGESTION_REFRESH_MS);
-    return () => clearInterval(timer);
+    return visibleInterval(() => setSuggestClock(Math.floor(Date.now() / SUGGESTION_REFRESH_MS)), SUGGESTION_REFRESH_MS);
   }, [selectedId, embed]);
   const suggestedNow = useQuery(api.suggestions.forNewChat, selectedId || embed ? "skip" : { key: dashboardKey, at: suggestClock });
   // The clock's tick is a new query that answers a moment later; the last answer stays up until it does, so the chips do not blink.
@@ -791,25 +801,35 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
     if (!citations.length && message.startsWith("/") && files.length === 0 && await runCommand(message)) return;
     // Sent while a reply is running, the message joins that reply (it steers it).
     if ((!message && files.length === 0) || busy || changingComputer || uploading || submitting.current) return;
+    const job = makeJob(message, text, citations, files, mode);
+    setDraft(""); draftControl.current?.writeCitations([]); setFiles([]); setError(""); setNotice("");
+    composer.current?.endDictation();
+    await deliver(job);
+  }
+
+  function makeJob(message: string, text: string, citations: OutboxJob["citations"], files: File[], mode: OutboxJob["mode"]): OutboxJob {
     const fresh = !selectedId;
     // An embedded chat's first message carries its brief; one made but never answered carries it again.
     const opening = embed && (fresh || (messageStatus !== "LoadingFirstPage" && !messages.some((item) => item.role === "user") && !shownPending.length));
     if (fresh && !newChatRequest.current.has(draftScope)) newChatRequest.current.set(draftScope, embed?.requestId ?? randomUUID());
     if (newChatRequest.current.size > 8) newChatRequest.current.delete(newChatRequest.current.keys().next().value!);
-    const job: OutboxJob = {
+    return {
       requestId: randomUUID(), scope: draftScope, chatId: selectedId, text: opening ? embed.brief(message) : message, draftText: text, citations, mode, files,
       duringReply: !fresh && replying, createdAt: Date.now(),
       ...(fresh ? {
         createRequestId: newChatRequest.current.get(draftScope), ...(newIn ? { projectId: newIn.id } : {}),
-        picks: { model, engine, effort: pickedEffort ?? "", access: draftAccess, ...(draftTarget ? { runnerId: draftTarget } : {}) },
+        picks: { model, engine, pickedModel: draftModel !== undefined && draftModel === model && draftEngine === engine, effort: pickedEffort ?? "", access: draftAccess, ...(draftTarget ? { runnerId: draftTarget } : {}) },
       } : {}),
     };
-    // The message shows at once, and the composer is empty for the next one; a failure keeps it in the chat, with Retry.
-    setDraft(""); draftControl.current?.writeCitations([]); setFiles([]); setError(""); setNotice("");
-    // Sent: dictation closes with the message, and what it was still writing down is not for the next one.
-    composer.current?.endDictation();
-    await deliver(job);
   }
+
+  // Speech goes through the same durable outbox, steering and approvals. Never take an unsent draft, citation or file along.
+  const sendSpeech = useChatEvent((text: string, media: File[]) => {
+    if (!live || submitting.current || draftScopeNow.current !== draftScope || (selectedId && (chat?.channel !== "web" || chat.contact))) return;
+    const job = makeJob(text, text, [], media, "auto");
+    void deliver(job);
+    return job.requestId;
+  });
 
   /**
    * Send a message, or send it again: the same request id each time, so the server takes it once however many times
@@ -831,7 +851,7 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
     };
     setPending(items => items.some(item => item.requestId === requestId) ? items.map(item => item.requestId === requestId ? row : item) : [...items, row]);
     // Out of reach, it waits in the chat and goes the moment Perry is back, rather than hang on "Sending…".
-    if (connectionNow.current !== "connected") {
+    if (backendClient.connectionSnapshot() !== "connected") {
       submitting.current = null;
       Object.assign(job, { error: "Perry isn't reachable.", retryable: true });
       void saveOutboxJob(job);
@@ -888,11 +908,17 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
       // Nobody here to see the server list it: the chat it went to shows it from its history.
       if (job.scope !== draftScopeNow.current) setPending(items => items.filter(item => item.requestId !== requestId));
       const project = job.scope.startsWith("new:") ? job.scope.slice(4) || null : undefined;
-      if (job.picks && window.location.pathname === "/chat" && new URL(window.location.href).searchParams.get("project") === project) router.replace(`/chat/${id}`);
+      if (job.picks && window.location.pathname === "/chat" && new URL(window.location.href).searchParams.get("project") === project) {
+        const created = id;
+        setVoiceSession(current => current?.scope === job.scope ? { ...current, created } : current);
+        router.replace(`/chat/${id}`);
+      }
       // A send already crossing the network must acknowledge before Stop can cover it.
       if (submission.controller.signal.reason === "stop") await stopChat({ key: dashboardKey, id }).catch(fail);
       // Full access is chosen for a chat, never carried into the next new one.
       if (job.picks && job.scope === draftScopeNow.current) {
+        setDraftModel(undefined);
+        setDraftEngine(undefined);
         setDraftAccess(undefined);
         setDraftComputer(undefined);
       }
@@ -1037,7 +1063,7 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
     }
   }
 
-  const editRow = useChatEvent((message: ChatMessage) => setEditing(message));
+  const editRow = useChatEvent((message: ChatMessage) => { setVoiceSession(null); setEditing(message); });
   const regenerateRow = useChatEvent((message: ChatMessage) => { void rewind(message.id); });
   const branchRow = useChatEvent((message: ChatMessage) => { void branch(message.id); });
   const noteRow = useChatEvent((message: ChatMessage) => { void saveAsNote(message.id); });
@@ -1065,6 +1091,7 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
   /** A queued message's words, into the composer to be changed; what was being written there comes back after. */
   const startQueueEdit = (item: UpNextItem & { queued: NonNullable<UpNextItem["queued"]> }) => {
     if (!selectedId) return;
+    setVoiceSession(null);
     setQueueEdit({ id: item.queued.id, conversationId: item.queued.conversationId, stash: draftControl.current?.read() ?? "" });
     setDraft(item.text); setError("");
     window.setTimeout(() => composer.current?.focus(), 0);
@@ -1236,7 +1263,7 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
               {/* No chat yet, so nothing streams: the reply's working row until the chat is made and opens. */}
               {replyHead && <ReplyInProgress since={replySince} stage={replyHead.delivery} engine={engine} />}
             </div>
-          ) : embed ? <p className="py-6 text-center text-sm text-muted-foreground text-balance">{embed.empty}</p> : (
+          ) : live ? null : embed ? <p className="py-6 text-center text-sm text-muted-foreground text-balance">{embed.empty}</p> : (
             <div className="flex flex-col items-center gap-2 py-6 text-center">
               <p className="text-sm text-muted-foreground">{greeting(status?.displayName)}</p>
               <h2 className="text-2xl font-semibold tracking-tight text-balance">{project ? `What should we work on in ${project.name}?` : first ? "What’s first?" : "What would you like to get done?"}</h2>
@@ -1410,6 +1437,16 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
             assistant={assistant}
             scope={draftScope}
             followUp={lastMessage?.role === "assistant" && !lastMessage.failure && chat?.followUp?.runId === lastMessage.runId ? chat?.followUp : undefined}
+            onLive={!app && !queueEdit && !paused && connection === "connected" && !summary?.isAgent ? () => setVoiceSession({ scope: draftScope }) : undefined}
+            voiceOnly={!!live && !voiceSession.typing}
+            live={live && !app && !queueEdit ? options => <PerryLive
+              options={options} typing={!!voiceSession.typing}
+              onTyping={() => setVoiceSession(current => current && { ...current, typing: !current.typing })}
+              onStop={selectedId ? stop : undefined}
+              chatId={selectedId} messages={messages} waiting={waiting || replying} approvalId={here[0]?.id} access={access}
+              busy={busy || connection !== "connected" || changingComputer || Boolean(uploading) || Boolean(selectedId ? !chat : voiceSession.created || defaultAccess === undefined)}
+              engine={engine ?? defaultEngine ?? undefined} model={modelInfo} models={models} onModel={applyModel}
+              onSend={sendSpeech} onEnd={() => setVoiceSession(null)} /> : undefined}
             draft={draft}
             citations={queueEdit ? [] : citations}
             onCitationsChange={setCitations}
@@ -1419,7 +1456,7 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
             onQueue={() => void submit(draft, "queue")}
             editingQueued={queueEdit ? { onCancel: endQueueEdit } : undefined}
             onStop={selectedId ? stop : undefined}
-            onEditLast={selectedId && !embed && lastUser && !app && !summary?.isAgent && !waiting && !busy ? () => setEditing(lastUser) : undefined}
+            onEditLast={selectedId && !embed && lastUser && !app && !summary?.isAgent && !waiting && !busy ? () => editRow(lastUser) : undefined}
             waiting={waiting || Boolean(uploading)}
             busy={busy || changingComputer || Boolean(selectedId && chat === undefined)}
             uploading={uploading}
@@ -1462,12 +1499,12 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
               {selectedId && <UpNext key={selectedId} items={upNext} editing={queueEdit?.id ?? null} onEdit={startQueueEdit} onCancelEdit={endQueueEdit} />}
             </>}
           />
-          <p className="mt-2 text-center text-xs text-muted-foreground">
+          {!live && <p className="mt-2 text-center text-xs text-muted-foreground">
             {app
               ? <>Your {app} chat. What you write here, and {assistant}&apos;s reply, also go to {app}.</>
               : <>Type <Kbd className="font-mono">/</Kbd> for commands, <Kbd className="font-mono">$</Kbd> for skills.</>}
-          </p>
-          {!selectedId && !embed && suggested !== undefined && (
+          </p>}
+          {!live && !selectedId && !embed && suggested !== undefined && (
             <div className={cn("mt-3 flex flex-wrap justify-center gap-1.5", (Boolean(draft) || files.length > 0) && "invisible")} aria-hidden={Boolean(draft) || files.length > 0}>
               {(suggested.length ? suggested : STARTERS).map((text, index) => (
                 // Straight after the welcome page the chips arrive in an uneven wave, once; each delay is its own.

@@ -16,10 +16,12 @@ import { createHash, randomBytes } from "node:crypto";
 /** Tables that describe one computer only, never synced (see failure-cases.md, 11). */
 export const LOCAL_TABLES: ReadonlySet<string> = new Set([
   "updates", "petSetup", "petOpen", "petPairing", "scheduledFailures", "whatsappInbox", "whatsappProtocol", "syncLinks",
+  // Hour masks and decaying counts describe use of this Perry. Never merge two computers' histories by last write.
+  "rhythm",
   // Push tokens: a phone registers with one computer, and only that one pushes to it.
   "pushTokens", "liveActivities",
   // This computer's own private key for being reached from anywhere, and whether it is on here.
-  "anywhere",
+  "anywhere", "writing",
 ]);
 
 /** Tables of one row: inserted with one fixed id, so the same row made on two computers is one document. */

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useImperativeHandle, useRef, type Ref } from "react";
+import { useCallback, useEffect, useImperativeHandle, useRef, type CSSProperties, type Ref } from "react";
 import type { Rig, RigState } from "@/components/pet/perry-rig/rig";
 import { cn } from "@/lib/utils";
 
@@ -22,8 +22,9 @@ export function PerryStill({ pose = "idle", lazy, className }: { pose?: PerrySti
   );
 }
 
-/** What he is doing, in the animated rig's words: working on something, needs the owner's yes, a reply is ready, something failed, off duty. */
-export type PerryPose = RigState;
+/** A cleared list has its own lifetime, independent of a reply still marked "done". */
+export type PerryPose = RigState | "cheer";
+export type PerryOutfit = "scarf" | "star";
 
 /** What the pet drives on the figure besides its state: a wave, the drag, the easter egg. */
 export type PerryFigureHandle = {
@@ -42,14 +43,14 @@ export type PerryFigureHandle = {
 /** How long the pet-Perry walk, a wave and the "done" cheer last before he is what he really is again. Timed here, not left to the rig: with less motion asked for the rig plays none of them out. */
 const PET_MS = 6000;
 const WAVE_MS = 1900;
-const CHEER_MS = 1300;
+const CHEER_MS = 1500;
 
 /**
  * The whole of him, animated (components/pet/perry-rig): the one place the pet draws Perry. `pose` is what he is doing;
  * `ref` gives the pet the figure's own moves. Loaded when the pet first shows him, and taken down with the component,
  * even mid-animation. The rig pauses itself while the window is hidden or the system asks for less motion.
  */
-export function PerryFigure({ pose = "idle", dim, className, ref }: { pose?: PerryPose; dim?: boolean; className?: string; ref?: Ref<PerryFigureHandle> }) {
+export function PerryFigure({ pose = "idle", outfit, still, dim, className, ref }: { pose?: PerryPose; outfit?: PerryOutfit; still?: boolean; dim?: boolean; className?: string; ref?: Ref<PerryFigureHandle> }) {
   const host = useRef<HTMLSpanElement>(null);
   const rig = useRef<Rig | null>(null);
   const latest = useRef(pose);
@@ -61,7 +62,10 @@ export function PerryFigure({ pose = "idle", dim, className, ref }: { pose?: Per
   const dragging = useRef(false);
   /** Asked to rest: applied to the rig as soon as it is loaded, and again if it is ever drawn anew. */
   const resting = useRef(false);
-  const shown = () => (latest.current === "done" && cheered.current ? "idle" : latest.current);
+  const shown = (): RigState => {
+    if (latest.current === "cheer") return "done";
+    return latest.current === "done" && cheered.current ? "idle" : latest.current;
+  };
   const settle = useCallback(() => {
     window.clearTimeout(hold.current);
     hold.current = undefined;
@@ -69,15 +73,16 @@ export function PerryFigure({ pose = "idle", dim, className, ref }: { pose?: Per
   }, []);
 
   useEffect(() => {
+    // Returning from a one-shot to an unread reply must not play the reply's cheer again.
+    if (pose === "cheer" || pose === "tip") cheered.current ||= latest.current === "done";
+    else if (pose !== "done") cheered.current = false;
     latest.current = pose;
-    cheered.current = pose !== "done";
     window.clearTimeout(cheer.current);
-    if (pose === "done") {
+    if (pose === "done" && !cheered.current) {
       cheer.current = window.setTimeout(() => { cheered.current = true; if (hold.current === undefined && !dragging.current) settle(); }, CHEER_MS);
     }
     // What he is really doing wins over a wave or the walk, but not over being dragged: that ends with the drop.
-    if (dragging.current) return;
-    settle();
+    if (!dragging.current) settle();
     return () => window.clearTimeout(cheer.current);
   }, [pose, settle]);
 
@@ -109,8 +114,8 @@ export function PerryFigure({ pose = "idle", dim, className, ref }: { pose?: Per
     },
     dragStart: () => { window.clearTimeout(hold.current); hold.current = undefined; dragging.current = true; rig.current?.dragStart(); },
     dragMove: (dx, dy) => rig.current?.dragMove(dx, dy),
-    dragEnd: () => { dragging.current = false; settle(); },
-    rest: () => { if (dragging.current) return; resting.current = true; rig.current?.rest(); },
+    dragEnd: () => { dragging.current = false; if (resting.current) rig.current?.rest(); settle(); },
+    rest: () => { resting.current = true; if (!dragging.current) rig.current?.rest(); },
     wake: () => { resting.current = false; rig.current?.wake(); },
     pet: () => {
       if (dragging.current) return;
@@ -121,7 +126,9 @@ export function PerryFigure({ pose = "idle", dim, className, ref }: { pose?: Per
   }), [settle]);
 
   // The drawing is a square; he is a tall, slim figure in it, so it is drawn a little larger, from his feet.
-  return <span ref={host} aria-hidden data-pose={pose} className={cn("block aspect-square select-none origin-[60%_95%] scale-[1.2]", dim && "opacity-75", className)} />;
+  return <span ref={host} aria-hidden data-pose={pose} data-outfit={outfit} data-reduced-motion={still || undefined}
+    style={outfit ? { [`--perry-${outfit}`]: "inline" } as CSSProperties : undefined}
+    className={cn("block aspect-square select-none origin-[60%_95%] scale-[1.2]", dim && "opacity-75", className)} />;
 }
 
 const HEAD = { xs: 32, sm: 72, md: 112 } as const;

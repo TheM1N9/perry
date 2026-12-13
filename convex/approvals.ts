@@ -1,8 +1,10 @@
+import { paginationOptsValidator } from "convex/server";
 import { v } from "convex/values";
 import { editedLines, editProposal } from "./compaction";
 import { internal } from "./_generated/api";
 import { internalAction, internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
+import { learnedRule, recordDecision, shellScope, vLearnable } from "./lib/approvalLearning";
 import { assertDashboardKey } from "./lib/auth";
 import { deciderOf, sameDecider, whereAnswered } from "./lib/idempotency";
 import { answerCallback, chunkMessage, editButtons, sendButtons, sendMessage, type Buttons } from "./lib/telegram";
@@ -137,6 +139,7 @@ function alwaysAllowFor(request: Request, amendment?: string[]): Doc<"approvals"
 }
 
 function ruleMatches(rule: Doc<"approvalRules">, request: Request): boolean {
+  if (rule.paused) return false;
   if (request.kind === "tool" || request.kind === "permission") return false;
   if (request.kind === "command") {
     if (rule.kind !== "command" || !rule.command) return false;
@@ -186,7 +189,14 @@ export const request = mutation({
     const chat = args.conversationId ? await ctx.db.get(args.conversationId) : null;
     if (args.kind === "permission" && (!args.detail || args.detail.length > 800 && chat?.access !== "full")) throw new Error("The complete computer permission scope must fit in the approval details.");
     const request: Request = { kind: args.kind, title: args.title, cwd: args.cwd, paths: args.paths, cwdVerified: args.cwdVerified, pathsVerified: args.pathsVerified };
+    // ownerTasks is present only on actual owner turns, including when empty.
+    // Codex supplies the command and its own cwd. Claude supplies the session
+    // folder even after cd, and ACP may send just a display title.
+    const folder = args.kind === "command" && args.cwdVerified && args.cwd
+      && turn?.engine === "codex" && turn.ownerTasks && turn.outsideAt === undefined ? normalPath(args.cwd) : null;
+    const learnable = folder ? shellScope(args.title, folder) : undefined;
     const row = {
+      learnable,
       runnerId: runner._id,
       conversationId: args.conversationId,
       turnId: args.turnId,
@@ -213,11 +223,17 @@ export const request = mutation({
     }
 
     // The owner already said "always" to this.
-    const rules = await ctx.db.query("approvalRules").withIndex("by_runner", (q) => q.eq("runnerId", runner._id)).take(200);
+    const rules = await ctx.db.query("approvalRules").withIndex("by_scope", q => q.eq("runnerId", runner._id).eq("learnable.action", undefined)).collect();
     const rule = rules.find((candidate) => ruleMatches(candidate, request));
     if (rule) {
       await ctx.db.patch(rule._id, { uses: rule.uses + 1, lastUsedAt: now });
       const id = await ctx.db.insert("approvals", { ...row, status: "auto", decidedBy: "rule", ruleId: rule._id, decidedAt: now });
+      return { id, next: "run" };
+    }
+
+    const grant = await learnedRule(ctx, runner._id, learnable);
+    if (grant) {
+      const id = await ctx.db.insert("approvals", { ...row, ...grant });
       return { id, next: "run" };
     }
 
@@ -287,7 +303,7 @@ export const decision = query({
 
 /**
  * Settle a pending request, once. "Always allow" saves a rule, but only with
- * a yes; a decline is never remembered. A Telegram prompt is edited to show
+ * a yes. A decline suppresses suggestions. A Telegram prompt is edited to show
  * the outcome, whichever side answered.
  */
 async function settleRow(ctx: MutationCtx, row: Doc<"approvals">, answer: { approved: boolean; by: Person; always?: boolean; followUp?: boolean; device?: Id<"petDevices">; name?: string }) {
@@ -295,6 +311,10 @@ async function settleRow(ctx: MutationCtx, row: Doc<"approvals">, answer: { appr
   if (answer.approved && row.connectedAction && (answer.by === "telegram" || answer.by === "whatsapp") && (row.detail?.length ?? 0) > 800) return;
   const now = Date.now();
   const offer = answer.approved && answer.always && answer.by !== "timeout" ? row.alwaysAllow : undefined;
+  // An approved send only becomes evidence of a known recipient after the
+  // provider succeeds. Count denials immediately, including for first sends.
+  const waitForSend = answer.approved && row.learnable?.action.startsWith("GMAIL_SEND_EMAIL to ");
+  const approvals = answer.by !== "timeout" && !waitForSend ? await recordDecision(ctx, row, answer.approved, Boolean(offer)) : undefined;
   const ruleId = offer
     ? await ctx.db.insert("approvalRules", {
       runnerId: row.runnerId,
@@ -304,12 +324,14 @@ async function settleRow(ctx: MutationCtx, row: Doc<"approvals">, answer: { appr
       cwd: row.kind === "command" ? row.cwd : undefined,
       pathPrefix: offer.pathPrefix,
       uses: 0,
+      approvals: approvals ?? 1,
       createdFrom: row._id,
       createdAt: now,
     })
     : undefined;
   await ctx.db.patch(row._id, {
     status: answer.by === "timeout" ? "expired" : answer.approved ? "approved" : "declined",
+    ...(row.desktop || row.phoneInput ? { detail: undefined } : {}),
     decidedBy: answer.by,
     decidedAt: now,
     ...(answer.device ? { decidedDevice: answer.device, decidedByName: answer.name } : {}),
@@ -318,7 +340,7 @@ async function settleRow(ctx: MutationCtx, row: Doc<"approvals">, answer: { appr
   if (answer.by === "timeout" && answer.followUp !== false) await ctx.runMutation(internal.taskDecisions.expiredApproval, { id: row._id });
   // A change to Brain, made or not (compaction.ts).
   if (row.kind === "brain" && row.proposalId) {
-    await ctx.scheduler.runAfter(0, internal.compaction.decided, { id: row.proposalId, approved: answer.approved && answer.by !== "timeout", ...(answer.by === "timeout" ? { expired: true } : {}) });
+    await ctx.runMutation(internal.compaction.decided, { id: row.proposalId, approved: answer.approved && answer.by !== "timeout", ...(answer.by === "timeout" ? { expired: true } : {}) });
   }
   // Someone Perry may now talk with, or not (contacts.ts). In the same step, so nobody is found answered yet still waiting.
   if ((row.kind === "contact" || row.kind === "message") && row.contactId) {
@@ -348,8 +370,8 @@ export async function accessChanged(ctx: MutationCtx, conversationId: Id<"conver
   const pending = await ctx.db.query("approvals").withIndex("by_status", (q) => q.eq("status", "pending")).take(200);
   const now = Date.now();
   for (const row of pending) {
-    if (row.conversationId !== conversationId || !await activeRequest(ctx, row)) continue;
-    await ctx.db.patch(row._id, { status: "auto", decidedBy: "trust", decidedAt: now });
+    if (row.phoneInput || row.connectedAction?.requiresConfirmation || row.conversationId !== conversationId || !await activeRequest(ctx, row)) continue;
+    await ctx.db.patch(row._id, { status: "auto", decidedBy: "trust", decidedAt: now, ...(row.desktop ? { detail: undefined } : {}) });
     if (row.telegramMessageId) await ctx.scheduler.runAfter(0, internal.approvals.showOutcomeOnTelegram, { id: row._id });
   }
 }
@@ -382,7 +404,7 @@ export const settle = mutation({
     const runner = await authenticate(ctx, args.token);
     const row = await ctx.db.get(args.id);
     // A timeout settles a request even at the very end of its life.
-    if (row?.runnerId !== runner._id || row.status !== "pending") return null;
+    if (row?.runnerId !== runner._id || row.status !== "pending" || row.desktop) return null;
     await settleRow(ctx, row, !answerable(row) ? { approved: false, by: "timeout" } : { approved: args.approved, by: args.by, always: args.always });
     return null;
   },
@@ -392,7 +414,7 @@ export const settle = mutation({
 
 /** Reserve a reviewable operation before any provider execution. The request id is scoped to its chat. */
 export const connected = internalMutation({
-  args: { conversationId: v.id("conversations"), turnId: v.id("codexTurns"), requestId: v.string(), scope: v.string(), slug: v.string() },
+  args: { conversationId: v.id("conversations"), turnId: v.id("codexTurns"), requestId: v.string(), scope: v.string(), slug: v.string(), learnable: v.optional(vLearnable) },
   handler: async (ctx, args) => {
     const turn = await ctx.db.get(args.turnId);
     const chat = await ctx.db.get(args.conversationId);
@@ -405,21 +427,25 @@ export const connected = internalMutation({
       return { id: existing._id };
     }
     const now = Date.now();
-    const full = chat.access === "full";
+    // Sending mail is never approved by full access: the owner sees this account, the recipients and the exact message.
+    // A scoped rule the owner chose for this recipient still applies, and they can revoke it in Settings.
+    const requiresConfirmation = /^(?:GMAIL|OUTLOOK)_(?:SEND|REPLY|FORWARD)(?:_|$)/i.test(args.slug);
+    const learnable = turn.ownerTasks ? args.learnable : undefined;
+    const grant = chat.access === "full" && !requiresConfirmation ? { status: "auto" as const, decidedBy: "trust" as const, decidedAt: now }
+      : await learnedRule(ctx, turn.runnerId, learnable);
     const id = await ctx.db.insert("approvals", {
       runnerId: turn.runnerId, turnId: args.turnId, conversationId: args.conversationId, kind: "tool", title: `Run ${args.slug}`,
-      detail: args.scope, createdAt: now, status: full ? "auto" : "pending",
-      ...(full ? { decidedBy: "trust" as const, decidedAt: now } : {}),
-      connectedAction: { requestId: args.requestId, scope: args.scope, turnId: args.turnId, state: "ready" },
+      detail: args.scope, createdAt: now, learnable, status: "pending", ...grant,
+      connectedAction: { requestId: args.requestId, scope: args.scope, turnId: args.turnId, state: "ready", requiresConfirmation },
     });
-    if (!full) await ask(ctx, id);
+    if (!grant) await ask(ctx, id);
     return { id };
   },
 });
 
 /** Atomic claim: an approval can enter the provider once, including after a process crash. */
 export const claimConnected = internalMutation({
-  args: { id: v.id("approvals"), turnId: v.id("codexTurns") },
+  args: { id: v.id("approvals"), turnId: v.id("codexTurns"), learnable: v.optional(vLearnable) },
   handler: async (ctx, args) => {
     const row = await ctx.db.get(args.id);
     const action = row?.connectedAction;
@@ -435,6 +461,9 @@ export const claimConnected = internalMutation({
     if (row.status !== "approved" && row.status !== "auto") return { state: row.status };
     const turn = await ctx.db.get(args.turnId);
     if (!turn || turn.conversationId !== row.conversationId || turn.status !== "running" || turn.preparation || turn.stopRequested || turn.stopped || await pausedAt(ctx)) return { state: "stopped" };
+    // A later call reusing the request id must not claim a clean call's grant.
+    if (row.decidedBy === "rule" && (!args.learnable || row.learnable?.action !== args.learnable.action
+      || row.learnable.where !== args.learnable.where || !row.ruleId || !await ctx.db.get(row.ruleId))) return { state: "stopped" };
     await ctx.db.patch(row._id, { connectedAction: { ...action, state: "executing", startedAt: Date.now() } });
     return { state: "claimed" };
   },
@@ -446,6 +475,7 @@ export const finishConnected = internalMutation({
     const row = await ctx.db.get(args.id);
     if (!row?.connectedAction || !["executing", "unknown"].includes(row.connectedAction.state)) return;
     await ctx.db.patch(row._id, { connectedAction: { ...row.connectedAction, state: args.result ? "done" : "unknown", ...(args.result ? { result: args.result } : {}) } });
+    if (args.result && row.status === "approved" && row.learnable?.action.startsWith("GMAIL_SEND_EMAIL to ")) await recordDecision(ctx, row, true);
     if (args.result) await ctx.scheduler.runAfter(APPROVAL_TTL_MS, internal.approvals.forgetConnectedResult, { id: row._id });
   },
 });
@@ -466,21 +496,26 @@ export const forgetConnectedResult = internalMutation({
  * tool waits for the answer (decisionOf).
  */
 export const askForBrowser = internalMutation({
-  args: { conversationId: v.optional(v.id("conversations")), turnId: v.optional(v.id("codexTurns")), title: v.string(), detail: v.optional(v.string()), explicit: v.optional(v.boolean()) },
+  args: { conversationId: v.optional(v.id("conversations")), turnId: v.optional(v.id("codexTurns")), title: v.string(), detail: v.optional(v.string()), explicit: v.optional(v.boolean()), desktop: v.optional(v.boolean()), searchOrigin: v.optional(v.string()), phoneInput: v.optional(v.boolean()) },
   returns: v.object({ id: v.id("approvals"), status: v.string() }),
   handler: async (ctx, args) => {
     const chat = args.conversationId ? await ctx.db.get(args.conversationId) : null;
-    const runnerId = chat?.codexRunnerId ?? (await ctx.db.query("runners").first())?._id;
+    const runnerId = args.desktop && args.turnId ? (await ctx.db.get(args.turnId))?.runnerId
+      : chat?.codexRunnerId ?? (await ctx.db.query("runners").first())?._id;
     if (!runnerId) throw new Error("No computer is connected to ask on.");
     const now = Date.now();
     if (args.title.length > 64_000 || (args.detail?.length ?? 0) > 64_000) throw new Error("Split this operation into smaller reviewable steps.");
-    const row = { runnerId, conversationId: args.conversationId, turnId: args.turnId, kind: args.explicit ? "tool" as const : "browser" as const, title: args.title, detail: args.detail, createdAt: now };
+    const row = { runnerId, conversationId: args.conversationId, turnId: args.turnId, phoneInput: args.phoneInput, kind: args.explicit ? "tool" as const : "browser" as const, title: args.title, detail: args.desktop && chat?.access === "full" ? undefined : args.detail, desktop: args.desktop, createdAt: now };
     if (!args.turnId || !await activeRequest(ctx, row)) throw new Error("This operation requires its active turn.");
-    if (chat?.access === "full") {
+    if (!args.phoneInput && chat?.access === "full") {
       const id = await ctx.db.insert("approvals", { ...row, status: "auto", decidedBy: "trust", decidedAt: now });
       return { id, status: "auto" };
     }
-    const id = await ctx.db.insert("approvals", { ...row, status: "pending" });
+    const learnable = !args.explicit && args.searchOrigin?.startsWith("https://") && args.searchOrigin.length <= 300
+      && (await ctx.db.get(args.turnId))?.ownerTasks ? { action: "Fill a search field without submitting", where: args.searchOrigin } : undefined;
+    const grant = await learnedRule(ctx, runnerId, learnable);
+    const id = await ctx.db.insert("approvals", { ...row, learnable, status: "pending", ...grant });
+    if (grant) return { id, status: "auto" };
     await ask(ctx, id);
     return { id, status: "pending" };
   },
@@ -572,17 +607,33 @@ export async function answerAboutContact(ctx: MutationCtx, args: { contactId: Id
   await settleRow(ctx, open!, { approved: args.approved, by, device, name });
 }
 
+/** Answer preferences always need an explicit decision, even in full access.
+ * Keep them quiet in Brain, Settings and the approval list. */
+export async function askPreference(ctx: MutationCtx, proposalId: Id<"brainProposals">, detail: string) {
+  const runner = await ctx.db.query("runners").first();
+  if (!runner) return; // Settings can still settle the proposal on an unpaired install.
+  const approvalId = await ctx.db.insert("approvals", {
+    runnerId: runner._id, kind: "brain", proposalId, title: "Remember this answer preference?",
+    detail, status: "pending", createdAt: Date.now(),
+  });
+  await ctx.db.patch(proposalId, { approvalId });
+  await ctx.scheduler.runAfter(BRAIN_TTL_MS + 1, internal.approvals.expireUnanswered, { id: approvalId });
+}
+
 // --- Asking the owner ---------------------------------------------------
 
 /** Ask where the request's conversation speaks, and see whether the owner is around to answer it there. */
 async function ask(ctx: MutationCtx, id: Id<"approvals">) {
   const row = await ctx.db.get(id);
   if (row) await ctx.scheduler.runAfter(Math.max(0, row.createdAt + ttlOf(row) - Date.now() + 1), internal.approvals.expireUnanswered, { id });
-  await ctx.scheduler.runAfter(0, internal.approvals.promptOnTelegram, { id });
-  await ctx.scheduler.runAfter(0, internal.approvals.promptOnWhatsApp, { id });
-  await ctx.scheduler.runAfter(0, internal.approvals.escalate, { id });
-  // The phone app, which says when it may go itself (notify.ts).
-  await ctx.scheduler.runAfter(0, internal.notify.app, { kind: "approval", id, askedAt: Date.now() });
+  // Phone input and text to type on the desktop can include private screen data. Keep the full request inside Perry.
+  if (row?.phoneInput === undefined && !row?.desktop) {
+    await ctx.scheduler.runAfter(0, internal.approvals.promptOnTelegram, { id });
+    await ctx.scheduler.runAfter(0, internal.approvals.promptOnWhatsApp, { id });
+    await ctx.scheduler.runAfter(0, internal.approvals.escalate, { id });
+  }
+  // The phone app, which says when it may go itself (notify.ts). Desktop reviews stay in the dashboard.
+  if (!row?.desktop) await ctx.scheduler.runAfter(0, internal.notify.app, { kind: "approval", id, askedAt: Date.now() });
   // Its Live Activity says the reply needs the owner.
   if (row?.conversationId) await touchActivity(ctx, row.conversationId);
 }
@@ -1069,10 +1120,38 @@ export const outcome = query({
   },
 });
 
+/** One dashboard notice at a time, including decisions made away from the dashboard. */
+export const suggestion = query({
+  args: { key: v.string() },
+  handler: async (ctx, { key }) => {
+    assertDashboardKey(key);
+    const row = await ctx.db.query("approvalCounts").withIndex("by_state", q => q.eq("state", "offered")).first();
+    if (!row) return null;
+    return { id: row._id, ...row.learnable, approvals: row.approvals, runner: (await ctx.db.get(row.runnerId))?.name ?? "a runner" };
+  },
+});
+
+export const answerSuggestion = mutation({
+  args: { key: v.string(), id: v.id("approvalCounts"), allow: v.boolean() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    assertDashboardKey(args.key);
+    const row = await ctx.db.get(args.id);
+    if (!row || row.state !== "offered" || row.denials) throw new Error("This suggestion is no longer available.");
+    const now = Date.now();
+    await ctx.db.patch(row._id, { state: "closed", updatedAt: now });
+    if (args.allow) await ctx.db.insert("approvalRules", {
+      runnerId: row.runnerId, kind: "learned", learnable: row.learnable, approvals: row.approvals, uses: 0, createdAt: now,
+    });
+    return null;
+  },
+});
+
 export type ApprovalRule = {
   id: Id<"approvalRules">;
   runner: string;
-  kind: "command" | "file";
+  kind: Doc<"approvalRules">["kind"];
+  approvals: number;
   command?: string;
   prefix: boolean;
   cwd?: string;
@@ -1088,7 +1167,7 @@ export const rules = query({
   args: { key: v.string() },
   handler: async (ctx, args): Promise<ApprovalRule[]> => {
     assertDashboardKey(args.key);
-    const rows = await ctx.db.query("approvalRules").order("desc").take(200);
+    const rows = await ctx.db.query("approvalRules").order("desc").filter(q => q.eq(q.field("paused"), undefined)).collect();
     return await Promise.all(rows.map(async (rule) => ({
       id: rule._id,
       runner: (await ctx.db.get(rule.runnerId))?.name ?? "a runner",
@@ -1097,7 +1176,8 @@ export const rules = query({
       prefix: Boolean(rule.prefix),
       cwd: rule.cwd,
       pathPrefix: rule.pathPrefix,
-      description: describeRule(rule, rule.cwd),
+      description: rule.learnable ? `${rule.learnable.action} · ${rule.learnable.where}` : describeRule(rule, rule.cwd),
+      approvals: rule.approvals ?? 1,
       uses: rule.uses,
       lastUsedAt: rule.lastUsedAt,
       createdAt: rule.createdAt,
@@ -1113,5 +1193,36 @@ export const deleteRule = mutation({
     assertDashboardKey(args.key);
     if (await ctx.db.get(args.id)) await ctx.db.delete(args.id);
     return null;
+  },
+});
+
+export const knownRules = query({
+  args: { key: v.string(), paginationOpts: paginationOptsValidator },
+  handler: async (ctx, { key, paginationOpts }) => {
+    assertDashboardKey(key);
+    const result = await ctx.db.query("approvalRules").order("desc").paginate(paginationOpts);
+    return { ...result, page: await Promise.all(result.page.map(async (rule) => {
+      const scope = rule.learnable ?? rule.paused?.scope;
+      return {
+        id: rule._id, paused: !!rule.paused, runner: (await ctx.db.get(rule.runnerId))?.name ?? "a computer",
+        description: scope ? `${scope.action} · ${scope.where}` : rule.command && !rule.prefix
+          ? [rule.command, rule.cwd].filter(Boolean).join(" · ") : describeRule(rule, rule.cwd),
+      };
+    })) };
+  },
+});
+
+/** Keep the verified scope on the server, outside the exact-match index while paused. */
+export const pauseRule = mutation({
+  args: { key: v.string(), id: v.id("approvalRules"), paused: v.boolean() },
+  handler: async (ctx, { key, id, paused }) => {
+    assertDashboardKey(key);
+    const rule = await ctx.db.get(id);
+    if (!rule || !!rule.paused === paused) return;
+    const scope = rule.learnable ?? rule.paused?.scope;
+    await ctx.db.patch(id, {
+      paused: paused ? { scope } : undefined,
+      ...(scope ? { learnable: paused ? undefined : scope } : {}),
+    });
   },
 });

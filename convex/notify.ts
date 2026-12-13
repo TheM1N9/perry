@@ -1,13 +1,15 @@
+import { nextBreak, rank } from "./rhythm";
 import { v } from "convex/values";
 import { readFile, stat } from "node:fs/promises";
 import { internal } from "./_generated/api";
+import { petActiveAt } from "./lib/petLiveness";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalAction, internalMutation, internalQuery, type ActionCtx, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { APPROVAL_TTL_MS, asker, ASK, BRAIN_TTL_MS, ESCALATE_MS, isPendingForOwner } from "./approvals";
 import { DESK_ACTIVE_MS, deskUsedAt, recipientsFor, vPushKind, type PushKind, type Recipient } from "./push";
 import { questionWaiting } from "./questions";
 import { inCall, runningPets } from "./todos";
-import { collapseOf, NOTICE, noticeLive, noticeSaid, PUSH, noticeOn, NOTICE_TITLE, topicName, URGENT, vNoticeActions, vNoticeClass, type NoticeClass } from "./lib/notices";
+import { isQuiet, collapseOf, NOTICE, noticeLive, noticeSaid, PUSH, noticeOn, NOTICE_TITLE, topicName, URGENT, vNoticeActions, vNoticeClass, vRecap, type NoticeClass } from "./lib/notices";
 import { hide, savedValues } from "./vault";
 import type { PushMessage } from "../server/push";
 import { loadConversation } from "./brain";
@@ -47,6 +49,8 @@ const vButtons = v.array(v.array(v.object({ text: v.string(), data: v.string() }
 const vFrom = v.object({ kind: v.union(v.literal("job"), v.literal("watch"), v.literal("reminder")), id: v.optional(v.string()), name: v.optional(v.string()) });
 
 const vRow = {
+  breakAt: v.optional(v.number()),
+  noticeId: v.optional(v.id("sent")),
   noticeClass: v.optional(vNoticeClass),
   expiresAt: v.optional(v.number()),
   jobTurnId: v.optional(v.id("codexTurns")),
@@ -139,10 +143,7 @@ export const reviewDecision = internalAction({
 });
 
 /** The phone push that carries each class of notice, where it has one. */
-const NOTICE_PUSH: Partial<Record<NoticeClass, PushKind>> = { health: "health", news: "news", headsUp: "headsup", brief: "brief" };
-/** The other way: which class of notice a push kind carries. */
-const NOTICE_OF: Partial<Record<PushKind, NoticeClass>> = { health: "health", news: "news", headsup: "headsUp", brief: "brief" };
-
+const NOTICE_PUSH: Partial<Record<NoticeClass, PushKind>> = { health: "health", news: "news", headsUp: "headsup", brief: "brief", recap: "brief" };
 export { noticeSaid };
 
 /**
@@ -157,20 +158,23 @@ export { noticeSaid };
  * says, and it is not counted against the day's limit. Answers whether it was raised now.
  */
 export const notice = internalAction({
-  args: { kind: vNoticeClass, key: v.string(), text: v.string(), topic: v.optional(v.string()), actions: v.optional(vNoticeActions), expiresAt: v.optional(v.number()) },
+  args: { kind: vNoticeClass, recap: v.optional(vRecap), key: v.string(), text: v.string(), topic: v.optional(v.string()), actions: v.optional(vNoticeActions), expiresAt: v.optional(v.number()) },
   returns: v.boolean(),
   handler: async (ctx, args): Promise<boolean> => {
-    const recorded: Id<"sent"> | null = await ctx.runMutation(internal.notify.recordNotice, args);
+    const recorded: { id: Id<"sent">; breakAt?: number; quiet: boolean } | null = await ctx.runMutation(internal.notify.recordNotice, args);
     if (!recorded) return false;
+    if (recorded.quiet) return true;
     const push = NOTICE_PUSH[args.kind];
     if (push) {
-      await ctx.runMutation(internal.notify.app, { kind: push, id: recorded, askedAt: Date.now() });
-      if (await ctx.runQuery(internal.push.replaces, { kind: push })) return true;
+      await ctx.runMutation(internal.notify.app, { kind: push, id: recorded.id, askedAt: Date.now() });
+      // The weekly recap stays in Perry, even with a messaging channel paired.
+      if (args.kind === "recap" || await ctx.runQuery(internal.push.replaces, { kind: push })) return true;
     }
     const target: Target | null = await ctx.runQuery(internal.channels.target, {});
     if (!target) return true;
     const admitted: { id: Id<"sent">; held: boolean } = await ctx.runMutation(internal.notify.admit, {
       from: "other", text: args.text, noticeClass: args.kind, channel: target.channel, ...(args.topic ? { name: topicName(args.topic) } : {}), ...(args.expiresAt ? { expiresAt: args.expiresAt } : {}),
+      ...(recorded.breakAt ? { noticeId: recorded.id, breakAt: recorded.breakAt } : {}),
       ...(target.channel !== "web" ? { recipient: target.externalId } : {}), keepsRules: target.channel !== "web",
     });
     if (!admitted.held) await send(ctx, target, args.text, undefined, [admitted.id]);
@@ -180,8 +184,8 @@ export const notice = internalAction({
 
 /** Makes the notice's record, and with it the dedupe: null when it is off, Perry is paused, or this key was said. */
 export const recordNotice = internalMutation({
-  args: { kind: vNoticeClass, key: v.string(), text: v.string(), topic: v.optional(v.string()), actions: v.optional(vNoticeActions), expiresAt: v.optional(v.number()) },
-  returns: v.union(v.id("sent"), v.null()),
+  args: { kind: vNoticeClass, recap: v.optional(vRecap), key: v.string(), text: v.string(), topic: v.optional(v.string()), actions: v.optional(vNoticeActions), expiresAt: v.optional(v.number()) },
+  returns: v.union(v.object({ id: v.id("sent"), breakAt: v.optional(v.number()), quiet: v.boolean() }), v.null()),
   handler: async (ctx, args) => {
     if (!args.key.trim() || args.key.length > 200) throw new Error("A notice needs a key of 1 to 200 characters.");
     const install = await ctx.db.query("installation").first();
@@ -189,10 +193,13 @@ export const recordNotice = internalMutation({
     const fromId = `${NOTICE}${args.key}`;
     if (await ctx.db.query("sent").withIndex("by_from", (q) => q.eq("fromId", fromId)).first()) return null;
     const now = Date.now();
+    const rhythm = args.kind === "health" ? null : await ctx.db.query("rhythm").first();
+    const order = rank(rhythm, args.kind, args.key);
+    const breakAt = install && args.kind === "headsUp" && order <= 0 ? await nextBreak(ctx, install, rhythm, args.key, args.expiresAt) : undefined;
     // Not a message to anyone: the record of one, which a push reads its words from. Channel "web" is never held nor counted.
-    const id = await ctx.db.insert("sent", { from: "other", fromId, ...(args.topic ? { name: topicName(args.topic) } : {}), text: args.text, channel: "web", noticeClass: args.kind, ...(args.actions?.length ? { actions: args.actions.slice(0, 3) } : {}), ...(args.expiresAt ? { expiresAt: args.expiresAt } : {}), createdAt: now, sentAt: now, seenAt: now, deliveryState: "delivered" });
+    const id = await ctx.db.insert("sent", { from: "other", fromId, breakAt, recap: args.recap, ...(args.topic ? { name: topicName(args.topic) } : {}), text: args.text, channel: "web", noticeClass: args.kind, ...(args.actions?.length ? { actions: args.actions.slice(0, 3) } : {}), ...(args.expiresAt ? { expiresAt: args.expiresAt } : {}), createdAt: now, sentAt: now, seenAt: now, deliveryState: "delivered" });
     await forgetOld(ctx);
-    return id;
+    return { id, breakAt, quiet: order < 0 };
   },
 });
 
@@ -307,22 +314,6 @@ async function offerPause(ctx: ActionCtx, target: Target, origin: Id<"conversati
   if (offer) await send(ctx, target, text, undefined, [offer]);
 }
 
-/** Minutes past midnight on the owner's clock. */
-function clockMinutes(timezone: string, at = Date.now()): number {
-  const [hour, minute] = new Date(at).toLocaleTimeString("en-GB", { timeZone: timezone, hour: "2-digit", minute: "2-digit", hour12: false }).split(":").map(Number);
-  return (hour % 24) * 60 + minute;
-}
-const minutesOf = (clock: string) => { const [hour, minute] = clock.split(":").map(Number); return hour * 60 + minute; };
-
-/** Whether it is quiet now: between start and end, across midnight when end comes first. */
-export function isQuiet(quiet: { start: string; end: string } | undefined, timezone: string, at = Date.now()): boolean {
-  if (!quiet || quiet.start === quiet.end) return false;
-  const now = clockMinutes(timezone, at);
-  const start = minutesOf(quiet.start);
-  const end = minutesOf(quiet.end);
-  return start < end ? now >= start && now < end : now >= start || now < end;
-}
-
 /** Messages to the phone since midnight on the owner's clock, reminders aside. */
 async function sentToday(ctx: QueryCtx, timezone: string): Promise<number> {
   const midnight = startOfDay(timezone);
@@ -336,26 +327,27 @@ async function sentToday(ctx: QueryCtx, timezone: string): Promise<number> {
 }
 
 /** What a message is, for the rules: one of Perry's notice classes, or urgent (an approval, a question). Neither: a heartbeat finding or a job's result. */
-type Who = { notice?: NoticeClass; urgent?: boolean };
+type Who = { notice?: NoticeClass; urgent?: boolean; breakAt?: number };
 
 /**
  * Why a message for the phone must wait now, if it must. Quiet hours hold all but what is urgent once the
  * owner asked for "important only"; the day's limit holds all but a notice, which has none; a call holds
  * all that is not urgent, so nothing but what cannot wait speaks over a meeting.
  */
-async function holdReasonOf(ctx: QueryCtx, who: Who = {}): Promise<"quiet" | "limit" | "call" | null> {
+async function holdReasonOf(ctx: QueryCtx, who: Who = {}): Promise<"quiet" | "limit" | "call" | "break" | null> {
   const install = await ctx.db.query("installation").first();
   const timezone = await timezoneOf(ctx);
   const urgent = who.urgent ?? (who.notice ? URGENT[who.notice] : false);
   if (isQuiet(install?.quietHours, timezone) && !(urgent && install?.quietImportant)) return "quiet";
   if (!who.notice && install?.dailyLimit && (await sentToday(ctx, timezone)) >= install.dailyLimit) return "limit";
   if (!urgent && await inCall(ctx)) return "call";
+  if (who.notice === "headsUp" && (who.breakAt ?? 0) > Date.now()) return "break";
   return null;
 }
 
 export const holdReason = internalQuery({
   args: { notice: v.optional(vNoticeClass) },
-  handler: async (ctx, args): Promise<"quiet" | "limit" | "call" | null> => await holdReasonOf(ctx, { ...(args.notice ? { notice: args.notice } : {}) }),
+  handler: async (ctx, args): Promise<"quiet" | "limit" | "call" | "break" | null> => await holdReasonOf(ctx, args),
 });
 
 
@@ -378,7 +370,7 @@ export const admit = internalMutation({
       const existing = await ctx.db.query("sent").withIndex("by_job_turn", q => q.eq("jobTurnId", row.jobTurnId)).unique();
       if (existing) return { id: existing._id, held: existing.deliveryState === "held", duplicate: true };
     }
-    const wait = keepsRules ? await holdReasonOf(ctx, { ...(row.noticeClass ? { notice: row.noticeClass } : {}) }) : null;
+    const wait = keepsRules ? await holdReasonOf(ctx, { breakAt: row.breakAt, ...(row.noticeClass ? { notice: row.noticeClass } : {}) }) : null;
     const id = await ctx.db.insert("sent", { ...row, createdAt: Date.now(), deliveryState: wait ? "held" : "sending", ...(wait ? { heldFor: wait } : { reservedAt: Date.now() }) });
     if (!wait) await ctx.db.patch(id, { batchId: id });
     await forgetOld(ctx);
@@ -529,7 +521,7 @@ export const claimHeld = internalMutation({
     }
     if (rows.some(row => !row || row.sentAt !== undefined || row.deliveryState && row.deliveryState !== "held")) return false;
     if (rows.some(row => row!.origin !== rows[0]!.origin || row!.channel !== rows[0]!.channel || row!.recipient !== rows[0]!.recipient)) return false;
-    if (rows[0]!.channel !== "web") for (const row of rows) if (await holdReasonOf(ctx, { ...(row!.noticeClass ? { notice: row!.noticeClass } : {}) })) return false;
+    if (rows[0]!.channel !== "web") for (const row of rows) if (await holdReasonOf(ctx, { breakAt: row!.breakAt, ...(row!.noticeClass ? { notice: row!.noticeClass } : {}) })) return false;
     const now = Date.now();
     for (const row of rows) await ctx.db.patch(row!._id, { deliveryState: "sending", batchId: args.ids[0], reservedAt: now, ...(row!._id === args.ids[0] && args.text ? { deliveryText: args.text } : {}) });
     return true;
@@ -608,6 +600,20 @@ export const failDelivery = internalMutation({
 export const recoverDeliveries = internalMutation({
   args: {},
   handler: async (ctx) => {
+    // The same minute tick wakes subscribed cards (wall time alone does not invalidate a query).
+    const due = await ctx.db.query("sent").withIndex("by_break", q => q.gt("breakAt", 0).lte("breakAt", Date.now())).take(200);
+    for (const row of due) {
+      // A commitment can be done or snoozed, or Heads-ups switched off, while a meeting runs.
+      if (row.noticeId && row.deliveryState === "held") {
+        const original = await ctx.db.get(row.noticeId);
+        const install = await ctx.db.query("installation").first();
+        if (!original || !noticeOn(install?.notices, "headsUp") || !await noticeLive(ctx, original)) {
+          await ctx.db.delete(row._id);
+          continue;
+        }
+      }
+      await ctx.db.patch(row._id, { breakAt: undefined, ...(row.fromId?.startsWith(NOTICE) ? { shownAt: Date.now() } : {}) });
+    }
     const rows = await ctx.db.query("sent").withIndex("by_delivery", q => q.eq("deliveryState", "sending").lt("reservedAt", Date.now()-5*60_000)).filter(q => q.eq(q.field("queuedAt"), undefined)).take(200);
     for (const row of rows) await ctx.db.patch(row._id, { deliveryState: "uncertain", deliveryError: "This attempt was interrupted without confirmation. Check the destination before sending again; Perry will not automatically repeat it." });
     return null;
@@ -633,7 +639,7 @@ export const releaseHeld = internalAction({
     for (const notice of new Set(waiting.map((row) => row.noticeClass))) may.set(notice ?? "", !(await ctx.runQuery(internal.notify.holdReason, notice ? { notice } : {})));
     const groups = new Map<string, Doc<"sent">[]>();
     for (const row of waiting) {
-      if (!may.get(row.noticeClass ?? "")) continue;
+      if (!may.get(row.noticeClass ?? "") || (row.breakAt ?? 0) > Date.now()) continue;
       const key = JSON.stringify([row.origin, row.channel, row.recipient, row.taskDecision, row.attachmentIds?.length ? row._id : undefined]);
       groups.set(key, [...(groups.get(key) ?? []), row]);
     }
@@ -687,6 +693,7 @@ type PushItem = {
   urgent?: boolean;
   /** One of Perry's own notices (lib/notices.ts): it is kept out of the day's limit. */
   notice?: NoticeClass;
+  breakAt?: number;
   ttl: number;
 };
 
@@ -719,9 +726,10 @@ async function pushItem(ctx: QueryCtx, kind: PushKind, id: string, askedAt: numb
       data: { kind, approvalId: row._id, ...(row.conversationId ? { chatId: row.conversationId } : {}) },
       title: "Approval needed", hidden: "Open Perry to review it.",
       shown: { title: "Approval needed", body: preview(`${who} wants to ${row.kind === "command" ? "run a command" : ASK[row.kind]}.`, secrets) },
-      onMessenger: on === "whatsapp" || on === "telegram" && owner?.telegramApprovals !== false,
+      // Phone approvals stay inside Perry, so no messenger prompt can replace this push.
+      onMessenger: row.phoneInput === undefined && (on === "whatsapp" || on === "telegram" && owner?.telegramApprovals !== false),
       // A connected app's write too long to read on a phone is reviewed in the app first, as on Telegram.
-      ...(row.connectedAction && (row.detail?.length ?? 0) > 800 ? {} : { categoryId: APPROVAL_CATEGORY }),
+      ...(row.phoneInput !== undefined || row.connectedAction && (row.detail?.length ?? 0) > 800 ? {} : { categoryId: APPROVAL_CATEGORY }),
       urgent: true, ttl: Math.max(1, Math.round((row.createdAt + (row.kind === "brain" ? BRAIN_TTL_MS : APPROVAL_TTL_MS) - Date.now()) / 1000)),
     };
   }
@@ -770,11 +778,13 @@ async function pushItem(ctx: QueryCtx, kind: PushKind, id: string, askedAt: numb
       urgent: true, ttl: day,
     };
   }
-  const cls = NOTICE_OF[kind];
-  if (cls) {
+  if (Object.values(NOTICE_PUSH).includes(kind)) {
     const rowId = ctx.db.normalizeId("sent", id);
     const row = rowId ? await ctx.db.get(rowId) : null;
-    if (row?.noticeClass !== cls || !await noticeLive(ctx, row)) return null;
+    const cls = row?.noticeClass;
+    if (!row || !cls || NOTICE_PUSH[cls] !== kind || !await noticeLive(ctx, row)) return null;
+    const install = await ctx.db.query("installation").first();
+    if (!noticeOn(install?.notices, cls) || install?.paused?.at) return null;
     const title = NOTICE_TITLE[cls];
     // A notice about a to-do carries Done and Snooze on the notification itself, as a due to-do's does.
     const todoId = row.actions?.find((action) => action.kind === "done")?.todoId;
@@ -783,8 +793,8 @@ async function pushItem(ctx: QueryCtx, kind: PushKind, id: string, askedAt: numb
       collapse: collapseOf(row.name ?? row._id), thread: "notices", data: { kind, noticeId: row._id, ...(todoId ? { todoId } : {}) },
       ...(todoId ? { categoryId: TODO_CATEGORY } : {}),
       title, hidden: cls === "health" ? "Open Perry to see what's wrong." : "Open Perry to see it.",
-      shown: { title, body: preview(row.text, secrets) },
-      ...(URGENT[cls] ? { urgent: true } : {}), notice: cls, ttl: day,
+      shown: { title, body: cls === "recap" ? "Open Perry to look back at last week." : preview(row.text, secrets) },
+      ...(URGENT[cls] ? { urgent: true } : {}), notice: cls, breakAt: row.breakAt, ttl: day,
     };
   }
   const rowId = ctx.db.normalizeId("meetings", id);
@@ -837,12 +847,12 @@ export const app = internalMutation({
     const [pet] = await runningPets(ctx, now);
     const escalating = args.kind === "approval" && now - args.askedAt >= ESCALATE_MS;
     // The daily brief is for the morning, at the desk or not: it does not wait for the owner to leave it.
-    if (!escalating && args.kind !== "brief" && now - Math.max(deskUsedAt(), pet?.activeAt ?? 0) < DESK_ACTIVE_MS) {
+    if (!escalating && args.kind !== "brief" && now - Math.max(deskUsedAt(), pet ? petActiveAt(pet, now) : 0) < DESK_ACTIVE_MS) {
       if (args.kind === "reply" || args.kind === "meeting") return null;
       return await later(args.kind === "approval" ? args.askedAt + ESCALATE_MS - now : undefined);
     }
     // A due to-do always goes, as a reminder does anywhere.
-    if (args.kind !== "todo" && await holdReasonOf(ctx, { ...(item.notice ? { notice: item.notice } : {}), ...(item.urgent ? { urgent: true } : {}) })) return await later();
+    if (args.kind !== "todo" && await holdReasonOf(ctx, { breakAt: item.breakAt, ...(item.notice ? { notice: item.notice } : {}), ...(item.urgent ? { urgent: true } : {}) })) return await later();
     // Its place taken as it is decided, so pushes ready at once each count toward the day's limit. No content is kept.
     const row = await ctx.db.insert("sent", { from: args.kind === "todo" ? "reminder" : "other", fromId: key, text: item.title, channel: "web", createdAt: now, reservedAt: now, sentAt: now, seenAt: now, deliveryState: "delivered", ...(item.notice ? { noticeClass: item.notice } : {}) });
     await ctx.db.patch(row, { batchId: row });

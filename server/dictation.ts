@@ -127,7 +127,7 @@ export function downloadModel(options: DictationOptions): DictationModel {
 }
 
 /** What was said in one piece of speech: 16 kHz mono PCM16. Null when the model is not on this computer. */
-export async function transcribePiece(pcm: Buffer, options: DictationOptions): Promise<string | null> {
+export async function transcribePiece(pcm: Buffer, options: DictationOptions, vocabulary?: string): Promise<string | null> {
   if (!hasModel(options.model)) return null;
   const current = workerFor(options);
   const id = current.next++;
@@ -140,6 +140,6 @@ export async function transcribePiece(pcm: Buffer, options: DictationOptions): P
     }, PIECE_MS);
     current.waiting.set(id, { done, fail, timer });
     clearTimeout(current.idle);
-    current.child.send({ type: "transcribe", id, audio: pcm.toString("base64") }, (error) => { if (error) stopWorker(current, error.message); });
+    current.child.send({ type: "transcribe", id, vocabulary, audio: pcm.toString("base64") }, (error) => { if (error) stopWorker(current, error.message); });
   });
 }

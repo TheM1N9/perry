@@ -43,6 +43,23 @@ const withShare: ConfigPlugin<{ ios?: boolean } | undefined> = (config, options)
     return config;
   });
   if (!ios) return config;
+  config = withIosExtension(config, {
+    name: "PerryBroadcast",
+    bundleSuffix: "broadcast",
+    sources: [path.join(__dirname, "SampleHandler.swift"), path.join(__dirname, "../app-intents/swift/PerryClient.swift")],
+    info: {
+      CFBundleDisplayName: "Share screen with Perry",
+      PerryAppGroup: group,
+      NSAppTransportSecurity: { NSAllowsLocalNetworking: true },
+      NSExtension: {
+        NSExtensionPointIdentifier: "com.apple.broadcast-services-upload",
+        NSExtensionPrincipalClass: "$(PRODUCT_MODULE_NAME).SampleHandler",
+        NSExtensionAttributes: { RPBroadcastProcessMode: "RPBroadcastProcessModeSampleBuffer" },
+      },
+    },
+    frameworks: ["ReplayKit", "CoreImage", "Security"],
+    entitlements: { "com.apple.security.application-groups": [group] },
+  });
   return withIosExtension(config, {
     name: "PerryShareExtension",
     bundleSuffix: "share",
@@ -58,6 +75,7 @@ const withShare: ConfigPlugin<{ ios?: boolean } | undefined> = (config, options)
             NSExtensionActivationSupportsWebPageWithMaxCount: 1,
             NSExtensionActivationSupportsText: true,
             NSExtensionActivationSupportsImageWithMaxCount: 10,
+            NSExtensionActivationSupportsMovieWithMaxCount: 10,
             NSExtensionActivationSupportsFileWithMaxCount: 10,
           },
         },

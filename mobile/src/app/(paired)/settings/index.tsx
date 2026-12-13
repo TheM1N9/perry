@@ -68,6 +68,7 @@ export default function Settings() {
         {update.row}
       </ListSection>
       <ListSection title="This phone">
+        {Platform.OS !== "web" ? <SettingsRow testID="settings-phone" icon="iphone" label="Phone access" href="/settings/phone" /> : null}
         <SettingsRow testID="settings-notifications" icon="bell.badge" label="Notifications" value={status.kind === "checking" && !online ? undefined : pushWord(status)} href="/settings/notifications" />
         {retention.live.missing ? null : <SettingsRow testID="settings-chats" icon="bubble.left.and.bubble.right" label="Chats" value={settle} href="/settings/chats" />}
         <SettingsRow testID="settings-connection" icon="wifi" label="Connection" value={addressKind(url)} href="/settings/connection" />
@@ -75,6 +76,7 @@ export default function Settings() {
       </ListSection>
       <AppUpdateSection />
       <ListSection>
+        <SettingsRow testID="settings-knowledge" icon="person.crop.circle" label="What Perry knows about you" href="/settings/knowledge" />
         <SettingsRow testID="settings-computer" icon="laptopcomputer" label="On your computer" value="Brain, Riff, Projects, Apps…" valuePosition="below" href="/settings/computer" />
       </ListSection>
       <ListSection>

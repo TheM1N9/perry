@@ -17,6 +17,8 @@ const STALL_MS = 45_000;
 /** A stream up this long (past a keep-alive) was a working one: only then do the reconnect delays start over. */
 const STEADY_MS = 20_000;
 const BACKOFF_MS = [1000, 2000, 5000, 10_000, 30_000];
+/** A local server started alongside the app is often ready in less than the first reconnect delay. */
+const STARTING_MS = [200, 400, 750];
 
 /**
  * The most recently active chats, not all of them: what finished, or is asking, was just active, so it is at the
@@ -57,6 +59,7 @@ const RETRY_AFTER_MAX_MS = 5 * 60_000;
  */
 export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onError, onAway = () => {}, onMoved = () => {} }) {
   const lifetime = new AbortController();
+  let locating = null;
   const results = new Map();
   let status = null;
   let reason = undefined;
@@ -214,6 +217,7 @@ export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onE
 
   async function listen() {
     let failures = 0;
+    let starting = connection.mode === "local" ? 0 : STARTING_MS.length;
     while (!closed) {
       const attempt = new AbortController();
       let stall = null;
@@ -222,7 +226,10 @@ export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onE
       let retryAfter = 0;
       const alive = () => { clearTimeout(stall); stall = setTimeout(() => attempt.abort(), STALL_MS); };
       try {
-        const found = await locate(fetch, connection, lifetime.signal);
+        locating = locate(fetch, connection, lifetime.signal);
+        const found = await locating;
+        locating = null;
+        if (closed) break;
         const state = found.state;
         if (state === "ok" && found.base !== connection.base) {
           // The same Perry over another of its addresses (this computer left that network): the caller starts over on it.
@@ -244,6 +251,7 @@ export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onE
             throw error;
           }
           since = Date.now();
+          starting = STARTING_MS.length;
           say("connected");
           checkIn();
           // What changed while not listening is unknown, so everything is read again, now rather than at a retry.
@@ -280,18 +288,21 @@ export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onE
         if (closed || refused(error)) break;
         say("down", retryAfter ? `Perry is busy. Trying again in ${Math.ceil(retryAfter / 1000)} s.` : undefined);
       } finally {
+        locating = null;
         clearTimeout(stall);
       }
       if (closed) break;
       // Headers alone do not count: a stream that ends right after them is waited on longer each time.
       if (since !== null && Date.now() - since >= STEADY_MS) failures = 0;
-      const base = BACKOFF_MS[Math.min(failures++, BACKOFF_MS.length - 1)];
+      const base = starting < STARTING_MS.length ? STARTING_MS[starting++] : BACKOFF_MS[Math.min(failures++, BACKOFF_MS.length - 1)];
       await pause(Math.max(retryAfter, base * (0.8 + Math.random() * 0.4)));
     }
   }
   void listen();
 
   return {
+    /** Only a check in flight can be shared. A later open always checks the address again. */
+    locating: () => locating,
     close() {
       closed = true;
       clearInterval(checkInTimer);

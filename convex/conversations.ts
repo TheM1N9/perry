@@ -1,3 +1,4 @@
+import { modelPicked } from "./writing";
 import { v } from "convex/values";
 import { internalMutation, internalQuery, type MutationCtx } from "./_generated/server";
 import type { Doc } from "./_generated/dataModel";
@@ -36,11 +37,12 @@ export const rewind = internalMutation({
 
 /** A chat's model, set with /model. Unset means its engine's default; another engine's moves the chat there. */
 export const setModel = internalMutation({
-  args: { id: v.id("conversations"), model: v.optional(v.string()), engine: v.optional(vEngine) },
+  args: { id: v.id("conversations"), model: v.optional(v.string()), engine: v.optional(vEngine), picked: v.optional(v.boolean()) },
   returns: v.null(),
   handler: async (ctx, args) => {
     const chat = await ctx.db.get(args.id);
     if (!chat) return null;
+    if (args.picked) await modelPicked(ctx, chat, args.engine ?? chat.engine, args.model);
     await ctx.db.patch(args.id, pickPatch(chat, args.model, args.engine, await engineFor(ctx, chat)));
     return null;
   },

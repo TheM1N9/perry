@@ -16,7 +16,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 
-internal object PerryNotify {
+object PerryNotify {
   const val RECORDING_CHANNEL = "perry_recording"
   const val CHAT_CHANNEL = "perry_chat_progress"
 

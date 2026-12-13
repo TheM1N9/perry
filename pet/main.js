@@ -34,6 +34,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "no
 import { homedir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { computer } from "./computer/index.js";
 import { SCREEN_RECORDING_SETTINGS, capture, lookKey } from "./look.js";
 import { DEFAULT_HOTKEY, hotkeys } from "./voice.js";
 import { transcriber } from "./transcriber.js";
@@ -234,16 +235,28 @@ function frame(spot, panel, pinned) {
   };
 }
 
+/**
+ * His window while nothing but he is shown: just his body, at the same place on the screen. The clear space round him, where
+ * his bubble and panel open, is not part of it, so the pointer's moves over it reach nothing: on a Mac, Chromium hears every
+ * move inside a window even while it lets clicks through. Where he is in it, and where his bubble and panel would open, are
+ * said as they are for the whole window (frame), less the offset: he stands in its bottom-right corner.
+ */
+function compactFrame(spot, whole) {
+  const bounds = { x: spot.x + SIZE.width - BODY.width, y: spot.y + SIZE.height - BODY.height, width: BODY.width, height: BODY.height };
+  return { bounds, place: { ...whole.place, x: 0, y: 0, below: false, spot: { x: spot.x - bounds.x, y: spot.y - bounds.y } } };
+}
+
 const keepPanel = (panel) => ({
   width: Math.round(clamp(Number(panel?.width) || PANEL.start.width, PANEL.min.width, PANEL.max.width)),
   height: Math.round(clamp(Number(panel?.height) || PANEL.start.height, PANEL.min.height, PANEL.max.height)),
 });
 
-function startingPlace() {
-  const saved = readState();
+function startingPlace(saved = readState()) {
   if (Number.isFinite(saved.x) && Number.isFinite(saved.y)) return keepOnScreen(saved.x, saved.y);
   const area = screen.getPrimaryDisplay().workArea;
-  return { x: area.x + area.width - SIZE.width, y: area.y + area.height - SIZE.height };
+  const left = saved.corner === "bottom-left" || saved.corner === "top-left";
+  const top = saved.corner === "top-right" || saved.corner === "top-left";
+  return { x: area.x + (left ? BODY.width : area.width) - SIZE.width, y: area.y + (top ? BODY.height : area.height) - SIZE.height };
 }
 
 if (process.platform === "linux") app.commandLine.appendSwitch("enable-transparent-visuals");
@@ -364,25 +377,77 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
   let solid = false;
   /**
    * His window lets clicks through, or takes them, as ghost and his page say.
-   * While it lets them through, the pointer's moves still reach his page
-   * (forward), so it can tell when the pointer comes onto him. On Windows,
-   * Electron hears them with a low-level mouse hook, which Windows silently
-   * removes when this process is too busy to answer it in time (loading the
-   * voice model holds it for a second or more, longer at login); turning
-   * forwarding off and on again puts the hook back. So this is done again
+   * While it lets them through it forwards nothing (setIgnoreMouseEvents' forward), so no hook of Windows' is needed
+   * for him: it is silently removed when this process is too busy to answer it in time (loading the voice model holds
+   * it for a second or more, longer at login). Instead cursorWatch looks at where the pointer is a few times a second,
+   * and asks his page (pet:probe) only while it is inside his window; his page says if it is on something to click
+   * (pet:solid). On a Mac, Chromium hears every move inside a window even while it lets clicks through, and each one
+   * wakes his page, so his window is only as big as him while he shows nothing else (compactFrame). The Notetaker's
+   * pill still forwards while a card shows, and its hook is put back by turning that off and on again (reforward),
    * wherever it may have gone (see the ticks below).
    */
   const applyMouse = () => {
     if (!win || win.isDestroyed()) return;
-    // Hidden, he forwards nothing: a window that forwards keeps Windows' hook from coming back for the others (the Notetaker's pill).
-    // Locked or asleep he hears nothing: no one is there to point at him.
-    if (ghost || !win.isVisible() || away()) return win.setIgnoreMouseEvents(true);
-    if (solid) return win.setIgnoreMouseEvents(false);
-    win.setIgnoreMouseEvents(true, { forward: false });
-    // The Notetaker's pill forwards too, and the hook comes back only once no window does.
-    if (meetingPrompt) meetingPrompt.reforward(() => win.setIgnoreMouseEvents(true, { forward: true }));
-    else win.setIgnoreMouseEvents(true, { forward: true });
+    // Locked or asleep, hidden or let through, nobody is pointing at him: nothing is watched.
+    const watched = !ghost && win.isVisible() && !away();
+    if (!watched) {
+      clearTimeout(cursorTimer);
+      cursorTimer = null;
+      return win.setIgnoreMouseEvents(true);
+    }
+    if (solid) win.setIgnoreMouseEvents(false);
+    else {
+      probed = null;
+      if (probing) {
+        win.setIgnoreMouseEvents(true);
+        // The Notetaker's pill forwards, and its hook is put back by turning that off and on again.
+        meetingPrompt?.reforward(() => {});
+      } else {
+        // A page from before cursorWatch (this pet paired with an older Perry) answers no probe: it hears the pointer only if its moves are forwarded.
+        win.setIgnoreMouseEvents(true, { forward: false });
+        if (meetingPrompt) meetingPrompt.reforward(() => win.setIgnoreMouseEvents(true, { forward: true }));
+        else win.setIgnoreMouseEvents(true, { forward: true });
+      }
+    }
+    if (!probing) {
+      clearTimeout(cursorTimer);
+      cursorTimer = null;
+    } else if (!cursorTimer) cursorTimer = setTimeout(cursorWatch, CURSOR_MS.far);
   };
+  /**
+   * Where the pointer is, a few times a second, while he is on screen (applyMouse starts it and says when to stop):
+   * quickly while it is in his window or just by it, slowly elsewhere. In his window, and not on something to click,
+   * his page is asked what is under it. On something to click, his window takes the pointer, and it is his page that
+   * hears when it leaves; this only notices the pointer having left his window without his page hearing, and says so
+   * (not while he is being dragged or his panel resized, when his window trails the pointer).
+   */
+  let cursorTimer = null;
+  /** Whether his page answers probes (pet:probing): one from before does not, and has his window forward the pointer's moves instead. */
+  let probing = false;
+  const CURSOR_MS = { far: 250, near: 150, inside: 100 };
+  /** Where in his window the pointer was when his page was last asked, so a pointer that has not moved is not asked about again. */
+  let probed = null;
+  const CURSOR_NEAR = 40;
+  function cursorWatch() {
+    cursorTimer = null;
+    const target = liveWindow();
+    if (quitting || !probing || !target || !target.isVisible() || ghost || away()) return;
+    const point = screen.getCursorScreenPoint();
+    const box = target.getBounds();
+    const [dx, dy] = [point.x - box.x, point.y - box.y];
+    const inside = dx >= 0 && dy >= 0 && dx < box.width && dy < box.height;
+    const near = dx >= -CURSOR_NEAR && dy >= -CURSOR_NEAR && dx < box.width + CURSOR_NEAR && dy < box.height + CURSOR_NEAR;
+    if (inside && !solid) {
+      if (probed?.x !== dx || probed?.y !== dy) { probed = { x: dx, y: dy }; sendToPet("pet:probe", dx, dy); }
+    } else if (solid && !near && !dragging && !resizing) {
+      // The pointer is gone and his page did not hear it: it is told, or it would think it is still on him and not say so when it comes back.
+      solid = false;
+      sendToPet("pet:probe", null, null);
+      // applyMouse schedules the next far check itself.
+      return applyMouse();
+    }
+    cursorTimer = setTimeout(cursorWatch, inside ? CURSOR_MS.inside : near ? CURSOR_MS.near : CURSOR_MS.far);
+  }
   /**
    * His two ticks, which run only while he is on screen (his window's show and hide, and its going, call this):
    * other windows asking to be on top do not push him under for long; and on Windows, where the hook that brings
@@ -439,14 +504,18 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
   let saveTimer = null;
   /** Where he stands (see keepOnScreen), and his window for it (frame). */
   let spot = null;
+  /** His whole window (frame), and the one he has now: his body only (compactFrame) until his page says it has a bubble or panel to show (pet:room). */
+  let whole = null;
   let framed = null;
+  let roomy = true;
   /** His panel's size, as the owner last made it (pet.json), and while it is being made (pet:resize): which way it grows, held until it is let go. */
   let panel = keepPanel(readState().panel);
   let resizing = null;
   /** He stands at a spot: his window goes where it keeps all of him on screen, and his page hears where he is in it. */
   const standAt = (to) => {
     spot = to;
-    framed = frame(spot, panel, resizing);
+    whole = frame(spot, panel, resizing);
+    framed = roomy ? whole : compactFrame(spot, whole);
     // The size is set with the place each time: on a scaled screen, moving alone can grow a window a pixel at a time.
     liveWindow()?.setBounds(framed.bounds);
     sendToPet("pet:place", framed.place);
@@ -455,11 +524,16 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
   const bodyPoint = () => ({ x: spot.x + SIZE.width - BODY.width / 2, y: spot.y + SIZE.height - BODY.height / 2 });
   /** While he is dragged: the circle to drop him on, whether he is over it, where he came from, and where his body is from his spot. */
   let dismiss = null;
-  /** Its page redraws the moment he is over it, so it runs at full speed while he is dragged and a moment after. */
+  /** The drop target needs its own renderer only during a drag and the fade out that follows it. */
   let dismissRest = null;
+  const closeDismiss = () => {
+    clearTimeout(dismissRest);
+    dismiss?.destroy();
+    dismiss = null;
+  };
   const restDismiss = () => {
     clearTimeout(dismissRest);
-    dismissRest = setTimeout(() => { if (dismiss && !dismiss.isDestroyed()) throttle(dismiss).release("dragging"); }, 400);
+    dismissRest = setTimeout(closeDismiss, 400);
   };
   let dragging = false;
   let armed = false;
@@ -486,11 +560,6 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
   let recheckHold = null;
   /** Speech to text, in a process of its own that exits when idle (transcriber.js): the model is never held by this one. */
   let voiceModel = null;
-  /** The model is downloaded the first time, ahead of the first words; once it is on disk it is loaded when he is spoken to. */
-  const warmVoice = () => {
-    if (!voiceModel) return;
-    if (!existsSync(join(MODELS, "onnx-community"))) voiceModel.warm();
-  };
   let hotkeyError = null;
   /** The hotkey that shows him the screen (look.js), and why he does not have the one asked for. */
   let look = null;
@@ -503,11 +572,11 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
   let stopNoticing = null;
   let presenceNow = () => ({ idleSeconds: 0 });
   let meetingPrompt = null;
-  const callMeeting = async (path, args) => {
-    if (await whoAnswers() !== "ok") throw new Error("The Perry this computer paired with didn't answer.");
+  const callBackend = async (path, args, signal = AbortSignal.timeout(30_000)) => {
+    if (await whoAnswers(signal) !== "ok") throw new Error("The Perry this computer paired with didn't answer.");
     const response = await net.fetch(`${BASE}/api/backend/call`, {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ path, args: { ...args, key: KEY } }), signal: AbortSignal.timeout(30_000),
+      method: "POST", redirect: "error", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path, args: { ...args, key: KEY } }), signal,
     });
     const answer = await response.json();
     if (!response.ok) throw new Error(answer.error ?? `Perry's server answered ${response.status}`);
@@ -539,8 +608,6 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     // Let go, or cancelled, before he could hear: nothing is left to start.
     if (type !== "start" && talkAsked) { talkAsked = 0; return; }
     if (type === "start") {
-      // The model loads while he is being talked to, not before.
-      voiceModel?.warm();
       // Talking to him brings him back if he was hidden, without taking the focus from what you are in.
       if (!liveWindow()?.isVisible()) show();
       // His window is still being made: said once its page listens.
@@ -556,14 +623,16 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
    * that, the owner asking opens System Settings where they allow it. Whether
    * it has asked is kept in pet.json: macOS tells an app only yes or no.
    */
-  const shoot = async (byOwner) => {
-    const shot = await capture([win, dismiss], bodyPoint()).catch((error) => ({ error: String(error) }));
+  const shoot = async (byOwner, primary = false) => {
+    const shot = await capture([win, dismiss], primary ? null : bodyPoint()).catch((error) => ({ error: String(error) }));
     if (shot.needs === "screen-recording") {
       if (!readState().screenRecordingAsked) saveState({ screenRecordingAsked: true });
       else if (byOwner) openExternal(SCREEN_RECORDING_SETTINGS);
     }
     return shot;
   };
+
+  const desktopActions = computer(HOME, callBackend, shoot);
 
   /** A picture of the window the owner is in and of the screen, into his chat to ask about; he comes up, ready for the question. */
   const lookNow = async () => {
@@ -586,10 +655,15 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
    * Hidden until its page is there; the one before goes.
    */
   function makeWindow() {
+    desktopActions.stop();
     const old = win;
     solid = false;
+    // A new page has nothing to show yet, and says when it has (pet:room), and whether it answers probes (pet:probing).
+    roomy = true;
+    probing = false;
     // A page that was resizing his panel is gone: its end will not come.
-    if (resizing) { resizing = null; standAt(spot); }
+    if (resizing) { resizing = null; }
+    standAt(spot);
     clearDrag();
     const self = new BrowserWindow({
       ...framed.bounds,
@@ -607,6 +681,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       show: false,
       webPreferences: {
         preload: join(HERE, "preload.cjs"),
+        additionalArguments: desktopActions.flags,
         contextIsolation: true,
         sandbox: true,
       },
@@ -627,38 +702,54 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     self.setAlwaysOnTop(true, "floating");
     // skipTransformProcessType: otherwise macOS turns him back into a regular app for this, and his Dock icon comes back.
     self.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: false, skipTransformProcessType: true });
-    // Clicks pass through until the page says the pointer is on him (pet:solid); forwarded, so it can tell.
+    // Clicks pass through until the page says the pointer is on him (pet:solid); cursorWatch has it asked.
     applyMouse();
 
     // He appears once his page is there, without taking the focus from what the owner is doing.
     self.webContents.on("did-finish-load", () => {
       if (quitting || win !== self || self.isDestroyed()) return;
+      failedLoads = 0;
       if (wanted && !self.isVisible()) self.showInactive();
       applyMouse();
     });
     // Perry's server went away between asking and loading: out of sight, try again until it is back.
     self.webContents.on("did-fail-load", (_event, code, _description, _url, mainFrame) => {
       if (code === -3 || !mainFrame || quitting || liveWindow() !== self) return;
-      self.hide();
-      loadLater(3000);
+      dropWindow();
+      loadLater();
     });
+    const navigating = (event) => {
+      if (event.isMainFrame && !event.isSameDocument && liveWindow() === self) desktopActions.stop();
+    };
+    const contents = self.webContents;
+    contents.on("did-start-navigation", navigating);
+    contents.once("destroyed", () => contents.off("did-start-navigation", navigating));
     self.webContents.on("render-process-gone", (_event, { reason }) => {
       if (quitting || liveWindow() !== self) return;
+      desktopActions.stop();
       reportPetError(`Pet window renderer exited (${reason})`);
       self.hide();
       loadLater(1000);
     });
     self.on("closed", () => {
       if (win !== self) return;
+      desktopActions.stop();
       win = null;
       solid = false;
       clearDrag();
       watchPet();
       if (!quitting) loadLater(1000);
     });
+    // A successful navigation can still be an HTTP error while the server starts. Never show that page.
     // His page loaded again in this window (it reloaded itself): it goes into a new one, as above.
     let pages = 0;
-    self.webContents.on("did-navigate", () => { if (++pages > 1 && win === self) void load(); });
+    self.webContents.on("did-navigate", (_event, _url, status) => {
+      if (quitting || win !== self) return;
+      if (status < 200 || status >= 300) {
+        dropWindow();
+        loadLater();
+      } else if (++pages > 1) void load();
+    });
     // The page stays the pet; any link opens in the browser.
     self.webContents.setWindowOpenHandler(({ url }) => {
       if (/^https?:/.test(url)) openExternal(url);
@@ -675,35 +766,50 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
   }
 
   let loads = 0;
+  let failedLoads = 0;
+  const retryMs = [250, 500, 1000, 2000, 3000];
   let loadTimer = null;
   let loadRequest = null;
-  const loadLater = (ms) => { clearTimeout(loadTimer); if (!quitting) loadTimer = setTimeout(load, ms); };
+  const loadLater = (ms) => {
+    if (quitting || petAway || loadTimer) return;
+    // A service starting alongside the pet deserves a quick retry. A missing service backs off as before.
+    loadTimer = setTimeout(load, ms ?? retryMs[Math.min(failedLoads++, retryMs.length - 1)]);
+  };
   /**
    * His page, in a new window, once Perry's server answers: at login he may
    * start before it, and an update restarts it. Until then nothing is loaded,
    * so no failed load leaves a page in his window; asked again, the last ask wins.
    */
-  async function load() {
+  async function load(connected = false) {
     clearTimeout(loadTimer);
+    loadTimer = null;
     if (quitting || petAway) return;
     const ask = ++loads;
     loadRequest?.abort();
     const request = loadRequest = new AbortController();
-    const found = await whoAnswers(request.signal);
-    const up = found === "ok" && await net.fetch(`${BASE}/pet`, { method: "HEAD", signal: AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]) }).then((response) => response.ok, () => false);
+    // The desktop's stream, dashboard and pet start together. One pending health or identity check
+    // suffices. Keep the standalone preflight and don't replace an existing page until its successor is up.
+    const probe = desktop.locating(BASE, SERVER_ID);
+    const checked = probe ? await probe.catch(() => ({ state: "down", base: BASE })) : null;
+    const found = checked ? (checked.base === BASE ? checked.state : "down") : await whoAnswers(request.signal);
+    if (quitting || ask !== loads) return;
+    const fresh = connected || (!failedLoads && (checked || SERVER_ID));
+    const up = found === "ok" && ((fresh && !liveWindow()) ||
+      await net.fetch(`${BASE}/pet`, { method: "HEAD", signal: AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]) }).then((response) => response.ok, () => false));
     if (loadRequest === request) loadRequest = null;
     if (quitting || ask !== loads) return;
     // Another Perry there: a page of his still up with the key goes.
     if (found === "other") dropWindow();
-    if (!up) return loadLater(3000);
+    if (!up) return loadLater();
     clearTimeout(loadTimer);
+    loadTimer = null;
     try {
       makeWindow();
       await win.loadURL(`${BASE}/pet#key=${encodeURIComponent(KEY)}`);
     } catch (error) {
       if (quitting || ask !== loads || error?.code === "ERR_ABORTED") return;
       if (error?.code === undefined) reportPetError("Could not load the pet window", error);
-      loadLater(3000);
+      loadLater();
     }
   }
   /**
@@ -711,10 +817,19 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
    * does; only this server's own pages. Paired from another computer, his key
    * opens only his own page, so the dashboard asks for its key there, once.
    */
-  const openDashboard = (path) => {
-    const page = typeof path === "string" && path.startsWith("/") && !path.startsWith("//") ? path : "/";
+  const dashboardPath = (path) => typeof path === "string" && /^\/(?![/\\])/.test(path) ? path : "/";
+  const openInApp = (path) => {
     // Its window only for the Perry he is on (or with no key of his own): paired apart, the page is on his.
-    if (desktop.enabled() && (!KEY || desktop.serves(BASE))) return desktop.open(page);
+    if (!desktop.enabled() || (KEY && !desktop.serves(BASE))) return false;
+    // Reveal an open dashboard or restore the last page. Navigating to "/" instead
+    // would reload the app and repeat the session exchange.
+    const page = dashboardPath(path);
+    desktop.open(page === "/" ? undefined : page);
+    return true;
+  };
+  const openDashboard = (path) => {
+    if (openInApp(path)) return;
+    const page = dashboardPath(path);
     openExternal(PAIRED ? `${BASE}${page}` : `${BASE}${page}#key=${encodeURIComponent(KEY)}`);
   };
 
@@ -723,7 +838,6 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     if (petAway) {
       petAway = false;
       desktopFile.save({ pet: true });
-      dismiss ??= dismissWindow();
     }
     const window = liveWindow();
     if (!window || !petPage()) void load();
@@ -732,6 +846,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
   };
   const hide = () => { wanted = false; forgetTalk(); liveWindow()?.hide(); refreshMenu(); };
   const dropWindow = () => {
+    desktopActions.stop();
     clearDrag();
     const gone = win;
     win = null;
@@ -748,9 +863,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     clearTimeout(loadTimer);
     forgetTalk();
     dropWindow();
-    clearTimeout(dismissRest);
-    dismiss?.destroy();
-    dismiss = null;
+    closeDismiss();
   };
 
   function dismissWindow() {
@@ -763,7 +876,11 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     });
     target.setAlwaysOnTop(true, "floating");
     target.setIgnoreMouseEvents(true);
-    target.webContents.once("did-finish-load", () => { if (!quitting && !target.isDestroyed()) target.showInactive(); });
+    target.webContents.once("did-finish-load", () => {
+      if (quitting || dismiss !== target || !dragging || target.isDestroyed()) return;
+      target.showInactive();
+      liveWindow()?.moveTop();
+    });
     void target.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(DISMISS_PAGE)}`).catch(error => {
       if (!quitting && !target.isDestroyed()) reportPetError("Could not load the drag target", error);
     });
@@ -807,9 +924,10 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
         } catch (error) { reportPetError("Could not open the log folder", error); }
       } },
       { label: "Put him back in the corner", click: () => {
-        const area = screen.getPrimaryDisplay().workArea;
-        standAt({ x: area.x + area.width - SIZE.width, y: area.y + area.height - SIZE.height });
+        clearTimeout(saveTimer);
+        saveTimer = null;
         saveState({ x: undefined, y: undefined });
+        standAt(startingPlace());
       } },
       { type: "separator" },
       // Starting again is what a permission given on a Mac (Screen Recording, for looking at the screen) needs.
@@ -890,12 +1008,15 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     // For hold-to-talk: the same speech models, and the microphone chosen for him and for meetings.
     models: MODELS, microphone: () => readState().meetingMicrophone ?? "",
     connectionChanged: () => { if (reconnect()) void load(); },
+    perryReady: (base, id) => {
+      if (loadTimer && BASE === base && (SERVER_ID ?? null) === (id ?? null)) void load(true);
+    },
     otherPerry: () => { if (SERVER_ID) void load(); },
     pet: {
       isOn: () => wanted,
       setOn: (on) => {
         desktopFile.save({ pet: on });
-        if (on) { show(); warmVoice(); }
+        if (on) show();
         else sendHome();
       },
       menu: () => petItems([], true),
@@ -929,7 +1050,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
   function startDuties() {
     if (duties || !meetings || !meetingPrompt || !listenKeys || quitting) return;
     duties = appDuties({
-      call: callMeeting, meetings, notice: meetingPrompt, start: listenNow, listenKeys, onError: reportPetError,
+      call: callBackend, meetings, notice: meetingPrompt, start: listenNow, listenKeys, onError: reportPetError,
       // The tray shows the shortcut beside Take meeting notes.
       saveListenHotkey: (hotkey) => { saveState({ listenHotkey: hotkey }); refreshMenu(); },
       // His page checks in itself while it is up, and says when the owner is talking to him.
@@ -1013,6 +1134,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     power = watchPower({
       profile: () => readState().power,
       changed: (state) => {
+        if (state.locked || state.suspended) desktopActions.stop();
         sendToPet("pet:power", state);
         applyMouse();
         // Waking or unlocking: the Windows mouse hook may have gone with the sleep.
@@ -1020,7 +1142,12 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       },
     });
     const applyTheme = () => {
-      const theme = readState().theme;
+      const saved = readState();
+      const theme = saved.theme;
+      if (spot && saved.corner && saved.x === undefined && !dragging && !resizing && !saveTimer) {
+        const to = startingPlace(saved);
+        if (spot.x !== to.x || spot.y !== to.y) standAt(to);
+      }
       nativeTheme.themeSource = theme === "light" || theme === "dark" ? theme : "system";
       power?.refresh();
     };
@@ -1040,7 +1167,8 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     }
 
     spot = startingPlace();
-    framed = frame(spot, panel, null);
+    whole = frame(spot, panel, null);
+    framed = whole;
     // A screen unplugged may take him with it; one changed (its size, its scale, the taskbar) may leave less room around him.
     const restand = () => { standAt(keepOnScreen(spot.x, spot.y)); applyMouse(); };
     screen.on("display-added", applyMouse);
@@ -1056,12 +1184,23 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       solid = Boolean(on);
       applyMouse();
     });
+    ipcMain.on("pet:probing", (event, on) => {
+      if (!ownPage(event) || probing === Boolean(on)) return;
+      probing = Boolean(on);
+      applyMouse();
+    });
+    // His page has a bubble or panel to show (or has none): his window is the whole of it, or only his body.
+    ipcMain.on("pet:room", (event, on) => {
+      if (!ownPage(event) || roomy === Boolean(on)) return;
+      roomy = Boolean(on);
+      standAt(spot);
+    });
     ipcMain.on("pet:move", (event, x, y) => {
       if (!ownPage(event) || !Number.isFinite(x) || !Number.isFinite(y)) return;
       const place = keepOnScreen(x, y);
       standAt(place);
       clearTimeout(saveTimer);
-      saveTimer = setTimeout(() => saveState(place), 500);
+      saveTimer = setTimeout(() => { saveTimer = null; saveState(place); }, 500);
       if (dragging && body && dismiss && !dismiss.isDestroyed()) {
         const [cx, cy] = [place.x + body.x, place.y + body.y];
         const target = dismiss.getBounds();
@@ -1077,13 +1216,13 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     ipcMain.on("pet:resize", (event, phase, width, height) => {
       if (!ownPage(event)) return;
       if (phase === "start") {
-        resizing = { below: framed.place.below, toRight: framed.place.toRight };
+        resizing = { below: whole.place.below, toRight: whole.place.toRight };
         return;
       }
       if (phase === "end") {
         resizing = null;
       } else if (phase === "move" || phase === "reset") {
-        const room = framed.place.room;
+        const room = whole.place.room;
         const asked = phase === "reset" ? PANEL.start : { width: Number(width), height: Number(height) };
         if (!Number.isFinite(asked.width) || !Number.isFinite(asked.height)) return;
         panel = keepPanel({
@@ -1100,8 +1239,9 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     // A drag starts: the circle appears at the bottom middle of his screen. It ends: over the circle, he goes.
     ipcMain.on("pet:drag", (event, phase, bodyX, bodyY) => {
       const target = liveWindow();
-      if (!ownPage(event) || !target || !dismiss || dismiss.isDestroyed()) return;
+      if (!ownPage(event) || !target) return;
       if (phase === "start") {
+        if (!dismiss || dismiss.isDestroyed()) dismiss = dismissWindow();
         dragFrom = spot;
         // The page says where his body is in his window; taken from his spot, it holds however the window is placed.
         body = Number(bodyX) && Number(bodyY)
@@ -1110,17 +1250,25 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
         const area = screen.getDisplayNearestPoint({ x: dragFrom.x + body.x, y: dragFrom.y + body.y }).workArea;
         dismiss.setBounds({ x: Math.round(area.x + (area.width - DISMISS.size) / 2), y: area.y + area.height - DISMISS.size - 8, width: DISMISS.size, height: DISMISS.size });
         armed = false;
-        // Its window is always there, see-through; it fades in, above whatever else is on top, and he above it.
+        // A second drag may start before the first fade or even the first load has finished.
         clearTimeout(dismissRest);
         throttle(dismiss).hold("dragging");
         void dismiss.webContents.executeJavaScript("arm(false); shown(true)").catch(() => {});
         dragging = true;
+        if (!dismiss.isVisible() && !dismiss.webContents.isLoading()) dismiss.showInactive();
         dismiss.moveTop();
         target.moveTop();
         return;
       }
+      if (!dragging) return;
       dragging = false;
-      void dismiss?.webContents.executeJavaScript("shown(false)").catch(() => {});
+      // Commit the final spot on release. A delayed write must not undo a later corner choice.
+      if (saveTimer && !armed) {
+        clearTimeout(saveTimer);
+        saveTimer = null;
+        saveState(spot);
+      }
+      if (dismiss && !dismiss.isDestroyed()) void dismiss.webContents.executeJavaScript("shown(false)").catch(() => {});
       restDismiss();
       if (armed && dragFrom) {
         armed = false;
@@ -1128,6 +1276,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
         hide();
         // Back to where he was, for when he is shown again.
         clearTimeout(saveTimer);
+        saveTimer = null;
         standAt(dragFrom);
         saveState(dragFrom);
         if (Notification.isSupported()) {
@@ -1149,7 +1298,8 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
         if (stand?.fail > 0) { stand.fail -= 1; return { error: "a stand-in failure" }; }
         const language = typeof options?.language === "string" && /^[a-z]{2,20}$/.test(options.language) ? options.language : undefined;
         if (stand) stand.language = language;
-        const text = await voiceModel.transcribe(samples, (progress) => { if (ownPage(event)) sendToPet("pet:voice-progress", progress); }, language);
+        const speech = await callBackend("writing:speech", {}, AbortSignal.timeout(1500)).catch(() => null);
+        const text = await voiceModel.transcribe(samples, (progress) => { if (ownPage(event)) sendToPet("pet:voice-progress", progress); }, language ?? speech?.language, speech?.vocabulary);
         if (text) lastHeard = text;
         return { text };
       } catch (error) {
@@ -1194,9 +1344,9 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     const saved = readState().hotkey ?? process.env.PERRY_PET_HOTKEY ?? DEFAULT_HOTKEY;
     if (take(saved).error && saved !== DEFAULT_HOTKEY) take(DEFAULT_HOTKEY);
     voiceModel = transcriber({ here: HERE, models: MODELS, onStalled: () => reportPetError("The voice worker stalled") });
-    if (!petAway) warmVoice();
     ipcMain.on("pet:open", (_event, path) => openDashboard(path));
-    meetings = listener({ here: HERE, models: MODELS, voices: join(HOME, "voices"), call: callMeeting, onError: reportPetError, tell: (state) => {
+    ipcMain.handle("pet:open-in-app", (event, path) => ownPage(event) && openInApp(path));
+    meetings = listener({ here: HERE, models: MODELS, voices: join(HOME, "voices"), call: callBackend, onError: reportPetError, tell: (state) => {
       sendToPet("pet:meeting", state);
       meetingPrompt?.listening(state);
       duties?.calling();
@@ -1210,12 +1360,12 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       keepGoing: () => meetings.keepGoing(), holdEnding: (held) => meetings.holdEnding(held), forget: () => meetings.forgetEnded(),
       microphones: () => meetings.microphones(), useMicrophone: (name) => meetings.useMicrophone(name),
       fix: (problem) => { const page = settingsPage(problem); if (page) openExternal(page); },
-      discard: (id) => callMeeting("meetings:discard", { id }),
+      discard: (id) => callBackend("meetings:discard", { id }),
       // The pill is at the top of the screen; he looks up at its questions and nods when notes are ready.
       react: (kind) => sendToPet("pet:meeting-notice", kind),
       // Wherever the owner drags it, until dragged back home.
       place: { read: () => readState().noticeSpot, save: (spot) => saveState({ noticeSpot: spot ?? undefined }) },
-      dismiss: (eventId) => callMeeting("meetings:dismissUpcoming", { eventId }), open: openDashboard });
+      dismiss: (eventId) => callBackend("meetings:dismissUpcoming", { eventId }), open: openDashboard });
     listenKeys = lookKey(() => {
       // With a question up, the shortcut answers it, keeping the calendar meeting's title.
       if (meetings.state().phase === "off") { if (!meetingPrompt.answer()) void listenNow(); }
@@ -1231,6 +1381,9 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     if (globalThis.perryFakeKeys) globalThis.perryFakeKeys.paste = pasteLast;
     pasteKeys.change(readState().pasteHotkey ?? "CommandOrControl+Alt+Shift+V");
     const ownPage = (event) => event.sender === petPage();
+    // Both hotkey and panel recordings start the worker once the microphone is active.
+    const warmVoice = (event) => { if (ownPage(event) && !quitting) voiceModel?.warm(); };
+    ipcMain.on("pet:voice-warm", warmVoice);
     const renderError = (event) => { if (ownPage(event)) reportPetError("Pet page render failed"); };
     ipcMain.on("pet:render-error", renderError);
     ipcMain.handle("pet:meeting-state", (event) => ownPage(event) ? meetings.state() : null);
@@ -1267,8 +1420,20 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       duties?.calling();
       sendToPet("pet:call-active", call.active);
     });
-    // Looking at the screen: his chat's button and Perry's look_at_screen ask for the picture; the Look hotkey sends it to the page.
-    ipcMain.handle("pet:look", async (_event, byOwner) => await shoot(byOwner === true));
+    const fromPet = event => ownPage(event) && event.senderFrame === event.sender.mainFrame
+      && event.senderFrame.url.split(/[?#]/, 1)[0] === new URL("/pet", BASE).href;
+    const cancelDesktop = (event, id) => { if (fromPet(event)) desktopActions.stop(id); };
+    ipcMain.on("pet:cancel-desktop", cancelDesktop);
+    ipcMain.handle("pet:desktop", (event, id) => {
+      if (!fromPet(event)) return null;
+      if (away()) throw new Error("Unlock this computer first.");
+      return desktopActions.perform(id);
+    });
+    // The shortcut and tray share directly through lookNow. Older pet pages must respect the chat switch too.
+    ipcMain.handle("pet:look", async (event, byOwner) => {
+      if (!fromPet(event) || !await callBackend("screen:getSetting", {}).catch(() => false)) return { error: "Screen access is off." };
+      return await shoot(byOwner === true);
+    });
     look = lookKey(() => void lookNow());
     ipcMain.handle("pet:set-look-hotkey", (_event, accelerator) => {
       if (typeof accelerator === "string") {
@@ -1280,8 +1445,6 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     });
 
     // icon.png is 16 points; Electron takes icon@2x.png beside it on a scaled screen.
-    // The circle that hides him, made now and always there, see-through, until he is dragged.
-    if (!petAway) dismiss = dismissWindow();
     if (!asDesktop) {
       tray = new Tray(trayIcon(join(HERE, "icon.png")));
       tray.setToolTip("Perry Pet");
@@ -1315,12 +1478,19 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       loadRequest?.abort();
       clearTimeout(loadTimer);
       clearTimeout(saveTimer);
+      closeDismiss();
       watchPet();
       watchHealth();
       themeWatch?.close();
       themeWatch = null;
       try { clearHolder(HOME); } catch { /* Quitting anyway; a stale record names a process that is gone, which holderOf ignores. */ }
+      desktopActions.stop();
+      ipcMain.removeHandler("pet:desktop");
+      ipcMain.removeHandler("pet:look");
+      ipcMain.off("pet:cancel-desktop", cancelDesktop);
       ipcMain.off("pet:render-error", renderError);
+      ipcMain.off("pet:voice-warm", warmVoice);
+      ipcMain.removeHandler("pet:open-in-app");
       screen.off("display-added", applyMouse);
       screen.off("display-removed", restand);
       screen.off("display-metrics-changed", restand);
@@ -1330,6 +1500,8 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       power?.dispose();
       power = null;
       if (recheckHold) app.off("browser-window-focus", recheckHold);
+      clearTimeout(cursorTimer);
+      cursorTimer = null;
       clearInterval(stallTimer);
       stallTimer = null;
       voiceModel?.dispose();

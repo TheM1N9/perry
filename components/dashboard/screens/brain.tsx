@@ -244,7 +244,7 @@ const KIND = { profile: "About me", core: "Things to remember", daily: "Journal"
 /** Lines that match the search, in memory and pages alike, by words or meaning (pages.search). */
 function FoundLines({ term, deep }: { term: string; deep?: boolean }) {
   const { dashboardKey } = useSession();
-  const search = useAction(api.pages.search);
+  const search = useAction(api.pages.search, { refresh: false });
   const [found, setFound] = useState<{ term: string; deep: boolean; hits: Found[]; error?: string } | null>(null);
   const [retry, setRetry] = useState(0);
   useEffect(() => {

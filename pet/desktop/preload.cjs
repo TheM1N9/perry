@@ -142,6 +142,51 @@ if (/^https?:$/.test(location.protocol)) {
   ipcRenderer.on("desktop:history", (_event, direction) => {
     if (direction === "back" || direction === "forward") fromMouse("window", direction);
   });
+  // The unlocked dashboard handles deep links in place. Older dashboards
+  // can follow a sidebar link, or load the page in this signed-in window.
+  ipcRenderer.on("desktop:navigate", (_event, route) => {
+    if (typeof route !== "string" || !/^\/(?![/\\])/.test(route)) return;
+    const target = new URL(route, location.href);
+    if (target.origin !== location.origin) return;
+    if (!window.dispatchEvent(new CustomEvent("perry:navigate", { detail: route, cancelable: true }))) return;
+    const link = [...document.querySelectorAll("a[href]")].find((a) => a.getAttribute("href") === route);
+    if (link) link.click();
+    else ipcRenderer.send("desktop:load-route", route);
+  });
+  /**
+   * A Mac's two-finger swipe (System Settings → Trackpad → More Gestures → Swipe between pages: "Scroll left or right with
+   * two fingers"). Electron has no event for it (`swipe` is the three-finger one), so it is read here, as the page sees
+   * it: a run of wheel events, a quarter of a second apart at most, that mostly go sideways. The page goes back when its
+   * content is dragged to the right (as Safari does, whichever way the trackpad scrolls) and forward to the left, once
+   * per run, so its tail of momentum does nothing. Not when the page took the wheel itself (the browser panel does), nor
+   * when the pointer is over something that scrolls sideways: that scroll is the owner's. A run that begins in the first
+   * moments of a page is the last swipe's momentum, arriving on the page it just went to: it does nothing either.
+   */
+  if (mac) {
+    const SWIPE_PX = 120;
+    const RUN_GAP_MS = 250;
+    const SETTLE_MS = 600;
+    const scrollsSideways = (target) => {
+      if (target instanceof Element && target.closest("input, textarea")) return true;
+      for (let node = target instanceof Element ? target : null; node && node !== document.documentElement; node = node.parentElement) {
+        if (node.scrollWidth > node.clientWidth && /^(auto|scroll)$/.test(getComputedStyle(node).overflowX)) return true;
+      }
+      return false;
+    };
+    let run = null;
+    addEventListener("wheel", (event) => {
+      if (event.ctrlKey || event.deltaMode !== 0) return;
+      if (!run || event.timeStamp - run.at > RUN_GAP_MS) run = { at: event.timeStamp, x: 0, y: 0, spent: event.timeStamp < SETTLE_MS, own: scrollsSideways(event.target) };
+      run.at = event.timeStamp;
+      run.x += event.deltaX;
+      run.y += event.deltaY;
+      if (run.spent || run.own || event.defaultPrevented) return;
+      if (Math.abs(run.x) > SWIPE_PX && Math.abs(run.x) > 2 * Math.abs(run.y)) {
+        run.spent = true;
+        go(run.x < 0 ? "back" : "forward");
+      }
+    }, { passive: true });
+  }
   // `data-desktop-links`: this app opens perry:// links (links.js), so a sign-in in the browser can come back to it
   // (components/dashboard/screens/connectors.tsx). An older app has the first mark and not this one.
   // `data-desktop-version`: which version of the app this is, for Settings ("development" from a checkout).

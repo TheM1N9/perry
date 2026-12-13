@@ -4,7 +4,7 @@
  * Get started checklist knows. Only what a platform has is listed:
  *
  *   microphone     talking to Perry and meeting notes (a Mac asks; Windows has a switch in its Settings)
- *   accessibility  the global Talk keys (a Mac's Privacy & Security)
+ *   accessibility  the global Talk keys, reading controls and desktop input (a Mac's Privacy & Security)
  *   screen         showing Perry the screen, and a call's other side (a Mac; it only works after the app restarts)
  *   notifications  heads-ups, answered by a test one (no system lets an app read the setting back)
  *   login          the app opening at login (login.js)

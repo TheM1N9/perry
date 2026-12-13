@@ -1,9 +1,12 @@
+import { observe } from "./rhythm";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { action, internalAction, internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { assertDashboardKey } from "./lib/auth";
 import { calendarItems, calendarPage, checkTemplate, chatRequestId, guidanceOf, joinable, meetingsIn, nameSegments, onlyAttendee, snippetAround, speakerName, templateChoices, templateOf, transcriptText, withSpeakers, wordsOf, writtenUp, TEMPLATES_MAX, TYPED_HEADING, type CustomTemplate, type MeetingTemplate, type Speakers, type TemplateChoice, type TypedMark, type Upcoming } from "./lib/meetings";
+import { learnWords, localWords, styleNotes } from "./writing";
+import { attendeeLines, indexMeeting, learnGuests, ownerEmails, withoutOwner } from "./people";
 import { decisionsIn, sameMeetings } from "./lib/brief";
 import { noteHref } from "./lib/notes";
 import { timezoneOf, zoneOf } from "./jobs";
@@ -87,7 +90,7 @@ export type PetMeetings = {
   /** This pet's meeting, and whether Stop was pressed in the dashboard. */
   listening?: { id: Id<"meetings">; title: string; stopAsked: boolean };
   /** This pet's meeting whose notes were written last, lately: "Your notes are ready". */
-  written?: { id: Id<"meetings">; title: string };
+  written?: { id: Id<"meetings">; title: string; at: number; clear: boolean };
   /** Calendar meetings still to come or just started, soonest first. */
   upcoming: Array<{ eventId: string; title: string; startsAt: number; endsAt: number; joinUrl?: string; attendees?: string[] }>;
   headsUp: boolean;
@@ -119,6 +122,11 @@ async function closeOut(ctx: MutationCtx, meeting: Doc<"meetings">, error?: stri
     endedAt: now, aliveAt: now, stopAsked: undefined, attempts: 0, claimedAt: undefined,
     error: error ?? (anything ? undefined : "Perry didn't hear anything on this call. Check that sound was playing and the microphone was on."),
   });
+  if (anything) {
+    await indexMeeting(ctx, meeting._id);
+    const recent = await ctx.db.query("meetingSegments").withIndex("by_meeting", q => q.eq("meetingId", meeting._id)).order("desc").take(24);
+    await learnWords(ctx, [meeting.title, ...recent.map(s => s.text)].join(" ").slice(0, 4000));
+  }
 }
 
 async function mine(ctx: { db: QueryCtx["db"] }, id: Id<"meetings">): Promise<Doc<"meetings">> {
@@ -159,6 +167,7 @@ export const start = mutation({
     const speech = install?.meetingSpeech ?? { provider: "local" as const, model: "small" as const, language: "en", vocabulary: "" };
     // Who said what is told apart on the pet's computer; `memory` is whether it may also know voices it was told the names of.
     const speakers = { diarize: true, memory: install?.meetingVoiceMemory !== false };
+    const localSpeech = speech.provider === "local" ? { ...speech, vocabulary: await localWords(ctx) } : speech;
     for (const open of await ctx.db.query("meetings").withIndex("by_status", (q) => q.eq("status", "listening")).collect()) {
       if (open.device === args.device && !open.phone) await closeOut(ctx, open, "Perry was cut off before this call ended, so this is what he heard until then.");
     }
@@ -175,15 +184,15 @@ export const start = mutation({
       noteId: asked?.noteId ?? await insertPage(ctx, { title, content: "", author: { by: "owner" } }),
       ...(given || asked?.named ? { named: true } : {}),
       ...(event ? { eventId: event.eventId } : {}),
-      ...(event?.attendees ? { attendees: event.attendees } : {}),
+      ...(event?.attendees ? { attendees: event.attendees, attendeeEmails: event.attendeeEmails } : {}),
     };
     const joinUrl = joinable(args.joinUrl ?? event?.joinUrl);
     if (asked?.status === "asked") {
       await ctx.db.patch(asked._id, { ...fields, ...(joinUrl ? { joinUrl } : {}) });
-      return { id: asked._id, title, startedAt: now, speech, speakers };
+      return { id: asked._id, title, startedAt: now, speech: localSpeech, speakers };
     }
     const id = await ctx.db.insert("meetings", { title, ...fields, ...(joinUrl ? { joinUrl } : {}) });
-    return { id, title, startedAt: now, speech, speakers };
+    return { id, title, startedAt: now, speech: localSpeech, speakers };
   },
 });
 
@@ -413,6 +422,13 @@ export const phoneContext = internalQuery({
   },
 });
 
+/** A promise stays open until the owner ticks off or removes its linked to-do. */
+async function promiseOpen(ctx: QueryCtx, todoId?: Id<"todos">): Promise<boolean> {
+  if (!todoId) return true;
+  const todo = await ctx.db.get(todoId);
+  return todo !== null && todo.doneAt === undefined;
+}
+
 /** What the pet's page watches: small, because he stays mounted for days. No transcripts. */
 export const pet = query({
   args: { key: vKey, device: vDevice },
@@ -428,9 +444,14 @@ export const pet = query({
     const [written] = (await ctx.db.query("meetings").withIndex("by_status", (q) => q.eq("status", "done").gt("startedAt", now - 12 * 60 * 60_000)).collect())
       .filter((row) => row.device === args.device && !row.phone && row.writtenAt !== undefined && now - row.writtenAt < ANNOUNCE_MS)
       .sort((a, b) => b.writtenAt! - a.writtenAt!);
+    // An untracked promise is still open. A rewrite can retain a to-do that is already done.
+    let clear = true;
+    for (const action of written?.actions ?? []) {
+      if (await promiseOpen(ctx, action.todoId)) { clear = false; break; }
+    }
     return {
       ...(asked ? { asked: { id: asked._id, title: asked.title } } : {}),
-      ...(written ? { written: { id: written._id, title: written.title } } : {}),
+      ...(written ? { written: { id: written._id, title: written.title, at: written.writtenAt!, clear } } : {}),
       ...(listening ? { listening: { id: listening._id, title: listening.title, stopAsked: listening.stopAsked === true } } : {}),
       upcoming: rows.filter((row) => !row.dismissedAt && row.endsAt > now).sort((a, b) => a.startsAt - b.startsAt).slice(0, 5)
         .map((row) => ({ eventId: row.eventId, title: row.title, startsAt: row.startsAt, endsAt: row.endsAt, ...(row.joinUrl ? { joinUrl: row.joinUrl } : {}), ...(row.attendees ? { attendees: row.attendees.slice(0, 5) } : {}) })),
@@ -600,6 +621,7 @@ export const nameSpeaker = mutation({
     const { name: previous, recognised: _recognised, suggested: _suggested, rejected: _rejected, ...rest } = speakers[args.speaker];
     speakers[args.speaker] = { ...rest, ...(name ? { name } : {}), source: name ? "them" : rest.source };
     await ctx.db.patch(args.id, { speakers });
+    await indexMeeting(ctx, args.id);
     if (name && await voiceMemoryOn(ctx)) await ctx.scheduler.runAfter(0, internal.speakers.remember, { id: args.id, speaker: args.speaker, name, ...(previous ? { previous } : {}) });
     return null;
   },
@@ -614,6 +636,7 @@ export const claimSpeaker = mutation({
     const { speakers } = await speakersOf(ctx, args.id, args.speaker);
     speakers[args.speaker] = { source: "you" };
     await ctx.db.patch(args.id, { speakers });
+    await indexMeeting(ctx, args.id);
     if (await voiceMemoryOn(ctx)) await ctx.scheduler.runAfter(0, internal.speakers.remember, { id: args.id, speaker: args.speaker });
     return null;
   },
@@ -629,6 +652,7 @@ export const notThem = mutation({
     const { name: _name, recognised: _recognised, ...rest } = speakers[args.speaker];
     speakers[args.speaker] = { ...rest, rejected: true };
     await ctx.db.patch(args.id, { speakers });
+    await indexMeeting(ctx, args.id);
     return null;
   },
 });
@@ -745,7 +769,7 @@ export const ask = mutation({
     const event = args.eventId ? await ctx.db.query("upcomingMeetings").withIndex("by_event", (q) => q.eq("eventId", args.eventId!)).first() : null;
     if (args.eventId && (!event || event.endsAt <= now)) return { error: "This calendar meeting has ended or is no longer available. Refresh your calendar." };
     const title = (args.title ?? event?.title)?.trim().slice(0, 160) || await defaultTitle(ctx, now);
-    const id = await ctx.db.insert("meetings", { title, status: "asked", device: pet.device, startedAt: now, aliveAt: now, segments: 0, ...(args.title?.trim() || event ? { named: true } : {}), ...(event ? { eventId: event.eventId, attendees: event.attendees, joinUrl: event.joinUrl } : {}) });
+    const id = await ctx.db.insert("meetings", { title, status: "asked", device: pet.device, startedAt: now, aliveAt: now, segments: 0, ...(args.title?.trim() || event ? { named: true } : {}), ...(event ? { eventId: event.eventId, attendees: event.attendees, attendeeEmails: event.attendeeEmails, joinUrl: event.joinUrl } : {}) });
     return { id };
   },
 });
@@ -924,6 +948,7 @@ export const addAction = mutation({
 async function removeMeeting(ctx: MutationCtx, id: Id<"meetings">, keepNote = false) {
   const meeting = await ctx.db.get(id);
   if (!meeting) return;
+  await indexMeeting(ctx, id, true);
   for (const segment of await segmentsOf(ctx, id)) await ctx.db.delete(segment._id);
   if (meeting.noteId && !keepNote) await removePage(ctx, meeting.noteId);
   await ctx.db.delete(id);
@@ -1159,6 +1184,10 @@ export const finishNotes = mutation({
       title, status: "done", typed, writtenRevision: revision, writtenAt: Date.now(), claim: undefined, claimedAt: undefined, attempts: 0,
       actions,
     });
+    if (!meeting.peopleIds) await indexMeeting(ctx, args.id);
+    // Regenerating the same notes must not trigger another run. Only pass
+    // the internal id. Titles, notes and transcripts are untrusted data.
+    if (!meeting.writtenAt) await ctx.runMutation(internal.jobs.onEvent, { meeting: args.id, event: `Meeting id: ${args.id}` });
     await ctx.scheduler.runAfter(0, internal.notify.app, { kind: "meeting", id: args.id, askedAt: Date.now() });
     return null;
   },
@@ -1199,7 +1228,7 @@ export const pendingFollowUps = query({
 /** Take one, with what the email is written from: the notes without the owner's own typing, the action items and who was invited. */
 export const claimFollowUp = mutation({
   args: { token: v.string(), id: v.id("meetings") },
-  handler: async (ctx, args): Promise<{ claim: string; title: string; notes: string; actions: Array<{ text: string; owner?: string }>; attendees: string[] } | null> => {
+  handler: async (ctx, args): Promise<{ claim: string; style: string[]; title: string; notes: string; actions: Array<{ text: string; owner?: string }>; attendees: string[] } | null> => {
     await authenticate(ctx, args.token);
     if (await pausedAt(ctx)) return null;
     const meeting = await ctx.db.get(args.id);
@@ -1208,6 +1237,7 @@ export const claimFollowUp = mutation({
     await ctx.db.patch(args.id, { followUp: { ...meeting.followUp, claim, claimedAt: Date.now() } });
     const note = meeting.noteId ? await ctx.db.get(meeting.noteId) : null;
     return {
+      style: styleNotes(await ctx.db.query("writing").first()),
       claim, title: meeting.title, notes: sectionsOf(meeting, note?.content ?? "").summary.trim(),
       actions: (meeting.actions ?? []).map((action) => ({ text: action.text, ...(action.owner ? { owner: action.owner } : {}) })),
       attendees: meeting.attendees ?? [],
@@ -1322,7 +1352,7 @@ async function calendarChanged(ctx: MutationCtx, key: string, before: Doc<"upcom
 /** What the calendar says now, over what it said: a dismissal stays with its event, and an event no longer there goes. */
 export const replaceUpcoming = internalMutation({
   args: {
-    events: v.array(v.object({ eventId: v.string(), title: v.string(), startsAt: v.number(), endsAt: v.number(), joinUrl: v.optional(v.string()), attendees: v.optional(v.array(v.string())), description: v.optional(v.string()) })),
+    events: v.array(v.object({ eventId: v.string(), title: v.string(), startsAt: v.number(), endsAt: v.number(), joinUrl: v.optional(v.string()), attendees: v.optional(v.array(v.string())), attendeeEmails: v.optional(v.array(v.string())), description: v.optional(v.string()) })),
     calendar: v.optional(v.object({ at: v.number(), sources: v.array(v.string()) })),
   },
   returns: v.null(),
@@ -1343,12 +1373,17 @@ export const replaceUpcoming = internalMutation({
       // A few, for something yet to start; a read that lost many at once is not the calendar's doing.
       if (same && gone.length <= 3) await calendarChanged(ctx, `cal:${row._id}:gone:${row.startsAt}`, row, `“${row.title}” (${calendarTime(row.startsAt, timezone)}) was moved or removed from your calendar.`, now);
     }
-    for (const event of args.events) {
+    const own = await ownerEmails(ctx);
+    for (const item of args.events) {
+      const event = withoutOwner(item, own);
       const row = byEvent.get(event.eventId);
+      if (install?.learnPeople !== false && (!row || JSON.stringify([row.attendees, row.attendeeEmails]) !== JSON.stringify([event.attendees, event.attendeeEmails]))) {
+        await learnGuests(ctx, event);
+      }
       if (!row) await ctx.db.insert("upcomingMeetings", event);
       // Moved to another time, it is a new heads-up.
       else {
-        await ctx.db.patch(row._id, { description: undefined, ...event, ...(row.startsAt !== event.startsAt ? { dismissedAt: undefined } : {}) });
+        await ctx.db.patch(row._id, { description: undefined, attendees: undefined, attendeeEmails: undefined, ...event, ...(row.startsAt !== event.startsAt ? { dismissedAt: undefined } : {}) });
         if (same && Math.abs(row.startsAt - event.startsAt) >= MOVED_MS) await calendarChanged(ctx, `cal:${row._id}:moved:${event.startsAt}`, row, `“${event.title}” moved from ${calendarTime(row.startsAt, timezone)} to ${calendarTime(event.startsAt, timezone)}.`, now);
       }
     }
@@ -1372,6 +1407,7 @@ export const recommendations = query({
 /** What a brief says of the earlier meetings that are this one again, and what is left from them. */
 export type Brief = {
   agenda?: string;
+  people: string[];
   before: Array<{ id: Id<"meetings">; title: string; startedAt: number; decisions: string[] }>;
   open: Array<{ text: string; owner?: string; meeting: Id<"meetings">; title: string }>;
 };
@@ -1390,7 +1426,7 @@ export const brief = query({
   },
 });
 
-async function briefOf(ctx: QueryCtx, event: Doc<"upcomingMeetings">): Promise<Brief> {
+async function briefOf(ctx: QueryCtx, event: Doc<"upcomingMeetings">, headsUp = false): Promise<Brief> {
     const past = (await ctx.db.query("meetings").withIndex("by_started").order("desc").take(300)).filter((meeting) => meeting.status === "done" && meeting.startedAt < event.startsAt && meeting.eventId !== event.eventId);
     const same = sameMeetings(event, past);
     const before: Brief["before"] = [];
@@ -1399,13 +1435,11 @@ async function briefOf(ctx: QueryCtx, event: Doc<"upcomingMeetings">): Promise<B
       const note = meeting.noteId ? await ctx.db.get(meeting.noteId) : null;
       before.push({ id: meeting._id, title: meeting.title, startedAt: meeting.startedAt, decisions: note ? decisionsIn(note.content) : [] });
       for (const action of meeting.actions ?? []) {
-        const todo = action.todoId ? await ctx.db.get(action.todoId) : null;
-        // Ticked off, or a to-do the owner deleted: not open.
-        if (action.todoId && (!todo || todo.doneAt !== undefined)) continue;
+        if (!await promiseOpen(ctx, action.todoId)) continue;
         if (open.length < 8) open.push({ text: action.text, ...(action.owner ? { owner: action.owner } : {}), meeting: meeting._id, title: meeting.title });
       }
     }
-    return { ...(event.description ? { agenda: event.description } : {}), before, open };
+    return { ...(event.description ? { agenda: event.description } : {}), before, open, people: await attendeeLines(ctx, event, headsUp) };
 }
 
 /** The brief is said this long before the meeting starts (a sweep every 5 minutes sees every meeting once in it). */
@@ -1427,16 +1461,19 @@ export const briefSweep = internalMutation({
     const install = await ctx.db.query("installation").first();
     if (!install || install.paused?.at || !noticeOn(install.notices, "headsUp")) return null;
     const now = Date.now();
-    const near = (await ctx.db.query("upcomingMeetings").collect()).filter((event) => !event.dismissedAt && event.startsAt > now && event.startsAt - now <= BRIEF_BEFORE_MS);
+    const calendar = await ctx.db.query("upcomingMeetings").collect();
+    if (calendar.some(event => event.startsAt <= now && now < event.endsAt)) await observe(ctx, "busy");
+    const near = calendar.filter((event) => !event.dismissedAt && event.startsAt > now && event.startsAt - now <= BRIEF_BEFORE_MS);
     if (!near.length) return null;
     const timezone = await timezoneOf(ctx);
     for (const event of near) {
       const key = `meeting-brief:${event.eventId.slice(0, 120)}:${event.startsAt}`;
       if (await noticeSaid(ctx, key)) continue;
-      const brief = await briefOf(ctx, event);
-      if (!brief.agenda && !brief.before[0]?.decisions.length && !brief.open.length) continue;
+      const brief = await briefOf(ctx, event, true);
+      if (!brief.agenda && !brief.people.length && !brief.before[0]?.decisions.length && !brief.open.length) continue;
       const lines = [`“${clip(event.title, 80)}” starts in ${Math.max(1, Math.round((event.startsAt - now) / 60_000))} minutes.`];
       if (brief.agenda) lines.push(`Agenda: ${clip(brief.agenda.replace(/\s+/g, " ").trim(), 200)}`);
+      if (brief.people.length) lines.push(brief.people.slice(0, 4).join("\n"));
       const last = brief.before[0];
       if (last?.decisions.length) lines.push(`Decided last time (${dayOf(last.startedAt, timezone)}):\n${last.decisions.slice(0, 3).map((line) => `• ${clip(line, 120)}`).join("\n")}`);
       if (brief.open.length) lines.push(`Still open:\n${brief.open.slice(0, 3).map((item) => `• ${clip(item.text, 120)}${item.owner ? ` (${clip(item.owner, 40)})` : ""}`).join("\n")}${brief.open.length > 3 ? `\n…and ${brief.open.length - 3} more.` : ""}`);
@@ -1485,7 +1522,7 @@ export const syncCalendar = internalAction({
         let token: string | undefined;
         // A broken continuation must never loop forever or silently replace a complete snapshot.
         for (let page = 0; page < 10; page++) {
-          const answer = await ctx.runAction(internal.composio.execute, { slug, args: { ...input, ...(token ? { [tokenName]: token } : {}) } });
+          const answer = await ctx.runAction(internal.composio.execute, { slug, calendarRefresh: true, readOnly: true, args: { ...input, ...(token ? { [tokenName]: token } : {}) } });
           if (!answer.ok) throw new Error("A calendar could not be read. Check its connection and permissions in Apps & skills, then refresh. Previous recommendations are kept until they end.");
           const body = calendarPage(answer.data);
           items.push(...calendarItems(body) as Record<string, unknown>[]);

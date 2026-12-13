@@ -1,7 +1,13 @@
 import { TURN_ERROR_CODES } from "../lib/turn-errors";
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
-import { vNotices, vNoticeActions, vNoticeClass } from "./lib/notices";
+import { vLearnable } from "./lib/approvalLearning";
+import { vNotices, vNoticeActions, vNoticeClass, vRecap } from "./lib/notices";
+
+export const vRoutineOffer = v.union(
+  v.object({ kind: v.literal("job"), prompt: v.string(), schedule: v.optional(v.string()) }),
+  v.object({ kind: v.literal("skill"), name: v.string(), inputs: v.string(), steps: v.array(v.string()) }),
+);
 
 export const vTurnErrorCode = v.union(...TURN_ERROR_CODES.map((code) => v.literal(code)));
 
@@ -85,8 +91,11 @@ export const vTrigger = v.union(
     instanceId: v.string(),
     label: v.string(),
   }),
+  v.object({ kind: v.literal("meeting"), label: v.string() }),
   v.object({ kind: v.literal("folder"), path: v.string(), label: v.string() }),
 );
+/** What the desktop pet can do beyond screen and front-window captures. */
+export const vDesktop = v.object({ control: v.boolean(), namedWindow: v.boolean() });
 /** How a runner decides what needs the owner. See approvals.ts. */
 export const vPolicy = v.union(v.literal("ask"), v.literal("review"), v.literal("trust"));
 /**
@@ -155,6 +164,8 @@ export const vEngineStatus = v.object({
   update: v.optional(v.string()),
   /** It can be locked down for a chat with someone else (runner/engine.ts, guestLockdown). Unset from a runner from before it said. */
   guestLockdown: v.optional(v.boolean()),
+  images: v.optional(v.boolean()),
+  audio: v.optional(v.boolean()),
   /** The ways in, for an engine with more than one (fx's providers, Gemini's key or Google): Settings shows a button each. */
   methods: v.optional(v.array(v.object({ id: v.string(), label: v.string() }))),
   /** The engine's desktop app is on that computer (runner/apps.ts): a sign-in there is usually the one its CLI takes. */
@@ -221,6 +232,38 @@ export const vEngineAuth = v.object({
  * message. Everything below is scoped to that one owner.
  */
 export default defineSchema({
+  /** One owner. At most 28 local dates, one 24-bit mask per signal, and a fixed vocabulary of notice sources. */
+  rhythm: defineTable({
+    disabled: v.optional(v.boolean()),
+    start: v.optional(v.string()), stop: v.optional(v.string()),
+    days: v.array(v.object({
+      date: v.number(), dashboard: v.number(), pet: v.number(), phone: v.number(), busy: v.number(),
+      brief: v.number(), opened: v.number(), acted: v.number(),
+    })),
+    asked: v.optional(v.boolean()),
+    offer: v.optional(v.object({ id: v.id("sent"), start: v.string(), end: v.string() })),
+    tastes: v.array(v.object({
+      kind: vNoticeClass, source: v.string(), at: v.number(),
+      opened: v.number(), acted: v.number(), snoozed: v.number(), dismissed: v.number(), dismissals: v.number(),
+      change: v.optional(v.union(v.literal("less"), v.literal("first"), v.literal("keep"))),
+      explanation: v.optional(v.id("sent")),
+    })),
+  }),
+
+  // Local only. Mail is never persisted. A new consent token invalidates any in-flight sample.
+  writing: defineTable({
+    learnAnswers: v.optional(v.boolean()),
+    learnWords: v.optional(v.boolean()),
+    consent: v.optional(v.string()),
+    sampling: v.optional(v.boolean()),
+    sampleFailed: v.optional(v.boolean()),
+    mailStyle: v.optional(v.array(v.string())),
+    style: v.optional(v.array(v.string())),
+    words: v.optional(v.array(v.string())),
+    learned: v.optional(v.array(v.string())),
+    excluded: v.optional(v.array(v.string())),
+    reactions: v.optional(v.array(v.object({ id: v.string(), at: v.number(), signal: v.string() }))),
+  }),
   workers: defineTable({
     eventId: v.string(), tokenHash: v.string(), name: v.string(), result: v.string(),
     ask: v.optional(v.string()), origin: v.optional(v.id("conversations")),
@@ -340,16 +383,24 @@ export default defineSchema({
     offlineSince: v.optional(v.number()),
     /** Engines the owner relies on that are signed out on every computer that has them, and since when (engineHealth.ts); cleared once one is signed in. */
     engineOutSince: v.optional(v.record(v.string(), v.number())),
-    /** When the daily brief goes, as HH:MM in the owner's timezone (brief.ts). Unset: 08:00. */
+    /** When the daily brief goes, as HH:MM in the owner's timezone (brief.ts). Unset: usual start, falling back to 08:00. */
     briefAt: v.optional(v.string()),
     /** The day (YYYY-MM-DD, the owner's) a brief was last sent or let go, so there is one a day. */
     briefDay: v.optional(v.string()),
+    /** Monday ending the most recent week considered for a recap, in the owner's timezone. */
+    recapWeek: v.optional(v.string()),
     /** Which of Perry's own notices may speak (lib/notices.ts); a class left out is on. */
     notices: v.optional(vNotices),
     /** True lets an urgent notice (and an approval or question) through quiet hours: "important only". Unset: quiet hours hold everything. */
     quietImportant: v.optional(v.boolean()),
+    /** The desktop character. Voice defaults apply only on the computer running Perry. */
+    petOutfits: v.optional(v.boolean()),
+    petReactions: v.optional(v.boolean()),
+    petSounds: v.optional(v.boolean()),
+    petSend: v.optional(v.boolean()),
     /** False when the owner turned off Perry looking at the screen on his own (screen.ts). Unset: on. */
     screenLook: v.optional(v.boolean()),
+    screenRevision: v.optional(v.number()),
     /** False once the owner turned off the pet's heads-up as a calendar meeting starts (meetings.ts). */
     meetingHeadsUp: v.optional(v.boolean()),
     /** False once the owner turned off the pet asking when an app starts using the microphone (pet/listen.js). */
@@ -359,6 +410,8 @@ export default defineSchema({
     meetingEngine: v.optional(vEngine),
     /** False once the owner turned off remembering voices (Settings → Meetings); unset: on. The voices themselves stay in ~/.perry/voices on this computer (pet/voices.js), never here. */
     meetingVoiceMemory: v.optional(v.boolean()),
+    /** False while the owner has paused learning in People. */
+    learnPeople: v.optional(v.boolean()),
     /** Note templates the owner wrote, beside the built-in ones (convex/lib/meetings.ts). */
     meetingTemplates: v.optional(v.array(v.object({ id: v.string(), label: v.string(), guidance: v.string() }))),
     meetingCalendar: v.optional(v.object({ at: v.number(), sources: v.array(v.string()), error: v.optional(v.string()) })),
@@ -580,11 +633,18 @@ export default defineSchema({
     .index("by_next_nag", ["nextNagAt"]),
 
   /**
-   * Perry asking the desktop pet for a picture of the screen during a chat
+   * Perry asking the desktop pet for an action during a chat
    * (screen.ts): asked, then done with where the pet saved it, or failed.
    * With pets on several computers, the one the owner was last at is asked.
    */
   screenLooks: defineTable({
+    turnId: v.optional(v.id("codexTurns")),
+    revision: v.optional(v.number()),
+    approvalId: v.optional(v.id("approvals")),
+    action: v.optional(v.string()),
+    parameters: v.optional(v.string()),
+    claimed: v.optional(v.boolean()),
+    result: v.optional(v.string()),
     conversationId: v.id("conversations"),
     which: v.union(v.literal("window"), v.literal("screen")),
     why: v.string(),
@@ -595,7 +655,7 @@ export default defineSchema({
     createdAt: v.number(),
     /** The pet asked: one on another computer, or none for the one on Perry's own. */
     device: v.optional(v.id("petDevices")),
-  }).index("by_status", ["status", "createdAt"]),
+  }).index("by_status", ["status", "createdAt"]).index("by_turn", ["turnId"]),
 
   /**
    * A row per desktop pet: when it last checked in, and when the owner last
@@ -604,6 +664,8 @@ export default defineSchema({
    * is a pet on another computer; the one on Perry's own computer has none.
    */
   petPresence: defineTable({
+    /** A live pet renderer with the native desktop bridge. */
+    desktop: v.optional(vDesktop),
     device: v.optional(v.id("petDevices")),
     /** The owner is talking to it, until about then: an update waits. */
     talkingUntil: v.optional(v.number()),
@@ -611,6 +673,12 @@ export default defineSchema({
     callingUntil: v.optional(v.number()),
     seenAt: v.number(),
     activeAt: v.number(),
+    /** The pet's change stream is open (app/api/backend/events): it is running for as long as that holds, with no check-ins (convex/lib/petLiveness.ts). */
+    linked: v.optional(v.boolean()),
+    /** When its last stream closed: a report from before that is not a pet still running (convex/lib/petLiveness.ts). */
+    stoppedAt: v.optional(v.number()),
+    /** At its last report the owner had touched the computer within PET_ACTIVE_MS; a linked pet says so again only when that changes. */
+    active: v.optional(v.boolean()),
     /** The Talk hotkey the pet holds, or why it could not take the one asked for (another app has it). */
     hotkey: v.optional(v.string()),
     hotkeyError: v.optional(v.string()),
@@ -631,6 +699,11 @@ export default defineSchema({
    * key's hash is kept: the key itself is on that device alone.
    */
   petDevices: defineTable({
+    /** Opt-in for this pairing. Only an opaque wake-up id crosses the change stream. */
+    phoneUse: v.optional(v.object({
+      platform: v.union(v.literal("android"), v.literal("ios")),
+      generation: v.string(), frameHash: v.optional(v.string()), request: v.optional(v.string()),
+    })),
     name: v.string(),
     /** What it is; missing on rows paired before phones and desktop apps, which are all pets. */
     kind: v.optional(v.union(v.literal("pet"), v.literal("phone"), v.literal("desktop"))),
@@ -1004,7 +1077,21 @@ export default defineSchema({
    * Nobody is talked to until the owner allows them, once.
    */
   contacts: defineTable({
-    channel: v.union(v.literal("telegram"), v.literal("whatsapp")),
+    // A People identity is never a messaging address or permission. A merge links
+    // identities instead of destroying which meetings and mail belonged to each.
+    channel: v.union(v.literal("telegram"), v.literal("whatsapp"), v.literal("people")),
+    person: v.optional(v.object({
+      email: v.optional(v.string()), aliases: v.array(v.string()),
+      role: v.optional(v.string()), company: v.optional(v.string()), birthday: v.optional(v.string()),
+      edited: v.optional(v.boolean()), sourceName: v.optional(v.string()),
+      meetings: v.array(v.object({ id: v.id("meetings"), at: v.number() })),
+      mail: v.array(v.object({ id: v.string(), thread: v.string(), subject: v.string(), at: v.number(), sent: v.boolean() })),
+    })),
+    /** Root for indexed reads, immediate parent for undoing a merge as a group. */
+    mergedInto: v.optional(v.id("contacts")),
+    linkedTo: v.optional(v.id("contacts")),
+    personName: v.optional(v.string()),
+    personSearch: v.optional(v.string()),
     /** The chat: a WhatsApp jid (person or group) or a Telegram chat id. */
     externalId: v.string(),
     kind: v.union(v.literal("person"), v.literal("group")),
@@ -1044,7 +1131,14 @@ export default defineSchema({
     updatedAt: v.number(),
   })
     .index("by_channel_external", ["channel", "externalId"])
-    .index("by_status", ["status", "updatedAt"]),
+    .index("by_status", ["status", "updatedAt"])
+    .index("by_person", ["personName"])
+    .index("by_parent", ["mergedInto"])
+    .index("by_people", ["channel", "mergedInto", "updatedAt"])
+    .searchIndex("search_people", { searchField: "personSearch" }),
+
+  /** Suppression keys only. No profile is retained after Forget. */
+  forgottenPeople: defineTable({ digest: v.string() }).index("by_digest", ["digest"]),
 
   /**
    * A project: a folder of the owner's chats about one thing (a channel's
@@ -1237,6 +1331,8 @@ export default defineSchema({
     eventId: v.optional(v.string()),
     joinUrl: v.optional(v.string()),
     attendees: v.optional(v.array(v.string())),
+    attendeeEmails: v.optional(v.array(v.string())),
+    peopleIds: v.optional(v.array(v.id("contacts"))),
     /** Who spoke, by the ids on its segments ("s1"), and what each is called; see convex/lib/meetings.ts SpeakerInfo. Rows without it are older, or had one voice. */
     speakers: v.optional(v.record(v.string(), vSpeaker)),
     template: v.optional(v.string()),
@@ -1297,6 +1393,7 @@ export default defineSchema({
     endsAt: v.number(),
     joinUrl: v.optional(v.string()),
     attendees: v.optional(v.array(v.string())),
+    attendeeEmails: v.optional(v.array(v.string())),
     /** What the event says it is about (its description), cut short: the agenda in the brief before it (lib/brief.ts). */
     description: v.optional(v.string()),
     /** The owner said not now, or already started it: no more heads-ups for this one. */
@@ -1544,6 +1641,7 @@ export default defineSchema({
    * existed have no kind and count as core.
    */
   memories: defineTable({
+    answerSlot: v.optional(v.string()),
     text: v.string(),
     /** Server-owned Undo deadline; the durable scheduler settles it even with no browser open. */
     forgetAt: v.optional(v.number()),
@@ -1640,6 +1738,7 @@ export default defineSchema({
   })
     .index("by_created", ["createdAt"])
     .index("by_page", ["pageId", "order"])
+    .index("by_answer", ["answerSlot"])
     .index("by_kind", ["kind", "createdAt"])
     .index("by_day", ["day", "createdAt"])
     .index("by_todo", ["todoId"])
@@ -1659,6 +1758,7 @@ export default defineSchema({
    * the lines it added; undone, all as it was.
    */
   brainProposals: defineTable({
+    answerSlot: v.optional(v.string()),
     // Tidying lines (merge, condense, rollup, infer); rearranging pages (#230): move lines, split some off to a page of
     // their own, merge one page into another, or make a topic page that gathers what is said across pages.
     kind: v.union(v.literal("merge"), v.literal("condense"), v.literal("rollup"), v.literal("infer"),
@@ -1739,7 +1839,8 @@ export default defineSchema({
   })
     .index("by_conversation", ["conversationId"])
     .index("by_started", ["startedAt"])
-    .index("by_status_started", ["status", "startedAt"]),
+    .index("by_status_started", ["status", "startedAt"])
+    .index("by_finished", ["finishedAt"]),
 
   /**
    * What Codex did inside a run, one row per item: a command, a file change,
@@ -1774,8 +1875,13 @@ export default defineSchema({
     /** A run's steps in the order they started, so the newest are read first (dashboard.getRunSteps). */
     .index("by_run_started", ["runId", "startedAt"]),
 
+  // The owner's decision outlives a notice, without keeping the chat text.
+  routineOffers: defineTable({ digest: v.string() }).index("by_digest", ["digest"]),
+
   /** Scheduled prompts, run as Codex turns. See jobs.ts. */
   jobs: defineTable({
+    /** Learned schedules always run in read-only preparation mode. */
+    routine: v.optional(v.boolean()),
     name: v.string(),
     /** A cron expression in the owner's timezone. Absent for a one-time job. */
     schedule: v.optional(v.string()),
@@ -1934,11 +2040,19 @@ export default defineSchema({
     createdAt: v.number(),
     sentAt: v.optional(v.number()),
     /** Why it waited. */
-    heldFor: v.optional(v.union(v.literal("quiet"), v.literal("limit"), v.literal("call"))),
+    heldFor: v.optional(v.union(v.literal("quiet"), v.literal("limit"), v.literal("call"), v.literal("break"))),
+    /** The next natural break, shared by the card, push and messenger. */
+    breakAt: v.optional(v.number()),
+    shownAt: v.optional(v.number()),
+    noticeId: v.optional(v.id("sent")),
+    opened: v.optional(v.boolean()),
+    acted: v.optional(v.boolean()),
     /** A notice of one of Perry's own classes (lib/notices.ts): it is not counted against the daily limit. */
     noticeClass: v.optional(vNoticeClass),
+    recap: v.optional(vRecap),
     /** What the screens offer as a button on a notice (lib/notices.ts, vNoticeAction). */
     actions: v.optional(vNoticeActions),
+    offer: v.optional(vRoutineOffer),
     /** After this a notice is no longer worth saying, to a phone it waited for or on a screen (a brief once the meeting began). */
     expiresAt: v.optional(v.number()),
     /** The owner put it away on a screen. */
@@ -1952,6 +2066,7 @@ export default defineSchema({
     .index("by_decision_task", ["taskDecision.taskId", "createdAt"])
     .index("by_decision_turn", ["taskDecision.turnId"])
     .index("by_from", ["fromId", "createdAt"])
+    .index("by_break", ["breakAt"])
     .index("by_notice", ["noticeClass", "createdAt"]),
 
   /**
@@ -2005,6 +2120,10 @@ export default defineSchema({
 
   /** What a runner asked the owner before acting on their machine. See approvals.ts. */
   approvals: defineTable({
+    /** Review desktop details only in Perry, and discard them as soon as the question is answered. */
+    desktop: v.optional(v.boolean()),
+    /** Accessibility input always needs the owner's decision, even if the chat switches to Full. */
+    phoneInput: v.optional(v.boolean()),
     runnerId: v.id("runners"),
     turnId: v.optional(v.id("codexTurns")),
     conversationId: v.optional(v.id("conversations")),
@@ -2022,6 +2141,7 @@ export default defineSchema({
     /** One immutable connected-account operation; retries never dispatch a second time. */
     connectedAction: v.optional(v.object({
       requestId: v.string(), scope: v.string(), turnId: v.id("codexTurns"),
+      requiresConfirmation: v.optional(v.boolean()),
       state: v.union(v.literal("ready"), v.literal("executing"), v.literal("done"), v.literal("unknown")),
       startedAt: v.optional(v.number()), result: v.optional(v.string()),
     })),
@@ -2030,6 +2150,7 @@ export default defineSchema({
     cwd: v.optional(v.string()),
     /** Files a change touches, which file rules match on. */
     paths: v.optional(v.array(v.string())),
+    learnable: v.optional(vLearnable),
     /** What "Always allow" would remember for this request. Unset means it cannot be remembered. */
     alwaysAllow: v.optional(v.object({
       command: v.optional(v.string()),
@@ -2065,14 +2186,24 @@ export default defineSchema({
     decidedByName: v.optional(v.string()),
   }).index("by_status", ["status", "createdAt"]).index("by_connected_request", ["conversationId", "connectedAction.requestId"]),
 
-  /**
-   * What the owner said to always allow on one runner: an exact command, or a
-   * command prefix, within a folder; or file changes under a folder. Only a
-   * yes is remembered. A decline is asked again next time.
-   */
-  approvalRules: defineTable({
+  /** Bounded evidence for suggestions, separate from the owner's durable grants. */
+  approvalCounts: defineTable({
     runnerId: v.id("runners"),
-    kind: v.union(v.literal("command"), v.literal("file")),
+    learnable: vLearnable,
+    approvals: v.number(),
+    denials: v.number(),
+    updatedAt: v.number(),
+    state: v.union(v.literal("counting"), v.literal("offered"), v.literal("closed")),
+  }).index("by_scope", ["runnerId", "learnable.action", "learnable.where"])
+    .index("by_updated", ["updatedAt"]).index("by_state", ["state"]),
+
+  /** Manual command/file rules and learned grants for an exact server-derived scope. */
+  approvalRules: defineTable({
+    paused: v.optional(v.object({ scope: v.optional(vLearnable) })),
+    runnerId: v.id("runners"),
+    kind: v.union(v.literal("command"), v.literal("file"), v.literal("learned")),
+    learnable: v.optional(vLearnable),
+    approvals: v.optional(v.number()),
     command: v.optional(v.string()),
     /** Matches commands that start with `command` and chain nothing after it. */
     prefix: v.optional(v.boolean()),
@@ -2082,7 +2213,7 @@ export default defineSchema({
     lastUsedAt: v.optional(v.number()),
     createdFrom: v.optional(v.id("approvals")),
     createdAt: v.number(),
-  }).index("by_runner", ["runnerId"]),
+  }).index("by_runner", ["runnerId"]).index("by_scope", ["runnerId", "learnable.action", "learnable.where"]),
 
   /** Subscription turns are queued for the owner's outbound local runner. */
   codexTurns: defineTable({

@@ -1,5 +1,4 @@
 import { track } from "@vercel/analytics";
-import posthog from "posthog-js";
 
 /**
  * The custom events the site sends to PostHog and Vercel Web Analytics. The dashboard
@@ -19,9 +18,9 @@ export type EventData<E extends EventName> = Events[E];
 
 export function trackEvent<E extends EventName>(name: E, data: Events[E]) {
   track(name, data);
-  try {
-    posthog.capture(name, data);
-  } catch {
+  if (process.env.NEXT_PUBLIC_POSTHOG_ENABLED !== "true") return;
+  // Share the import started by instrumentation-client, including clicks made while it is loading.
+  void import("posthog-js").then(({ default: posthog }) => posthog.capture(name, data)).catch(() => {
     // Keep links and clipboard actions working even if tracking fails.
-  }
+  });
 }

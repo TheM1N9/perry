@@ -2,9 +2,10 @@
 
 import { randomUUID } from "@/lib/uuid";
 
-import { ArrowUpIcon, ChevronDownIcon, FilePlusIcon, PlusIcon, ScanEyeIcon, SquareIcon, XIcon } from "lucide-react";
+import { ArrowUpIcon, ChevronDownIcon, FilePlusIcon, PlusIcon, SquareIcon, XIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useMutation, usePaginatedQuery, useQuery } from "@/client/react";
+import { PET_CHAT_PAGE_SIZE } from "@/client/recent-chat";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { noteHref } from "@/convex/lib/notes";
@@ -34,7 +35,7 @@ import { Listening, MicButton, type Voice } from "./voice";
  * the list, start a new one, or open it in the dashboard for the rest (files,
  * models, branching).
  *
- * A picture of the screen (his Look hotkey, or the eye button) waits above the
+ * A picture of the screen (from his Look hotkey) waits above the
  * box, to check, switch between the window and the whole screen, or take
  * away, and goes with the next message.
  */
@@ -47,16 +48,16 @@ export type TakenShot = { window?: Picture; screen?: Picture; error?: string; ne
 export type Shot = TakenShot & { use: "window" | "screen" };
 
 /** Keep a picture of the screen on this computer, as the dashboard keeps a file you attach: where it is, and what it is called. */
-export async function keepPicture(image: string): Promise<{ path: string; fileName: string; size: number }> {
-  const file = await (await fetch(image)).blob();
+export async function keepPicture(image: string, signal?: AbortSignal): Promise<{ path: string; fileName: string; size: number }> {
+  const file = await (await fetch(image, { signal })).blob();
   const fileName = `screen-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.png`;
-  const saved = await fetch("/api/media", { method: "POST", headers: { "x-file-name": fileName }, body: file });
+  const saved = await fetch("/api/media", { method: "POST", headers: { "x-file-name": fileName }, body: file, signal });
   const body = await saved.json().catch(() => null) as { path?: string; error?: string } | null;
   if (!saved.ok || !body?.path) throw new Error(body?.error ?? "Could not keep the picture of the screen.");
   return { path: body.path, fileName, size: file.size };
 }
 
-export function PetChat({ chatId, choosing = null, onChatId, draft, onDraft, open, voice, hotkey, hold, byHotkey, sendSignal, onTalk, onTalkSend, onTalkCancel, onRetry, onSent, teachKeys, notice, learned, shot, onShot, onLook, lookKeys }: {
+export function PetChat({ chatId, choosing = null, onChatId, draft, onDraft, open, voice, hotkey, hold, byHotkey, sendSignal, onTalk, onTalkSend, onTalkCancel, onRetry, onSent, teachKeys, notice, learned, shot, onShot }: {
   chatId: PetChatId;
   /** A chat picked but not yet found (getChat still asking): not a new chat, and nothing is sent until it is known. */
   choosing?: PetChatId;
@@ -88,9 +89,6 @@ export function PetChat({ chatId, choosing = null, onChatId, draft, onDraft, ope
   learned?: { text: string; undo: () => void; dismiss: () => void } | null;
   shot: Shot | null;
   onShot: (shot: Shot | null) => void;
-  /** Take a picture of the screen, where his window can (not in a plain browser). */
-  onLook?: () => void;
-  lookKeys?: string | null;
 }) {
   const key = useDashboardKey();
   const yourChats = useYourChats(key);
@@ -99,8 +97,11 @@ export function PetChat({ chatId, choosing = null, onChatId, draft, onDraft, ope
   const chat = useQuery(api.dashboard.getChat, chatId ? { key, id: chatId } : "skip");
   const stream = useQuery(api.turnStreams.getChatStream, chatId ? { key, id: chatId } : "skip");
   const streaming = useTypewriter(stream ?? "", chatId);
-  const { results } = usePaginatedQuery(api.dashboard.getChatMessages, chatId ? { key, id: chatId } : "skip", { initialNumItems: 30 });
-  const messages = useMemo(() => [...results].sort((a, b) => a.createdAt - b.createdAt), [results]);
+  // Load the first page alongside validation of a saved selection. getChatMessages returns an empty
+  // page for a missing chat. Keep both the content and sending gated on the confirmed id.
+  const requested = chatId ?? choosing;
+  const { results } = usePaginatedQuery(api.dashboard.getChatMessages, requested ? { key, id: requested } : "skip", { initialNumItems: PET_CHAT_PAGE_SIZE });
+  const messages = useMemo(() => chatId ? [...results].sort((a, b) => a.createdAt - b.createdAt) : [], [chatId, results]);
   const createChat = useMutation(api.dashboard.createChat);
   const sendChat = useMutation(api.dashboard.sendChat);
   const stopChat = useMutation(api.dashboard.stopChat);
@@ -327,11 +328,6 @@ export function PetChat({ chatId, choosing = null, onChatId, draft, onDraft, ope
               className="max-h-28 min-h-9 py-2 pl-3 text-sm md:text-sm"
             />
             <InputGroupAddon align="inline-end" className="gap-1 self-end pb-1.5">
-              {onLook && (
-                <PetTip label={`Show him the window you're in${lookKeys ? ` (${keys(lookKeys)} from anywhere)` : ""}`}>
-                  <InputGroupButton size="icon-xs" className="size-7 rounded-full text-muted-foreground" onClick={onLook} aria-label="Show Perry the screen"><ScanEyeIcon className="size-4" /></InputGroupButton>
-                </PetTip>
-              )}
               {voice && <MicButton onClick={onTalk} />}
               {running && (
                 <PetTip label="Stop">

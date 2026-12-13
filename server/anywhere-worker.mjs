@@ -35,6 +35,7 @@ const ADDRESSES = 8;
 const ID = "[A-Za-z0-9_-]{1,128}";
 /** What the phone app asks Perry for (mobile/src), and nothing else. */
 const ROUTES = [
+  ["GET", /^\/api\/export$/],
   ["GET", /^\/api\/version$/],
   ["POST", /^\/api\/backend\/call$/],
   ["GET", /^\/api\/backend\/events$/],

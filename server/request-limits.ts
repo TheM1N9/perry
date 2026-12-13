@@ -4,6 +4,7 @@ export class RequestLimitError extends Error {
 
 // Fixed-size admission state; no address/token map can grow in a long-lived server.
 const budgets = {
+  export: { active: 0, window: 0, count: 0, concurrent: 1, perMinute: 10, rejectedAt: 0 },
   mcp: { active: 0, window: 0, count: 0, concurrent: 8, perMinute: 600, rejectedAt: 0 },
   call: { active: 0, window: 0, count: 0, concurrent: 16, perMinute: 3000, rejectedAt: 0 },
   upload: { active: 0, window: 0, count: 0, concurrent: 2, perMinute: 30, rejectedAt: 0 },
@@ -20,7 +21,7 @@ type Kind = keyof typeof budgets;
  */
 const WAITING = 512;
 const WAIT_MS = 15_000;
-const lines: Record<Kind, Array<() => void>> = { mcp: [], call: [], upload: [], sync: [] };
+const lines: Record<Kind, Array<() => void>> = { export: [], mcp: [], call: [], upload: [], sync: [] };
 
 /** Let go of a slot; `shared` gives back its place in the minute's budget, for a call answered without running anything. */
 export type Release = (outcome?: { shared?: boolean }) => void;

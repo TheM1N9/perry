@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import {
-  ActivityIcon, ArrowDownIcon, ArrowUpIcon, BookUserIcon, BrainIcon, LibraryIcon, CableIcon, CalendarClockIcon, CheckCircle2Icon, EyeIcon, FolderIcon, FolderPlusIcon, TargetIcon, CpuIcon, FilePlusIcon, FileTextIcon, InboxIcon, KeyboardIcon, KeyRoundIcon, LayoutDashboardIcon, ListChecksIcon, LockIcon, HeadphonesIcon,
+  ActivityIcon, ArrowDownIcon, ArrowUpIcon, BookHeartIcon, BookUserIcon, BrainIcon, LibraryIcon, CableIcon, CalendarClockIcon, CheckCircle2Icon, EyeIcon, FolderIcon, FolderPlusIcon, TargetIcon, CpuIcon, FilePlusIcon, FileTextIcon, InboxIcon, KeyboardIcon, KeyRoundIcon, LayoutDashboardIcon, ListChecksIcon, LockIcon, HeadphonesIcon,
   MessageSquareIcon, MicIcon, MonitorSmartphoneIcon, MoonIcon, PanelLeftIcon, PuzzleIcon, SettingsIcon, ShieldCheckIcon, SmartphoneIcon, SquarePenIcon, SunIcon, TextSearchIcon,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -32,6 +32,8 @@ import { useRemoving } from "./undo-remove";
 const PAGES = [
   // Riff is retired (issue #557): hidden, its pages kept.
   // { href: "/live", label: "Riff", icon: FileTextIcon },
+  { href: "/year", label: "A year with Perry", icon: BookHeartIcon },
+  { href: "/people", label: "People", icon: BookUserIcon },
   { href: "/meetings", label: "Meetings", icon: HeadphonesIcon },
   { href: "/board", label: "Board", icon: LayoutDashboardIcon },
   // What Needs you and Work were, now on the Board, under the names they had.
@@ -93,8 +95,8 @@ export function CommandPaletteDialog({ open, onOpenChange }: { open: boolean; on
   const notes = useQuery(api.notes.list, open ? { key: dashboardKey } : "skip");
   const projects = useQuery(api.projects.list, open ? { key: dashboardKey } : "skip");
   const createNote = useMutation(api.notes.create);
-  const searchChats = useAction(api.dashboard.searchChats);
-  const searchBrain = useAction(api.pages.search);
+  const searchChats = useAction(api.dashboard.searchChats, { refresh: false });
+  const searchBrain = useAction(api.pages.search, { refresh: false });
   const [search, setSearch] = useState("");
   const [found, setFound] = useState<{ term: string; results: Found[] } | null>(null);
   const [recalled, setRecalled] = useState<Recalled | null>(null);

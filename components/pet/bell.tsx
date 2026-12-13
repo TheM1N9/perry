@@ -18,7 +18,7 @@ import type { CalendarMeeting } from "./notes-page";
  */
 export type BellMeeting = CalendarMeeting & { attendees?: string[] };
 
-export function PetBell({ count, now, brief, ready, notices, onChat, open, onTakeNotes, onNotNow, onOpenReady, onNotice, onDismissNotice, shown, onShown }: {
+export function PetBell({ count, now, brief, ready, notices, onChat, open, onTakeNotes, onNotNow, onOpenReady, onNotice, onChoice, onDismissNotice, shown, onShown }: {
   /** Everything waiting, for the badge. */
   count: number;
   now: number;
@@ -32,6 +32,7 @@ export function PetBell({ count, now, brief, ready, notices, onChat, open, onTak
   onNotNow: (meeting: BellMeeting) => void;
   onOpenReady: (id: string) => void;
   onNotice: (notice: OpenNotice, action: OpenNotice["actions"][number]) => void;
+  onChoice: (notice: OpenNotice) => void;
   onDismissNotice: (notice: OpenNotice) => void;
   /** Whether the list is open, and a change of it: the pet closes it for Esc and for the notes page. */
   shown: boolean;
@@ -62,10 +63,12 @@ export function PetBell({ count, now, brief, ready, notices, onChat, open, onTak
         </button>
       )}
       {notices.map((notice) => (
-        <section key={notice.id} aria-label={NOTICE_HEADING[notice.kind]}>
-          <p className="text-2xs text-muted-foreground">{NOTICE_HEADING[notice.kind]} · {ago(notice.at, now)}</p>
+        <section key={notice.id} aria-label={notice.choice ? "Your rhythm" : NOTICE_HEADING[notice.kind]}>
+          <p className="text-2xs text-muted-foreground">{notice.choice ? "Your rhythm" : NOTICE_HEADING[notice.kind]} · {ago(notice.at, now)}</p>
           <p className="mt-0.5 line-clamp-4 text-sm text-pretty">{notice.text}</p>
           <div className="mt-2 flex gap-1.5">
+            {notice.choice && <Button size="sm" onClick={() => onChoice(notice)}>{notice.choice}</Button>}
+            {notice.offer && <Button size="sm" onClick={() => { onShown(false); open("/chat"); }}>Review</Button>}
             {notice.actions.map((action, index) => (
               <Button key={action.label} size="sm" variant={index === 0 ? "default" : "outline"} className="px-3" onClick={() => { onShown(false); onNotice(notice, action); }}>{action.label}</Button>
             ))}

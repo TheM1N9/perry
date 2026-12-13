@@ -122,7 +122,7 @@ Supported engine names are `codex`, `claude`, `grok`, `cursor`, `fx`, `kiro`, `m
 - **Take meeting notes.** The optional pet can detect microphone activity and suggest recording. You choose when recording starts. Calendar connections help it suggest upcoming meetings. Transcription is local by default; optional Groq transcription sends audio to Groq.
 - **Ask about your screen.** Show the pet your current window or let Perry look when your question needs it. The chat shows the captured picture. Screen access can be turned off in Settings.
 
-Run `perry pet` to enable the desktop companion. Meetings and voice settings live under **Settings → Desktop pet**. See the [setup guide](INSTALL.md) for supported platforms and remote pet pairing.
+Run `perry pet` to enable the desktop companion. In **Settings → Perry**, choose his name, personality, voice input and screen position. Turn off seasonal outfits or reactions there too. Meetings and transcription are on the same page. See the [setup guide](INSTALL.md) for supported platforms and remote pet pairing.
 
 ## Phone and desktop apps
 

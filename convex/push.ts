@@ -1,3 +1,4 @@
+import { observe } from "./rhythm";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -264,6 +265,7 @@ export const active = mutation({
     assertDashboardKey(args.key);
     if (args.device && (await ctx.db.get(args.device))?.kind === "phone") return null;
     desk.__perryDeskAt = Date.now();
+    await observe(ctx, "dashboard");
     return null;
   },
 });

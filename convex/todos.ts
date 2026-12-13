@@ -1,11 +1,15 @@
+import { feedback, observe } from "./rhythm";
 import { v } from "convex/values";
 import { CronDate } from "cron-parser";
+import { vDesktop } from "./schema";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalAction, internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { targetOf, type Target } from "./channels";
 import { nextRun, ownerClock, timezoneOf } from "./jobs";
 import { assertDashboardKey } from "./lib/auth";
+import { sync } from "./lib/sync";
+import { PET_ACTIVE_MS, petActiveAt, petRunning } from "./lib/petLiveness";
 import { editButtons } from "./lib/telegram";
 import { recipientsFor } from "./push";
 import { previousDay, startOfDay } from "./lib/calendar";
@@ -23,8 +27,6 @@ import { followTodo, linkNotes, notesOf, onClock } from "./memories";
  * is ticked off.
  */
 
-/** The pet checks in every minute; one that has not for this long is gone. */
-const PET_GONE_MS = 150_000;
 /** No keyboard or mouse for this long, and the owner has stepped away. */
 const AWAY_MS = 3 * 60_000;
 /** After the reminder at its time, how long until each further one on the phone. Then it stops asking. */
@@ -182,7 +184,7 @@ async function own(ctx: QueryCtx, raw: string): Promise<Doc<"todos"> | null> {
  */
 export async function runningPets(ctx: QueryCtx, now = Date.now()): Promise<Doc<"petPresence">[]> {
   const rows = await ctx.db.query("petPresence").collect();
-  return rows.filter((row) => now - row.seenAt < PET_GONE_MS).sort((a, b) => b.activeAt - a.activeAt || b.seenAt - a.seenAt);
+  return rows.filter((row) => petRunning(row, now)).sort((a, b) => petActiveAt(b, now) - petActiveAt(a, now) || b.seenAt - a.seenAt);
 }
 
 /**
@@ -192,7 +194,7 @@ export async function runningPets(ctx: QueryCtx, now = Date.now()): Promise<Doc<
 export async function presenceOf(ctx: QueryCtx, now = Date.now()): Promise<"here" | "away" | "unknown"> {
   const [latest] = await runningPets(ctx, now);
   if (!latest) return "unknown";
-  return now - latest.activeAt < AWAY_MS ? "here" : "away";
+  return now - petActiveAt(latest, now) < AWAY_MS ? "here" : "away";
 }
 
 const atComputer = async (ctx: QueryCtx, now = Date.now()) => (await presenceOf(ctx, now)) === "here";
@@ -354,11 +356,21 @@ async function mine(ctx: QueryCtx, key: string, id: Id<"todos">): Promise<Doc<"t
   return todo;
 }
 
+/** The action and its feedback commit together, also for a phone push or a to-do opened from a notice.
+ * Only a commitment for this exact due time carries Done and Snooze. */
+async function noticeAction(ctx: MutationCtx, todo: Doc<"todos">, event: "acted" | "snoozed") {
+  if (!todo.dueAt || todo.doneAt || todo.dueAt > Date.now()) return;
+  const key = `notice:commitment:${todo._id}:${todo.dueAt}`;
+  const row = await ctx.db.query("sent").withIndex("by_from", q => q.eq("fromId", key)).first();
+  if (row && (row.breakAt ?? 0) <= Date.now()) await feedback(ctx, row, event);
+}
+
 export const setDone = mutation({
   args: { key: v.string(), id: v.id("todos"), done: v.boolean() },
   returns: v.null(),
   handler: async (ctx, args) => {
     const todo = await mine(ctx, args.key, args.id);
+    if (args.done) await noticeAction(ctx, todo, "acted");
     if (args.done) await complete(ctx, todo);
     else await reopen(ctx, todo);
     return null;
@@ -371,6 +383,7 @@ export const pushBack = mutation({
   returns: v.null(),
   handler: async (ctx, args) => {
     const todo = await mine(ctx, args.key, args.id);
+    await noticeAction(ctx, todo, "snoozed");
     await reschedule(ctx, todo, Date.now() + Math.max(1, args.minutes) * 60_000);
     return null;
   },
@@ -439,7 +452,7 @@ export const endDay = mutation({
 const TALKING_MS = 6 * 60_000;
 
 /**
- * Each pet checks in every minute, saying how long since the owner last
+ * Each pet checks in when something changes (it is running while its change stream is open, `link`), saying how long since the owner last
  * touched its computer, whether its Talk hotkey (and its others, `keys`)
  * are its own, and why holding the Talk keys does not work, where it does not.
  * `device` is a pet on another computer, set by the server from its key
@@ -447,7 +460,7 @@ const TALKING_MS = 6 * 60_000;
  */
 export const presence = mutation({
   args: {
-    key: v.string(), idleSeconds: v.number(), hotkey: v.optional(v.string()), hotkeyError: v.optional(v.string()), hotkeyHold: v.optional(v.string()),
+    key: v.string(), idleSeconds: v.number(), desktop: v.optional(vDesktop), hotkey: v.optional(v.string()), hotkeyError: v.optional(v.string()), hotkeyHold: v.optional(v.string()),
     keys: v.optional(v.record(v.string(), v.object({ hotkey: v.optional(v.string()), error: v.optional(v.string()) }))),
     device: v.optional(v.id("petDevices")),
     /** The owner is talking to him right now, which an update must not interrupt. */
@@ -457,10 +470,49 @@ export const presence = mutation({
   handler: async (ctx, args) => {
     assertDashboardKey(args.key);
     const now = Date.now();
-    const row = { seenAt: now, activeAt: now - Math.max(0, args.idleSeconds) * 1000, hotkey: args.hotkey, hotkeyError: args.hotkeyError, hotkeyHold: args.hotkeyHold, keys: args.keys, talkingUntil: args.talking ? now + TALKING_MS : undefined };
+    const row = { desktop: args.desktop, seenAt: now, activeAt: now - Math.max(0, args.idleSeconds) * 1000, active: args.idleSeconds * 1000 < PET_ACTIVE_MS, hotkey: args.hotkey, hotkeyError: args.hotkeyError, hotkeyHold: args.hotkeyHold, keys: args.keys, talkingUntil: args.talking ? now + TALKING_MS : undefined };
     const existing = (await ctx.db.query("petPresence").collect()).find((pet) => pet.device === args.device);
+    if (now - row.activeAt < 60_000) await observe(ctx, "pet");
     if (existing) await ctx.db.patch(existing._id, row);
     else await ctx.db.insert("petPresence", { ...row, device: args.device });
+    return null;
+  },
+});
+
+/**
+ * The server, as a pet's change stream opens or its last one closes (app/api/backend/events): it is running while it
+ * is open, which is all the server needs to know, so the pet checks in only when something changes. A computer with no
+ * row yet gets one that says nothing of the owner until the pet's first report.
+ */
+export const link = internalMutation({
+  args: { device: v.optional(v.id("petDevices")), linked: v.boolean() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    // Synced, a row made before the group (no device) was given this computer's own pet (sync.ts), which is whose stream it is.
+    const local = sync()?.localPet() ?? undefined;
+    const rows = await ctx.db.query("petPresence").collect();
+    const existing = rows.find((pet) => pet.device === args.device) ?? (args.device === undefined && local ? rows.find((pet) => pet.device === local) : undefined);
+    if (existing) {
+      if (existing.linked !== args.linked) await ctx.db.patch(existing._id, args.linked ? { linked: true, seenAt: Date.now(), stoppedAt: undefined } : { linked: false, stoppedAt: Date.now() });
+    } else if (args.linked) await ctx.db.insert("petPresence", { device: args.device, seenAt: Date.now(), activeAt: 0, linked: true });
+    return null;
+  },
+});
+
+/**
+ * At start, before any stream is open: a server that stopped without closing them (a crash, a power cut) must not leave
+ * pets running. Synced, the table is every computer's, so only this computer's own pet's row is let go: another
+ * computer's streams are still open there.
+ */
+export const unlinkAll = internalMutation({
+  args: {},
+  returns: v.null(),
+  handler: async (ctx) => {
+    const handle = sync();
+    const local = handle?.enabled() ? handle.localPet() : null;
+    for (const pet of await ctx.db.query("petPresence").collect()) {
+      if (pet.linked && (!handle?.enabled() || !pet.device || pet.device === local)) await ctx.db.patch(pet._id, { linked: false, stoppedAt: Date.now() });
+    }
     return null;
   },
 });

@@ -15,6 +15,16 @@ contextBridge.exposeInMainWorld("perryPet", {
     return () => { if (unsaved.get(key) === flush) unsaved.delete(key); };
   },
   solid: (on) => ipcRenderer.send("pet:solid", Boolean(on)),
+  // Asked a few times a second while the pointer is in his window and not on him (pet/main.js cursorWatch): where in the window it is. His page answers with solid(). Without a place (null), the pointer has gone from him and his window has stopped taking it.
+  onProbe: (listener) => {
+    const handler = (_event, x, y) => listener(x === null ? null : Number(x), y === null ? null : Number(y));
+    ipcRenderer.on("pet:probe", handler);
+    // A shell that asks nothing of a page from before keeps forwarding the pointer's moves to it; this page answers, so it need not.
+    ipcRenderer.send("pet:probing", true);
+    return () => { ipcRenderer.off("pet:probe", handler); ipcRenderer.send("pet:probing", false); };
+  },
+  // Whether his page has a bubble or panel to show: his window is the whole of it, or only his body (pet/main.js compactFrame).
+  room: (on) => ipcRenderer.send("pet:room", Boolean(on)),
   moveTo: (x, y) => ipcRenderer.send("pet:move", Number(x), Number(y)),
   // A drag of him: where his body is in the window as it starts, and its end; whether he is over the circle that hides him.
   dragStart: (bodyX, bodyY) => ipcRenderer.send("pet:drag", "start", Number(bodyX), Number(bodyY)),
@@ -48,6 +58,7 @@ contextBridge.exposeInMainWorld("perryPet", {
     return () => ipcRenderer.off("pet:hotkey-state", handler);
   },
   openDashboard: (path) => ipcRenderer.send("pet:open", typeof path === "string" ? path : "/"),
+  openInApp: (path) => ipcRenderer.invoke("pet:open-in-app", String(path)),
   reportRenderError: () => ipcRenderer.send("pet:render-error"),
   // Talking to him: the hotkey, which keys it is on and moving it; its start, stop and cancel; what the page recorded, as text; how the model's first download goes.
   hotkey: () => ipcRenderer.invoke("pet:hotkey"),
@@ -64,9 +75,16 @@ contextBridge.exposeInMainWorld("perryPet", {
     ipcRenderer.on("pet:voice-progress", handler);
     return () => ipcRenderer.off("pet:voice-progress", handler);
   },
+  warmVoice: () => ipcRenderer.send("pet:voice-warm"),
   transcribe: (samples, options) => ipcRenderer.invoke("pet:transcribe", samples, options),
   voiceDone: () => ipcRenderer.send("pet:voice-done"),
   // Showing him the screen: a picture of the window you are in and of the screen, from his chat's button (byOwner) or for Perry, or from the Look hotkey; and which keys that is on.
+  desktopSupport: {
+    control: process.argv.includes("--perry-desktop-control"),
+    namedWindow: process.argv.includes("--perry-named-window"),
+  },
+  desktop: (id) => ipcRenderer.invoke("pet:desktop", id),
+  cancelDesktop: (id) => ipcRenderer.send("pet:cancel-desktop", id),
   look: (byOwner) => ipcRenderer.invoke("pet:look", byOwner === true),
   onLook: (listener) => {
     const handler = (_event, shot) => listener(shot);

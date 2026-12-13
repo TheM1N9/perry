@@ -109,6 +109,14 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm codegen
       - run: git diff --exit-code -- convex/_generated/api.d.ts server/modules.ts
+      - name: Compile desktop helper
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            macOS) xcrun swiftc -parse-as-library -target arm64-apple-macos13.0 pet/computer/Mac.swift -o "$RUNNER_TEMP/perry-computer" ;;
+            Windows) dotnet build pet/computer/windows --artifacts-path "$RUNNER_TEMP/desktop" ;;
+            Linux) PYTHONPYCACHEPREFIX="$RUNNER_TEMP/desktop" python3 -m py_compile pet/computer/linux.py ;;
+          esac
       - run: pnpm exec node artifacts/macos-git-preflight/run.mjs
       - if: always()
         uses: actions/upload-artifact@v7

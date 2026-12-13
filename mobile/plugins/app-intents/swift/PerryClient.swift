@@ -82,8 +82,8 @@ enum PerryClient {
 
     /// The first address that answers /api/version as the paired server. Every address is asked at once; one that answers
     /// over unencrypted http waits for every encrypted one to answer or fail, as the app does.
-    static func reach() async throws -> Reached {
-        guard let session = session() else { throw PerryIntentError.notPaired }
+    static func reach(using supplied: PerrySession? = nil) async throws -> Reached {
+        guard let session = supplied ?? session() else { throw PerryIntentError.notPaired }
         let origins = session.urls.map { URL(string: $0) }
         let found = await withTaskGroup(of: (Int, Reached?).self) { group -> Reached? in
             for (index, origin) in origins.enumerated() {

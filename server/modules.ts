@@ -42,6 +42,7 @@ import * as jobs from "../convex/jobs";
 import * as lib_activity from "../convex/lib/activity";
 import * as lib_agent from "../convex/lib/agent";
 import * as lib_anywhere from "../convex/lib/anywhere";
+import * as lib_approvalLearning from "../convex/lib/approvalLearning";
 import * as lib_auth from "../convex/lib/auth";
 import * as lib_avatar from "../convex/lib/avatar";
 import * as lib_brief from "../convex/lib/brief";
@@ -53,6 +54,7 @@ import * as lib_commands from "../convex/lib/commands";
 import * as lib_connected_error from "../convex/lib/connected-error";
 import * as lib_connection_health from "../convex/lib/connection-health";
 import * as lib_credential_encryption from "../convex/lib/credential-encryption";
+import * as lib_desktop from "../convex/lib/desktop";
 import * as lib_devices from "../convex/lib/devices";
 import * as lib_embed from "../convex/lib/embed";
 import * as lib_engines from "../convex/lib/engines";
@@ -67,6 +69,7 @@ import * as lib_meetings from "../convex/lib/meetings";
 import * as lib_notes from "../convex/lib/notes";
 import * as lib_notices from "../convex/lib/notices";
 import * as lib_pages from "../convex/lib/pages";
+import * as lib_petLiveness from "../convex/lib/petLiveness";
 import * as lib_plain from "../convex/lib/plain";
 import * as lib_price from "../convex/lib/price";
 import * as lib_provenance from "../convex/lib/provenance";
@@ -120,17 +123,22 @@ import * as notices from "../convex/notices";
 import * as notify from "../convex/notify";
 import * as pages from "../convex/pages";
 import * as pause from "../convex/pause";
+import * as people from "../convex/people";
 import * as persona from "../convex/persona";
 import * as pet from "../convex/pet";
 import * as phoneApp from "../convex/phoneApp";
 import * as phoneInbox from "../convex/phoneInbox";
+import * as phoneUse from "../convex/phoneUse";
 import * as projects from "../convex/projects";
 import * as push from "../convex/push";
 import * as questions from "../convex/questions";
 import * as queue from "../convex/queue";
 import * as reactions from "../convex/reactions";
+import * as recap from "../convex/recap";
 import * as recovery from "../convex/recovery";
+import * as rhythm from "../convex/rhythm";
 import * as riff from "../convex/riff";
+import * as routines from "../convex/routines";
 import * as routing from "../convex/routing";
 import * as runner from "../convex/runner";
 import * as runs from "../convex/runs";
@@ -160,6 +168,7 @@ import * as whatsappInbox from "../convex/whatsappInbox";
 import * as work from "../convex/work";
 import * as workers from "../convex/workers";
 import * as workspace from "../convex/workspace";
+import * as writing from "../convex/writing";
 
 export const modules: Record<string, Record<string, unknown>> = {
   "agentStore": agentStore,
@@ -202,6 +211,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "lib/activity": lib_activity,
   "lib/agent": lib_agent,
   "lib/anywhere": lib_anywhere,
+  "lib/approvalLearning": lib_approvalLearning,
   "lib/auth": lib_auth,
   "lib/avatar": lib_avatar,
   "lib/brief": lib_brief,
@@ -213,6 +223,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "lib/connected-error": lib_connected_error,
   "lib/connection-health": lib_connection_health,
   "lib/credential-encryption": lib_credential_encryption,
+  "lib/desktop": lib_desktop,
   "lib/devices": lib_devices,
   "lib/embed": lib_embed,
   "lib/engines": lib_engines,
@@ -227,6 +238,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "lib/notes": lib_notes,
   "lib/notices": lib_notices,
   "lib/pages": lib_pages,
+  "lib/petLiveness": lib_petLiveness,
   "lib/plain": lib_plain,
   "lib/price": lib_price,
   "lib/provenance": lib_provenance,
@@ -280,17 +292,22 @@ export const modules: Record<string, Record<string, unknown>> = {
   "notify": notify,
   "pages": pages,
   "pause": pause,
+  "people": people,
   "persona": persona,
   "pet": pet,
   "phoneApp": phoneApp,
   "phoneInbox": phoneInbox,
+  "phoneUse": phoneUse,
   "projects": projects,
   "push": push,
   "questions": questions,
   "queue": queue,
   "reactions": reactions,
+  "recap": recap,
   "recovery": recovery,
+  "rhythm": rhythm,
   "riff": riff,
+  "routines": routines,
   "routing": routing,
   "runner": runner,
   "runs": runs,
@@ -320,4 +337,5 @@ export const modules: Record<string, Record<string, unknown>> = {
   "work": work,
   "workers": workers,
   "workspace": workspace,
+  "writing": writing,
 };

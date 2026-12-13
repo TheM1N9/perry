@@ -12,13 +12,48 @@ import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
 class IntentsModule : Module() {
+  private var captureGeneration: String? = null
   override fun definition() = ModuleDefinition {
     Name("PerryIntents")
+    Events("onPhoneStatus")
+    OnStartObserving { PhoneControl.statusChanged = { sendEvent("onPhoneStatus", emptyMap<String, Any>()) } }
+    OnStopObserving { PhoneControl.statusChanged = null }
+    OnDestroy { PhoneControl.statusChanged = null }
+    Function("phoneStatus") {
+      val context = checkNotNull(appContext.reactContext)
+      mapOf("enabled" to (PhoneControl.enabled(context) != null), "accessibility" to (PhoneAccessibility.current != null),
+        "sharing" to (ScreenCapture.current != null), "notifications" to PhoneControl.notifications(context))
+    }
+    Function("enablePhone") { generation: String -> PhoneControl.enable(checkNotNull(appContext.reactContext), generation) }
+    Function("stopPhone") { PhoneControl.stop(checkNotNull(appContext.reactContext)) }
+    Function("openAccessibility") {
+      checkNotNull(appContext.currentActivity).startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
+    }
+    AsyncFunction("phoneWake") {
+      appContext.reactContext?.let { PhoneControl.wake(it.applicationContext) }
+    }
+    Function("shareScreen") {
+      val activity = checkNotNull(appContext.currentActivity)
+      check(ScreenCapture.current == null && PhoneControl.notifications(activity))
+      captureGeneration = checkNotNull(PhoneControl.enabled(activity))
+      activity.startActivityForResult(activity.getSystemService(android.media.projection.MediaProjectionManager::class.java).createScreenCaptureIntent(), 1689)
+    }
+    OnActivityResult { activity, result ->
+      if (result.requestCode == 1689) {
+        val generation = captureGeneration
+        captureGeneration = null
+        if (result.resultCode == android.app.Activity.RESULT_OK && result.data != null && generation != null &&
+          generation == PhoneControl.enabled(activity) && PhoneControl.notifications(activity)) {
+          val service = Intent(activity, ScreenCapture::class.java).putExtra("grant", result.data).putExtra("generation", generation)
+          if (Build.VERSION.SDK_INT >= 26) activity.startForegroundService(service) else activity.startService(service)
+        }
+      }
+    }
 
     /** The pairing as JSON ({ urls, key, serverId }), sealed with a Keystore key. */
     AsyncFunction("keepSession") { json: String -> appContext.reactContext?.let { SessionVault.save(it, json) } }
 
-    AsyncFunction("forgetSession") { appContext.reactContext?.let { SessionVault.clear(it) } }
+    AsyncFunction("forgetSession") { appContext.reactContext?.let { PhoneControl.stop(it); SessionVault.clear(it) } }
 
     /**
      * The launcher's long-press list: the latest chats (up to three), then "Today's list". Replaces what was there; the three static

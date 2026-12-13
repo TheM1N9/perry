@@ -31,16 +31,17 @@ const PET_CALLS: Record<string, "which pet" | true> = {
   "dashboard:getInbox": true, "dashboard:dismissInbox": true, "dashboard:getShortcuts": true, "dashboard:getActivity": true,
   "dashboard:listChats": true, "dashboard:listChatsPage": true, "dashboard:chatSummary": true, "dashboard:getChat": true, "dashboard:getChatMessages": true, "dashboard:markChatSeen": true,
   "dashboard:createChat": true, "dashboard:sendChat": true, "dashboard:stopChat": true, "dashboard:registerAttachment": true,
-  "screen:asked": "which pet", "screen:fulfil": "which pet",
+  "screen:getSetting": true, "screen:asked": "which pet", "screen:pending": "which pet", "screen:claim": "which pet", "screen:fulfil": "which pet",
   // Listening to a call on that computer: sending what it hears, its own heads-ups. Nothing here reads a transcript or a page back.
+  "writing:speech": true,
   "meetings:pet": "which pet", "meetings:start": "which pet", "meetings:heard": "which pet", "meetings:alive": "which pet", "meetings:appendSegments": "which pet", "meetings:finish": "which pet", "meetings:abandon": "which pet", "meetings:discard": "which pet", "meetings:dismissUpcoming": true,
   "speech:transcribe": "which pet",
   "updates:status": true, "updates:update": true,
   "pause:status": true, "pause:set": true,
   // Perry's own notices on his page, with the button each carries, and putting one away.
-  "notices:open": true, "notices:dismiss": true,
+  "notices:open": true, "notices:dismiss": true, "notices:respond": true,
   // That the owner has talked to him, for the welcome page. It says nothing of what was said.
-  "pet:heardVoice": true,
+  "pet:heardVoice": true, "pet:character": true,
   // Noting something down from him: "/note <words>" to the Inbox note, and a reply kept as a note. Nothing reads notes back.
   "notes:jot": true, "notes:fromChat": true,
   // How much of each engine's plan is used, so he warns before a reply fails for it.
@@ -99,7 +100,7 @@ const DEVICE_DENIED: ReadonlySet<string> = new Set([
 const PHONE_MAY: ReadonlySet<string> = new Set(["updates:check", "updates:update"]);
 
 /** Functions that ask which device is calling: a device's calls name it, and no other. */
-const WHICH_DEVICE = (path: string) => PET_CALLS[path] === "which pet" || path === "devices:list" || path === "pet:openRequest" || path === "approvals:decide" || path === "contacts:answerForDashboard" || path === "questions:answer" || path.startsWith("push:")
+const WHICH_DEVICE = (path: string) => PET_CALLS[path] === "which pet" || path === "devices:list" || path === "pet:openRequest" || path === "approvals:decide" || path === "contacts:answerForDashboard" || path === "questions:answer" || path.startsWith("push:") || path.startsWith("phoneUse:")
   // Settled by the owner on which app (settle.ts, settledBy).
   || path === "settle:settleChat" || path === "settle:unsettleChat";
 
@@ -213,7 +214,7 @@ export async function asDevice(path: string, args: unknown): Promise<unknown> {
   const device = await authorizeDeviceKey(key);
   if (device === undefined) return args;
   if (!device) {
-    if (key.startsWith(PET_KEY_PREFIX)) throw new Refused("This computer's desktop pet was removed from Perry. Pair it again from Settings → Desktop pet on Perry's computer.");
+    if (key.startsWith(PET_KEY_PREFIX)) throw new Refused("This computer's desktop pet was removed from Perry. Pair it again from Settings → Perry on Perry's computer.");
     // A 401, which the apps take as being unpaired (E6).
     throw new AuthenticationError(DEVICE_REMOVED);
   }

@@ -123,6 +123,9 @@ function stage(arch, version) {
     if (name === "node_modules" || name === "installer" || name.endsWith(".ts")) continue;
     cpSync(join(PET, name), join(dir, name), { recursive: true, filter: (source) => !source.endsWith(".ts") });
   }
+  if (platform === "darwin") {
+    execSync("xcrun swiftc -parse-as-library -target arm64-apple-macos13.0 -O computer/Mac.swift -o computer/perry-computer", { cwd: dir, stdio: "inherit" });
+  }
   cpSync(join(HERE, "entry.js"), join(dir, "packaged.js"));
   for (const name of ["LICENSE", "NOTICE"]) cpSync(join(REPO, name), join(dir, name));
 
@@ -185,6 +188,7 @@ const config = {
   files: ["**/*", "!pnpm-lock.yaml", "!pnpm-workspace.yaml", "!**/node_modules/onnxruntime-web/**"],
   // Libraries the system loads from disk, which it cannot do from inside app.asar.
   asarUnpack: [
+    "computer/**",
     "**/node_modules/onnxruntime-node/bin/**",
     "**/node_modules/@img/**",
     "**/node_modules/uiohook-napi/prebuilds/**",
@@ -210,6 +214,7 @@ const config = {
       notarize: signing.notarized,
     } : { identity: "-", hardenedRuntime: false, notarize: false }),
     extendInfo: {
+      NSCameraUsageDescription: "When you turn on the camera in Perry Live, Perry attaches a snapshot to each spoken message.",
       NSMicrophoneUsageDescription: "Perry listens when you talk to him, and when you ask him to take meeting notes.",
       NSAudioCaptureUsageDescription: "Perry hears the other side of a call to take meeting notes, when you ask him to.",
       NSLocalNetworkUsageDescription: "Perry connects to your Perry server on your own network.",

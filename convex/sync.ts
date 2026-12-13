@@ -207,7 +207,7 @@ export const prepareDevice = internalMutation({
     }
     if (args.starts) {
       for (const presence of await ctx.db.query("petPresence").collect()) if (!presence.device) await ctx.db.patch(presence._id, { device: pet._id });
-      for (const look of await ctx.db.query("screenLooks").collect()) if (!look.device && look.status === "asked") await ctx.db.patch(look._id, { device: pet._id });
+      for (const look of await ctx.db.query("screenLooks").collect()) if (!look.device && !look.turnId && look.status === "asked") await ctx.db.patch(look._id, { device: pet._id });
       for (const meeting of await ctx.db.query("meetings").collect()) if (!meeting.device && (meeting.status === "asked" || meeting.status === "listening")) await ctx.db.patch(meeting._id, { device: pet._id });
     }
     return pet._id;
