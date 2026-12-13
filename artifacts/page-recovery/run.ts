@@ -331,7 +331,9 @@ try {
       await Promise.all([...pendingResponses]);
       assert.deepEqual(responseReadFailures, [], "upstream response bodies must be inspected");
       notes.responseWrites = writes;
-      assert.ok(writes.every(write => write.path === "jobs:setTimezone" || write.path === "dashboard:markChatSeen"), JSON.stringify(writes));
+      // Besides the page's own writes, only the dashboard's presence beat writes: it records this hour in `rhythm` (once an hour).
+      assert.ok(writes.every(write => write.path === "jobs:setTimezone" || write.path === "dashboard:markChatSeen" ||
+        (write.path === "push:active" && write.tables.every(table => table === "rhythm"))), JSON.stringify(writes));
       const unexpectedWrites = requests.filter(request => /^(?:notes:(?!(?:list|get|create)$)|dashboard:(?:sendChat|createChat))/.test(request.path));
       assert.deepEqual(unexpectedWrites, []);
       const finalNotes = await app.call<Array<{ id: string; title: string; preview: string }>>("notes:list", { key: KEY });

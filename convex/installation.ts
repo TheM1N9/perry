@@ -1,3 +1,4 @@
+import { clearOffer } from "./rhythm";
 import { ownerText } from "./writing";
 import { learnChat } from "./people";
 import { v } from "convex/values";
@@ -418,6 +419,7 @@ export const setManners = internalMutation({
     if (args.quietHours && args.quietHours.start === args.quietHours.end) throw new ArgumentError("Quiet hours need to start and end at different times.");
     if (args.dailyLimit !== undefined && (!Number.isInteger(args.dailyLimit) || args.dailyLimit < 1 || args.dailyLimit > 100)) throw new ArgumentError("The daily limit is a whole number from 1 to 100.");
     if ((args.setting === "quietHours" && args.dailyLimit !== undefined) || (args.setting === "dailyLimit" && args.quietHours !== undefined)) throw new ArgumentError("Save quiet hours and the daily limit separately.");
+    if (args.setting !== "dailyLimit") await clearOffer(ctx);
     // Existing callers replace both settings; individual controls patch only their own field.
     await ctx.db.patch(install._id, args.setting === "quietHours" ? { quietHours: args.quietHours }
       : args.setting === "dailyLimit" ? { dailyLimit: args.dailyLimit }

@@ -22,6 +22,7 @@ function hrefOf(action: Extract<NoticeAction, { kind: "open" }>): Href | null {
  */
 export function Notices({ serverKey }: { serverKey: string }) {
   const found = useOptionalQuery(api.notices.open, { key: serverKey }, { missingOk: true }).value;
+  const respond = useMutation(api.notices.respond);
   const accept = useMutation(api.routines.accept);
   const dismiss = useMutation(api.notices.dismiss);
   const setDone = useMutation(api.todos.setDone);
@@ -40,10 +41,14 @@ export function Notices({ serverKey }: { serverKey: string }) {
         <Notice key={notice.id} tone="quiet" message={`${notice.text}${notice.offer?.kind === "skill" ? `\nInputs · ${notice.offer.inputs}\n${notice.offer.steps.map((step, i) => `${i + 1}. ${step}`).join("\n")}` : ""}${failed?.id === notice.id ? `\n${failed.text}` : ""}`}>
           {notice.offer && <Button label={notice.offer.kind === "job" ? "Yes" : "Save skill"} busy={busy === `${notice.id}:accept`}
             onPress={() => void run(notice.id, "accept", () => accept({ key: serverKey, id: notice.id }))} />}
+          {notice.choice && <Button variant="secondary" label={notice.choice} onPress={() => void run(notice.id, "choice", () => respond({ key: serverKey, id: notice.id, choice: true }))} />}
           {notice.actions.map((action) => {
             if (action.kind === "open") {
               const href = hrefOf(action);
-              return href ? <Button key={action.label} variant="secondary" label={action.label} onPress={() => router.push(href)} /> : null;
+              return href ? <Button key={action.label} variant="secondary" label={action.label} onPress={() => {
+                void respond({ key: serverKey, id: notice.id }).catch(() => {});
+                router.push(href);
+              }} /> : null;
             }
             return (
               <Button key={action.label} variant="secondary" label={action.label} busy={busy === `${notice.id}:${action.label}`}

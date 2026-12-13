@@ -1,3 +1,4 @@
+import { briefTime, summary } from "./rhythm";
 import { modelPicked } from "./writing";
 import { createHash } from "node:crypto";
 import { avatarView, type AvatarView } from "./avatars";
@@ -1618,12 +1619,13 @@ export const getLastPicks = query({
 /** Quiet hours and the day's limit for Perry's own messages (notify.ts), and what is waiting because of them. */
 export const getManners = query({
   args: { key: vKey },
-  handler: async (ctx, args): Promise<{ quietHours?: { start: string; end: string }; dailyLimit?: number; waiting: number; notices: Record<NoticeClass, boolean>; quietImportant: boolean; briefAt: string }> => {
+  handler: async (ctx, args): Promise<{ quietHours?: { start: string; end: string }; dailyLimit?: number; waiting: number; notices: Record<NoticeClass, boolean>; quietImportant: boolean; briefAt: string; rhythm: ReturnType<typeof summary> }> => {
     assertDashboardKey(args.key);
     const install = await ctx.db.query("installation").first();
     const waiting = (await ctx.db.query("sent").withIndex("by_sent", (q) => q.eq("sentAt", undefined)).collect()).length;
+    const rhythm = await ctx.db.query("rhythm").first();
     return { ...(install?.quietHours ? { quietHours: install.quietHours } : {}), ...(install?.dailyLimit ? { dailyLimit: install.dailyLimit } : {}), waiting,
-      notices: Object.fromEntries(NOTICE_CLASSES.map((kind) => [kind, noticeOn(install?.notices, kind)])) as Record<NoticeClass, boolean>, quietImportant: install?.quietImportant === true, briefAt: install?.briefAt ?? "08:00" };
+      notices: Object.fromEntries(NOTICE_CLASSES.map((kind) => [kind, noticeOn(install?.notices, kind)])) as Record<NoticeClass, boolean>, quietImportant: install?.quietImportant === true, briefAt: briefTime(install, rhythm), rhythm: summary(install, rhythm) };
   },
 });
 

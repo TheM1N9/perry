@@ -232,6 +232,24 @@ export const vEngineAuth = v.object({
  * message. Everything below is scoped to that one owner.
  */
 export default defineSchema({
+  /** One owner. At most 28 local dates, one 24-bit mask per signal, and a fixed vocabulary of notice sources. */
+  rhythm: defineTable({
+    disabled: v.optional(v.boolean()),
+    start: v.optional(v.string()), stop: v.optional(v.string()),
+    days: v.array(v.object({
+      date: v.number(), dashboard: v.number(), pet: v.number(), phone: v.number(), busy: v.number(),
+      brief: v.number(), opened: v.number(), acted: v.number(),
+    })),
+    asked: v.optional(v.boolean()),
+    offer: v.optional(v.object({ id: v.id("sent"), start: v.string(), end: v.string() })),
+    tastes: v.array(v.object({
+      kind: vNoticeClass, source: v.string(), at: v.number(),
+      opened: v.number(), acted: v.number(), snoozed: v.number(), dismissed: v.number(), dismissals: v.number(),
+      change: v.optional(v.union(v.literal("less"), v.literal("first"), v.literal("keep"))),
+      explanation: v.optional(v.id("sent")),
+    })),
+  }),
+
   // Local only. Mail is never persisted. A new consent token invalidates any in-flight sample.
   writing: defineTable({
     learnAnswers: v.optional(v.boolean()),
@@ -363,7 +381,7 @@ export default defineSchema({
     offlineSince: v.optional(v.number()),
     /** Engines the owner relies on that are signed out on every computer that has them, and since when (engineHealth.ts); cleared once one is signed in. */
     engineOutSince: v.optional(v.record(v.string(), v.number())),
-    /** When the daily brief goes, as HH:MM in the owner's timezone (brief.ts). Unset: 08:00. */
+    /** When the daily brief goes, as HH:MM in the owner's timezone (brief.ts). Unset: usual start, falling back to 08:00. */
     briefAt: v.optional(v.string()),
     /** The day (YYYY-MM-DD, the owner's) a brief was last sent or let go, so there is one a day. */
     briefDay: v.optional(v.string()),
@@ -2019,7 +2037,13 @@ export default defineSchema({
     createdAt: v.number(),
     sentAt: v.optional(v.number()),
     /** Why it waited. */
-    heldFor: v.optional(v.union(v.literal("quiet"), v.literal("limit"), v.literal("call"))),
+    heldFor: v.optional(v.union(v.literal("quiet"), v.literal("limit"), v.literal("call"), v.literal("break"))),
+    /** The next natural break, shared by the card, push and messenger. */
+    breakAt: v.optional(v.number()),
+    shownAt: v.optional(v.number()),
+    noticeId: v.optional(v.id("sent")),
+    opened: v.optional(v.boolean()),
+    acted: v.optional(v.boolean()),
     /** A notice of one of Perry's own classes (lib/notices.ts): it is not counted against the daily limit. */
     noticeClass: v.optional(vNoticeClass),
     recap: v.optional(vRecap),
@@ -2039,6 +2063,7 @@ export default defineSchema({
     .index("by_decision_task", ["taskDecision.taskId", "createdAt"])
     .index("by_decision_turn", ["taskDecision.turnId"])
     .index("by_from", ["fromId", "createdAt"])
+    .index("by_break", ["breakAt"])
     .index("by_notice", ["noticeClass", "createdAt"]),
 
   /**

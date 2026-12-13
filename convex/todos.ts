@@ -1,3 +1,4 @@
+import { feedback, observe } from "./rhythm";
 import { v } from "convex/values";
 import { CronDate } from "cron-parser";
 import { vDesktop } from "./schema";
@@ -355,11 +356,21 @@ async function mine(ctx: QueryCtx, key: string, id: Id<"todos">): Promise<Doc<"t
   return todo;
 }
 
+/** The action and its feedback commit together, also for a phone push or a to-do opened from a notice.
+ * Only a commitment for this exact due time carries Done and Snooze. */
+async function noticeAction(ctx: MutationCtx, todo: Doc<"todos">, event: "acted" | "snoozed") {
+  if (!todo.dueAt || todo.doneAt || todo.dueAt > Date.now()) return;
+  const key = `notice:commitment:${todo._id}:${todo.dueAt}`;
+  const row = await ctx.db.query("sent").withIndex("by_from", q => q.eq("fromId", key)).first();
+  if (row && (row.breakAt ?? 0) <= Date.now()) await feedback(ctx, row, event);
+}
+
 export const setDone = mutation({
   args: { key: v.string(), id: v.id("todos"), done: v.boolean() },
   returns: v.null(),
   handler: async (ctx, args) => {
     const todo = await mine(ctx, args.key, args.id);
+    if (args.done) await noticeAction(ctx, todo, "acted");
     if (args.done) await complete(ctx, todo);
     else await reopen(ctx, todo);
     return null;
@@ -372,6 +383,7 @@ export const pushBack = mutation({
   returns: v.null(),
   handler: async (ctx, args) => {
     const todo = await mine(ctx, args.key, args.id);
+    await noticeAction(ctx, todo, "snoozed");
     await reschedule(ctx, todo, Date.now() + Math.max(1, args.minutes) * 60_000);
     return null;
   },
@@ -460,6 +472,7 @@ export const presence = mutation({
     const now = Date.now();
     const row = { desktop: args.desktop, seenAt: now, activeAt: now - Math.max(0, args.idleSeconds) * 1000, active: args.idleSeconds * 1000 < PET_ACTIVE_MS, hotkey: args.hotkey, hotkeyError: args.hotkeyError, hotkeyHold: args.hotkeyHold, keys: args.keys, talkingUntil: args.talking ? now + TALKING_MS : undefined };
     const existing = (await ctx.db.query("petPresence").collect()).find((pet) => pet.device === args.device);
+    if (now - row.activeAt < 60_000) await observe(ctx, "pet");
     if (existing) await ctx.db.patch(existing._id, row);
     else await ctx.db.insert("petPresence", { ...row, device: args.device });
     return null;

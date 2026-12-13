@@ -574,10 +574,11 @@ function Pet() {
   // What Perry raised on his own and is still open, with the button each carries. The server keeps what is open (and said it to the phone
   // once); here only the id of the one bubble is kept, so a pet started again within minutes of a notice says it once more.
   const notices = useOptionalQuery(api.notices.open, { key }, { missingOk: true }).value;
+  const respondNotice = useMutation(api.notices.respond);
   const dismissNotice = useMutation(api.notices.dismiss);
   const dismissUpcoming = useMutation(api.meetings.dismissUpcoming);
   const [noticeUp, setNoticeUp] = useState<{ id: Id<"sent">; until: number } | null>(null);
-  const freshNotice = notices?.find((notice) => now - notice.at < NOTICE_FRESH_MS)?.id;
+  const freshNotice = notices?.find((notice) => !notice.quiet && now - notice.at < NOTICE_FRESH_MS)?.id;
   useEffect(() => {
     if (freshNotice) setNoticeUp((before) => before?.id === freshNotice ? before : { id: freshNotice, until: Date.now() + NOTICE_SHOWS_MS });
   }, [freshNotice]);
@@ -1140,12 +1141,13 @@ function Pet() {
     ambient = true;
     urgent = noticeShown.kind === "health";
     bubble = (
-      <Bubble id="notice" title={NOTICE_HEADING[noticeShown.kind]} detail={noticeWords(noticeShown.text)} onClose={() => setNoticeUp(null)}>
+      <Bubble id="notice" title={noticeShown.choice ? "Your rhythm" : NOTICE_HEADING[noticeShown.kind]} detail={noticeWords(noticeShown.text)} onClose={() => setNoticeUp(null)}>
+        {noticeShown.choice && <BubbleButton primary onClick={() => attempt(respondNotice({ key, id: noticeShown.id, choice: true }))}>{noticeShown.choice}</BubbleButton>}
         {noticeShown.offer && <BubbleButton primary onClick={() => { setNoticeUp(null); openPath("/chat"); }}>Review</BubbleButton>}
         {noticeShown.actions.map((action, index) => (
           <BubbleButton key={action.label} primary={index === 0} onClick={() => {
-            if (action.kind === "open") { setNoticeUp(null); openPath(noticePath(action)); }
-            else attempt(action.kind === "done" ? setDone({ key, id: action.todoId, done: true }) : pushBack({ key, id: action.todoId, minutes: action.minutes }));
+            if (action.kind === "open") setNoticeUp(null);
+            runNotice(noticeShown, action);
           }}>{action.label}</BubbleButton>
         ))}
         <BubbleButton onClick={() => { setNoticeUp(null); void dismissNotice({ key, id: noticeShown.id }).catch(() => {}); }}>Dismiss</BubbleButton>
@@ -1246,8 +1248,10 @@ function Pet() {
       onStart={startNotes} onStop={meeting.stop} onOpenApp={openPath} />
   ) : null;
   const runNotice = (notice: OpenNoticeView, action: OpenNoticeView["actions"][number]) => {
-    if (action.kind === "open") openPath(noticePath(action));
-    else attempt(action.kind === "done" ? setDone({ key, id: action.todoId, done: true }) : pushBack({ key, id: action.todoId, minutes: action.minutes }));
+    if (action.kind === "open") {
+      void respondNotice({ key, id: notice.id }).catch(() => {});
+      openPath(noticePath(action));
+    } else attempt(action.kind === "done" ? setDone({ key, id: action.todoId, done: true }) : pushBack({ key, id: action.todoId, minutes: action.minutes }));
   };
   const panel = (
     <Panel tab={tab} onTab={setTab} onClose={() => setOpen(false)}
@@ -1260,7 +1264,7 @@ function Pet() {
           onTakeNotes={(event) => { openNotes(); void meeting.start({ title: event.title, eventId: event.eventId }); }}
           onNotNow={(event) => void dismissUpcoming({ key, eventId: event.eventId }).catch(() => {})}
           onOpenReady={(id) => { setReadySeen(id); openNotes(id); }}
-          onNotice={runNotice} onDismissNotice={(notice) => void dismissNotice({ key, id: notice.id }).catch(() => {})}
+          onNotice={runNotice} onChoice={(notice) => attempt(respondNotice({ key, id: notice.id, choice: true }))} onDismissNotice={(notice) => void dismissNotice({ key, id: notice.id }).catch(() => {})}
           shown={bellOpen} onShown={setBellOpen} />
       }
       mode={meeting.state.phase === "listening" ? "call" : voice.state === "listening" ? "you" : petChat?.isRunning || voice.state === "transcribing" ? "busy" : "idle"}

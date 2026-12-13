@@ -91,13 +91,18 @@ function link(runtime: Runtime, pet: { device?: string }): () => void {
  * `Authorization: Bearer`, a paired device's own key (a pet, phone or desktop
  * app: server/devices.ts) or a connected runner's token.
  */
-async function mayWatch(request: Request): Promise<boolean> {
+async function mayWatch(request: Request, opening = false): Promise<boolean> {
   if (ownerKey(request)) return true;
   const session = deviceSessionToken(request);
   if (session && await authorizeDeviceKey(session)) return true;
   const key = bearerOf(request);
   if (!key || !await keyIsTheirs(request, key)) return false;
   const device = await authorizeDeviceKey(key);
+  // The phone reopens this stream when foregrounded. Never count keep-alives as activity.
+  if (opening && device?.kind === "phone") {
+    // Learning is best effort. A failure must not interrupt the phone's connection.
+    await backend().runMutation("rhythm:phone", {}, { internal: true }).catch(() => {});
+  }
   // A device's key decides alone: a removed device's (null) is not tried as a runner's token.
   if (device !== undefined) return Boolean(device);
   return Boolean((await backend().runQuery("runner:tokenValid", { token: key }, { internal: true })).value);
@@ -114,7 +119,7 @@ export async function GET(request: Request) {
   const shutdown = dashboardShutdownSignal();
   if (shutdown?.aborted) return new Response(null, { status: 503 });
   // Before the stream limit, so a stranger can't hold any of its places.
-  if (!await mayWatch(request)) return new Response("Sign in to follow Perry's changes.", { status: 401, headers: { "cache-control": "no-store" } });
+  if (!await mayWatch(request, true)) return new Response("Sign in to follow Perry's changes.", { status: 401, headers: { "cache-control": "no-store" } });
   if (request.signal.aborted) return new Response(null, { status: 499 });
   const signal = shutdown ? AbortSignal.any([request.signal, shutdown]) : request.signal;
   const pet = await petOf(request);

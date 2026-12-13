@@ -138,9 +138,9 @@ async function propose(ctx: MutationCtx, identity: string, offer: Offer, timing?
   const text = offer.kind === "skill" ? `Save this as a skill?\n$${offer.name} · ${offer.steps.length} steps`
     : `You ask for this ${timing?.when}. Should I do it for you ${timing?.start}?\n“${offer.prompt}” · Read-only`;
   // In-app only. The owner's words should never be forwarded to a messaging app.
-  const id: Id<"sent"> | null = await ctx.runMutation(internal.notify.recordNotice, { kind: "headsUp", key: `routine:${digest}`, text });
-  if (!id) return false;
-  await ctx.db.patch(id, { offer });
+  const recorded = await ctx.runMutation(internal.notify.recordNotice, { kind: "headsUp", key: `routine:${digest}`, text });
+  if (!recorded) return false;
+  await ctx.db.patch(recorded.id, { offer });
   await ctx.db.insert("routineOffers", { digest });
   return true;
 }
