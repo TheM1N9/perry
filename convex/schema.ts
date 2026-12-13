@@ -4,6 +4,11 @@ import { v } from "convex/values";
 import { vLearnable } from "./lib/approvalLearning";
 import { vNotices, vNoticeActions, vNoticeClass, vRecap } from "./lib/notices";
 
+export const vRoutineOffer = v.union(
+  v.object({ kind: v.literal("job"), prompt: v.string(), schedule: v.optional(v.string()) }),
+  v.object({ kind: v.literal("skill"), name: v.string(), inputs: v.string(), steps: v.array(v.string()) }),
+);
+
 export const vTurnErrorCode = v.union(...TURN_ERROR_CODES.map((code) => v.literal(code)));
 
 export const vChannel = v.union(v.literal("telegram"), v.literal("web"), v.literal("whatsapp"));
@@ -86,6 +91,7 @@ export const vTrigger = v.union(
     instanceId: v.string(),
     label: v.string(),
   }),
+  v.object({ kind: v.literal("meeting"), label: v.string() }),
   v.object({ kind: v.literal("folder"), path: v.string(), label: v.string() }),
 );
 /** How a runner decides what needs the owner. See approvals.ts. */
@@ -224,6 +230,20 @@ export const vEngineAuth = v.object({
  * message. Everything below is scoped to that one owner.
  */
 export default defineSchema({
+  // Local only. Mail is never persisted. A new consent token invalidates any in-flight sample.
+  writing: defineTable({
+    learnAnswers: v.optional(v.boolean()),
+    learnWords: v.optional(v.boolean()),
+    consent: v.optional(v.string()),
+    sampling: v.optional(v.boolean()),
+    sampleFailed: v.optional(v.boolean()),
+    mailStyle: v.optional(v.array(v.string())),
+    style: v.optional(v.array(v.string())),
+    words: v.optional(v.array(v.string())),
+    learned: v.optional(v.array(v.string())),
+    excluded: v.optional(v.array(v.string())),
+    reactions: v.optional(v.array(v.object({ id: v.string(), at: v.number(), signal: v.string() }))),
+  }),
   workers: defineTable({
     eventId: v.string(), tokenHash: v.string(), name: v.string(), result: v.string(),
     ask: v.optional(v.string()), origin: v.optional(v.id("conversations")),
@@ -1583,6 +1603,7 @@ export default defineSchema({
    * existed have no kind and count as core.
    */
   memories: defineTable({
+    answerSlot: v.optional(v.string()),
     text: v.string(),
     /** Server-owned Undo deadline; the durable scheduler settles it even with no browser open. */
     forgetAt: v.optional(v.number()),
@@ -1679,6 +1700,7 @@ export default defineSchema({
   })
     .index("by_created", ["createdAt"])
     .index("by_page", ["pageId", "order"])
+    .index("by_answer", ["answerSlot"])
     .index("by_kind", ["kind", "createdAt"])
     .index("by_day", ["day", "createdAt"])
     .index("by_todo", ["todoId"])
@@ -1698,6 +1720,7 @@ export default defineSchema({
    * the lines it added; undone, all as it was.
    */
   brainProposals: defineTable({
+    answerSlot: v.optional(v.string()),
     // Tidying lines (merge, condense, rollup, infer); rearranging pages (#230): move lines, split some off to a page of
     // their own, merge one page into another, or make a topic page that gathers what is said across pages.
     kind: v.union(v.literal("merge"), v.literal("condense"), v.literal("rollup"), v.literal("infer"),
@@ -1814,8 +1837,13 @@ export default defineSchema({
     /** A run's steps in the order they started, so the newest are read first (dashboard.getRunSteps). */
     .index("by_run_started", ["runId", "startedAt"]),
 
+  // The owner's decision outlives a notice, without keeping the chat text.
+  routineOffers: defineTable({ digest: v.string() }).index("by_digest", ["digest"]),
+
   /** Scheduled prompts, run as Codex turns. See jobs.ts. */
   jobs: defineTable({
+    /** Learned schedules always run in read-only preparation mode. */
+    routine: v.optional(v.boolean()),
     name: v.string(),
     /** A cron expression in the owner's timezone. Absent for a one-time job. */
     schedule: v.optional(v.string()),
@@ -1980,6 +2008,7 @@ export default defineSchema({
     recap: v.optional(vRecap),
     /** What the screens offer as a button on a notice (lib/notices.ts, vNoticeAction). */
     actions: v.optional(vNoticeActions),
+    offer: v.optional(vRoutineOffer),
     /** After this a notice is no longer worth saying, to a phone it waited for or on a screen (a brief once the meeting began). */
     expiresAt: v.optional(v.number()),
     /** The owner put it away on a screen. */
@@ -2063,6 +2092,7 @@ export default defineSchema({
     /** One immutable connected-account operation; retries never dispatch a second time. */
     connectedAction: v.optional(v.object({
       requestId: v.string(), scope: v.string(), turnId: v.id("codexTurns"),
+      requiresConfirmation: v.optional(v.boolean()),
       state: v.union(v.literal("ready"), v.literal("executing"), v.literal("done"), v.literal("unknown")),
       startedAt: v.optional(v.number()), result: v.optional(v.string()),
     })),

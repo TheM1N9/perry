@@ -159,7 +159,7 @@ export async function jobAsk(_ctx: QueryCtx, job: Doc<"jobs">, avoid?: EngineKin
     ? { engine: job.engine, ...(job.model ? { model: job.model } : {}), ...(job.stay ? { stay: true } : {}) } : undefined;
   return {
     work: { kind: "job", ...(job.builtin ? { builtin: job.builtin } : {}), once: job.runAt !== undefined, event: Boolean(job.trigger) },
-    ...(job.builtin === "heartbeat" ? { lockdown: true } : {}),
+    ...(job.routine || job.builtin === "heartbeat" ? { lockdown: true } : {}),
     ...(owner ? { owner } : {}),
     ...(job.pick ? { perry: job.pick } : {}),
     ...(avoid?.length ? { avoid } : {}),

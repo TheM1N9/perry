@@ -4,7 +4,7 @@
  * written a few seconds after the list last changed, or at once when the list stops being read (the tab out of focus,
  * the other view picked) or the screen goes.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 const KEEP_AFTER_MS = 3000;
 
@@ -17,17 +17,16 @@ export function useKept<T>(live: T | undefined, serverId: string, read: (serverI
     void read(serverId).then((saved) => { if (current) setKept(saved); });
     return () => { current = false; };
   }, [serverId, read]);
-  const json = useMemo(() => live !== undefined ? JSON.stringify(live) : null, [live]);
-  // The list waiting to be written, and how.
+  // Live answers are immutable. The writer caps the list before serializing it.
   const pending = useRef<(() => void) | null>(null);
   const flush = useCallback(() => { const save = pending.current; pending.current = null; save?.(); }, []);
   useEffect(() => {
-    if (json === null) return;
-    pending.current = () => write(serverId, JSON.parse(json) as T);
+    if (live === undefined) return;
+    pending.current = () => write(serverId, live);
     const timer = setTimeout(flush, KEEP_AFTER_MS);
     return () => clearTimeout(timer);
-  }, [serverId, json, write, flush]);
-  useEffect(() => { if (json === null) flush(); }, [json, flush]);
+  }, [serverId, live, write, flush]);
+  useEffect(() => { if (live === undefined) flush(); }, [live, flush]);
   useEffect(() => flush, [flush]);
   return live ?? last.current ?? kept;
 }

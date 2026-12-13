@@ -15,7 +15,7 @@ import { DEADLINE_MS, InternetError, publicUrl, type ConnectedRead, type Interne
 import { createHash } from "node:crypto";
 import type { Id } from "./_generated/dataModel";
 import { encryptCredential, decryptCredential } from "./lib/credential-encryption";
-import { AHEAD_MS, checked, eventItems, failed, fresh, mailEnvelopes, mailItems, MAX_ITEMS, MAX_PAGES, nextPage, sinceOf, type Collected, type Item } from "./lib/mailwatch";
+import { AHEAD_MS, checked, eventItems, failed, fresh, mailEnvelopes, mailItems, sentStyle, MAX_ITEMS, MAX_PAGES, nextPage, sinceOf, type Collected, type Item } from "./lib/mailwatch";
 
 /**
  * Assistant's hands on your accounts, through Composio.
@@ -1012,5 +1012,39 @@ export const deleteTrigger = internalAction({
       console.error(`could not delete the Composio trigger ${args.instanceId}: ${message(error)}`);
     }
     return null;
+  },
+});
+
+/** A single sent-folder read per opt-in, separate from the assistant's tools,
+ * activity feed and approval receipts. Only fixed style notes leave this action. */
+export const sampleStyle = internalAction({
+  args: { consent: v.string() },
+  handler: async (ctx, args): Promise<void> => {
+    if (!await ctx.runQuery(internal.writing.allowed, args)) return;
+    let notes: string[] = [];
+    try {
+      const key = await ctx.runQuery(internal.secrets.get, { name: "COMPOSIO_API_KEY" });
+      if (!key) return;
+      const composio = await client(key);
+      for (const [toolkit, slug, input] of [
+        ["gmail", MAIL_READ, { query: "in:sent -in:drafts", max_results: 8, verbose: true, include_payload: true }],
+        ["outlook", "OUTLOOK_LIST_SENT_ITEMS_MESSAGES", { top: 8, select: ["body", "isDraft"] }],
+      ] as const) {
+        const accounts = await composio.connectedAccounts.list({ userIds: [USER_ID], toolkitSlugs: [toolkit], limit: ACCOUNTS_PER_APP });
+        const account = accounts.items.find(item => item.status === "ACTIVE" && item.toolkit.slug === toolkit);
+        if (!account) continue;
+        const tool = await composio.tools.getRawComposioToolBySlug(slug);
+        if (tool?.slug !== slug || tool.toolkit?.slug !== toolkit || !tool.tags?.includes("readOnlyHint")
+          || tool.tags.some(tag => ["createHint", "updateHint", "destructiveHint"].includes(tag))) continue;
+        if (!await ctx.runQuery(internal.writing.allowed, args)) return;
+        const reply = await composio.tools.execute(slug, { userId: USER_ID, connectedAccountId: account.id, arguments: input, dangerouslySkipVersionCheck: true });
+        if (reply.successful) notes = sentStyle(reply.data, toolkit);
+        break;
+      }
+    } catch {
+      // Provider errors can include mail. Never save them in logs or scheduled failure records.
+    } finally {
+      await ctx.runMutation(internal.writing.sampled, { ...args, notes });
+    }
   },
 });

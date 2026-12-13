@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { WarmLink } from "../warm-link";
 import { useParams, useRouter } from "next/navigation";
 import {
   ChevronRightIcon, CodeIcon, CopyIcon, PinIcon, DownloadIcon, FileTextIcon, FolderIcon, FolderInputIcon, LinkIcon, MessageSquareIcon, MoreHorizontalIcon,
@@ -42,7 +42,7 @@ export function NoteRows({ notes, hideProject }: { notes: NoteSummary[]; hidePro
         <li key={note.id} className="relative flex items-start gap-3 py-3">
           <FileTextIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
           <div className="min-w-0 flex-1">
-            <Link href={noteHref(note.id)} className="block truncate text-md font-medium after:absolute after:inset-0 hover:underline underline-offset-2">{note.title}</Link>
+            <WarmLink href={noteHref(note.id)} className="block truncate text-md font-medium after:absolute after:inset-0 hover:underline underline-offset-2">{note.title}</WarmLink>
             {note.preview && <p className="mt-0.5 truncate text-sm text-muted-foreground">{note.preview}</p>}
           </div>
           {!hideProject && note.project && <StatusBadge>{note.project}</StatusBadge>}
@@ -78,7 +78,7 @@ export function NoteScreen() {
   if (note === null) {
     return (
       <Page title="Page">
-        <EmptyState mascot title="This page isn't here" action={<Button variant="outline" size="sm" render={<Link href="/brain" />}>Brain</Button>}>
+        <EmptyState mascot title="This page isn't here" action={<Button variant="outline" size="sm" render={<WarmLink href="/brain" />}>Brain</Button>}>
           It may have been deleted.
         </EmptyState>
       </Page>
@@ -188,7 +188,7 @@ function NoteEditing({ note }: { note: NoteView }) {
           </DropdownMenuContent>
         </DropdownMenu>
       </>}>
-        <Link href="/brain" className="text-muted-foreground hover:text-foreground">Brain</Link>
+        <WarmLink href="/brain" className="text-muted-foreground hover:text-foreground">Brain</WarmLink>
         <span className="text-muted-foreground/60" aria-hidden>/</span>
         <span className="truncate">{draft.title}</span>
       </TopBar>
@@ -202,9 +202,9 @@ function NoteEditing({ note }: { note: NoteView }) {
             onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); (document.querySelector("[data-note-editor], #note-source") as HTMLElement | null)?.focus(); } }}
           />
           <div className="mt-1.5 mb-6 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-            {note.project && <Link href={`/projects/${note.projectId}`} className="inline-flex items-center gap-1 hover:text-foreground" data-project-chip><FolderIcon className="size-3" />{note.project}</Link>}
+            {note.project && <WarmLink href={`/projects/${note.projectId}`} className="inline-flex items-center gap-1 hover:text-foreground" data-project-chip><FolderIcon className="size-3" />{note.project}</WarmLink>}
             {note.kind === "journey" && <span data-journey-note>Every chat of yours can read it</span>}
-            {note.from && <Link href={`/chat/${note.from.id}`} className="inline-flex items-center gap-1 hover:text-foreground"><MessageSquareIcon className="size-3" />From “{note.from.title}”</Link>}
+            {note.from && <WarmLink href={`/chat/${note.from.id}`} className="inline-flex items-center gap-1 hover:text-foreground"><MessageSquareIcon className="size-3" />From “{note.from.title}”</WarmLink>}
             <span className="inline-flex items-center gap-1">{note.by === "assistant" ? <><SparklesIcon className="size-3" />Perry</> : "You"}, <RelativeTime at={note.updatedAt} /></span>
             {(note.pinned || note.pinnedSections?.length) && <span className="inline-flex items-center gap-1" data-pinned><PinIcon className="size-3" />{note.pinned ? "In every chat" : `${note.pinnedSections!.join(", ")} in every chat`}</span>}
             <SaveStatus state={status} onRetry={() => void controller.flush(true)} className="min-h-0" />
@@ -222,7 +222,7 @@ function NoteEditing({ note }: { note: NoteView }) {
               <ShieldAlertIcon className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
               <p className="min-w-0 flex-1 text-pretty">
                 This page has what looks like {listOf(note.secrets)}. Perry reads it {note.pinned || note.pinnedSections?.length ? "in every chat" : "when it bears on a chat"}.
-                {" "}Keep passwords and keys in <Link href="/settings/logins" className="underline underline-offset-2">Logins & secrets</Link> instead.
+                {" "}Keep passwords and keys in <WarmLink href="/settings/logins" className="underline underline-offset-2">Logins & secrets</WarmLink> instead.
               </p>
             </div>
           ) : null}
@@ -266,7 +266,7 @@ function AlsoAbout({ id, name }: { id: string; name: string }) {
       <ul className="divide-y">
         {found.map((mention) => (
           <li key={mention.id} className="relative py-2" data-mention={mention.id}>
-            <Link href={noteHref(mention.page.id)} className="block text-sm after:absolute after:inset-0 hover:underline underline-offset-2">{mention.text}</Link>
+            <WarmLink href={noteHref(mention.page.id)} className="block text-sm after:absolute after:inset-0 hover:underline underline-offset-2">{mention.text}</WarmLink>
             <p className="mt-0.5 text-xs text-muted-foreground">{mention.page.title}</p>
           </li>
         ))}
@@ -301,7 +301,7 @@ function LineSources({ id, memory }: { id: string; memory: boolean }) {
                 <p className="mt-0.5 flex flex-wrap gap-x-2 text-xs text-muted-foreground">
                   {line.section && <span>{line.section}</span>}
                   <span>{line.by ? WRITER[line.by] : "You"}</span>
-                  {line.from && <Link href={`/chat/${line.from.id}`} className="hover:text-foreground hover:underline">from “{line.from.title}”</Link>}
+                  {line.from && <WarmLink href={`/chat/${line.from.id}`} className="hover:text-foreground hover:underline">from “{line.from.title}”</WarmLink>}
                   <span>{day(line.createdAt)}</span>
                   {line.editedAt && <span>edited {day(line.editedAt)}</span>}
                   {line.confirmedAt && <span>confirmed {day(line.confirmedAt)}</span>}

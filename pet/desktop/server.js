@@ -226,7 +226,8 @@ export async function serverVersion(fetch, base, signal) {
  * key). A paired computer's addresses are tried in turn, the one that worked
  * last first, then the rest in the pairing link's order (E4), so leaving the
  * home network for Tailscale finds Perry again by itself.
- * { state: "ok" | "down" | "other", base, reason? }: `base` is the address that answered.
+ * { state: "ok" | "down" | "other", base, reason?, desktopFrame? }: keep the window capability
+ * from a paired server's identity check, so opening the window needs no second trip to /api/version.
  */
 export async function locate(fetch, connection, signal) {
   if (connection.mode !== "paired" || !connection.serverId) {
@@ -238,7 +239,7 @@ export async function locate(fetch, connection, signal) {
   for (const base of order) {
     if (signal?.aborted) break;
     const { version, reason } = await probeVersion(fetch, base, signal);
-    if (version?.serverId === connection.serverId) return { state: "ok", base };
+    if (version?.serverId === connection.serverId) return { state: "ok", base, desktopFrame: version.desktopFrame };
     if (version) other ??= base;
     else if (reason) reasons.push(reason);
   }

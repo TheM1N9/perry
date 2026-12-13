@@ -10,6 +10,7 @@ import { ScrollView, View, type TextInputInstance } from "react-native";
 import { useAction, useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import { clockOf } from "@/convex/lib/meetings";
+import { prepareChat } from "~/chats/warm";
 import { usePerry } from "~/perry/provider";
 import { AppText as Text } from "~/t3/components/ui/AppText";
 import { ListSection } from "~/t3/components/ui/ListSection";
@@ -36,7 +37,8 @@ export default function Search() {
   const [term, setTerm] = useState(q.trim());
   const [limit, setLimit] = useState(PER_TYPE);
   const [chats, setChats] = useState<{ term: string; hits: ChatHit[] } | null>(null);
-  const searchChats = useAction(api.dashboard.searchChats);
+  // A read-only search can show its hits without waiting for every open screen to refresh.
+  const searchChats = useAction(api.dashboard.searchChats, { refresh: false });
   useEffect(() => {
     const timer = setTimeout(() => { setTerm(typed.trim()); setLimit(PER_TYPE); }, PAUSE_MS);
     return () => clearTimeout(timer);
@@ -67,7 +69,7 @@ export default function Search() {
         {found.unavailable && everything === undefined ? <Text textRole="footnote" className="px-2 text-foreground-muted">Search needs a newer Perry on your computer.</Text> : null}
         {chatHits.length > 0 ? (
           <ListSection title="Chats">
-            {chatHits.map((hit) => <NavigationRow key={hit.id} title={hit.title} subtitle={hit.snippet} subtitleNumberOfLines={2} onPress={() => router.push(`/chat/${hit.id}`)} />)}
+            {chatHits.map((hit) => <NavigationRow key={hit.id} title={hit.title} subtitle={hit.snippet} subtitleNumberOfLines={2} onPress={() => { prepareChat(session!.client, key, hit); router.push(`/chat/${hit.id}`); }} />)}
           </ListSection>
         ) : null}
         {everything?.meetings.results.length ? (

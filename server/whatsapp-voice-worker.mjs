@@ -5,7 +5,7 @@ import { dirname } from "node:path";
 const [modelsDir, language, model, output] = process.argv.slice(2);
 let decoder;
 process.on("disconnect", () => { decoder?.kill(); process.exit(1); });
-process.once("message", async ({ audio }) => {
+process.once("message", async ({ vocabulary, audio }) => {
   try {
     const samples = await new Promise((done, fail) => {
       // Read through ffmpeg's cache, reading ahead as far as it takes: a phone's m4a keeps its index at the end.
@@ -32,7 +32,7 @@ process.once("message", async ({ audio }) => {
     const { env } = await import("@huggingface/transformers");
     env.allowRemoteModels = false;
     const { transcribe } = await import("../pet/whisper.js");
-    const text = await transcribe(modelsDir, samples, undefined, { language, model });
+    const text = await transcribe(modelsDir, samples, undefined, { language, model, vocabulary });
     await mkdir(dirname(output), { recursive: true });
     await writeFile(`${output}.tmp`, JSON.stringify({ text }));
     await rename(`${output}.tmp`, output);

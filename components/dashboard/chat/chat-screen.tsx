@@ -818,7 +818,7 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
       duringReply: !fresh && replying, createdAt: Date.now(),
       ...(fresh ? {
         createRequestId: newChatRequest.current.get(draftScope), ...(newIn ? { projectId: newIn.id } : {}),
-        picks: { model, engine, effort: pickedEffort ?? "", access: draftAccess, ...(draftTarget ? { runnerId: draftTarget } : {}) },
+        picks: { model, engine, pickedModel: draftModel !== undefined && draftModel === model && draftEngine === engine, effort: pickedEffort ?? "", access: draftAccess, ...(draftTarget ? { runnerId: draftTarget } : {}) },
       } : {}),
     };
   }
@@ -917,6 +917,8 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
       if (submission.controller.signal.reason === "stop") await stopChat({ key: dashboardKey, id }).catch(fail);
       // Full access is chosen for a chat, never carried into the next new one.
       if (job.picks && job.scope === draftScopeNow.current) {
+        setDraftModel(undefined);
+        setDraftEngine(undefined);
         setDraftAccess(undefined);
         setDraftComputer(undefined);
       }

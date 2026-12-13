@@ -4,6 +4,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { action, internalAction, internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { assertDashboardKey } from "./lib/auth";
 import { calendarItems, calendarPage, checkTemplate, chatRequestId, guidanceOf, joinable, meetingsIn, nameSegments, onlyAttendee, snippetAround, speakerName, templateChoices, templateOf, transcriptText, withSpeakers, wordsOf, writtenUp, TEMPLATES_MAX, TYPED_HEADING, type CustomTemplate, type MeetingTemplate, type Speakers, type TemplateChoice, type TypedMark, type Upcoming } from "./lib/meetings";
+import { learnWords, localWords, styleNotes } from "./writing";
 import { attendeeLines, indexMeeting, learnGuests, ownerEmails, withoutOwner } from "./people";
 import { decisionsIn, sameMeetings } from "./lib/brief";
 import { noteHref } from "./lib/notes";
@@ -120,7 +121,11 @@ async function closeOut(ctx: MutationCtx, meeting: Doc<"meetings">, error?: stri
     endedAt: now, aliveAt: now, stopAsked: undefined, attempts: 0, claimedAt: undefined,
     error: error ?? (anything ? undefined : "Perry didn't hear anything on this call. Check that sound was playing and the microphone was on."),
   });
-  if (anything) await indexMeeting(ctx, meeting._id);
+  if (anything) {
+    await indexMeeting(ctx, meeting._id);
+    const recent = await ctx.db.query("meetingSegments").withIndex("by_meeting", q => q.eq("meetingId", meeting._id)).order("desc").take(24);
+    await learnWords(ctx, [meeting.title, ...recent.map(s => s.text)].join(" ").slice(0, 4000));
+  }
 }
 
 async function mine(ctx: { db: QueryCtx["db"] }, id: Id<"meetings">): Promise<Doc<"meetings">> {
@@ -161,6 +166,7 @@ export const start = mutation({
     const speech = install?.meetingSpeech ?? { provider: "local" as const, model: "small" as const, language: "en", vocabulary: "" };
     // Who said what is told apart on the pet's computer; `memory` is whether it may also know voices it was told the names of.
     const speakers = { diarize: true, memory: install?.meetingVoiceMemory !== false };
+    const localSpeech = speech.provider === "local" ? { ...speech, vocabulary: await localWords(ctx) } : speech;
     for (const open of await ctx.db.query("meetings").withIndex("by_status", (q) => q.eq("status", "listening")).collect()) {
       if (open.device === args.device && !open.phone) await closeOut(ctx, open, "Perry was cut off before this call ended, so this is what he heard until then.");
     }
@@ -182,10 +188,10 @@ export const start = mutation({
     const joinUrl = joinable(args.joinUrl ?? event?.joinUrl);
     if (asked?.status === "asked") {
       await ctx.db.patch(asked._id, { ...fields, ...(joinUrl ? { joinUrl } : {}) });
-      return { id: asked._id, title, startedAt: now, speech, speakers };
+      return { id: asked._id, title, startedAt: now, speech: localSpeech, speakers };
     }
     const id = await ctx.db.insert("meetings", { title, ...fields, ...(joinUrl ? { joinUrl } : {}) });
-    return { id, title, startedAt: now, speech, speakers };
+    return { id, title, startedAt: now, speech: localSpeech, speakers };
   },
 });
 
@@ -1178,6 +1184,9 @@ export const finishNotes = mutation({
       actions,
     });
     if (!meeting.peopleIds) await indexMeeting(ctx, args.id);
+    // Regenerating the same notes must not trigger another run. Only pass
+    // the internal id. Titles, notes and transcripts are untrusted data.
+    if (!meeting.writtenAt) await ctx.runMutation(internal.jobs.onEvent, { meeting: args.id, event: `Meeting id: ${args.id}` });
     await ctx.scheduler.runAfter(0, internal.notify.app, { kind: "meeting", id: args.id, askedAt: Date.now() });
     return null;
   },
@@ -1218,7 +1227,7 @@ export const pendingFollowUps = query({
 /** Take one, with what the email is written from: the notes without the owner's own typing, the action items and who was invited. */
 export const claimFollowUp = mutation({
   args: { token: v.string(), id: v.id("meetings") },
-  handler: async (ctx, args): Promise<{ claim: string; title: string; notes: string; actions: Array<{ text: string; owner?: string }>; attendees: string[] } | null> => {
+  handler: async (ctx, args): Promise<{ claim: string; style: string[]; title: string; notes: string; actions: Array<{ text: string; owner?: string }>; attendees: string[] } | null> => {
     await authenticate(ctx, args.token);
     if (await pausedAt(ctx)) return null;
     const meeting = await ctx.db.get(args.id);
@@ -1227,6 +1236,7 @@ export const claimFollowUp = mutation({
     await ctx.db.patch(args.id, { followUp: { ...meeting.followUp, claim, claimedAt: Date.now() } });
     const note = meeting.noteId ? await ctx.db.get(meeting.noteId) : null;
     return {
+      style: styleNotes(await ctx.db.query("writing").first()),
       claim, title: meeting.title, notes: sectionsOf(meeting, note?.content ?? "").summary.trim(),
       actions: (meeting.actions ?? []).map((action) => ({ text: action.text, ...(action.owner ? { owner: action.owner } : {}) })),
       attendees: meeting.attendees ?? [],

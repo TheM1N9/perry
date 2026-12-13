@@ -142,6 +142,17 @@ if (/^https?:$/.test(location.protocol)) {
   ipcRenderer.on("desktop:history", (_event, direction) => {
     if (direction === "back" || direction === "forward") fromMouse("window", direction);
   });
+  // The unlocked dashboard handles deep links in place. Older dashboards
+  // can follow a sidebar link, or load the page in this signed-in window.
+  ipcRenderer.on("desktop:navigate", (_event, route) => {
+    if (typeof route !== "string" || !/^\/(?![/\\])/.test(route)) return;
+    const target = new URL(route, location.href);
+    if (target.origin !== location.origin) return;
+    if (!window.dispatchEvent(new CustomEvent("perry:navigate", { detail: route, cancelable: true }))) return;
+    const link = [...document.querySelectorAll("a[href]")].find((a) => a.getAttribute("href") === route);
+    if (link) link.click();
+    else ipcRenderer.send("desktop:load-route", route);
+  });
   /**
    * A Mac's two-finger swipe (System Settings → Trackpad → More Gestures → Swipe between pages: "Scroll left or right with
    * two fingers"). Electron has no event for it (`swipe` is the three-finger one), so it is read here, as the page sees

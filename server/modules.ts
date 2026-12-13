@@ -135,6 +135,7 @@ import * as reactions from "../convex/reactions";
 import * as recap from "../convex/recap";
 import * as recovery from "../convex/recovery";
 import * as riff from "../convex/riff";
+import * as routines from "../convex/routines";
 import * as routing from "../convex/routing";
 import * as runner from "../convex/runner";
 import * as runs from "../convex/runs";
@@ -164,6 +165,7 @@ import * as whatsappInbox from "../convex/whatsappInbox";
 import * as work from "../convex/work";
 import * as workers from "../convex/workers";
 import * as workspace from "../convex/workspace";
+import * as writing from "../convex/writing";
 
 export const modules: Record<string, Record<string, unknown>> = {
   "agentStore": agentStore,
@@ -299,6 +301,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "recap": recap,
   "recovery": recovery,
   "riff": riff,
+  "routines": routines,
   "routing": routing,
   "runner": runner,
   "runs": runs,
@@ -328,4 +331,5 @@ export const modules: Record<string, Record<string, unknown>> = {
   "work": work,
   "workers": workers,
   "workspace": workspace,
+  "writing": writing,
 };

@@ -21,7 +21,7 @@ const DIR = process.env.PERRY_VOICES_DIR ?? voicesDir(HOME);
 type Answer = { seconds: number; parts: Turn[]; found: Array<{ id: string; name?: string; you?: boolean }>; state: unknown; prints: Record<string, { vector: number[]; seconds: number }> };
 type Given = { state?: unknown; people: Array<{ name: string; vector: number[] }>; owner: number[] | null };
 
-function runWorker(audio: Buffer, signal: AbortSignal, options: { language: string; model: string; write: boolean }, given: Given): Promise<Answer> {
+function runWorker(audio: Buffer, signal: AbortSignal, options: { language: string; model: string; vocabulary?: string; write: boolean }, given: Given): Promise<Answer> {
   signal.throwIfAborted();
   return new Promise((done, fail) => {
     const child = fork(/*turbopackIgnore: true*/ process.env.PERRY_MEETING_PIECE_WORKER ?? resolve("server/meeting-piece-worker.mjs"), [MODELS, options.language, options.model], { windowsHide: true, detached: process.platform !== "win32", stdio: ["ignore", "ignore", "ignore", "ipc"], serialization: "json" });
@@ -47,7 +47,7 @@ function runWorker(audio: Buffer, signal: AbortSignal, options: { language: stri
       else done({ seconds, ...result });
     });
     if (signal.aborted) abort();
-    else child.send({ audio: audio.toString("base64"), write: options.write, ...given }, (error) => { if (error) { failure = error; killTree(child); } });
+    else child.send({ vocabulary: options.vocabulary, audio: audio.toString("base64"), write: options.write, ...given }, (error) => { if (error) { failure = error; killTree(child); } });
   });
 }
 
@@ -60,7 +60,7 @@ const turns = new Map<string, Promise<unknown>>();
  * Perry may also know the people it was told the names of, and the owner's own voice, from what it kept before. Fails when it
  * could not be done (no ffmpeg, no models); the caller then writes the piece down as before.
  */
-export function diarizePiece(meetingId: string, audio: Buffer, signal: AbortSignal, options: { language: string; model: string; write: boolean; memory: boolean }): Promise<{ parts: Turn[]; speakers: PieceSpeakers }> {
+export function diarizePiece(meetingId: string, audio: Buffer, signal: AbortSignal, options: { language: string; model: string; vocabulary?: string; write: boolean; memory: boolean }): Promise<{ parts: Turn[]; speakers: PieceSpeakers }> {
   const run = async () => {
     const kept = readMeeting(DIR, meetingId);
     const known = options.memory ? readVoices(DIR) : { people: {} as Record<string, { vector: number[] }>, owner: undefined };
