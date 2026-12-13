@@ -308,7 +308,7 @@ try {
       return { ...done, id: /\((\w+)\)/.exec(done.proposed ?? "")?.[1] };
     };
     const one = await fact("The quarterly fixture review is in Pune."), two = await fact("The fixture budget is nine thousand.");
-    const about = await fact("Keep fixture answers short.", "owner", { kind: "profile", section: undefined });
+    const about = await fact("Keep fixture notes in one folder.", "owner", { kind: "profile", section: undefined });
     const day = await fact("Fixture lunch with the team.", "owner", { kind: "daily", section: undefined });
 
     await begin("Tidy my own lines");
@@ -336,7 +336,7 @@ try {
     assert.equal(runtime.store.get(apart._id)?.origin, "owner", "a line that moves keeps its origin");
     assert.equal(runtime.store.all("memories").find((row) => String(row.text).startsWith("See [Fixture archive]"))?.origin, "tool");
     const refused = await upkeep({ kind: "condense", page: about.pageId, replaces: [about._id], with: ["Follow the source."] });
-    assert.match(refused.error ?? "", /About me/); assert.ok(line("Keep fixture answers short.")); assert.equal(line("Follow the source."), undefined);
+    assert.match(refused.error ?? "", /About me/); assert.ok(line("Keep fixture notes in one folder.")); assert.equal(line("Follow the source."), undefined);
     const undone = z.object({ undone: z.boolean() }).parse(await runtime.runMutation("compaction:undo", { key: process.env.DASHBOARD_KEY, id: merged.id }));
     assert.equal(undone.undone, true);
     for (const row of [one, two]) { const back = runtime.store.get(row._id); assert.equal(back?.origin, "owner"); assert.equal(back?.supersededBy, undefined); assert.equal(back?.pageId, row.pageId); }

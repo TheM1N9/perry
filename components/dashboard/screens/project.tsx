@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { WarmLink } from "../warm-link";
 import { useParams, useRouter } from "next/navigation";
 import { FolderOutputIcon, MessageSquareIcon, MoreHorizontalIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -40,7 +40,7 @@ export function ProjectScreen() {
   if (project === null) {
     return (
       <Page title="Project">
-        <EmptyState mascot title="This project isn't here" action={<Button variant="outline" size="sm" render={<Link href="/chat" />}>New chat</Button>}>
+        <EmptyState mascot title="This project isn't here" action={<Button variant="outline" size="sm" render={<WarmLink href="/chat" />}>New chat</Button>}>
           It may have been deleted.
         </EmptyState>
       </Page>
@@ -50,7 +50,7 @@ export function ProjectScreen() {
     <Page
       title={project.name}
       actions={<>
-        <Button render={<Link href={`/chat?project=${project.id}`} />}><PlusIcon />New chat</Button>
+        <Button render={<WarmLink href={`/chat?project=${project.id}`} />}><PlusIcon />New chat</Button>
         <DropdownMenu>
           <DropdownMenuTrigger render={<Button variant="outline" size="icon" aria-label="Project options" />}><MoreHorizontalIcon /></DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-44">
@@ -146,7 +146,7 @@ function Chats({ project }: { project: ProjectView }) {
   const move = useMoveChat();
   if (!project.chats.length) {
     return (
-      <EmptyState title="No chats yet" action={<Button variant="outline" size="sm" render={<Link href={`/chat?project=${project.id}`} />}><PlusIcon />Start one</Button>} />
+      <EmptyState title="No chats yet" action={<Button variant="outline" size="sm" render={<WarmLink href={`/chat?project=${project.id}`} />}><PlusIcon />Start one</Button>} />
     );
   }
   return (
@@ -154,7 +154,7 @@ function Chats({ project }: { project: ProjectView }) {
       {project.chats.map((chat) => (
         <li key={chat.id} className="flex items-center gap-3 py-2.5">
           <MessageSquareIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-          <Link href={`/chat/${chat.id}`} className="min-w-0 flex-1 truncate text-md hover:underline underline-offset-2">{chat.title}</Link>
+          <WarmLink href={`/chat/${chat.id}`} className="min-w-0 flex-1 truncate text-md hover:underline underline-offset-2">{chat.title}</WarmLink>
           {(chat.job || chat.task) && <StatusBadge>{chat.job ? "Schedule" : "Task"}</StatusBadge>}
           <RelativeTime at={chat.lastMessageAt} className="shrink-0 text-xs text-muted-foreground" />
           <Button variant="ghost" size="sm" className="shrink-0 text-muted-foreground" onClick={() => void move(chat.id, null)}>

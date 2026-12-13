@@ -181,7 +181,7 @@ function LiveDocument({ note, chatId }: { note: NoteView; chatId: Id<"conversati
   const setStyle = useMutation(api.riff.setStyle);
   const toBrain = useMutation(api.riff.toBrain);
   const handOff = useMutation(api.riff.handOff);
-  const listStyles = useAction(api.riff.styles);
+  const listStyles = useAction(api.riff.styles, { refresh: false });
   const [styles, setStyles] = useState<RiffStyle[] | undefined>(undefined);
   const [styleOpen, setStyleOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);

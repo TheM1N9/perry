@@ -7,6 +7,7 @@ import { api } from "@/convex/_generated/api";
 import type { AwayRef } from "@/convex/away";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { visibleInterval } from "@/lib/visible-interval";
 import { LOOK_MS, wasAway } from "@/lib/away";
 import { useSession } from "@/lib/session";
 
@@ -39,9 +40,8 @@ function useAwaySince(): [number | null, () => void] {
       write(LOOKED, Date.now());
     };
     look();
-    const timer = window.setInterval(look, LOOK_MS);
-    document.addEventListener("visibilitychange", look);
-    return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", look); };
+    // Hidden, it waits: shown again it looks at once, which is how a tab left open for days finds it was away.
+    return visibleInterval(look, LOOK_MS);
   }, []);
   return [since, () => { write(PENDING, null); setSince(null); }];
 }

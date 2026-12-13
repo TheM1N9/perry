@@ -6,11 +6,13 @@
 export const SETTINGS_GROUPS = [
   { label: "Workspace", sections: [
     { slug: "general", label: "General" },
+    { slug: "knowledge", label: "What Perry knows about you" },
     { slug: "engines", label: "Engines" },
     { slug: "devices", label: "Devices" },
   ] },
   { label: "Preferences", sections: [
     { slug: "chats", label: "Chats" },
+    { slug: "writing", label: "How you write & like answers" },
     { slug: "notifications", label: "Notifications" },
     { slug: "rhythm", label: "Your rhythm" },
     { slug: "desktop-pet", label: "Desktop pet" },
@@ -46,6 +48,8 @@ export const ADVANCED_SECTIONS: ReadonlySet<SettingsSection> = new Set(["securit
  * something inside the block that people look for by a name of its own.
  */
 export const SETTINGS_ITEMS: ReadonlyArray<{ section: SettingsSection; find: string; label?: string; words: string }> = [
+  { section: "knowledge", find: "Export your data", words: "download archive backup zip json markdown" },
+  { section: "knowledge", find: "Memories", words: "personalization profile forget people rhythm preferences vocabulary style rules" },
   { section: "general", find: "Assistant", words: "name persona personality voice who perry is" },
   { section: "general", find: "Theme", words: "appearance theme dark light mode colours font text size" },
   { section: "general", find: "Share usage diagnostics", words: "privacy analytics usage data tracking" },
@@ -63,6 +67,9 @@ export const SETTINGS_ITEMS: ReadonlyArray<{ section: SettingsSection; find: str
   { section: "access", find: "Recent requests", words: "approvals history answered declined" },
   { section: "chats", find: "Settled chats", words: "settle auto-settle archive done tidy delete old chats retention keep clean up" },
   { section: "rhythm", find: "Work hours", words: "learn personalization schedule start stop brief reset" },
+  { section: "writing", find: "Answer preferences", words: "tone format language length units engine model bullets" },
+  { section: "writing", find: "Writing style", words: "email sent mail drafts replies follow-ups" },
+  { section: "writing", find: "Vocabulary", words: "speech whisper names jargon dictation" },
   { section: "notifications", find: "Weekly recap", words: "last week summary time saved brief notifications" },
   { section: "notifications", find: "Quiet hours", words: "notifications proactive reminders messages do not disturb" },
   { section: "notifications", find: "Daily limit", words: "notifications proactive messages how many per day" },

@@ -13,6 +13,7 @@ import { SIGN_IN_LABELS, type EngineKind, type EngineUpdate, type LoginInteracti
 import type { NoticeClass } from "@/convex/lib/notices";
 import type { PetPower, PetTheme } from "@/convex/pet";
 import type { SecretName } from "@/convex/secrets";
+import { Knowledge } from "./knowledge";
 import type { SettingsSection } from "@/lib/settings";
 import { ago, errorText, useNow } from "@/lib/format";
 import { DEVICE_REFUSAL, useSession } from "@/lib/session";
@@ -55,6 +56,7 @@ import { ActionButton, attempt, CodeDisplay, CommandLine, EmptyState, InfoTip, L
 import { Internet } from "./internet";
 import { YourRhythm } from "./rhythm";
 import { ChatRetention } from "../chat-retention";
+import { Writing } from "./writing";
 
 /**
  * What each section of Settings holds (lib/settings.ts names them and puts
@@ -62,12 +64,14 @@ import { ChatRetention } from "../chat-retention";
  * under Advanced, in Connected apps (the connectors link there). People has pages of its own (people.tsx).
  */
 const SECTIONS: Record<Exclude<SettingsSection, "people">, () => ReactNode> = {
+  knowledge: Knowledge,
   general: () => <><YourAssistant /><Preferences /><Updates /></>,
   engines: () => <EnginesSection />,
   devices: () => <DevicesSection />,
   access: () => <><NewChatAccess /><RecentRequests /></>,
   "approval-rules": ApprovalRules,
   chats: () => <ChatRetention />,
+  writing: () => <Writing />,
   notifications: () => <Manners />,
   rhythm: () => <YourRhythm />,
   telegram: () => <Telegram />,
@@ -103,14 +107,14 @@ function EnginesSection() {
   return <><DefaultEngine /><GuestEngine /><Engines /><PerryUsed /></>;
 }
 
-/** Settings → Devices: what is paired, the computers Perry works on, and sync. Shown together, as Engines is, so a jump to Sync lands on it. */
+/** Start the network checks alongside the device list. Wait for the lists before placing the Sync jump target. */
 function DevicesSection() {
   const { dashboardKey } = useSession();
   const devices = useQuery(api.devices.list, { key: dashboardKey });
   const compute = useQuery(api.dashboard.getCompute, { key: dashboardKey });
   const sync = useQuery(api.sync.status, { key: dashboardKey });
-  if (devices === undefined || compute === undefined || sync === undefined) return <div aria-busy data-section-loading><ListSkeleton rows={4} /></div>;
-  return <><Devices /><Computers /><SyncDevices /></>;
+  const loading = devices === undefined || compute === undefined || sync === undefined;
+  return <><Devices />{loading ? <div aria-busy data-section-loading><ListSkeleton rows={4} /></div> : <><Computers /><SyncDevices /></>}</>;
 }
 
 /**

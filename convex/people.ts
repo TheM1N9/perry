@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { paginationOptsValidator } from "convex/server";
 import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
@@ -326,6 +327,21 @@ export const lookup = internalQuery({
       const { identities: _identities, meetings, promises, last, ...rest } = await details(ctx, row, 10);
       return { ...rest, last: last ? new Date(last).toISOString() : undefined, meetings: meetings.slice(0, 3), promises: promises.slice(0, 10) };
     }));
+  },
+});
+
+/** Page the directory without a search limit. Return editable fields only,
+ * so a phone doesn't need the person's entire meeting and mail history. */
+export const known = query({
+  args: { key: v.string(), paginationOpts: paginationOptsValidator },
+  handler: async (ctx, { key, paginationOpts }) => {
+    assertDashboardKey(key);
+    const result = await ctx.db.query("contacts").withIndex("by_people", q =>
+      q.eq("channel", "people").eq("mergedInto", undefined)).order("desc").paginate(paginationOpts);
+    return { ...result, page: await Promise.all(result.page.filter(isPerson).map(async row => {
+      const { id, name, aliases, emails, company, role, birthday } = describe(await family(ctx, row));
+      return { id, name, aliases, emails, company, role, birthday };
+    })) };
   },
 });
 

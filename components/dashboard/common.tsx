@@ -382,7 +382,7 @@ export function ActionButton({ action, success, error, confirm, children, ...pro
   action: () => Promise<unknown>;
   success?: string;
   error?: string;
-  confirm?: { title: string; body: ReactNode; label: string };
+  confirm?: { title: string; body: ReactNode; label: string; variant?: "default" | "destructive" };
   children: ReactNode;
 }) {
   const [running, setRunning] = useState(false);
@@ -407,7 +407,7 @@ export function ActionButton({ action, success, error, confirm, children, ...pro
             </AlertDialogHeader>
             <AlertDialogFooter>
               <AlertDialogCancel>Cancel</AlertDialogCancel>
-              <AlertDialogAction variant="destructive" onClick={() => void run()}>{confirm.label}</AlertDialogAction>
+              <AlertDialogAction variant={confirm.variant ?? "destructive"} onClick={() => void run()}>{confirm.label}</AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>

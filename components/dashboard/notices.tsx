@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
+import { boardLink } from "@/lib/board-links";
 import { useMutation, useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -20,6 +21,8 @@ export function Notices({ className }: { className?: string }) {
   const { dashboardKey } = useSession();
   const found = useOptionalQuery(api.notices.open, { key: dashboardKey }, { missingOk: true }).value;
   const respond = useMutation(api.notices.respond);
+  const router = useRouter();
+  const accept = useMutation(api.routines.accept);
   const offer = useOptionalQuery(api.approvals.suggestion, { key: dashboardKey }, { missingOk: true }).value;
   const answer = useMutation(api.approvals.answerSuggestion);
   const dismiss = useMutation(api.notices.dismiss);
@@ -47,16 +50,27 @@ export function Notices({ className }: { className?: string }) {
       )}
       {visible?.map((notice) => (
         <Alert key={notice.id} variant="quiet" className={notice.recap ? "rounded-xl bg-muted/50 px-4" : undefined} role="region" aria-label={notice.choice ? "Your rhythm" : NOTICE_HEADING[notice.kind]} data-notice={notice.kind}>
-          <AlertTitle>{notice.choice ? "Your rhythm" : NOTICE_HEADING[notice.kind]}{notice.recap && <Link href="/year" className="ml-3 text-xs text-muted-foreground">See your year</Link>}</AlertTitle>
-          <AlertDescription className="whitespace-pre-line">{notice.text}</AlertDescription>
+          <AlertTitle>{notice.choice ? "Your rhythm" : notice.offer ? notice.offer.kind === "job" ? "Suggested routine" : "Personal skill" : NOTICE_HEADING[notice.kind]}{notice.recap && <Link href="/year" className="ml-3 text-xs text-muted-foreground">See your year</Link>}</AlertTitle>
+          <AlertDescription className="whitespace-pre-line [overflow-wrap:anywhere]">{notice.text}</AlertDescription>
           <AlertAction>
             {notice.recap && <ShareRecap counts={notice.recap} />}
             {notice.choice && <ActionButton size="sm" action={() => respond({ key: dashboardKey, id: notice.id, choice: true })}>{notice.choice}</ActionButton>}
+            {notice.offer && (
+              <ActionButton size="sm"
+                confirm={notice.offer.kind === "skill" ? {
+                  title: `Save $${notice.offer.name}?`, label: "Save skill", variant: "default",
+                  body: <span className="block max-h-[50vh] overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere]">{[`Inputs · ${notice.offer.inputs}`, "", ...notice.offer.steps.map((step, i) => `${i + 1}. ${step}`)].join("\n")}</span>,
+                } : undefined}
+                action={async () => {
+                  const id = await accept({ key: dashboardKey, id: notice.id });
+                  router.push(notice.offer?.kind === "job" ? boardLink({ channel: "jobs", thread: `job:${id}` }) : `/apps/skills?skill=${id}`);
+                }}>{notice.offer.kind === "job" ? "Yes" : "Review skill"}</ActionButton>
+            )}
             {notice.actions.map((action) => action.kind === "open"
               ? <Button key={action.label} size="sm" nativeButton={false} render={<Link href={noticePath(action)} onClick={() => void respond({ key: dashboardKey, id: notice.id }).catch(() => {})} />}>{action.label}</Button>
               : <ActionButton key={action.label} size="sm" variant="outline"
                 action={() => action.kind === "done" ? setDone({ key: dashboardKey, id: action.todoId, done: true }) : pushBack({ key: dashboardKey, id: action.todoId, minutes: action.minutes })}>{action.label}</ActionButton>)}
-            <Button size="sm" variant="ghost" onClick={() => void dismiss({ key: dashboardKey, id: notice.id }).catch(() => {})}>{notice.choice === "Use quiet hours" ? "No thanks" : "Dismiss"}</Button>
+            <ActionButton size="sm" variant="ghost" action={() => dismiss({ key: dashboardKey, id: notice.id })}>{notice.choice === "Use quiet hours" ? "No thanks" : notice.offer ? "No" : "Dismiss"}</ActionButton>
           </AlertAction>
         </Alert>
       ))}

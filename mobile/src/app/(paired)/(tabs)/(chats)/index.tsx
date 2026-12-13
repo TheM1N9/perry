@@ -32,7 +32,7 @@ import { NO_PROJECT, Pill, ProjectMenu } from "~/chats/project-menu";
 import { useProjects, useShownProject } from "~/chats/projects";
 import { onSettle, settledCountName, useLiveMaybe, useSettleChat } from "~/chats/settle";
 import { chatState, stateLabel, stateWords, type Waiting } from "~/chats/status";
-import { rememberTitle } from "~/chats/warm";
+import { prepareChat } from "~/chats/warm";
 import { APPROVAL_ASKS } from "~/needs-you/approvals";
 import type { Connection } from "~/perry/connection";
 import { usePerry } from "~/perry/provider";
@@ -254,7 +254,7 @@ export default function Chats() {
   const loadingShown = useSteady(loadingFirst && !offline);
   const loadingMoreShown = useSteady(loadingMore);
   const newChat = () => { openNewChat(serverId, project?.id); router.push("/chat/new"); };
-  const openChat = (chat: { id: string; title: string }) => { rememberTitle(client, chat); router.push(`/chat/${chat.id}`); };
+  const openChat = (chat: { id: string; title: string }) => { prepareChat(client, key, chat); router.push(`/chat/${chat.id}`); };
 
   // How often each chat has left the list, or been brought back by Undo: one that comes back (Undo, Settled, a new
   // message) gets a fresh row even where the list reuses the view it was dismissed in, or never dropped the chat.

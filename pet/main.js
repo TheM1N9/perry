@@ -441,7 +441,8 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       // The pointer is gone and his page did not hear it: it is told, or it would think it is still on him and not say so when it comes back.
       solid = false;
       sendToPet("pet:probe", null, null);
-      applyMouse();
+      // applyMouse schedules the next far check itself.
+      return applyMouse();
     }
     cursorTimer = setTimeout(cursorWatch, inside ? CURSOR_MS.inside : near ? CURSOR_MS.near : CURSOR_MS.far);
   }
@@ -521,11 +522,16 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
   const bodyPoint = () => ({ x: spot.x + SIZE.width - BODY.width / 2, y: spot.y + SIZE.height - BODY.height / 2 });
   /** While he is dragged: the circle to drop him on, whether he is over it, where he came from, and where his body is from his spot. */
   let dismiss = null;
-  /** Its page redraws the moment he is over it, so it runs at full speed while he is dragged and a moment after. */
+  /** The drop target needs its own renderer only during a drag and the fade out that follows it. */
   let dismissRest = null;
+  const closeDismiss = () => {
+    clearTimeout(dismissRest);
+    dismiss?.destroy();
+    dismiss = null;
+  };
   const restDismiss = () => {
     clearTimeout(dismissRest);
-    dismissRest = setTimeout(() => { if (dismiss && !dismiss.isDestroyed()) throttle(dismiss).release("dragging"); }, 400);
+    dismissRest = setTimeout(closeDismiss, 400);
   };
   let dragging = false;
   let armed = false;
@@ -552,11 +558,6 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
   let recheckHold = null;
   /** Speech to text, in a process of its own that exits when idle (transcriber.js): the model is never held by this one. */
   let voiceModel = null;
-  /** The model is downloaded the first time, ahead of the first words; once it is on disk it is loaded when he is spoken to. */
-  const warmVoice = () => {
-    if (!voiceModel) return;
-    if (!existsSync(join(MODELS, "onnx-community"))) voiceModel.warm();
-  };
   let hotkeyError = null;
   /** The hotkey that shows him the screen (look.js), and why he does not have the one asked for. */
   let look = null;
@@ -569,11 +570,11 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
   let stopNoticing = null;
   let presenceNow = () => ({ idleSeconds: 0 });
   let meetingPrompt = null;
-  const callMeeting = async (path, args) => {
+  const callMeeting = async (path, args, timeout = 30_000) => {
     if (await whoAnswers() !== "ok") throw new Error("The Perry this computer paired with didn't answer.");
     const response = await net.fetch(`${BASE}/api/backend/call`, {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ path, args: { ...args, key: KEY } }), signal: AbortSignal.timeout(30_000),
+      body: JSON.stringify({ path, args: { ...args, key: KEY } }), signal: AbortSignal.timeout(timeout),
     });
     const answer = await response.json();
     if (!response.ok) throw new Error(answer.error ?? `Perry's server answered ${response.status}`);
@@ -605,8 +606,6 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     // Let go, or cancelled, before he could hear: nothing is left to start.
     if (type !== "start" && talkAsked) { talkAsked = 0; return; }
     if (type === "start") {
-      // The model loads while he is being talked to, not before.
-      voiceModel?.warm();
       // Talking to him brings him back if he was hidden, without taking the focus from what you are in.
       if (!liveWindow()?.isVisible()) show();
       // His window is still being made: said once its page listens.
@@ -703,14 +702,15 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     // He appears once his page is there, without taking the focus from what the owner is doing.
     self.webContents.on("did-finish-load", () => {
       if (quitting || win !== self || self.isDestroyed()) return;
+      failedLoads = 0;
       if (wanted && !self.isVisible()) self.showInactive();
       applyMouse();
     });
     // Perry's server went away between asking and loading: out of sight, try again until it is back.
     self.webContents.on("did-fail-load", (_event, code, _description, _url, mainFrame) => {
       if (code === -3 || !mainFrame || quitting || liveWindow() !== self) return;
-      self.hide();
-      loadLater(3000);
+      dropWindow();
+      loadLater();
     });
     self.webContents.on("render-process-gone", (_event, { reason }) => {
       if (quitting || liveWindow() !== self) return;
@@ -726,9 +726,16 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       watchPet();
       if (!quitting) loadLater(1000);
     });
+    // A successful navigation can still be an HTTP error while the server starts. Never show that page.
     // His page loaded again in this window (it reloaded itself): it goes into a new one, as above.
     let pages = 0;
-    self.webContents.on("did-navigate", () => { if (++pages > 1 && win === self) void load(); });
+    self.webContents.on("did-navigate", (_event, _url, status) => {
+      if (quitting || win !== self) return;
+      if (status < 200 || status >= 300) {
+        dropWindow();
+        loadLater();
+      } else if (++pages > 1) void load();
+    });
     // The page stays the pet; any link opens in the browser.
     self.webContents.setWindowOpenHandler(({ url }) => {
       if (/^https?:/.test(url)) openExternal(url);
@@ -745,35 +752,50 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
   }
 
   let loads = 0;
+  let failedLoads = 0;
+  const retryMs = [250, 500, 1000, 2000, 3000];
   let loadTimer = null;
   let loadRequest = null;
-  const loadLater = (ms) => { clearTimeout(loadTimer); if (!quitting) loadTimer = setTimeout(load, ms); };
+  const loadLater = (ms) => {
+    if (quitting || petAway || loadTimer) return;
+    // A service starting alongside the pet deserves a quick retry. A missing service backs off as before.
+    loadTimer = setTimeout(load, ms ?? retryMs[Math.min(failedLoads++, retryMs.length - 1)]);
+  };
   /**
    * His page, in a new window, once Perry's server answers: at login he may
    * start before it, and an update restarts it. Until then nothing is loaded,
    * so no failed load leaves a page in his window; asked again, the last ask wins.
    */
-  async function load() {
+  async function load(connected = false) {
     clearTimeout(loadTimer);
+    loadTimer = null;
     if (quitting || petAway) return;
     const ask = ++loads;
     loadRequest?.abort();
     const request = loadRequest = new AbortController();
-    const found = await whoAnswers(request.signal);
-    const up = found === "ok" && await net.fetch(`${BASE}/pet`, { method: "HEAD", signal: AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]) }).then((response) => response.ok, () => false);
+    // The desktop's stream, dashboard and pet start together. One pending health or identity check
+    // suffices. Keep the standalone preflight and don't replace an existing page until its successor is up.
+    const probe = desktop.locating(BASE, SERVER_ID);
+    const checked = probe ? await probe.catch(() => ({ state: "down", base: BASE })) : null;
+    const found = checked ? (checked.base === BASE ? checked.state : "down") : await whoAnswers(request.signal);
+    if (quitting || ask !== loads) return;
+    const fresh = connected || (!failedLoads && (checked || SERVER_ID));
+    const up = found === "ok" && ((fresh && !liveWindow()) ||
+      await net.fetch(`${BASE}/pet`, { method: "HEAD", signal: AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]) }).then((response) => response.ok, () => false));
     if (loadRequest === request) loadRequest = null;
     if (quitting || ask !== loads) return;
     // Another Perry there: a page of his still up with the key goes.
     if (found === "other") dropWindow();
-    if (!up) return loadLater(3000);
+    if (!up) return loadLater();
     clearTimeout(loadTimer);
+    loadTimer = null;
     try {
       makeWindow();
       await win.loadURL(`${BASE}/pet#key=${encodeURIComponent(KEY)}`);
     } catch (error) {
       if (quitting || ask !== loads || error?.code === "ERR_ABORTED") return;
       if (error?.code === undefined) reportPetError("Could not load the pet window", error);
-      loadLater(3000);
+      loadLater();
     }
   }
   /**
@@ -781,10 +803,19 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
    * does; only this server's own pages. Paired from another computer, his key
    * opens only his own page, so the dashboard asks for its key there, once.
    */
-  const openDashboard = (path) => {
-    const page = typeof path === "string" && path.startsWith("/") && !path.startsWith("//") ? path : "/";
+  const dashboardPath = (path) => typeof path === "string" && /^\/(?![/\\])/.test(path) ? path : "/";
+  const openInApp = (path) => {
     // Its window only for the Perry he is on (or with no key of his own): paired apart, the page is on his.
-    if (desktop.enabled() && (!KEY || desktop.serves(BASE))) return desktop.open(page);
+    if (!desktop.enabled() || (KEY && !desktop.serves(BASE))) return false;
+    // Reveal an open dashboard or restore the last page. Navigating to "/" instead
+    // would reload the app and repeat the session exchange.
+    const page = dashboardPath(path);
+    desktop.open(page === "/" ? undefined : page);
+    return true;
+  };
+  const openDashboard = (path) => {
+    if (openInApp(path)) return;
+    const page = dashboardPath(path);
     openExternal(PAIRED ? `${BASE}${page}` : `${BASE}${page}#key=${encodeURIComponent(KEY)}`);
   };
 
@@ -793,7 +824,6 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     if (petAway) {
       petAway = false;
       desktopFile.save({ pet: true });
-      dismiss ??= dismissWindow();
     }
     const window = liveWindow();
     if (!window || !petPage()) void load();
@@ -818,9 +848,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     clearTimeout(loadTimer);
     forgetTalk();
     dropWindow();
-    clearTimeout(dismissRest);
-    dismiss?.destroy();
-    dismiss = null;
+    closeDismiss();
   };
 
   function dismissWindow() {
@@ -833,7 +861,11 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     });
     target.setAlwaysOnTop(true, "floating");
     target.setIgnoreMouseEvents(true);
-    target.webContents.once("did-finish-load", () => { if (!quitting && !target.isDestroyed()) target.showInactive(); });
+    target.webContents.once("did-finish-load", () => {
+      if (quitting || dismiss !== target || !dragging || target.isDestroyed()) return;
+      target.showInactive();
+      liveWindow()?.moveTop();
+    });
     void target.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(DISMISS_PAGE)}`).catch(error => {
       if (!quitting && !target.isDestroyed()) reportPetError("Could not load the drag target", error);
     });
@@ -960,12 +992,15 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     // For hold-to-talk: the same speech models, and the microphone chosen for him and for meetings.
     models: MODELS, microphone: () => readState().meetingMicrophone ?? "",
     connectionChanged: () => { if (reconnect()) void load(); },
+    perryReady: (base, id) => {
+      if (loadTimer && BASE === base && (SERVER_ID ?? null) === (id ?? null)) void load(true);
+    },
     otherPerry: () => { if (SERVER_ID) void load(); },
     pet: {
       isOn: () => wanted,
       setOn: (on) => {
         desktopFile.save({ pet: on });
-        if (on) { show(); warmVoice(); }
+        if (on) show();
         else sendHome();
       },
       menu: () => petItems([], true),
@@ -1182,8 +1217,9 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     // A drag starts: the circle appears at the bottom middle of his screen. It ends: over the circle, he goes.
     ipcMain.on("pet:drag", (event, phase, bodyX, bodyY) => {
       const target = liveWindow();
-      if (!ownPage(event) || !target || !dismiss || dismiss.isDestroyed()) return;
+      if (!ownPage(event) || !target) return;
       if (phase === "start") {
+        if (!dismiss || dismiss.isDestroyed()) dismiss = dismissWindow();
         dragFrom = spot;
         // The page says where his body is in his window; taken from his spot, it holds however the window is placed.
         body = Number(bodyX) && Number(bodyY)
@@ -1192,17 +1228,19 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
         const area = screen.getDisplayNearestPoint({ x: dragFrom.x + body.x, y: dragFrom.y + body.y }).workArea;
         dismiss.setBounds({ x: Math.round(area.x + (area.width - DISMISS.size) / 2), y: area.y + area.height - DISMISS.size - 8, width: DISMISS.size, height: DISMISS.size });
         armed = false;
-        // Its window is always there, see-through; it fades in, above whatever else is on top, and he above it.
+        // A second drag may start before the first fade or even the first load has finished.
         clearTimeout(dismissRest);
         throttle(dismiss).hold("dragging");
         void dismiss.webContents.executeJavaScript("arm(false); shown(true)").catch(() => {});
         dragging = true;
+        if (!dismiss.isVisible() && !dismiss.webContents.isLoading()) dismiss.showInactive();
         dismiss.moveTop();
         target.moveTop();
         return;
       }
+      if (!dragging) return;
       dragging = false;
-      void dismiss?.webContents.executeJavaScript("shown(false)").catch(() => {});
+      if (dismiss && !dismiss.isDestroyed()) void dismiss.webContents.executeJavaScript("shown(false)").catch(() => {});
       restDismiss();
       if (armed && dragFrom) {
         armed = false;
@@ -1231,7 +1269,8 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
         if (stand?.fail > 0) { stand.fail -= 1; return { error: "a stand-in failure" }; }
         const language = typeof options?.language === "string" && /^[a-z]{2,20}$/.test(options.language) ? options.language : undefined;
         if (stand) stand.language = language;
-        const text = await voiceModel.transcribe(samples, (progress) => { if (ownPage(event)) sendToPet("pet:voice-progress", progress); }, language);
+        const speech = await callMeeting("writing:speech", {}, 1500).catch(() => null);
+        const text = await voiceModel.transcribe(samples, (progress) => { if (ownPage(event)) sendToPet("pet:voice-progress", progress); }, language ?? speech?.language, speech?.vocabulary);
         if (text) lastHeard = text;
         return { text };
       } catch (error) {
@@ -1276,8 +1315,8 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     const saved = readState().hotkey ?? process.env.PERRY_PET_HOTKEY ?? DEFAULT_HOTKEY;
     if (take(saved).error && saved !== DEFAULT_HOTKEY) take(DEFAULT_HOTKEY);
     voiceModel = transcriber({ here: HERE, models: MODELS, onStalled: () => reportPetError("The voice worker stalled") });
-    if (!petAway) warmVoice();
     ipcMain.on("pet:open", (_event, path) => openDashboard(path));
+    ipcMain.handle("pet:open-in-app", (event, path) => ownPage(event) && openInApp(path));
     meetings = listener({ here: HERE, models: MODELS, voices: join(HOME, "voices"), call: callMeeting, onError: reportPetError, tell: (state) => {
       sendToPet("pet:meeting", state);
       meetingPrompt?.listening(state);
@@ -1313,6 +1352,9 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     if (globalThis.perryFakeKeys) globalThis.perryFakeKeys.paste = pasteLast;
     pasteKeys.change(readState().pasteHotkey ?? "CommandOrControl+Alt+Shift+V");
     const ownPage = (event) => event.sender === petPage();
+    // Both hotkey and panel recordings start the worker once the microphone is active.
+    const warmVoice = (event) => { if (ownPage(event) && !quitting) voiceModel?.warm(); };
+    ipcMain.on("pet:voice-warm", warmVoice);
     const renderError = (event) => { if (ownPage(event)) reportPetError("Pet page render failed"); };
     ipcMain.on("pet:render-error", renderError);
     ipcMain.handle("pet:meeting-state", (event) => ownPage(event) ? meetings.state() : null);
@@ -1362,8 +1404,6 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     });
 
     // icon.png is 16 points; Electron takes icon@2x.png beside it on a scaled screen.
-    // The circle that hides him, made now and always there, see-through, until he is dragged.
-    if (!petAway) dismiss = dismissWindow();
     if (!asDesktop) {
       tray = new Tray(trayIcon(join(HERE, "icon.png")));
       tray.setToolTip("Perry Pet");
@@ -1397,12 +1437,15 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       loadRequest?.abort();
       clearTimeout(loadTimer);
       clearTimeout(saveTimer);
+      closeDismiss();
       watchPet();
       watchHealth();
       themeWatch?.close();
       themeWatch = null;
       try { clearHolder(HOME); } catch { /* Quitting anyway; a stale record names a process that is gone, which holderOf ignores. */ }
       ipcMain.off("pet:render-error", renderError);
+      ipcMain.off("pet:voice-warm", warmVoice);
+      ipcMain.removeHandler("pet:open-in-app");
       screen.off("display-added", applyMouse);
       screen.off("display-removed", restand);
       screen.off("display-metrics-changed", restand);

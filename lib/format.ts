@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useState, useSyncExternalStore } from "react";
+import { visibleInterval } from "./visible-interval";
 
 /** A server error without the transport's prefixes and stack. */
 export function errorText(cause: unknown): string {
@@ -19,7 +20,7 @@ export function errorText(cause: unknown): string {
  * once and together rather than once per row (pingdotgg/t3code#21195). A clock runs only while something shows it, and
  * leaves this map with its last listener.
  */
-type Clock = { now: number; listeners: Set<() => void>; timer: ReturnType<typeof setInterval> };
+type Clock = { now: number; listeners: Set<() => void>; stop: () => void };
 const clocks = new Map<number, Clock>();
 
 /** The current time, refreshed on an interval so relative times stay true. */
@@ -29,7 +30,8 @@ export function useNow(intervalMs = 30_000) {
   const subscribe = useCallback((notify: () => void) => {
     let clock = clocks.get(intervalMs);
     if (!clock) {
-      const made: Clock = { now: Date.now(), listeners: new Set(), timer: setInterval(() => {
+      // Not while the page is hidden; shown again, it ticks once at once.
+      const made: Clock = { now: Date.now(), listeners: new Set(), stop: visibleInterval(() => {
         made.now = Date.now();
         for (const listener of [...made.listeners]) listener();
       }, intervalMs) };
@@ -41,7 +43,7 @@ export function useNow(intervalMs = 30_000) {
     return () => {
       running.listeners.delete(notify);
       if (running.listeners.size || clocks.get(intervalMs) !== running) return;
-      clearInterval(running.timer);
+      running.stop();
       clocks.delete(intervalMs);
     };
   }, [intervalMs]);
@@ -51,14 +53,14 @@ export function useNow(intervalMs = 30_000) {
 
 /** What the shared second writes, and the one interval that writes it, running only while something listens. */
 const ticking = new Set<() => void>();
-let clock: number | undefined;
+let stopClock: (() => void) | undefined;
 
 function onSecond(write: () => void): () => void {
   ticking.add(write);
-  clock ??= window.setInterval(() => { for (const each of ticking) each(); }, 1000);
+  stopClock ??= visibleInterval(() => { for (const each of ticking) each(); }, 1000);
   return () => {
     ticking.delete(write);
-    if (ticking.size === 0 && clock !== undefined) { window.clearInterval(clock); clock = undefined; }
+    if (ticking.size === 0 && stopClock) { stopClock(); stopClock = undefined; }
   };
 }
 

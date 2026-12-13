@@ -21,7 +21,7 @@ export const LOCAL_TABLES: ReadonlySet<string> = new Set([
   // Push tokens: a phone registers with one computer, and only that one pushes to it.
   "pushTokens", "liveActivities",
   // This computer's own private key for being reached from anywhere, and whether it is on here.
-  "anywhere",
+  "anywhere", "writing",
 ]);
 
 /** Tables of one row: inserted with one fixed id, so the same row made on two computers is one document. */

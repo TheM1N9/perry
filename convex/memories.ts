@@ -1,3 +1,4 @@
+import { answerSlot, proposeAnswer } from "./writing";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -11,7 +12,7 @@ import { dropLine, ensurePeople, findPage, memoryPage, placeFor, putLine, reword
 import { standingLike } from "./lib/provenance";
 import { vEngine, vLineBy, vMemoryKind, vMemoryOrigin } from "./schema";
 import { pinnedBudget } from "./lib/budget";
-import { ABOUT_KEY } from "./lib/told";
+import { ABOUT_KEY, IDENTITY_KEY } from "./lib/told";
 import { vectorKeyOf } from "./archive";
 
 /**
@@ -159,7 +160,7 @@ export const add = internalMutation({
     refused: v.optional(v.string()),
     /** Saved with secrets left out: what was left out, for Perry to tell the owner (issue #137). */
     leftOut: v.optional(v.string()),
-    /** Legacy proposal receipts; new imported instructions save as reference data. */
+    /** An answer preference awaiting owner confirmation. */
     proposed: v.optional(v.id("brainProposals")),
     /** It went in a project's Journey, which every chat of the owner's reads. */
     journey: v.optional(v.boolean()),
@@ -181,6 +182,12 @@ export const add = internalMutation({
     const sources = [...(args.basedOn ?? []), ...(args.by === "job" ? args.supersedes ?? [] : [])].flatMap((raw) => { const id = ctx.db.normalizeId("memories", raw); return id ? [id] : []; });
     const fromOutside = args.by !== "owner" && (args.origin === "tool" || theirs || (await Promise.all(sources.map((id) => ctx.db.get(id)))).some((line) => line?.origin === "tool"));
     const origin = fromOutside ? "tool" as const : args.origin;
+    const slot = args.by !== "owner" && !fromOutside && !args.projectId && !args.conversationId
+      ? answerSlot(text, args.tags, kind === "profile" || args.type === "preference") : undefined;
+    if (slot) {
+      const proposed = await proposeAnswer(ctx, slot, text, args.by === "job" ? "job" : "assistant");
+      return { proposed, duplicate: !proposed, superseded: 0, refused: proposed ? undefined : "No new answer preference was proposed." };
+    }
     // Imported instructions are saved as reference data, never as the owner's standing preferences.
     if (fromOutside && !theirs && (kind === "profile" || args.type === "preference" || /^preferences?$/i.test(args.section?.trim() ?? "") || standingLike(text))) {
       kind = "core";
@@ -233,6 +240,9 @@ export const add = internalMutation({
       for (let hops = 0; memory?.supersededBy && hops < 50; hops++) memory = await ctx.db.get(memory.supersededBy);
       // A line of one of the owner's other pages changes with its page, never by a memory replacing it.
       if (memory && !isPageLine(memory) && !replaced.some((other) => other._id === memory!._id)) replaced.push(memory);
+    }
+    if (args.by !== "owner" && replaced.some(memory => memory.answerSlot)) {
+      return { duplicate: false, superseded: 0, refused: "Only the owner can replace confirmed answer preferences." };
     }
     if (replaced.some(memory => memory.projectId !== (place.kind === "journey" ? undefined : args.projectId) || memory.conversationId !== args.conversationId)) {
       return { duplicate: false, superseded: 0, refused: "Nothing was replaced: the old memory is visible in a different scope. Keep a shared correction in scope everywhere, or save a separate project/chat fact without supersedes." };
@@ -847,7 +857,7 @@ const CHANGED_HEADER = "## Pinned memory: what changed\nOnly the pinned sections
  */
 export const context = internalAction({
   args: {
-    query: v.string(), seen: v.optional(v.record(v.string(), v.string())), chat: vChat,
+    query: v.string(), identity: v.optional(v.string()), seen: v.optional(v.record(v.string(), v.string())), chat: vChat,
     /** The engine the turn runs on, and the context window it reported for this chat if it did: what the pinned budget is a share of. */
     engine: v.optional(vEngine), window: v.optional(v.number()),
   },
@@ -858,7 +868,8 @@ export const context = internalAction({
     // Lines of the sections sent condensed that bear on the message come first; then the rest of what bears on it.
     const inCondensed = (memory: MemoryView) => loaded.condensed.some((item) => item.pageId === memory.pageId && (item.section ?? "") === (memory.section ?? ""));
     const found = args.query.trim()
-      ? (await ctx.runAction(internal.memories.recall, { query: args.query, limit: loaded.condensed.length ? 14 : 6, chat: args.chat })).filter((memory) => !shown.has(memory.id))
+      ? (await ctx.runAction(internal.memories.recall, { query: args.query, limit: loaded.condensed.length ? 14 : 6, chat: args.chat })
+        .catch(error => { console.error(`Recall unavailable: ${String(error)}`); return []; })).filter((memory: MemoryView) => !shown.has(memory.id))
       : [];
     const matching = found.filter(inCondensed).slice(0, 8);
     const relevant = found.filter((memory) => !inCondensed(memory)).slice(0, 6);
@@ -869,6 +880,7 @@ export const context = internalAction({
     // A digest of About me and of each pinned section; a key that comes twice is told apart by its place.
     const digestOf = async (text: string) => (await sha256(text)).slice(0, 16);
     const told: Record<string, string> = {};
+    if (args.identity) told[IDENTITY_KEY] = await digestOf(args.identity);
     if (loaded.about) told[ABOUT_KEY] = await digestOf(loaded.about);
     const pieces = await Promise.all(loaded.pieces.map(async (piece) => ({ ...piece, digest: await digestOf(piece.text) })));
     for (const piece of pieces) {
@@ -884,7 +896,7 @@ export const context = internalAction({
     let pinned = loaded.standing;
     if (seen) {
       const changed = pieces.filter((piece) => seen[piece.key] !== piece.digest);
-      const gone = Object.keys(seen).filter((key) => key !== ABOUT_KEY && !(key in told));
+      const gone = Object.keys(seen).filter((key) => key !== ABOUT_KEY && key !== IDENTITY_KEY && !(key in told));
       const parts: Array<{ part: string; texts: string[] }> = [];
       for (const piece of changed) {
         if (parts.at(-1)?.part === piece.part) parts.at(-1)!.texts.push(piece.text);
@@ -1018,7 +1030,7 @@ export const removeMany = internalMutation({
       }
       const doc = await ctx.db.get(id);
       // A line of one of the owner's other pages goes by changing its page, not from here.
-      if (!doc || !seen(doc) || isPageLine(doc)) {
+      if (!doc || !seen(doc) || isPageLine(doc) || (args.chat && doc.answerSlot)) {
         missing.push(raw);
         continue;
       }

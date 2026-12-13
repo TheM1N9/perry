@@ -68,6 +68,7 @@ export function PetBell({ count, now, brief, ready, notices, onChat, open, onTak
           <p className="mt-0.5 line-clamp-4 text-sm text-pretty">{notice.text}</p>
           <div className="mt-2 flex gap-1.5">
             {notice.choice && <Button size="sm" onClick={() => onChoice(notice)}>{notice.choice}</Button>}
+            {notice.offer && <Button size="sm" onClick={() => { onShown(false); open("/chat"); }}>Review</Button>}
             {notice.actions.map((action, index) => (
               <Button key={action.label} size="sm" variant={index === 0 ? "default" : "outline"} className="px-3" onClick={() => { onShown(false); onNotice(notice, action); }}>{action.label}</Button>
             ))}

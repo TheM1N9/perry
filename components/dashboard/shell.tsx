@@ -3,11 +3,11 @@
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
-import { useConvex, useMutation, useQuery } from "@/client/react";
+import { useConnection, useConvex, useMutation, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import { matches } from "@/convex/lib/shortcuts";
 import { useShortcuts } from "@/hooks/use-shortcuts";
-import { DEVICE_REMOVED, endSession, KEY_STORAGE, SESSION_KEY, SessionContext, sessionState, startSession, useSession, type Session, type SessionDevice } from "@/lib/session";
+import { ACTIVE_CHAT, DEVICE_REMOVED, endSession, KEY_STORAGE, SESSION_KEY, SessionContext, sessionState, startSession, useSession, type Session, type SessionDevice } from "@/lib/session";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { AppSidebar } from "./app-sidebar";
 import { ChatsAnnouncer } from "./chat-announcer";
@@ -16,14 +16,14 @@ import { OfflineNotice } from "./offline-notice";
 import { Notices } from "./notices";
 import { WhileAway } from "./while-away";
 import { noteVisit } from "./recent";
-import { releaseAll } from "./warm";
+import { releaseScreen, startNavigation } from "./warm";
 import { navigationKey } from "./shortcuts-nav";
 import { Gate } from "./gate";
 import { PageErrorBoundary } from "./page-error";
 import { trackDashboardEvent } from "@/lib/analytics";
 
 /** How long a hidden tab waits before claiming a page the pet asked for, so a tab in view gets it first. */
-const HIDDEN_TAB_WAITS_MS = 400;
+const HIDDEN_TAB_WAITS_MS = 120;
 const DESK_EVERY_MS = 30_000;
 
 /** While Perry's server can't be reached as the page opens (it is restarting, say), how often it is asked again. */
@@ -43,6 +43,10 @@ export function DashboardShell({ children }: { children: ReactNode }) {
    * is over: the device was removed, or it signed out here.
    */
   const [state, setState] = useState<{ unlocked: boolean; device?: SessionDevice; ended?: "removed" | "signed-out" } | null>(null);
+
+  const open = useCallback((now: Awaited<ReturnType<typeof sessionState>>, removed = false) => {
+    setState({ unlocked: now.unlocked, ...(now.device ? { device: now.device } : {}), ...(!now.unlocked && (removed || now.removed) ? { ended: "removed" as const } : {}) });
+  }, []);
 
   useEffect(() => {
     client.clearChatCache();
@@ -77,22 +81,32 @@ export function DashboardShell({ children }: { children: ReactNode }) {
         const now = await sessionState();
         if (!live) return;
         if (now.unlocked && fromLink) trackDashboardEvent("Dashboard unlocked");
-        setState({ unlocked: now.unlocked, ...(now.device ? { device: now.device } : {}), ...(!now.unlocked && (removed || now.removed) ? { ended: "removed" as const } : {}) });
+        open(now, removed);
       } catch {
         if (live) retry = window.setTimeout(() => void check(), SESSION_RETRY_MS);
       }
     };
     void check();
-    return () => { live = false; window.clearTimeout(retry); client.clearChatCache(); };
-  }, [client]);
+    // Both a new chat and a restored one need the editor. Load public code during
+    // the key exchange, leaving all private reads until the cookie is verified.
+    if (window.location.pathname === "/") {
+      try {
+        if (fromLink || stored || window.localStorage.getItem(ACTIVE_CHAT)) void import("./chat/chat-screen").catch(() => {});
+      } catch { /* Storage is blocked. The destination still loads normally. */ }
+    }
+    return () => { live = false; window.clearTimeout(retry); releaseScreen(); client.clearChatCache(); };
+  }, [client, open]);
 
   // Asking which session the key the owner just typed opened (onUnlock below), again until the server answers.
-  const confirming = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(confirming.current), []);
+  const confirming = useRef<{ timer?: number } | null>(null);
+  useEffect(() => () => {
+    window.clearTimeout(confirming.current?.timer);
+    confirming.current = null;
+  }, []);
 
   const lock = useCallback(() => {
     client.clearChatCache();
-    releaseAll();
+    releaseScreen();
     trackDashboardEvent("Dashboard locked");
     // A device signed out here is told how to come back, never offered the owner's unlock form (E78).
     setState((now) => ({ unlocked: false, ...(now?.device ? { ended: "signed-out" as const } : {}) }));
@@ -110,11 +124,13 @@ export function DashboardShell({ children }: { children: ReactNode }) {
       trackDashboardEvent("Dashboard unlocked");
       // A paired device's own key typed here is a device session too: asked which, as on load. Until the server
       // answers, the form stays: a device is never shown the owner's controls, nor a removed one the dashboard.
+      window.clearTimeout(confirming.current?.timer);
+      const attempt: { timer?: number } = {};
+      confirming.current = attempt;
       const confirm = () => {
-        window.clearTimeout(confirming.current);
         void sessionState().then(
-          (now) => setState({ unlocked: now.unlocked, ...(now.device ? { device: now.device } : {}), ...(!now.unlocked && now.removed ? { ended: "removed" as const } : {}) }),
-          () => { confirming.current = window.setTimeout(confirm, SESSION_RETRY_MS); },
+          (now) => { if (confirming.current === attempt) open(now); },
+          () => { if (confirming.current === attempt) attempt.timer = window.setTimeout(confirm, SESSION_RETRY_MS); },
         );
       };
       confirm();
@@ -141,6 +157,23 @@ function DeviceEnded({ why }: { why: "removed" | "signed-out" }) {
       </div>
     </main>
   );
+}
+
+// Subscribe in the same effect pass as the destination, before the sidebar. Starting
+// before React commits lets the event stream invalidate an unmounted page's reads.
+function NavigationReads() {
+  const client = useConvex();
+  const { dashboardKey } = useSession();
+  const connection = useConnection();
+  useEffect(() => startNavigation(client, dashboardKey), [client, dashboardKey]);
+  useEffect(() => {
+    if (connection !== "connected") return;
+    const id = location.pathname.match(/^\/chat\/([^/]+)$/)?.[1];
+    if (id && !client.snapshot("dashboard:getChat", { key: dashboardKey, id }).loaded) {
+      client.prefetchChat(dashboardKey, id, true);
+    }
+  }, [client, dashboardKey, connection]);
+  return null;
 }
 
 function Unlocked({ children }: { children: ReactNode }) {
@@ -189,16 +222,29 @@ function Unlocked({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [router, shortcuts, mac]);
 
+  // An unlocked desktop window takes even a deep link without another key exchange.
+  useEffect(() => {
+    if (!document.documentElement.hasAttribute("data-desktop-app")) return;
+    const navigate = (event: Event) => {
+      const path = (event as CustomEvent).detail;
+      if (typeof path !== "string" || !/^\/(?![/\\])/.test(path) || new URL(path, location.href).origin !== location.origin) return;
+      router.push(path);
+      event.preventDefault();
+    };
+    window.addEventListener("perry:navigate", navigate);
+    return () => window.removeEventListener("perry:navigate", navigate);
+  }, [router]);
+
   // A page the desktop pet asked for (convex/pet.ts) opens here rather than in a new tab, in whichever open tab claims it first.
   // One the owner can see claims at once; a hidden one waits a moment, so it only wins when no tab is in view.
   const openRequest = useQuery(api.pet.openRequest, { key: dashboardKey });
-  const claimOpen = useMutation(api.pet.claimOpen);
+  const client = useConvex();
   const request = openRequest && !openRequest.claimed ? openRequest.request : null;
   const requestPath = openRequest?.path;
   useEffect(() => {
     if (!request || !requestPath) return;
     const timer = window.setTimeout(() => {
-      void claimOpen({ key: dashboardKey, request }).then((won) => {
+      void client.mutation(api.pet.claimOpen, { key: dashboardKey, request }, { waitForQueries: false }).then((won) => {
         if (!won) return;
         router.push(requestPath);
         // Browsers mostly ignore this; the tab changes either way, in front or not.
@@ -207,7 +253,7 @@ function Unlocked({ children }: { children: ReactNode }) {
     }, document.visibilityState === "visible" ? 0 : HIDDEN_TAB_WAITS_MS);
     // Claimed by another tab meanwhile: this one stands down.
     return () => window.clearTimeout(timer);
-  }, [request, requestPath, dashboardKey, claimOpen, router]);
+  }, [request, requestPath, dashboardKey, client, router]);
 
   const palette = useMemo(() => ({ open: () => setPaletteOpen(true) }), []);
   // Where the owner goes, for the palette's Recent group (recent.ts).
@@ -223,11 +269,12 @@ function Unlocked({ children }: { children: ReactNode }) {
         <a href="#content" className="sr-only z-50 rounded-md bg-background px-3 py-2 text-sm focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:ring-2 focus:ring-ring">
           Skip to content
         </a>
+        <NavigationReads />
         <AppSidebar />
         <SidebarInset className="min-w-0">
           <OfflineNotice banner={!pathname.startsWith("/chat")} />
           <WhileAway className="mx-auto mt-3 w-[calc(100%-2rem)] max-w-3xl shrink-0" />
-          <Notices className="mx-auto mt-3 grid w-[calc(100%-2rem)] max-w-3xl shrink-0 gap-2" />
+          {pathname !== "/" && <Notices className="mx-auto mt-3 grid w-[calc(100%-2rem)] max-w-3xl shrink-0 gap-2" />}
           <PageErrorBoundary onLock={lock}>{children}</PageErrorBoundary>
         </SidebarInset>
         <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />

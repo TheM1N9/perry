@@ -1,4 +1,10 @@
 import { analyticsPath, dashboardAnalyticsAllowed, scrubDashboardMetadata, startDashboardAnalytics, trackDashboardEvent } from "./lib/analytics";
+import { warmNavigation } from "./components/dashboard/warm";
+
+// Runs before Next requests the route, including keyboard, history and programmatic navigation.
+export function onRouterTransitionStart(href: string) {
+  warmNavigation(href);
+}
 
 // This is a public ingestion key, not a personal API key. Overrides are baked in at build time.
 const key = process.env.NEXT_PUBLIC_POSTHOG_KEY ?? "phc_qeCkb5s5b6x4T5adoyZWdCKsmwK27dKq3RginMwWAwqn";

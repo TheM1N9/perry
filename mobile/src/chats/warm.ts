@@ -5,7 +5,7 @@
  * Perry's vault redacts goes from here too, at once (client/backend.ts, refresh). Only the words of the last few opened are also kept on the phone
  * (kept-messages.ts).
  */
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { functionName, type BackendClient } from "@/client/backend";
 import { CHAT_PAGE_SIZE } from "@/client/recent-chat";
 import { useConvex, useDropped } from "@/client/react";
@@ -82,8 +82,10 @@ export function holdChat(client: BackendClient, key: string, id: string) {
   }
 }
 
-/** Remember the title on the row just tapped, for the chat's header before its own read has come. */
-export function rememberTitle(client: BackendClient, { id, title }: { id: string; title: string }) {
+/** Start the tapped chat's reads during navigation and show the tapped title until the chat answers. */
+export function prepareChat(client: BackendClient, key: string, { id, title }: { id: string; title: string }) {
+  // Give this tap priority until the chat screen mounts and calls holdChat.
+  client.prefetchChat(key, id, true);
   const titles = titlesOf(client);
   titles.delete(id);
   titles.set(id, title);
@@ -105,15 +107,13 @@ export function releaseChat(client: BackendClient, id: string) {
 }
 
 /**
- * Once the list is known and Perry is online, its top few chats are made ready, one after another, quietly. True once
- * they are ready (at once with none to make ready), so what comes next waits for them; again after the client let go
- * of them (a vault change, the change stream back).
+ * Once the list is known and Perry is online, make the top few chats ready one at a time.
+ * Start again after a vault change or a gap in the change stream.
  */
-export function useWarmChats(key: string, chats: ReadonlyArray<{ id: string }>, online: boolean): boolean {
+export function useWarmChats(key: string, chats: ReadonlyArray<{ id: string }>, online: boolean) {
   const client = useConvex();
   const top = chats.slice(0, TOP).map((chat) => chat.id).join("\n");
-  const [readyFor, setReadyFor] = useState<string | null>(null);
-  const run = `${useDropped()}\n${key}\n${top}`;
+  const dropped = useDropped();
   useEffect(() => {
     if (!online || !top) return;
     let cancelled = false;
@@ -127,7 +127,7 @@ export function useWarmChats(key: string, chats: ReadonlyArray<{ id: string }>, 
       if (cancelled) return;
       const id = queue.shift();
       // The top chat first, and in the end the most recently held, so it is the last let go.
-      if (id === undefined) { for (const each of [...ids].reverse()) holdChat(client, key, each); setReadyFor(run); return; }
+      if (id === undefined) { for (const each of [...ids].reverse()) holdChat(client, key, each); return; }
       holdChat(client, key, id);
       const args = firstPage(key, id);
       const ready = () => client.snapshot(MESSAGES, args).loaded;
@@ -139,6 +139,5 @@ export function useWarmChats(key: string, chats: ReadonlyArray<{ id: string }>, 
     };
     next();
     return () => { cancelled = true; clearTimeout(timer); unlisten(); };
-  }, [client, key, top, online, run]);
-  return !top || readyFor === run;
+  }, [client, key, top, online, dropped]);
 }

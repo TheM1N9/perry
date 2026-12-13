@@ -68,6 +68,7 @@ import * as lib_meetings from "../convex/lib/meetings";
 import * as lib_notes from "../convex/lib/notes";
 import * as lib_notices from "../convex/lib/notices";
 import * as lib_pages from "../convex/lib/pages";
+import * as lib_petLiveness from "../convex/lib/petLiveness";
 import * as lib_plain from "../convex/lib/plain";
 import * as lib_price from "../convex/lib/price";
 import * as lib_provenance from "../convex/lib/provenance";
@@ -135,6 +136,7 @@ import * as recap from "../convex/recap";
 import * as recovery from "../convex/recovery";
 import * as rhythm from "../convex/rhythm";
 import * as riff from "../convex/riff";
+import * as routines from "../convex/routines";
 import * as routing from "../convex/routing";
 import * as runner from "../convex/runner";
 import * as runs from "../convex/runs";
@@ -164,6 +166,7 @@ import * as whatsappInbox from "../convex/whatsappInbox";
 import * as work from "../convex/work";
 import * as workers from "../convex/workers";
 import * as workspace from "../convex/workspace";
+import * as writing from "../convex/writing";
 
 export const modules: Record<string, Record<string, unknown>> = {
   "agentStore": agentStore,
@@ -232,6 +235,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "lib/notes": lib_notes,
   "lib/notices": lib_notices,
   "lib/pages": lib_pages,
+  "lib/petLiveness": lib_petLiveness,
   "lib/plain": lib_plain,
   "lib/price": lib_price,
   "lib/provenance": lib_provenance,
@@ -299,6 +303,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "recovery": recovery,
   "rhythm": rhythm,
   "riff": riff,
+  "routines": routines,
   "routing": routing,
   "runner": runner,
   "runs": runs,
@@ -328,4 +333,5 @@ export const modules: Record<string, Record<string, unknown>> = {
   "work": work,
   "workers": workers,
   "workspace": workspace,
+  "writing": writing,
 };

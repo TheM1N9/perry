@@ -1,4 +1,5 @@
 import { briefTime, summary } from "./rhythm";
+import { modelPicked } from "./writing";
 import { createHash } from "node:crypto";
 import { avatarView, type AvatarView } from "./avatars";
 import { streaming } from "./lib/turn-stream";
@@ -48,6 +49,7 @@ import { findBrowser } from "./lib/browser";
 import { turnForRun } from "./lib/run-turn";
 import { pausedAt } from "./pause";
 import { chooseComputer } from "./computers";
+import { petRunning } from "./lib/petLiveness";
 import { isVoiceNote, VOICE_HEARD } from "../lib/voice-note";
 import { deletesAt, isSettled, purgeChat, retention } from "./settle";
 
@@ -1325,6 +1327,8 @@ export const sendChat = mutation({
     attachmentIds: v.optional(v.array(v.id("chatAttachments"))),
     messageKey: v.optional(v.string()),
     runnerId: v.optional(v.id("runners")),
+    /** A fresh composer also sends inherited picks. Only learn from an explicit change. */
+    pickedModel: v.optional(v.boolean()),
     /** The model picked in the composer. Unset keeps the chat's current one. */
     model: v.optional(v.string()),
     /** The engine of that model; another than the chat's moves the chat there. Unset keeps the chat's. */
@@ -1370,6 +1374,7 @@ export const sendChat = mutation({
     const first = chat.title === "New chat";
     // Cut by characters, not UTF-16 units, so an emoji at the 80th place is never left as half a surrogate pair.
     const title = first ? Array.from(text || "Attached files").slice(0, 80).join("") : chat.title;
+    if (args.pickedModel && args.model !== undefined) await modelPicked(ctx, chat, args.engine ?? chat.engine, args.model, text);
     const computer = args.runnerId ? await chooseComputer(ctx, chat, args.runnerId, args.engine, args.model) : {};
     if (first) await requestTitle(ctx, args.id, text, title!);
     const web = chat.channel === WEB_CHANNEL;
@@ -1555,6 +1560,7 @@ export const setChatModel = mutation({
     const picks = pickPatch(chat, args.model, args.engine, await engineFor(ctx, chat));
     const catalog = await engineModels(ctx, await chatRunner(ctx, chat));
     if (args.model && catalog.length && !catalog.some(option => option.id === args.model && option.engine === (picks.engine ?? chat.engine))) throw new Error("This model is unavailable on this chat's computer. Refresh its model list.");
+    await modelPicked(ctx, chat, args.engine ?? chat.engine, args.model);
     await ctx.db.patch(args.id, picks);
     return null;
   },
@@ -1727,10 +1733,11 @@ export const getShortcuts = query({
     const install = await ctx.db.query("installation").first();
     // The pet on Perry's own computer while it runs; otherwise the one heard from last, on another computer.
     const pets = (await ctx.db.query("petPresence").collect()).sort((a, b) => b.seenAt - a.seenAt);
-    const pet = pets.find((row) => !row.device && Date.now() - row.seenAt < 150_000) ?? pets[0];
+    const now = Date.now();
+    const pet = pets.find((row) => !row.device && petRunning(row, now)) ?? pets.find((row) => petRunning(row, now)) ?? pets[0];
     return {
       shortcuts: resolveShortcuts(install?.shortcuts),
-      pet: { running: Boolean(pet && Date.now() - pet.seenAt < 150_000), keys: { talk: { hotkey: pet?.hotkey, error: pet?.hotkeyError, hold: pet?.hotkeyHold }, ...pet?.keys } },
+      pet: { running: Boolean(pet && petRunning(pet, now)), keys: { talk: { hotkey: pet?.hotkey, error: pet?.hotkeyError, hold: pet?.hotkeyHold }, ...pet?.keys } },
     };
   },
 });
@@ -1781,6 +1788,23 @@ export type MemoryView = {
   projectId?: string;
   project?: string;
 };
+
+/** Brain-backed and legacy memories together. About me is edited as a
+ * document above these rows, and ordinary note blocks belong to Notes. */
+export const knownMemories = query({
+  args: { key: vKey, paginationOpts: paginationOptsValidator },
+  handler: async (ctx, { key, paginationOpts }) => {
+    assertDashboardKey(key);
+    const result = await ctx.db.query("memories").order("desc")
+      .filter(q => q.and(q.eq(q.field("supersededBy"), undefined), q.neq(q.field("kind"), "page"),
+        q.or(q.neq(q.field("kind"), "profile"), q.eq(q.field("pageId"), undefined))))
+      .paginate(paginationOpts);
+    return { ...result, page: result.page.map(m => ({
+      id: m._id, text: m.text, day: m.day, section: m.section, archived: !!m.archivedAt, outside: m.origin === "tool",
+      scope: m.conversationId ? "One chat" : m.projectId ? "One project" : "Everywhere",
+    })) };
+  },
+});
 
 export const listMemories = query({
   args: { key: vKey, query: v.optional(v.string()), kind: v.optional(vMemoryKind) },
@@ -2104,11 +2128,16 @@ export const personaHistory = query({
 
 /** USER.md from the About you page, saved as the owner types: the same words again change nothing, and a sitting's saves are one version. */
 export const saveUserMd = mutation({
-  args: { key: vKey, text: v.string() },
+  args: { key: vKey, text: v.string(), previous: v.optional(v.string()) },
   returns: v.object({ changed: v.boolean() }),
   handler: async (ctx, args): Promise<{ changed: boolean }> => {
     assertDashboardKey(args.key);
-    return await ctx.runMutation(internal.persona.writeUser, { text: args.text, by: "owner", typing: true });
+    if (args.previous !== undefined && args.previous !== (await readPersona(ctx)).user) {
+      throw new ArgumentError("Your profile has changed. Reopen it before saving.");
+    }
+    // Only autosaves share a history entry. Explicit saves and clears are separate versions.
+    const explicit = args.previous !== undefined;
+    return await ctx.runMutation(internal.persona.writeUser, { text: args.text, by: "owner", typing: !explicit, replacePreferences: explicit });
   },
 });
 

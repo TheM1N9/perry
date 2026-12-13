@@ -3,6 +3,7 @@
 import { readFile } from "node:fs/promises";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
+import { speechWav } from "../lib/voice-note";
 import { action, internalAction, internalMutation, internalQuery, type ActionCtx } from "./_generated/server";
 import { transcribeWhatsAppVoice } from "../server/whatsapp-voice";
 import { diarizePiece, type PieceSpeakers, type Turn } from "../server/meeting-piece";
@@ -42,7 +43,8 @@ export const voiceNote = internalAction({
         : args.localPath ? await readFile(args.localPath).catch(() => Buffer.alloc(0)) : Buffer.alloc(0);
       if (!audio.length) throw new Error(gone);
       const settings = (await ctx.runQuery(internal.installation.get, {}))?.meetingSpeech;
-      const text = await transcribeWhatsAppVoice(audio, controller.signal, { language: settings?.language ?? "auto", model: process.env.PERRY_VOICE_MODEL ?? `onnx-community/whisper-${settings?.model ?? "small"}` });
+      const vocabulary = await ctx.runQuery(internal.writing.vocabularyPrompt, {});
+      const text = await transcribeWhatsAppVoice(audio, controller.signal, { vocabulary, language: settings?.language ?? "auto", model: process.env.PERRY_VOICE_MODEL ?? `onnx-community/whisper-${settings?.model ?? "small"}` });
       controller.signal.throwIfAborted();
       return { text };
     } catch (error) {
@@ -132,12 +134,13 @@ export const phonePiece = internalAction({
       const speech = context.speech;
       const model = process.env.PERRY_VOICE_MODEL ?? `onnx-community/whisper-${speech.model}`;
       // Who said what is told apart on this computer, with the words from either model; without it, the words are the owner's, as before.
+      const vocabulary = speech.provider === "local" ? await ctx.runQuery(internal.writing.vocabularyPrompt, {}) : undefined;
       const apart = process.env.PERRY_DIARIZE !== "0";
       const signal = new AbortController().signal;
       const inTurns = async (write: boolean) => {
         if (!apart) return null;
         try {
-          const found = await diarizePiece(args.id, audio, signal, { language: speech.language, model, write, memory: context.memory });
+          const found = await diarizePiece(args.id, audio, signal, { vocabulary, language: speech.language, model, write, memory: context.memory });
           speakers = found.speakers;
           return found.parts;
         } catch (error) {
@@ -164,7 +167,7 @@ export const phonePiece = internalAction({
           : pieceSegments(answer.text, args.piece, args.startMs, args.durationMs);
       } else {
         const turns = await inTurns(true);
-        segments = turns ? linesOfTurns(turns, args.piece, args.startMs) : pieceSegments(await transcribeWhatsAppVoice(audio, signal, { language: speech.language, model }), args.piece, args.startMs, args.durationMs);
+        segments = turns ? linesOfTurns(turns, args.piece, args.startMs) : pieceSegments(await transcribeWhatsAppVoice(audio, signal, { vocabulary, language: speech.language, model }), args.piece, args.startMs, args.durationMs);
       }
     } catch (error) {
       failed = true;
@@ -216,11 +219,7 @@ export const transcribe = action({
     const audio = Buffer.from(args.audio, "base64");
     const expectedBytes = Math.round((args.endMs - args.startMs) * 16) * 2;
     if (audio.length !== expectedBytes || audio.length < 2) throw new Error("Speech must be 16 kHz mono PCM16.");
-    const wave = Buffer.alloc(44 + audio.length);
-    wave.write("RIFF", 0); wave.writeUInt32LE(36 + audio.length, 4); wave.write("WAVEfmt ", 8);
-    wave.writeUInt32LE(16, 16); wave.writeUInt16LE(1, 20); wave.writeUInt16LE(1, 22);
-    wave.writeUInt32LE(16_000, 24); wave.writeUInt32LE(32_000, 28); wave.writeUInt16LE(2, 32); wave.writeUInt16LE(16, 34);
-    wave.write("data", 36); wave.writeUInt32LE(audio.length, 40); audio.copy(wave, 44);
+    const wave = speechWav(audio);
     const form = new FormData();
     form.set("file", new Blob([wave], { type: "audio/wav" }), "speech.wav");
     form.set("model", "whisper-large-v3");
@@ -278,7 +277,8 @@ export const dictate = action({
     const pcm = Buffer.from(args.audio, "base64");
     if (pcm.length < 3_200 || pcm.length % 2) throw new ArgumentError("That piece of speech couldn't be read.");
     const options = await dictationOptions(ctx);
-    const text = await transcribePiece(pcm, options).catch((error: unknown) => { throw new ArgumentError(error instanceof Error ? error.message : String(error)); });
+    const vocabulary = await ctx.runQuery(internal.writing.vocabularyPrompt, {});
+    const text = await transcribePiece(pcm, options, vocabulary).catch((error: unknown) => { throw new ArgumentError(error instanceof Error ? error.message : String(error)); });
     return text === null ? { missing: true } : { text: text.slice(0, 4_000) };
   },
 });

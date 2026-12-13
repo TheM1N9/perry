@@ -9,9 +9,11 @@ import type { Id } from "./_generated/dataModel";
 import { action, internalMutation, mutation, query, type ActionCtx, type QueryCtx } from "./_generated/server";
 import { forgetDevice, takePairingCode } from "./devices";
 import { assertDashboardKey } from "./lib/auth";
+import { petActiveAt, petRunning } from "./lib/petLiveness";
 import { hashOf, listensOnNetwork, newCode, newKey, PAIRING_MISSES, PAIRING_MS, perryPort, PET_KEY_PREFIX, reachableAddresses } from "./lib/devices";
 import { presenceOf } from "./todos";
 import { sync } from "./lib/sync";
+import { backend } from "../server/live";
 import { ArgumentError } from "../server/validate";
 
 /**
@@ -33,8 +35,6 @@ import { ArgumentError } from "../server/validate";
  * key away.
  */
 
-/** He checks in every minute; one that has not for this long is gone. */
-const PET_GONE_MS = 150_000;
 /** A setup this old that never said how it ended is taken to have died with the server. */
 const STALE_MS = 20 * 60_000;
 /** A page he asked to open that nobody took in this long is let go, so a tab opened later does not jump to it. */
@@ -88,7 +88,7 @@ export const status = query({
     const setup = await ctx.db.query("petSetup").first();
     const stale = setup?.state === "working" && Date.now() - setup.startedAt > STALE_MS;
     return {
-      running: Boolean(presence && Date.now() - presence.seenAt < PET_GONE_MS),
+      running: Boolean(presence && petRunning(presence, Date.now())),
       theme: themeOf(readConfig()),
       power: powerOf(readConfig()),
       host: hostname(),
@@ -269,14 +269,21 @@ export const turnOff = action({
  * open, and it opens a new tab as before.
  */
 export const askToOpen = mutation({
-  args: { key: v.string(), path: v.string() },
-  returns: v.string(),
+  args: { key: v.string(), path: v.string(), ifWatching: v.optional(v.boolean()) },
+  returns: v.union(v.string(), v.null()),
   handler: async (ctx, args) => {
     assertDashboardKey(args.key);
+    // A caller that understands null can open immediately. Leave no pending request
+    // for that new tab and supersede any earlier unclaimed click.
+    const existing = await ctx.db.query("petOpen").first();
+    const runtime = backend();
+    if (args.ifWatching && !runtime.dashboardStreams && Date.now() >= runtime.dashboardReconnectUntil) {
+      if (existing && existing.claimedAt === undefined) await ctx.db.patch(existing._id, { claimedAt: Date.now() });
+      return null;
+    }
     // A page of this app, never a link elsewhere (`//host`, `/\host`) or a script.
     const path = /^\/(?![/\\])/.test(args.path) ? args.path.slice(0, 2000) : "/";
     const row = { request: crypto.randomUUID(), path, at: Date.now(), claimedAt: undefined };
-    const existing = await ctx.db.query("petOpen").first();
     if (existing) await ctx.db.patch(existing._id, row);
     else await ctx.db.insert("petOpen", row);
     return row.request;
@@ -345,10 +352,10 @@ export const devices = query({
     assertDashboardKey(args.key);
     const now = Date.now();
     const presence = await ctx.db.query("petPresence").collect();
-    const [current] = presence.filter((row) => now - row.seenAt < PET_GONE_MS).sort((a, b) => b.activeAt - a.activeAt || b.seenAt - a.seenAt);
+    const [current] = presence.filter((row) => petRunning(row, now)).sort((a, b) => petActiveAt(b, now) - petActiveAt(a, now) || b.seenAt - a.seenAt);
     const seen = (id: Id<"petDevices"> | null) => {
       const row = presence.find((pet) => (pet.device ?? null) === id);
-      return { seenAt: row?.seenAt, running: Boolean(row && now - row.seenAt < PET_GONE_MS), current: Boolean(current && (current.device ?? null) === id) };
+      return { seenAt: row?.seenAt, running: Boolean(row && petRunning(row, now)), current: Boolean(current && (current.device ?? null) === id) };
     };
     // Phones and desktop apps are listed in Settings → Devices (devices.ts); here, the pets.
     const paired = (await ctx.db.query("petDevices").order("desc").collect()).filter((device) => (device.kind ?? "pet") === "pet");

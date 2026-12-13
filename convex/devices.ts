@@ -1,6 +1,7 @@
 import { hostname } from "node:os";
 import { v } from "convex/values";
-import { internal } from "./_generated/api";
+import { api, internal } from "./_generated/api";
+import type { AnywhereView } from "./anywhere";
 import type { Doc, Id } from "./_generated/dataModel";
 import { action, internalMutation, mutation, query, type MutationCtx } from "./_generated/server";
 import { assertDashboardKey } from "./lib/auth";
@@ -40,6 +41,8 @@ export type DeviceView = {
 };
 
 export type DevicesView = {
+  /** Phone reachability shares the device list's live subscription in Settings and setup. */
+  anywhere: Omit<AnywhereView, "relays">;
   /** Newest first. */
   devices: DeviceView[];
   /**
@@ -93,7 +96,10 @@ export const list = query({
   handler: async (ctx, args): Promise<DevicesView> => {
     assertDashboardKey(args.key);
     const pairing = await ctx.db.query("petPairing").first();
+    // Both reads belong to this transaction, so a relay change also refreshes the list.
+    const { available, on, state, problem } = await ctx.runQuery(api.anywhere.status, { key: args.key });
     return {
+      anywhere: { available, on, state, problem },
       devices: (await ctx.db.query("petDevices").order("desc").collect()).filter(isApp).map((device) => ({
         id: device._id,
         name: device.name,
