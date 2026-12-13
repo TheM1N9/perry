@@ -724,10 +724,10 @@ function DesktopPet() {
               <ToggleGroupItem key={value} value={value} className="min-h-11 rounded-md px-2.5 text-sm text-muted-foreground hover:bg-transparent aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm sm:min-h-8">{name}</ToggleGroupItem>
             ))}
           </ToggleGroup>} />
-        <SettingRow label="Screen access in chats" htmlFor="screen-look" tip="Perry may look when a question needs it. Captures show in the chat."
+        <SettingRow label="Screen access in chats" htmlFor="screen-look" tip="Perry can see your screen and use apps. Ask and Auto request approval for each step. Full acts directly. Stop ends control. Screenshots appear in chat."
           control={<Switch id="screen-look" checked={screenLook ?? true} disabled={screenLook === undefined}
             onCheckedChange={(enabled) => void setScreenLook({ key: dashboardKey, enabled }).then(
-              () => toast.success(enabled ? "Perry can look at your screen when a question needs it." : "Perry sees the screen only when you show him."),
+              () => toast.success(enabled ? "Perry can see your screen and use apps in chats." : "Perry sees the screen only when you show him."),
               (cause) => toast.error(errorText(cause)))} />} />
       </SettingRows>
       <PetDevices />

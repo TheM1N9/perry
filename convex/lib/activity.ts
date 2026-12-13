@@ -42,8 +42,22 @@ function host(url: unknown): string {
   try { return new URL(String(url)).hostname.replace(/^www\./, ""); } catch { return "a page"; }
 }
 
+const DESKTOP: Record<string, () => Step> = {
+  screenshot: () => ({ label: "Taking a screenshot", pose: "reading" }),
+  look_at_screen: () => ({ label: "Taking a screenshot", pose: "reading" }),
+  read_ui: () => ({ label: "Reading app controls", pose: "reading" }),
+  click: () => ({ label: "Clicking in an app", pose: "running" }),
+  type: () => ({ label: "Typing in an app", pose: "typing" }),
+  key: () => ({ label: "Using the keyboard", pose: "typing" }),
+  scroll: () => ({ label: "Scrolling in an app", pose: "reading" }),
+  open_app: () => ({ label: "Opening an app", pose: "running" }),
+};
+
+export const isDesktopTool = (name: string) => Object.prototype.hasOwnProperty.call(DESKTOP, name);
+
 /** Perry's own tools (convex/tools.ts), as the owner would say what it is doing. */
 const OWN_TOOLS: Record<string, (input: Record<string, unknown>) => Step> = {
+  ...DESKTOP,
   phone_use: (input) => {
     switch (input.action) {
       case "read_ui": return { label: "Reading phone controls", pose: "reading" };

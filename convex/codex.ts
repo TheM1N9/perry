@@ -32,7 +32,7 @@ import { isHeartbeat, QUIET } from "./jobs";
 import { HIDDEN, hide, savedValues } from "./vault";
 import { takeFromOutbox } from "./conversations";
 import { assertQueueRoom, byQueuePosition, queuePosition, steerable, waitingCount, MAX_QUEUED_PER_CHAT, QUEUE_FULL } from "./queue";
-import { summarize } from "./lib/activity";
+import { isDesktopTool, summarize } from "./lib/activity";
 import { HANDOFF_INSTRUCTIONS, handoffHistory, moveChat, resetWaitFor, retryable } from "./routing";
 import { FORGET_SESSION, engineLockable, engineReady, engineUsable, isOnline, recordEngines, resumeOf, statusesOf, tooOld } from "./engines";
 import { vAccess, vCodexModel, vEngine, vGuestMessage, vRoute, vSpanKind, vSpanStatus, vTurnAttachment, vUsage, vTurnErrorCode, vFileDelivery } from "./schema";
@@ -1074,6 +1074,8 @@ async function recordTrace(ctx: MutationCtx, job: Doc<"codexTurns">, trace: Infe
   // use_secret's answer, and a password typed into a sign-in form, are kept out of the trace.
   const values = await savedValues(ctx);
   for (const span of trace.spans) {
+    // The server records desktop calls even on engines with no trace. Never duplicate a step or store a provider's preview.
+    if (span.kind === "mcpToolCall" && isDesktopTool(span.name)) continue;
     // Provider item ids are local to an engine session. A continuation shares
     // the run, so scope its ids to the turn before looking up persisted steps.
     const callId = job.retryOf ? `${job._id}:${span.callId}` : span.callId;

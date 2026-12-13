@@ -446,8 +446,8 @@
 
   const PERMS = {
     microphone: { icon: "mic", title: "Microphone", desc: "Talk to Perry and take meeting notes.", say: "I can hear you now." },
-    accessibility: { icon: "keys", title: "Accessibility", desc: "Hold ⌥ Space to talk, in any app.", say: "Hold ⌥ Space anywhere. Try it soon!", how: true },
-    screen: { icon: "screen", title: "Screen & system audio", desc: "Show him your screen. Needs a restart.", say: "I’ll only look when you ask." },
+    accessibility: { icon: "keys", title: "Accessibility", desc: "Talk with ⌥ Space. Let Perry read apps, click, type and scroll.", say: "Hold ⌥ Space anywhere. Try it soon!", how: true },
+    screen: { icon: "screen", title: "Screen & system audio", desc: "Let Perry take screenshots in chat. Restart to apply.", say: "Screenshots appear in your chat." },
     notifications: { icon: "bell", title: "Notifications", desc: "Know when Perry needs you.", say: "I’ll tap you on the shoulder." },
     login: { icon: "power", title: "Open at login", desc: "Back after a restart; schedules keep running.", say: "I’ll be here when you get back.", toggle: true },
     wake: { icon: "clock", title: "Wake for scheduled work", desc: "Wakes this computer for a schedule or reminder.", say: "I’ll wake you for what’s due.", toggle: true },
@@ -463,7 +463,7 @@
   const rowsFor = (rows) => {
     if (ui.permsFrom !== "extra") return rows;
     const need = new Set(["notifications", "login"]);
-    if (ui.roles.pet) { need.add("microphone"); need.add("accessibility"); }
+    if (ui.roles.pet) { need.add("microphone"); need.add("accessibility"); need.add("screen"); }
     if (ui.roles.meetings) { need.add("microphone"); need.add("screen"); }
     return rows.filter((row) => need.has(row.id));
   };
@@ -471,7 +471,7 @@
   STEPS.perms = () => ({
     pose: "key",
     phase: "perms",
-    html: lead(ui.platform === "darwin" ? "Let Perry <i>hear and see</i>" : "Let Perry <i>reach you</i>", "All optional. He says what stops working without each one.") +
+    html: lead(ui.platform === "darwin" ? "Let Perry <i>hear and see</i>" : "Let Perry <i>reach you</i>", ui.platform === "darwin" ? "All optional. Ask and Auto check with you before each desktop action. Full acts directly. Stop ends control." : "All optional. He says what stops working without each one.") +
       `<div class="list perm-list r" id="perms" style="--d:130ms;--y:10px"></div>
       <div class="still r" id="still" style="--d:160ms;--y:6px;--x:0px" hidden><span class="spin"></span><span class="small" id="still-text"></span><span class="track"><i></i></span></div>` +
       foot('<button class="btn primary" id="perms-go" type="button">Continue</button>', "", backButton("perms-back")),

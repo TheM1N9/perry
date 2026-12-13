@@ -1,5 +1,6 @@
 import { v } from "convex/values";
 import { CronDate } from "cron-parser";
+import { vDesktop } from "./schema";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalAction, internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
@@ -447,7 +448,7 @@ const TALKING_MS = 6 * 60_000;
  */
 export const presence = mutation({
   args: {
-    key: v.string(), idleSeconds: v.number(), hotkey: v.optional(v.string()), hotkeyError: v.optional(v.string()), hotkeyHold: v.optional(v.string()),
+    key: v.string(), idleSeconds: v.number(), desktop: v.optional(vDesktop), hotkey: v.optional(v.string()), hotkeyError: v.optional(v.string()), hotkeyHold: v.optional(v.string()),
     keys: v.optional(v.record(v.string(), v.object({ hotkey: v.optional(v.string()), error: v.optional(v.string()) }))),
     device: v.optional(v.id("petDevices")),
     /** The owner is talking to him right now, which an update must not interrupt. */
@@ -457,7 +458,7 @@ export const presence = mutation({
   handler: async (ctx, args) => {
     assertDashboardKey(args.key);
     const now = Date.now();
-    const row = { seenAt: now, activeAt: now - Math.max(0, args.idleSeconds) * 1000, active: args.idleSeconds * 1000 < PET_ACTIVE_MS, hotkey: args.hotkey, hotkeyError: args.hotkeyError, hotkeyHold: args.hotkeyHold, keys: args.keys, talkingUntil: args.talking ? now + TALKING_MS : undefined };
+    const row = { desktop: args.desktop, seenAt: now, activeAt: now - Math.max(0, args.idleSeconds) * 1000, active: args.idleSeconds * 1000 < PET_ACTIVE_MS, hotkey: args.hotkey, hotkeyError: args.hotkeyError, hotkeyHold: args.hotkeyHold, keys: args.keys, talkingUntil: args.talking ? now + TALKING_MS : undefined };
     const existing = (await ctx.db.query("petPresence").collect()).find((pet) => pet.device === args.device);
     if (existing) await ctx.db.patch(existing._id, row);
     else await ctx.db.insert("petPresence", { ...row, device: args.device });

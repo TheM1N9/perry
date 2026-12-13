@@ -46,7 +46,12 @@ function run(argv) {
   const listed = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1 | 16, 0))) || [];
   const windows = listed.filter((w) => w.kCGWindowLayer === 0 && w.kCGWindowOwnerPID !== own);
   const front = windows.find((w) => w.kCGWindowOwnerPID === pid);
-  return JSON.stringify({ front: front ? front.kCGWindowNumber : null, app: front ? front.kCGWindowOwnerName : null, order: windows.map((w) => w.kCGWindowNumber) });
+  const frames = {};
+  for (const w of windows) {
+    const f = w.kCGWindowBounds;
+    if (f) frames[w.kCGWindowNumber] = { x: f.X, y: f.Y, width: f.Width, height: f.Height };
+  }
+  return JSON.stringify({ front: front ? front.kCGWindowNumber : null, app: front ? front.kCGWindowOwnerName : null, frames, order: windows.map((w) => w.kCGWindowNumber) });
 }`;
 
 /**
@@ -127,7 +132,7 @@ export async function capture(own, near) {
     return { error: NOT_ALLOWED, needs: "screen-recording" };
   }
   const asking = inFront();
-  const display = screen.getDisplayNearestPoint(near);
+  const display = near ? screen.getDisplayNearestPoint(near) : screen.getPrimaryDisplay();
   const width = display.size.width * display.scaleFactor;
   const height = display.size.height * display.scaleFactor;
   const scale = Math.min(1, LONGEST / Math.max(width, height));
@@ -155,12 +160,15 @@ export async function capture(own, near) {
     ?? named.find((source) => !facts?.through?.includes(handleOf(source)));
   const screens = sources.filter((source) => source.id.startsWith("screen:") && !source.thumbnail.isEmpty());
   const whole = screens.find((source) => source.display_id === String(display.id)) ?? screens[0];
+  // Use the actual captured display, including when Electron falls back to the first screen.
+  const captured = whole && screen.getAllDisplays().find(d => String(d.id) === whole.display_id);
+  const frame = top && facts?.frames?.[handleOf(top)];
   if (!top && !whole) return { error: "Perry couldn't take a picture of the screen." };
   return {
     // Whether the window in front could be pictured at all: some cannot (Windows' own search panel, for one), and then the topmost other one is.
     ...(facts ? { frontListed: Boolean(front) } : {}),
-    ...(top ? { window: { id: top.id, name: top.name || facts?.app || "Window", image: top.thumbnail.toDataURL() } } : {}),
-    ...(whole ? { screen: { name: screens.length > 1 ? whole.name : "Whole screen", image: whole.thumbnail.toDataURL() } } : {}),
+    ...(top ? { window: { id: top.id, name: top.name || facts?.app || "Window", image: top.thumbnail.toDataURL(), ...top.thumbnail.getSize(), bounds: frame } } : {}),
+    ...(whole ? { screen: { name: screens.length > 1 ? whole.name : "Whole screen", image: whole.thumbnail.toDataURL(), ...whole.thumbnail.getSize(), bounds: captured?.bounds, scaleFactor: captured?.scaleFactor } } : {}),
   };
 }
 

@@ -94,6 +94,8 @@ export const vTrigger = v.union(
   v.object({ kind: v.literal("meeting"), label: v.string() }),
   v.object({ kind: v.literal("folder"), path: v.string(), label: v.string() }),
 );
+/** What the desktop pet can do beyond screen and front-window captures. */
+export const vDesktop = v.object({ control: v.boolean(), namedWindow: v.boolean() });
 /** How a runner decides what needs the owner. See approvals.ts. */
 export const vPolicy = v.union(v.literal("ask"), v.literal("review"), v.literal("trust"));
 /**
@@ -378,6 +380,7 @@ export default defineSchema({
     petSend: v.optional(v.boolean()),
     /** False when the owner turned off Perry looking at the screen on his own (screen.ts). Unset: on. */
     screenLook: v.optional(v.boolean()),
+    screenRevision: v.optional(v.number()),
     /** False once the owner turned off the pet's heads-up as a calendar meeting starts (meetings.ts). */
     meetingHeadsUp: v.optional(v.boolean()),
     /** False once the owner turned off the pet asking when an app starts using the microphone (pet/listen.js). */
@@ -610,11 +613,18 @@ export default defineSchema({
     .index("by_next_nag", ["nextNagAt"]),
 
   /**
-   * Perry asking the desktop pet for a picture of the screen during a chat
+   * Perry asking the desktop pet for an action during a chat
    * (screen.ts): asked, then done with where the pet saved it, or failed.
    * With pets on several computers, the one the owner was last at is asked.
    */
   screenLooks: defineTable({
+    turnId: v.optional(v.id("codexTurns")),
+    revision: v.optional(v.number()),
+    approvalId: v.optional(v.id("approvals")),
+    action: v.optional(v.string()),
+    parameters: v.optional(v.string()),
+    claimed: v.optional(v.boolean()),
+    result: v.optional(v.string()),
     conversationId: v.id("conversations"),
     which: v.union(v.literal("window"), v.literal("screen")),
     why: v.string(),
@@ -625,7 +635,7 @@ export default defineSchema({
     createdAt: v.number(),
     /** The pet asked: one on another computer, or none for the one on Perry's own. */
     device: v.optional(v.id("petDevices")),
-  }).index("by_status", ["status", "createdAt"]),
+  }).index("by_status", ["status", "createdAt"]).index("by_turn", ["turnId"]),
 
   /**
    * A row per desktop pet: when it last checked in, and when the owner last
@@ -634,6 +644,8 @@ export default defineSchema({
    * is a pet on another computer; the one on Perry's own computer has none.
    */
   petPresence: defineTable({
+    /** A live pet renderer with the native desktop bridge. */
+    desktop: v.optional(vDesktop),
     device: v.optional(v.id("petDevices")),
     /** The owner is talking to it, until about then: an update waits. */
     talkingUntil: v.optional(v.number()),
@@ -2080,6 +2092,8 @@ export default defineSchema({
 
   /** What a runner asked the owner before acting on their machine. See approvals.ts. */
   approvals: defineTable({
+    /** Review desktop details only in Perry, and discard them as soon as the question is answered. */
+    desktop: v.optional(v.boolean()),
     /** Accessibility input always needs the owner's decision, even if the chat switches to Full. */
     phoneInput: v.optional(v.boolean()),
     runnerId: v.id("runners"),

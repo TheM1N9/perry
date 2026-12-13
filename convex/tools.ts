@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { desktopTools } from "./lib/desktop";
 import { createTool, type ToolCtx } from "./lib/agent";
 import type { PerryPick } from "./lib/routing";
 import { z } from "zod";
@@ -2053,6 +2054,8 @@ const interactive_update = createTool({
 });
 
 export const ALL_TOOLS = {
+  ...desktopTools,
+  look_at_screen: desktopTools.screenshot,
   register_worker: createTool({
     description: "Before launching an external CLI worker, register its completion webhook. Returns the exact perry notify command with a scoped token and event id; append it as the worker's final step after writing its result file. Reports return to this chat, or the owner's main channel if it is deleted. Never use a timer or folder-watch reporting job for worker completion. Tokens expire after seven days; treat the command as a credential.",
     inputSchema: z.object({ name: z.string().min(1).max(200), result: z.string().min(1).max(4096).describe("Absolute result file path, written before notification."), ask: z.string().max(2000).optional() }),
