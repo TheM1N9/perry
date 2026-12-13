@@ -61,7 +61,7 @@ const sources: Record<string, string> = {
   "meeting-brief": "Meeting previews", brief: "Daily briefs", engine: "Engine updates",
   connector: "App connections", computer: "Computer updates", job: "Schedule updates",
 };
-const fallback: Record<NoticeClass, string> = { news: "Good news", headsUp: "Other heads-ups", health: "Problems", brief: "Daily briefs" };
+const fallback: Record<NoticeClass, string> = { news: "Good news", headsUp: "Other heads-ups", health: "Problems", brief: "Daily briefs", recap: "Weekly recaps" };
 function sourceOf(key: string) {
   const prefix = key.split(":", 1)[0];
   return Object.prototype.hasOwnProperty.call(sources, prefix) ? prefix : "other";

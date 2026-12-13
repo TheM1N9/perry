@@ -7,6 +7,7 @@ import { ownerClock, zoneOf } from "./jobs";
 import { clip } from "./lib/plain";
 import { noticeOn } from "./lib/notices";
 import { pendingOwnerQuestions } from "./questions";
+import { weekly } from "./recap";
 import { briefOf } from "./todos";
 
 /**
@@ -27,13 +28,19 @@ export const sweep = internalMutation({
   returns: v.null(),
   handler: async (ctx) => {
     const install = await ctx.db.query("installation").first();
-    if (!install || install.paused?.at || !noticeOn(install.notices, "brief")) return null;
+    if (!install || install.paused?.at) return null;
+    const daily = noticeOn(install.notices, "brief");
+    const recap = noticeOn(install.notices, "recap");
+    if (!daily && !recap) return null;
     const timezone = zoneOf(install);
     const now = Date.now();
     const today = new Date(now).toLocaleDateString("en-CA", { timeZone: timezone });
-    if (install.briefDay === today) return null;
+    if (install.briefDay === today && !recap) return null;
     const late = minutes(ownerClock(timezone, now)) - minutes(briefTime(install, await ctx.db.query("rhythm").first()));
     if (late < 0) return null;
+    // Last week is still useful after lunch, even when today's brief would be stale.
+    if (recap) await weekly(ctx, install, now);
+    if (!daily || install.briefDay === today) return null;
     // One a day: this day is spoken for, whether or not there is anything to say, and a brief more than a few hours late (the computer was off) is let go.
     await ctx.db.patch(install._id, { briefDay: today });
     if (late * 60_000 > LATE_MS) return null;
