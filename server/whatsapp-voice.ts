@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { HOME } from "../runner/home";
 import { killTree } from "../lib/kill-tree";
 
-export async function transcribeWhatsAppVoice(audio: Buffer, signal: AbortSignal, options: { language: string; model: string }): Promise<string> {
+export async function transcribeWhatsAppVoice(audio: Buffer, signal: AbortSignal, options: { language: string; model: string; vocabulary?: string }): Promise<string> {
   signal.throwIfAborted();
   if (audio.length > 25 * 1024 * 1024) throw new Error("Automatic voice transcription is limited to 25 MB; the original audio remains attached.");
   const cache = join(HOME, "whatsapp", "transcripts");
@@ -40,6 +40,6 @@ export async function transcribeWhatsAppVoice(audio: Buffer, signal: AbortSignal
     });
     child.once("exit", () => { cleanup(); if (failure) fail(failure); else if (result === undefined) fail(new Error("Local transcription ended without a transcript.")); else done(result); });
     if (signal.aborted) abort();
-    else child.send({ audio: audio.toString("base64") }, error => { if (error) { failure = error; killTree(child); } });
+    else child.send({ vocabulary: options.vocabulary, audio: audio.toString("base64") }, error => { if (error) { failure = error; killTree(child); } });
   });
 }

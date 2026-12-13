@@ -1,3 +1,4 @@
+import { answerSlot, proposeAnswer } from "./writing";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -159,7 +160,7 @@ export const add = internalMutation({
     refused: v.optional(v.string()),
     /** Saved with secrets left out: what was left out, for Perry to tell the owner (issue #137). */
     leftOut: v.optional(v.string()),
-    /** Legacy proposal receipts; new imported instructions save as reference data. */
+    /** An answer preference awaiting owner confirmation. */
     proposed: v.optional(v.id("brainProposals")),
     /** It went in a project's Journey, which every chat of the owner's reads. */
     journey: v.optional(v.boolean()),
@@ -181,6 +182,12 @@ export const add = internalMutation({
     const sources = [...(args.basedOn ?? []), ...(args.by === "job" ? args.supersedes ?? [] : [])].flatMap((raw) => { const id = ctx.db.normalizeId("memories", raw); return id ? [id] : []; });
     const fromOutside = args.by !== "owner" && (args.origin === "tool" || theirs || (await Promise.all(sources.map((id) => ctx.db.get(id)))).some((line) => line?.origin === "tool"));
     const origin = fromOutside ? "tool" as const : args.origin;
+    const slot = args.by !== "owner" && !fromOutside && !args.projectId && !args.conversationId
+      ? answerSlot(text, args.tags, kind === "profile" || args.type === "preference") : undefined;
+    if (slot) {
+      const proposed = await proposeAnswer(ctx, slot, text, args.by === "job" ? "job" : "assistant");
+      return { proposed, duplicate: !proposed, superseded: 0, refused: proposed ? undefined : "No new answer preference was proposed." };
+    }
     // Imported instructions are saved as reference data, never as the owner's standing preferences.
     if (fromOutside && !theirs && (kind === "profile" || args.type === "preference" || /^preferences?$/i.test(args.section?.trim() ?? "") || standingLike(text))) {
       kind = "core";
@@ -233,6 +240,9 @@ export const add = internalMutation({
       for (let hops = 0; memory?.supersededBy && hops < 50; hops++) memory = await ctx.db.get(memory.supersededBy);
       // A line of one of the owner's other pages changes with its page, never by a memory replacing it.
       if (memory && !isPageLine(memory) && !replaced.some((other) => other._id === memory!._id)) replaced.push(memory);
+    }
+    if (args.by !== "owner" && replaced.some(memory => memory.answerSlot)) {
+      return { duplicate: false, superseded: 0, refused: "Only the owner can replace confirmed answer preferences." };
     }
     if (replaced.some(memory => memory.projectId !== (place.kind === "journey" ? undefined : args.projectId) || memory.conversationId !== args.conversationId)) {
       return { duplicate: false, superseded: 0, refused: "Nothing was replaced: the old memory is visible in a different scope. Keep a shared correction in scope everywhere, or save a separate project/chat fact without supersedes." };
@@ -1020,7 +1030,7 @@ export const removeMany = internalMutation({
       }
       const doc = await ctx.db.get(id);
       // A line of one of the owner's other pages goes by changing its page, not from here.
-      if (!doc || !seen(doc) || isPageLine(doc)) {
+      if (!doc || !seen(doc) || isPageLine(doc) || (args.chat && doc.answerSlot)) {
         missing.push(raw);
         continue;
       }

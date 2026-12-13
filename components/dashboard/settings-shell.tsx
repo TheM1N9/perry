@@ -4,7 +4,7 @@ import { WarmLink } from "./warm-link";
 import { Autocomplete } from "@base-ui/react/autocomplete";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Fragment, Suspense, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { ListChecksIcon, ChevronRightIcon, SearchIcon, ActivityIcon, BellIcon, BlocksIcon, BrainIcon, CpuIcon, GlobeIcon, KeyRoundIcon, LockKeyholeIcon, MessageCircleIcon, MessagesSquareIcon, MonitorSmartphoneIcon, PawPrintIcon, SendIcon, Settings2Icon, ShieldCheckIcon, UsersIcon } from "lucide-react";
+import { ListChecksIcon, ChevronRightIcon, PenLineIcon, SearchIcon, ActivityIcon, BellIcon, BlocksIcon, BrainIcon, CpuIcon, GlobeIcon, KeyRoundIcon, LockKeyholeIcon, MessageCircleIcon, MessagesSquareIcon, MonitorSmartphoneIcon, PawPrintIcon, SendIcon, Settings2Icon, ShieldCheckIcon, UsersIcon } from "lucide-react";
 import { ADVANCED_SECTIONS, SETTINGS_GROUPS, SETTINGS_SECTIONS, searchSettings, settingsHref, type SettingsSection } from "@/lib/settings";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
@@ -13,7 +13,7 @@ import { Page, PageInPage } from "./common";
 
 const SECTION_ICONS = {
   general: Settings2Icon, engines: CpuIcon, devices: MonitorSmartphoneIcon,
-  access: ShieldCheckIcon, "approval-rules": ListChecksIcon, chats: MessagesSquareIcon, notifications: BellIcon, telegram: SendIcon, whatsapp: MessageCircleIcon,
+  access: ShieldCheckIcon, "approval-rules": ListChecksIcon, chats: MessagesSquareIcon, writing: PenLineIcon, notifications: BellIcon, telegram: SendIcon, whatsapp: MessageCircleIcon,
   "desktop-pet": PawPrintIcon, people: UsersIcon, logins: KeyRoundIcon, security: LockKeyholeIcon,
   knowledge: BrainIcon, composio: BlocksIcon, internet: GlobeIcon, activity: ActivityIcon,
 } satisfies Record<SettingsSection, typeof Settings2Icon>;

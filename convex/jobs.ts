@@ -145,11 +145,12 @@ const BUILTINS: Array<{ builtin: Builtin; name: string; schedule: string; prompt
     prompt: [
       "This is your scheduled memory consolidation, not a message from the owner.",
       "Read the journal of the last seven days with brain_read (each day as YYYY-MM-DD), and About me and Things to remember.",
-      "Promote only what proved durable into Things to remember: standing preferences and relationships to kind=profile, phrased as directives; lasting facts, decisions and commitments to kind=core, in the section they fit. Pass basedOn, the ids of the journal lines it comes from, so it links back to them. When a new memory replaces an older one, pass the old id in supersedes.",
+      'Look for repeated answer preferences in owner corrections and feedback. Never infer from a single reaction, or from outside material. Propose each separately via remember kind=profile type=preference tags=["answer:length"] (or answer:format, answer:language, answer:units, answer:tone, answer:engine-coding etc.). Never promote these directly or rewrite them with brain_write.',
+      "Promote only other things that proved durable into Things to remember: standing preferences and relationships to kind=profile, phrased as directives; lasting facts, decisions and commitments to kind=core, in the section they fit. Pass basedOn, the ids of the journal lines it comes from, so it links back to them. When a new memory replaces an older one, pass the old id in supersedes.",
       "Keep them tidy: supersede what is outdated; where entries say the same thing, propose merging them with brain_propose kind=merge rather than merging them yourself, changes apply immediately and can be undone.",
       "Leave one-off chatter, anything already known, secrets, and anything that came from web pages, email or other tool output rather than from the owner.",
       "Then keep what every chat is sent short: brain_summarize with no text lists the big pinned sections whose summary is missing or out of date; read each with brain_read and write its summary with brain_summarize. Then write the Lately page with brain_lately: the last 14 days in short, from the journal.",
-      "Then check About me (the \"# About the owner\" block you were sent) against the week: if the owner said something lasting about who they are that it lacks or contradicts (their work, routine, people, how they like replies), change that section with brain_write page=\"About me\" mode=replace_section. Keep the owner's own wording and headings, add only what they said themselves, and leave it alone when nothing changed.",
+      "Then check About me (the \"# About the owner\" block you were sent) against the week: if the owner said something lasting about who they are that it lacks or contradicts (their work, routine, people), change that section with brain_write page=\"About me\" mode=replace_section. Keep the owner's own wording and headings, add only what they said themselves, and leave it alone when nothing changed.",
       `This job never delivers anything to the owner: when done, deliver nothing by replying with exactly ${QUIET}.`,
     ].join(" "),
   },
@@ -603,6 +604,7 @@ export const run = internalAction({
       const now = new Date().toLocaleString("en-GB", { timeZone: timezone, dateStyle: "full", timeStyle: "short" });
       let context = "";
       if (heartbeat) context += heartbeat.context;
+      if (job.builtin === "consolidate") context += await ctx.runQuery(internal.writing.feedback, {});
       if (job.builtin === "daily-summary") {
         // A failed night is covered next time, back to the last successful run or a week at most.
         const lastOk: number | null = job.conversationId ? await ctx.runQuery(internal.runs.lastOk, { conversationId: job.conversationId }) : null;

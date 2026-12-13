@@ -165,6 +165,7 @@ import type * as whatsappInbox from "../whatsappInbox.js";
 import type * as work from "../work.js";
 import type * as workers from "../workers.js";
 import type * as workspace from "../workspace.js";
+import type * as writing from "../writing.js";
 
 import type { ApiFromModules, FilterApi, FunctionReference } from "convex/server";
 
@@ -331,6 +332,7 @@ declare const fullApi: ApiFromModules<{
   work: typeof work;
   workers: typeof workers;
   workspace: typeof workspace;
+  writing: typeof writing;
 }>;
 
 /** Functions the dashboard, the runner and scripts can call, e.g. `api.dashboard.getChat`. */
