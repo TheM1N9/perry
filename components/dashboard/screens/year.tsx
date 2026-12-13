@@ -62,7 +62,7 @@ function StoryBody({ story }: { story: Story }) {
       {people.length > 0 && <section>
         <h2 className="font-semibold">People you worked with most</h2>
         <ul className="mt-4 space-y-3">{people.map(p => <li key={p.id}>
-          <Link href={`/people/${p.id}`} className="group flex items-center gap-3">
+          <Link href={`/settings/people/${p.id}`} className="group flex items-center gap-3">
             <span className="grid size-9 shrink-0 place-items-center rounded-full bg-muted" aria-hidden>{p.name[0]?.toUpperCase()}</span>
             <div className="min-w-0 text-sm">
               <p className="truncate font-medium group-hover:underline">{p.name}</p>

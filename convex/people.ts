@@ -21,6 +21,18 @@ const searchable = (name: string, p: Profile) => [name, ...p.aliases, p.company,
 const enabled = async (ctx: QueryCtx) => (await ctx.db.query("installation").first())?.learnPeople !== false;
 const MAX_LINKS = 12;
 
+// Addresses no person reads or writes from: no-reply and notification senders, bounces, role inboxes and bots.
+const ROLE = /^(?:mailer-?daemon|postmaster|bounces?|notifications?|notify|alerts?|news(?:letters?)?|digest|updates?|automated|robot|bot|daemon|system|calendar-?notification|invitations?|support|help|info|hello|team|squad|marketing|billing|receipts?|orders?|feedback|security|accounts?|admin|reply|service|members?|community|events?)(?:[-_.+].*)?$/;
+const SENDER_HOST = /^(?:bounces?|e?mails?|em\d*|mailer|news(?:letters?)?|notifications?|notify|updates|marketing|send(?:er)?|mg|sg|mta|replies)\./;
+
+/** Mail sent by a machine rather than a person: Perry never learns these as people, and hides ones learned before. */
+export function automated(email?: string, name = "") {
+  if (/\[bot\]$|\bbot$/i.test(name.trim())) return true;
+  if (!email) return false;
+  const [local, host = ""] = email.toLowerCase().split("@");
+  return /no-?reply|do-?not-?reply/.test(email.toLowerCase()) || ROLE.test(local) || SENDER_HOST.test(host);
+}
+
 function identity(label: string, address?: string): Facts {
   const parts = label.match(/^(.*?)\s*<([^<>]+)>$/);
   const email = emailsOf([address || parts?.[2] || label])[0]?.toLowerCase();
@@ -74,7 +86,7 @@ async function suppressed(ctx: QueryCtx, key: string) {
 }
 
 async function learn(ctx: MutationCtx, f: Facts, scope: string, update?: (profile: Profile) => void) {
-  if (!f.name || /^(?:you|me|them|others?|speaker ?\d+)$/i.test(f.name)) return;
+  if (!f.name || /^(?:you|me|them|others?|speaker ?\d+)$/i.test(f.name) || automated(f.email, f.name)) return;
   const externalId = keyOf(f, scope);
   const existing = await exact(ctx, externalId);
   // Do not suppress a different address or company just because it has
@@ -200,7 +212,7 @@ const vParty = v.object({ name: v.string(), email: v.string() });
 export const mail = internalMutation({
   args: { account: v.string(), messages: v.array(v.object({
     id: v.string(), thread: v.string(), at: v.number(), subject: v.string(), sent: v.boolean(), inbox: v.boolean(),
-    from: v.array(vParty), to: v.array(vParty),
+    from: v.array(vParty), to: v.array(vParty), bulk: v.optional(v.boolean()),
   })) },
   handler: async (ctx, { account, messages }) => {
     if (!await enabled(ctx)) return;
@@ -210,6 +222,7 @@ export const mail = internalMutation({
     for (const m of messages.slice(0, 30)) {
       const sent = m.sent || m.from.some(p => own.has(p.email));
       if (!known && !sent && !m.inbox) continue; // No reliable direction, so the sender could be the owner.
+      if (m.bulk && !sent) continue; // A newsletter, list or notification: no one wrote it to the owner.
       const id = digest(JSON.stringify([account, m.id]));
       const thread = digest(JSON.stringify([account, m.thread]));
       for (const party of [...m.from, ...m.to].slice(0, 20)) {
@@ -239,7 +252,18 @@ function describe(group: Person[]) {
   return {
     id: first._id, name: first.name, aliases, emails, company: field("company"), role: field("role"), birthday: field("birthday"),
     last: Math.max(mail[0]?.at ?? 0, meetings[0]?.at ?? 0), count: meetings.length + mail.length, meetings, mail,
+    hidden: hidden(group, meetings.length, mail),
   };
+}
+
+/**
+ * Not someone the owner knows, so the directory leaves them out: every address is a machine's, or all there is
+ * of them is mail they sent, never answered and with no meeting. One the owner edited or merged always shows.
+ */
+function hidden(group: Person[], meetings: number, mail: Profile["mail"]) {
+  if (group.length > 1 || group[0].person.edited) return false;
+  const { person, name } = group[0];
+  return automated(person.email, name) || (!meetings && mail.length > 0 && !mail.some(item => item.sent));
 }
 
 type PromiseView = { text: string; mine: boolean; done: boolean; meeting: Id<"meetings"> };
@@ -311,7 +335,7 @@ async function search(ctx: QueryCtx, text: string, limit: number) {
   const matches = new Map<ContactId, Person>();
   const words = norm(text).split(/\s+/);
   for (const row of rows) {
-    if (!isPerson(row) || !words.every(w => row.personSearch?.toLowerCase().includes(w))) continue;
+    if (!isPerson(row) || !words.every(w => row.personSearch?.toLowerCase().includes(w)) || automated(row.person.email, row.name)) continue;
     const parent = await root(ctx, row);
     if (parent) matches.set(parent._id, parent);
     if (matches.size >= limit) break;
@@ -338,10 +362,8 @@ export const known = query({
     assertDashboardKey(key);
     const result = await ctx.db.query("contacts").withIndex("by_people", q =>
       q.eq("channel", "people").eq("mergedInto", undefined)).order("desc").paginate(paginationOpts);
-    return { ...result, page: await Promise.all(result.page.filter(isPerson).map(async row => {
-      const { id, name, aliases, emails, company, role, birthday } = describe(await family(ctx, row));
-      return { id, name, aliases, emails, company, role, birthday };
-    })) };
+    const page = await Promise.all(result.page.filter(isPerson).map(async row => describe(await family(ctx, row))));
+    return { ...result, page: page.filter(p => !p.hidden).map(({ id, name, aliases, emails, company, role, birthday }) => ({ id, name, aliases, emails, company, role, birthday })) };
   },
 });
 
@@ -350,12 +372,24 @@ export const list = query({
   handler: async (ctx, args) => {
     assertDashboardKey(args.key);
     const limit = Math.min(500, Math.max(1, Math.floor(args.limit)));
-    const rows = args.search.trim() ? await search(ctx, args.search.trim(), Math.min(limit + 1, 100)) :
-      (await ctx.db.query("contacts").withIndex("by_people", q => q.eq("channel", "people").eq("mergedInto", undefined)).order("desc").take(limit + 1)).filter(isPerson);
-    return { learning: await enabled(ctx), more: rows.length > limit, rows: await Promise.all(rows.slice(0, limit).map(async row => {
-      const { name, id, emails, company, role, last } = describe(await family(ctx, row));
-      return { name, id, emails, company, role, last };
-    })) };
+    const shown: Array<ReturnType<typeof describe>> = [];
+    if (args.search.trim()) {
+      for (const row of await search(ctx, args.search.trim(), 100)) {
+        const person = describe(await family(ctx, row));
+        if (!person.hidden) shown.push(person);
+        if (shown.length > limit) break;
+      }
+    } else {
+      // Read past the hidden ones, within a bound, so a page is full however many newsletters came first.
+      let read = 0;
+      for await (const row of ctx.db.query("contacts").withIndex("by_people", q => q.eq("channel", "people").eq("mergedInto", undefined)).order("desc")) {
+        if (shown.length > limit || ++read > limit * 10 + 500) break;
+        if (!isPerson(row)) continue;
+        const person = describe(await family(ctx, row));
+        if (!person.hidden) shown.push(person);
+      }
+    }
+    return { learning: await enabled(ctx), more: shown.length > limit, rows: shown.slice(0, limit).map(({ name, id, emails, company, role, last }) => ({ name, id, emails, company, role, last })) };
   },
 });
 
@@ -461,14 +495,15 @@ export async function peopleOfYear(ctx: QueryCtx, from: number, until: number) {
   const within = ({ at }: { at: number }) => at >= from && at < until;
   // Descending by parent puts all merged identities before roots (no parent). Hold only the
   // matching edge ids of those aliases until their root arrives, never mail subjects or whole profiles.
-  const aliases = new Map<ContactId, { meetings: Set<Id<"meetings">>; mail: Set<string> }>();
+  const aliases = new Map<ContactId, { meetings: Set<Id<"meetings">>; mail: Set<string>; wrote: boolean; merged: boolean }>();
   for await (const row of ctx.db.query("contacts").withIndex("by_people", q => q.eq("channel", "people")).order("desc")) {
     if (!isPerson(row)) continue;
     const id = row.mergedInto ?? row._id;
-    const edges = aliases.get(id) ?? { meetings: new Set<Id<"meetings">>(), mail: new Set<string>() };
+    const edges = aliases.get(id) ?? { meetings: new Set<Id<"meetings">>(), mail: new Set<string>(), wrote: false, merged: false };
     for (const m of row.person.meetings) if (within(m)) edges.meetings.add(m.id);
-    for (const m of row.person.mail) if (within(m)) edges.mail.add(m.id);
+    for (const m of row.person.mail) if (within(m)) { edges.mail.add(m.id); edges.wrote ||= m.sent; }
     if (row.mergedInto) {
+      edges.merged = true;
       aliases.set(id, edges);
       continue;
     }
@@ -476,6 +511,8 @@ export async function peopleOfYear(ctx: QueryCtx, from: number, until: number) {
     const meetings = edges.meetings.size;
     const messages = edges.mail.size;
     if (!meetings && !messages) continue;
+    // As in the directory: not a machine, and not only mail the owner never answered.
+    if (!edges.merged && !row.person.edited && (automated(row.person.email, row.name) || (!meetings && !edges.wrote))) continue;
     top.push({ id: row._id, name: row.name, meetings, messages });
     top.sort((a, b) => b.meetings + b.messages - a.meetings - a.messages || a.name.localeCompare(b.name));
     if (top.length > 3) top.pop();

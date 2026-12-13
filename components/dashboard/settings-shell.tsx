@@ -3,8 +3,8 @@
 import { WarmLink } from "./warm-link";
 import { Autocomplete } from "@base-ui/react/autocomplete";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Fragment, Suspense, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { ListChecksIcon, ChevronRightIcon, PenLineIcon, SearchIcon, ActivityIcon, ClockIcon, BellIcon, BlocksIcon, BrainIcon, CpuIcon, GlobeIcon, KeyRoundIcon, LockKeyholeIcon, MessageCircleIcon, MessagesSquareIcon, MonitorSmartphoneIcon, PawPrintIcon, SendIcon, Settings2Icon, ShieldCheckIcon, UsersIcon } from "lucide-react";
+import { Suspense, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { HeadphonesIcon, ChevronRightIcon, PenLineIcon, SearchIcon, ActivityIcon, ClockIcon, BellIcon, BlocksIcon, BrainIcon, CpuIcon, GlobeIcon, KeyRoundIcon, LockKeyholeIcon, MessageCircleIcon, MessagesSquareIcon, MonitorSmartphoneIcon, PawPrintIcon, SendIcon, Settings2Icon, ShieldCheckIcon, UsersIcon } from "lucide-react";
 import { ADVANCED_SECTIONS, SETTINGS_GROUPS, SETTINGS_SECTIONS, searchSettings, settingsHref, type SettingsSection } from "@/lib/settings";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
@@ -13,16 +13,10 @@ import { Page, PageInPage } from "./common";
 
 const SECTION_ICONS = {
   general: Settings2Icon, engines: CpuIcon, devices: MonitorSmartphoneIcon,
-  access: ShieldCheckIcon, "approval-rules": ListChecksIcon, chats: MessagesSquareIcon, writing: PenLineIcon, notifications: BellIcon, rhythm: ClockIcon, telegram: SendIcon, whatsapp: MessageCircleIcon,
+  access: ShieldCheckIcon, chats: MessagesSquareIcon, meetings: HeadphonesIcon, writing: PenLineIcon, notifications: BellIcon, rhythm: ClockIcon, telegram: SendIcon, whatsapp: MessageCircleIcon,
   "desktop-pet": PawPrintIcon, people: UsersIcon, logins: KeyRoundIcon, security: LockKeyholeIcon,
   knowledge: BrainIcon, composio: BlocksIcon, internet: GlobeIcon, activity: ActivityIcon,
 } satisfies Record<SettingsSection, typeof Settings2Icon>;
-
-/** Pages of their own that Settings also lists, so Brain and Apps & skills are found here as well as in the You menu. */
-const ELSEWHERE = { label: "Memory and apps", pages: [
-  { href: "/brain", label: "Brain", icon: BrainIcon },
-  { href: "/apps/connectors", label: "Apps & skills", icon: BlocksIcon },
-] };
 
 /**
  * Settings, one page: its sections in groups down the left, and the one open
@@ -118,35 +112,17 @@ function SectionNav({ current }: { current?: string }) {
   return (
     <nav ref={nav} aria-label="Settings" className="max-lg:hidden" onKeyDown={move}>
       <div className="grid gap-4">
-        {SETTINGS_GROUPS.map((group, index) => {
+        {SETTINGS_GROUPS.map((group) => {
           const id = `settings-group-${group.label.toLowerCase().replace(/\W+/g, "-")}`;
           const sections = group.sections.filter((section) => !ADVANCED_SECTIONS.has(section.slug));
           if (!sections.length) return null;
           return (
-            <Fragment key={group.label}>
-            <div>
+            <div key={group.label}>
               <p id={id} className="mb-1 px-2 text-xs font-medium text-muted-foreground">{group.label}</p>
               <ul aria-labelledby={id} className="grid gap-0.5">
                 {sections.map((section) => <SectionLink key={section.slug} slug={section.slug} label={section.label} current={current} className={link} />)}
               </ul>
             </div>
-            {/* Right under Workspace, where it is seen without scrolling. */}
-            {index === 0 && (
-              <div>
-                <p id="settings-group-elsewhere" className="mb-1 px-2 text-xs font-medium text-muted-foreground">{ELSEWHERE.label}</p>
-                <ul aria-labelledby="settings-group-elsewhere" className="grid gap-0.5" data-settings-elsewhere>
-                  {ELSEWHERE.pages.map((page) => (
-                    <li key={page.href}>
-                      <WarmLink href={page.href} className={link}>
-                        <page.icon aria-hidden className="size-4 shrink-0 stroke-[1.75]" />
-                        {page.label}
-                      </WarmLink>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-            </Fragment>
           );
         })}
         {/* The rarely changed ones, folded: one click, and open by itself while one of them is shown. */}
@@ -224,8 +200,8 @@ function SectionSwitcher({ current }: { current?: string }) {
   const router = useRouter();
   return (
     <div className="mb-6 lg:hidden">
-      <Select modal={false} items={[...SETTINGS_SECTIONS.map((section) => ({ value: section.slug, label: section.label })), ...ELSEWHERE.pages.map((page) => ({ value: page.href, label: page.label }))]} value={current ?? null}
-        onValueChange={(value) => { if (value && value !== current) router.push(value.startsWith("/") ? value : `/settings/${value}`); }}>
+      <Select modal={false} items={SETTINGS_SECTIONS.map((section) => ({ value: section.slug, label: section.label }))} value={current ?? null}
+        onValueChange={(value) => { if (value && value !== current) router.push(`/settings/${value}`); }}>
         <SelectTrigger aria-label="Settings section" className="min-h-11 w-full"><SelectValue placeholder="Choose a section" /></SelectTrigger>
         <SelectContent>
           {SETTINGS_GROUPS.map((group) => (
@@ -237,10 +213,6 @@ function SectionSwitcher({ current }: { current?: string }) {
               })}
             </SelectGroup>
           ))}
-          <SelectGroup>
-            <SelectLabel>{ELSEWHERE.label}</SelectLabel>
-            {ELSEWHERE.pages.map((page) => <SelectItem key={page.href} value={page.href} className="min-h-11"><page.icon aria-hidden className="size-4" />{page.label}</SelectItem>)}
-          </SelectGroup>
         </SelectContent>
       </Select>
     </div>
