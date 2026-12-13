@@ -20,7 +20,7 @@ const PARTITION = "persist:perry-desktop";
 const DEFAULT_SIZE = { width: 1280, height: 840 };
 const MIN_SIZE = { width: 480, height: 400 };
 const SAVE_AFTER_MS = 500;
-/** What the dashboard may use: the microphone for voice, and the clipboard. */
+/** What the dashboard may use: the microphone, camera and clipboard. */
 const PERMISSIONS = new Set(["media", "clipboard-read", "clipboard-sanitized-write", "fullscreen", "notifications"]);
 
 /**
@@ -124,10 +124,12 @@ export function mainWindow({ state, base, icon, onError, onClosed, onLoadFailed,
   const allowed = (permission, url) => PERMISSIONS.has(permission) && origin(url) === origin(base());
   partition.setPermissionRequestHandler((_contents, permission, callback, details) => {
     if (!allowed(permission, details.requestingUrl)) { callback(false); return; }
-    // The microphone for the first time on a Mac (Riff's dictation, voice notes): macOS asks the person, once, for
-    // the whole app, rather than the page being told no without anyone being asked.
-    if (permission === "media" && process.platform === "darwin" && details.mediaTypes?.includes("audio") && systemPreferences.getMediaAccessStatus("microphone") === "not-determined") {
-      systemPreferences.askForMediaAccess("microphone").then(callback, () => callback(false));
+    // Ask macOS only for the devices requested by this page. Perry Live opens the camera separately.
+    if (permission === "media" && process.platform === "darwin") {
+      const devices = (details.mediaTypes ?? []).flatMap(type => type === "audio" ? ["microphone"] : type === "video" ? ["camera"] : []);
+      Promise.all(devices.map(device => systemPreferences.getMediaAccessStatus(device) === "not-determined"
+        ? systemPreferences.askForMediaAccess(device) : systemPreferences.getMediaAccessStatus(device) === "granted"))
+        .then(results => callback(results.every(Boolean)), () => callback(false));
       return;
     }
     callback(true);

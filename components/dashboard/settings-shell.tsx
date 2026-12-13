@@ -15,7 +15,7 @@ const SECTION_ICONS = {
   general: Settings2Icon, engines: CpuIcon, devices: MonitorSmartphoneIcon,
   access: ShieldCheckIcon, "approval-rules": ListChecksIcon, chats: MessagesSquareIcon, writing: PenLineIcon, notifications: BellIcon, telegram: SendIcon, whatsapp: MessageCircleIcon,
   "desktop-pet": PawPrintIcon, people: UsersIcon, logins: KeyRoundIcon, security: LockKeyholeIcon,
-  composio: BlocksIcon, internet: GlobeIcon, activity: ActivityIcon,
+  knowledge: BrainIcon, composio: BlocksIcon, internet: GlobeIcon, activity: ActivityIcon,
 } satisfies Record<SettingsSection, typeof Settings2Icon>;
 
 /** Pages of their own that Settings also lists, so Brain and Apps & skills are found here as well as in the You menu. */

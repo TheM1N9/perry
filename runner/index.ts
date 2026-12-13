@@ -337,7 +337,7 @@ async function main() {
         // With the newest release known and the command that updates it; never waiting to look it up.
         .then(withVersions)
         // Whether chats with other people may run on it (runner/engine.ts): the server sends them only to those that can.
-        .then((status): EngineStatus => ({ ...status, guestLockdown: engine.capabilities.guestLockdown }))
+        .then((status): EngineStatus => ({ ...status, images: engine.capabilities.images, audio: engine.capabilities.audio, guestLockdown: engine.capabilities.guestLockdown }))
         // Its desktop app, found by a file check (runner/apps.ts).
         .then((status): EngineStatus => { const app = appOf(engine.kind); return app ? { ...status, app } : status; });
     }));
@@ -784,7 +784,7 @@ async function main() {
       console.log(dim("  This computer's connection changed; restarting to use it."));
       process.exit(0);
     }
-  }, 5_000);
+  }, 30_000);
   configWatch.unref?.();
 
   const heartbeat = setInterval(() => {
@@ -1682,7 +1682,7 @@ ${text}` } : asked;
   };
   watch(api.meetings.pendingFollowUps, { token }, () => { void draftFollowUps(); });
   // Also retry when an engine signed in after the pending query last changed.
-  const meetingPoll = setInterval(() => { void writeMeetings(); void draftFollowUps(); }, 60_000);
+  const meetingPoll = setInterval(() => { void writeMeetings(); void draftFollowUps(); }, 5 * 60_000);
 
   const stop = async () => {
     subscriptionsStopped = true;

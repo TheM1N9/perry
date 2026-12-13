@@ -122,6 +122,8 @@ export type EngineCapabilities = {
   sandbox: Partial<Record<NodeJS.Platform, readonly Access[]>>;
   /** It takes images as input. */
   images: boolean;
+  /** The active engine explicitly advertised inline audio prompt support. */
+  audio?: boolean;
   /** A session can change model between turns. */
   modelSwitchInSession: boolean;
   /** How much of its token use it reports. */
@@ -170,6 +172,8 @@ export type EngineStatus = {
   update?: string;
   /** capabilities.guestLockdown, as the runner reports it with the status. */
   guestLockdown?: boolean;
+  images?: boolean;
+  audio?: boolean;
   /** The ways in the owner picks from in Settings, when there are several (login's `method`). */
   methods?: Array<{ id: string; label: string }>;
   /** The engine's desktop app found on this computer (runner/apps.ts), as it is named there. */
