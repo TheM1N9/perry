@@ -2,7 +2,7 @@ import { v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
 import { mutation, query } from "./_generated/server";
 import { assertDashboardKey } from "./lib/auth";
-import { NOTICE, NOTICE_CLASSES, noticeLive, SHOWN_FOR_MS, vNoticeActions, vNoticeClass, type NoticeAction, type NoticeClass } from "./lib/notices";
+import { NOTICE, NOTICE_CLASSES, noticeLive, SHOWN_FOR_MS, vNoticeActions, vNoticeClass, vRecap, type NoticeAction, type NoticeClass } from "./lib/notices";
 
 /**
  * Perry's own notices (notify.notice) as the screens show them: the dashboard, the pet and the phone each list what is
@@ -10,7 +10,7 @@ import { NOTICE, NOTICE_CLASSES, noticeLive, SHOWN_FOR_MS, vNoticeActions, vNoti
  * until the problem is over, the owner puts it away, or its time passes. Read from the same `sent` records the push
  * reads its words from, so there is no second copy of any notice.
  */
-export type OpenNotice = { id: Doc<"sent">["_id"]; kind: NoticeClass; text: string; at: number; actions: NoticeAction[] };
+export type OpenNotice = { id: Doc<"sent">["_id"]; kind: NoticeClass; recap?: Doc<"sent">["recap"]; text: string; at: number; actions: NoticeAction[] };
 
 const MOST_SHOWN = 4;
 /** Read more than are shown: a notice also has a record for each push and messaging copy, and some are settled or put away. */
@@ -18,7 +18,7 @@ const READ_EACH = 60;
 
 export const open = query({
   args: { key: v.string() },
-  returns: v.array(v.object({ id: v.id("sent"), kind: vNoticeClass, text: v.string(), at: v.number(), actions: vNoticeActions })),
+  returns: v.array(v.object({ id: v.id("sent"), kind: vNoticeClass, recap: v.optional(vRecap), text: v.string(), at: v.number(), actions: vNoticeActions })),
   handler: async (ctx, args): Promise<OpenNotice[]> => {
     assertDashboardKey(args.key);
     const now = Date.now();
@@ -27,7 +27,7 @@ export const open = query({
       // Only a record of the notice itself, not the copy that went to a messaging app; and only the last few days of it.
       const rows = await ctx.db.query("sent").withIndex("by_notice", (q) => q.eq("noticeClass", kind).gte("createdAt", now - SHOWN_FOR_MS[kind])).order("desc").take(READ_EACH);
       for (const row of rows) {
-        if (row.fromId?.startsWith(NOTICE) && await noticeLive(ctx, row, now)) found.push({ id: row._id, kind, text: row.text, at: row.createdAt, actions: row.actions ?? [] });
+        if (row.fromId?.startsWith(NOTICE) && await noticeLive(ctx, row, now)) found.push({ id: row._id, kind, recap: row.recap, text: row.text, at: row.createdAt, actions: row.actions ?? [] });
       }
     }
     return found.sort((a, b) => b.at - a.at).slice(0, MOST_SHOWN);

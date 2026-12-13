@@ -7,7 +7,7 @@ import { anonymousBytes } from "../lib/process-memory";
 import { embedderReady } from "./lib/embed";
 import { isRunnable, parseModelKey, RUNNABLE_ENGINES, type EngineKind } from "./lib/engines";
 import { vAccess, vChannel, vEngine } from "./schema";
-import { vNotices } from "./lib/notices";
+import { SHOWN_FOR_MS, vNotices } from "./lib/notices";
 
 /**
  * Who owns this install, and how they proved it.
@@ -431,6 +431,11 @@ export const setNotices = internalMutation({
   handler: async (ctx, args) => {
     const install = await read(ctx);
     if (!install) throw new ArgumentError("Run pnpm run setup first.");
+    // Withdraw a waiting phone push and the visible card as soon as the owner switches recaps off.
+    if (args.notices?.recap === false) {
+      const recent = ctx.db.query("sent").withIndex("by_notice", q => q.eq("noticeClass", "recap").gte("createdAt", Date.now() - SHOWN_FOR_MS.recap)).collect();
+      for (const row of await recent) if (!row.dismissedAt) await ctx.db.patch(row._id, { dismissedAt: Date.now() });
+    }
     if (args.briefAt !== undefined && !/^([01]\d|2[0-3]):[0-5]\d$/.test(args.briefAt)) throw new ArgumentError("The daily brief goes at a time like 08:00.");
     await ctx.db.patch(install._id, {
       ...(args.briefAt !== undefined ? { briefAt: args.briefAt } : {}),

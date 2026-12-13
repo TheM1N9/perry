@@ -1,12 +1,14 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useMutation, useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { NOTICE_HEADING, noticePath } from "@/lib/notice-actions";
 import { useSession } from "@/lib/session";
+import { ShareRecap } from "./share-recap";
 import { ActionButton } from "./common";
 
 /**
@@ -22,7 +24,10 @@ export function Notices({ className }: { className?: string }) {
   const dismiss = useMutation(api.notices.dismiss);
   const setDone = useMutation(api.todos.setDone);
   const pushBack = useMutation(api.todos.pushBack);
-  if (!found?.length && !offer) return null;
+  // The year already has its own Share button. Leave the weekly card on the other pages.
+  const onYear = usePathname() === "/year";
+  const visible = onYear ? found?.filter(notice => notice.kind !== "recap") : found;
+  if (!visible?.length && !offer) return null;
   return (
     <div className={className}>
       {offer && (
@@ -39,11 +44,12 @@ export function Notices({ className }: { className?: string }) {
           </AlertAction>
         </Alert>
       )}
-      {found?.map((notice) => (
-        <Alert key={notice.id} variant="quiet" role="region" aria-label={NOTICE_HEADING[notice.kind]} data-notice={notice.kind}>
-          <AlertTitle>{NOTICE_HEADING[notice.kind]}</AlertTitle>
+      {visible?.map((notice) => (
+        <Alert key={notice.id} variant="quiet" className={notice.recap ? "rounded-xl bg-muted/50 px-4" : undefined} role="region" aria-label={NOTICE_HEADING[notice.kind]} data-notice={notice.kind}>
+          <AlertTitle>{NOTICE_HEADING[notice.kind]}{notice.recap && <Link href="/year" className="ml-3 text-xs text-muted-foreground">See your year</Link>}</AlertTitle>
           <AlertDescription className="whitespace-pre-line">{notice.text}</AlertDescription>
           <AlertAction>
+            {notice.recap && <ShareRecap counts={notice.recap} />}
             {notice.actions.map((action) => action.kind === "open"
               ? <Button key={action.label} size="sm" nativeButton={false} render={<Link href={noticePath(action)} />}>{action.label}</Button>
               : <ActionButton key={action.label} size="sm" variant="outline"
