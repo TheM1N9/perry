@@ -65,7 +65,7 @@ export function MicButton({ dictation: { speech, meter, listening, toggle }, dis
 }
 
 /** What dictation needs the person to know: the speech model to download, words that were not written down, a microphone that failed. */
-export function DictationNote({ dictation: { speech, listening } }: { dictation: Dictation }) {
+export function DictationNote({ dictation: { speech, listening } }: { dictation: Pick<Dictation, "speech" | "listening"> }) {
   const model = speech.model;
   let body: ReactNode;
   let actions: ReactNode;

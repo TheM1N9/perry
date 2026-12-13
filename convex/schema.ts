@@ -156,6 +156,8 @@ export const vEngineStatus = v.object({
   update: v.optional(v.string()),
   /** It can be locked down for a chat with someone else (runner/engine.ts, guestLockdown). Unset from a runner from before it said. */
   guestLockdown: v.optional(v.boolean()),
+  images: v.optional(v.boolean()),
+  audio: v.optional(v.boolean()),
   /** The ways in, for an engine with more than one (fx's providers, Gemini's key or Google): Settings shows a button each. */
   methods: v.optional(v.array(v.object({ id: v.string(), label: v.string() }))),
   /** The engine's desktop app is on that computer (runner/apps.ts): a sign-in there is usually the one its CLI takes. */

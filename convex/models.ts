@@ -18,7 +18,7 @@ export async function engineModels(ctx: QueryCtx, runnerId?: Id<"runners">): Pro
   return ENGINES.flatMap((engine) => {
     for (const runner of runners) {
       const status = statusesOf(runner).find((item) => item.kind === engine);
-      if (status?.signedIn && status.models.length) return status.models.map((model) => ({ ...model, engine }));
+      if (status?.signedIn && status.models.length) return status.models.map((model) => ({ ...model, engine, images: status.images, audio: status.audio }));
     }
     return [];
   });

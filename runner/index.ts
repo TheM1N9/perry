@@ -337,7 +337,7 @@ async function main() {
         // With the newest release known and the command that updates it; never waiting to look it up.
         .then(withVersions)
         // Whether chats with other people may run on it (runner/engine.ts): the server sends them only to those that can.
-        .then((status): EngineStatus => ({ ...status, guestLockdown: engine.capabilities.guestLockdown }))
+        .then((status): EngineStatus => ({ ...status, images: engine.capabilities.images, audio: engine.capabilities.audio, guestLockdown: engine.capabilities.guestLockdown }))
         // Its desktop app, found by a file check (runner/apps.ts).
         .then((status): EngineStatus => { const app = appOf(engine.kind); return app ? { ...status, app } : status; });
     }));
