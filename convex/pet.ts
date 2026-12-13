@@ -11,14 +11,14 @@ import { forgetDevice, takePairingCode } from "./devices";
 import { assertDashboardKey } from "./lib/auth";
 import { petActiveAt, petRunning } from "./lib/petLiveness";
 import { hashOf, listensOnNetwork, newCode, newKey, PAIRING_MISSES, PAIRING_MS, perryPort, PET_KEY_PREFIX, reachableAddresses } from "./lib/devices";
+import { readIdentity } from "./persona";
 import { presenceOf } from "./todos";
 import { sync } from "./lib/sync";
 import { backend } from "../server/live";
 import { ArgumentError } from "../server/validate";
 
 /**
- * The desktop pet, turned on and off from the dashboard (Settings → Desktop
- * pet): `perry pet` and `perry pet off`, run by this server on the computer it
+ * The desktop pet, turned on and off from the dashboard (Settings → Perry): `perry pet` and `perry pet off`, run by this server on the computer it
  * runs on, as they would be in a terminal there. What each is doing is kept
  * in petSetup, a step at a time, for the page to show; whether he is on
  * screen is his own check-ins (petPresence, todos.presence).
@@ -67,10 +67,50 @@ const themeOf = (config: Record<string, unknown>): PetTheme =>
 /** The check-ins of the pet on Perry's own computer, the one turned on and off here; the others have a device. */
 const homePet = async (ctx: QueryCtx) => (await ctx.db.query("petPresence").collect()).find((row) => !row.device) ?? null;
 
+/** No microphone identifiers leave the pet window. Paired pets keep their own voice choices. */
+export const character = query({
+  args: { key: v.string() },
+  handler: async (ctx, args) => {
+    assertDashboardKey(args.key);
+    const install = await ctx.db.query("installation").first();
+    return {
+      name: (await readIdentity(ctx)).name,
+      outfits: install?.petOutfits !== false, reactions: install?.petReactions !== false,
+      quietHours: install?.quietHours, sounds: install?.petSounds, sendsAtOnce: install?.petSend,
+    };
+  },
+});
+
+export const setCharacter = mutation({
+  args: {
+    key: v.string(), setting: v.union(v.literal("outfits"), v.literal("reactions"), v.literal("sounds"), v.literal("sendsAtOnce")),
+    enabled: v.boolean(),
+    /** The home pet imports its old opt-outs only if the dashboard has never saved that choice. */
+    ifUnset: v.optional(v.boolean()),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    assertDashboardKey(args.key);
+    const install = await ctx.db.query("installation").first();
+    if (!install) throw new Error("Run pnpm run setup first.");
+    const fields = { outfits: "petOutfits", reactions: "petReactions", sounds: "petSounds", sendsAtOnce: "petSend" } as const;
+    const field = fields[args.setting];
+    if (!args.ifUnset || install[field] === undefined) await ctx.db.patch(install._id, { [field]: args.enabled });
+    return null;
+  },
+});
+
+export const PET_CORNERS = ["bottom-right", "bottom-left", "top-right", "top-left"] as const;
+export type PetCorner = (typeof PET_CORNERS)[number];
+const cornerOf = (config: Record<string, unknown>): PetCorner | "custom" =>
+  Number.isFinite(config.x) && Number.isFinite(config.y) ? "custom"
+    : PET_CORNERS.includes(config.corner as PetCorner) ? config.corner as PetCorner : "bottom-right";
+
 export type PetView = {
   running: boolean;
   theme: PetTheme;
   power: PetPower;
+  corner: PetCorner | "custom";
   /** The computer Perry runs on, where he appears. */
   host: string;
   /** Whether the owner has ever talked to him. */
@@ -86,11 +126,13 @@ export const status = query({
     assertDashboardKey(args.key);
     const presence = await homePet(ctx);
     const setup = await ctx.db.query("petSetup").first();
+    const config = readConfig();
     const stale = setup?.state === "working" && Date.now() - setup.startedAt > STALE_MS;
     return {
       running: Boolean(presence && petRunning(presence, Date.now())),
-      theme: themeOf(readConfig()),
-      power: powerOf(readConfig()),
+      theme: themeOf(config),
+      power: powerOf(config),
+      corner: cornerOf(config),
       host: hostname(),
       heardVoice: Boolean(await ctx.db.query("petFirstWords").first()),
       ...(presence?.permissions ? { permissions: presence.permissions } : {}),
@@ -230,6 +272,17 @@ export const setTheme = action({
   },
 });
 
+/** A deliberate move replaces a saved drag position. The next drag wins again. */
+export const setCorner = action({
+  args: { key: v.string(), corner: v.union(v.literal("bottom-right"), v.literal("bottom-left"), v.literal("top-right"), v.literal("top-left")) },
+  returns: v.null(),
+  handler: async (_ctx, args) => {
+    assertDashboardKey(args.key);
+    writeFileSync(CONFIG, `${JSON.stringify({ ...readConfig(), corner: args.corner, x: undefined, y: undefined }, null, 2)}\n`);
+    return null;
+  },
+});
+
 /** His power profile, written to his config file; his window sees it change. */
 export const setPower = action({
   args: { key: v.string(), power: v.union(v.literal("performance"), v.literal("balanced"), v.literal("battery-saver")) },
@@ -345,7 +398,7 @@ export type PetDevicesView = {
   presence: "here" | "away" | "unknown";
 };
 
-/** The pets on each computer, for Settings → Desktop pet. */
+/** The pets on each computer, for Settings → Perry. */
 export const devices = query({
   args: { key: v.string() },
   handler: async (ctx, args): Promise<PetDevicesView> => {
@@ -417,7 +470,7 @@ export const redeem = mutation({
   returns: v.union(v.object({ key: v.string(), device: v.id("petDevices"), name: v.string() }), v.object({ error: v.string() })),
   handler: async (ctx, args) => {
     if (await takePairingCode(ctx, args.code, "pet") !== true) {
-      return { error: "That pairing code is wrong, already used, or expired. Make a new one in Perry's Settings → Desktop pet." };
+      return { error: "That pairing code is wrong, already used, or expired. Make a new one in Perry's Settings → Perry." };
     }
     const key = newKey(PET_KEY_PREFIX);
     const name = args.name.trim().slice(0, 80) || "Another computer";

@@ -10,10 +10,16 @@ public final class ShareModule: Module {
     Name("PerryShare")
     Events("onQueued")
 
+    Function("appGroup") { Bundle.main.object(forInfoDictionaryKey: "PerryAppGroup") as? String }
+
     /// The group container's address, or nil when the build has no App Group (a free Apple ID: PERRY_IOS_SHARE=off).
     Function("container") { () -> String? in
       guard let group = Bundle.main.object(forInfoDictionaryKey: "PerryAppGroup") as? String else { return nil }
       return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)?.absoluteString
+    }
+
+    AsyncFunction("recordingFrames") { (uri: String, limit: Int) async throws -> [String] in
+      try await recordingFrames(uri, limit: limit)
     }
 
     OnStartObserving { self.observe() }

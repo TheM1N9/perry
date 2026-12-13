@@ -49,7 +49,6 @@ private struct Avatar: View {
     Image(uiImage: UIImage(named: "PerryAvatar") ?? UIImage())
       .resizable().scaledToFill()
       .frame(width: size, height: size)
-      .clipShape(Circle())
   }
 }
 

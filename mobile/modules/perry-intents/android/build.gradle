@@ -13,3 +13,11 @@ android {
     versionName '1.0.0'
   }
 }
+
+dependencies {
+  implementation project(':perry-live-activity')
+  // Extend Expo's existing receiver so its token refreshes and all other pushes still reach Expo.
+  def notifications = new groovy.json.JsonSlurper().parse(file('../../../node_modules/expo-notifications/package.json'))
+  implementation findProject(':expo-notifications') ?: "host.exp.exponent:expo.modules.notifications:${notifications.version}"
+  implementation 'com.google.firebase:firebase-messaging:25.0.1'
+}

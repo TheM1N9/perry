@@ -29,6 +29,7 @@ import { usePerry } from "~/perry/provider";
 type Shared = { text?: string | null; files: LocalFile[] };
 type Native = {
   container?(): string | null;
+  recordingFrames?(uri: string, limit: number): Promise<string[]>;
   takeShared?(): Promise<Shared | null>;
   addListener(event: "onQueued" | "onShared", listener: (event: Shared) => void): { remove(): void };
 };
@@ -77,10 +78,22 @@ async function drain(container: Directory, send: (item: Item, files: LocalFile[]
       // HEIC becomes JPEG, and a large photo is made smaller as it is decoded (its size isn't known here, so a big file is taken for a big picture).
       files.push(entry.mime.startsWith("image/") ? await compatible(file, file.size > LARGE_PHOTO_BYTES ? { width: 4000, height: 4000 } : undefined).catch(() => file) : file);
     }
+    const originals = files.length;
+    // Always keep the original recording. A few stills let image-only engines see it too.
+    for (const file of files.slice()) {
+      if (!file.mime.startsWith("video/") || files.length >= MOST_FILES || !native?.recordingFrames) continue;
+      const stills = await native.recordingFrames(file.uri, MOST_FILES - files.length).catch(() => []);
+      for (const [index, uri] of stills.entries()) {
+        files.push({ uri, name: `${file.name}-frame-${index + 1}.jpg`, mime: "image/jpeg", size: await sizeOf(uri) });
+      }
+    }
     // Not sent (no connection): the files go back where they were, and the whole share waits for the next time.
     if (!(await send(item, files).catch(() => false))) {
       for (const [index, file] of files.entries()) {
-        try { new File(file.uri).move(new File(folder, item.files[index]?.path ?? `files/${file.name}`)); } catch { /* left in the cache */ }
+        try {
+          if (index >= originals) new File(file.uri).delete();
+          else new File(file.uri).move(new File(folder, item.files[index]?.path ?? `files/${file.name}`));
+        } catch { /* left in the cache */ }
       }
       break;
     }

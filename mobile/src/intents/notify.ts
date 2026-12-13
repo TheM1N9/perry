@@ -9,13 +9,16 @@ import { AppState, Platform } from "react-native";
 let asked: Promise<boolean> | null = null;
 
 /** Whether notifications are allowed; asks if they were never asked about and the app is in front. Never throws. */
-export function ensureNotifications(): Promise<boolean> {
-  if (Platform.OS !== "android") return Promise.resolve(true);
+export async function ensureNotifications(explicit = false): Promise<boolean> {
+  if (Platform.OS !== "android") return true;
+  if (explicit && asked && await asked) return true;
   asked ??= (async () => {
     try {
       const now = await Notifications.getPermissionsAsync();
       if (now.granted) return true;
-      if (!now.canAskAgain || now.status !== "undetermined" || AppState.currentState !== "active") return false;
+      // Expo can report "denied" before the first Android 13+ prompt when notifications are off.
+      // Only an explicit setup request should ask again in that state.
+      if (!now.canAskAgain || (!explicit && now.status !== "undetermined") || AppState.currentState !== "active") return false;
       return (await Notifications.requestPermissionsAsync()).granted;
     } catch {
       return false;

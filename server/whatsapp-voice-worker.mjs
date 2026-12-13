@@ -38,7 +38,7 @@ process.once("message", async ({ vocabulary, audio }) => {
     await rename(`${output}.tmp`, output);
     process.send?.({ text }, () => process.exit(0));
   } catch (error) {
-    const message = error instanceof Error && /voice|ffmpeg|ten minutes|decode/.test(error.message) ? error.message : "The local Whisper model is unavailable. Download it through Desktop pet speech settings; the original voice note remains attached.";
+    const message = error instanceof Error && /voice|ffmpeg|ten minutes|decode/.test(error.message) ? error.message : "The local Whisper model is unavailable. Download it in Settings → Perry → Transcription. The original voice note is still attached.";
     process.send?.({ error: message }, () => process.exit(1));
   }
 });
