@@ -47,6 +47,7 @@ import { findBrowser } from "./lib/browser";
 import { turnForRun } from "./lib/run-turn";
 import { pausedAt } from "./pause";
 import { chooseComputer } from "./computers";
+import { petRunning } from "./lib/petLiveness";
 import { isVoiceNote, VOICE_HEARD } from "../lib/voice-note";
 import { deletesAt, isSettled, purgeChat, retention } from "./settle";
 
@@ -1725,10 +1726,11 @@ export const getShortcuts = query({
     const install = await ctx.db.query("installation").first();
     // The pet on Perry's own computer while it runs; otherwise the one heard from last, on another computer.
     const pets = (await ctx.db.query("petPresence").collect()).sort((a, b) => b.seenAt - a.seenAt);
-    const pet = pets.find((row) => !row.device && Date.now() - row.seenAt < 150_000) ?? pets[0];
+    const now = Date.now();
+    const pet = pets.find((row) => !row.device && petRunning(row, now)) ?? pets.find((row) => petRunning(row, now)) ?? pets[0];
     return {
       shortcuts: resolveShortcuts(install?.shortcuts),
-      pet: { running: Boolean(pet && Date.now() - pet.seenAt < 150_000), keys: { talk: { hotkey: pet?.hotkey, error: pet?.hotkeyError, hold: pet?.hotkeyHold }, ...pet?.keys } },
+      pet: { running: Boolean(pet && petRunning(pet, now)), keys: { talk: { hotkey: pet?.hotkey, error: pet?.hotkeyError, hold: pet?.hotkeyHold }, ...pet?.keys } },
     };
   },
 });

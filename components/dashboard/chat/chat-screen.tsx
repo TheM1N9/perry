@@ -31,6 +31,7 @@ import { ENGINE_LABELS, type EngineKind } from "@/convex/lib/engines";
 import { noteHref } from "@/convex/lib/notes";
 import { describeUsage, limitWarning } from "@/convex/lib/usage";
 import { copyText, errorText, timeOf } from "@/lib/format";
+import { visibleInterval } from "@/lib/visible-interval";
 import { cn } from "@/lib/utils";
 import { ACTIVE_CHAT, useSession } from "@/lib/session";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -294,8 +295,7 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
   const [suggestClock, setSuggestClock] = useState(() => Math.floor(Date.now() / SUGGESTION_REFRESH_MS));
   useEffect(() => {
     if (selectedId || embed) return;
-    const timer = setInterval(() => setSuggestClock(Math.floor(Date.now() / SUGGESTION_REFRESH_MS)), SUGGESTION_REFRESH_MS);
-    return () => clearInterval(timer);
+    return visibleInterval(() => setSuggestClock(Math.floor(Date.now() / SUGGESTION_REFRESH_MS)), SUGGESTION_REFRESH_MS);
   }, [selectedId, embed]);
   const suggestedNow = useQuery(api.suggestions.forNewChat, selectedId || embed ? "skip" : { key: dashboardKey, at: suggestClock });
   // The clock's tick is a new query that answers a moment later; the last answer stays up until it does, so the chips do not blink.

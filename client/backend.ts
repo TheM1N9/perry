@@ -271,6 +271,7 @@ export class BackendClient {
   };
   /** Called when the change stream connects or drops, for anything that shows it. */
   onConnection?: (connected: boolean) => void;
+  private petStream = false;
   private connection: "connecting" | "connected" | "disconnected" = "connecting";
   private connectionListeners = new Set<Listener>();
   /** The server's clock minus this one's, from the last answer that said (`now`); 0 until then. */
@@ -311,9 +312,12 @@ export class BackendClient {
   }
 
   /** The key or token to open the change stream with, learned or dropped after construction. */
-  authorize(key?: string) {
-    if (key === this.streamKey) return;
+  authorize(key?: string, options: { pet?: boolean } = {}) {
+    const pet = Boolean(options.pet && key);
+    if (key === this.streamKey && pet === this.petStream) return;
     this.streamKey = key;
+    // The desktop pet's page says so on its stream: the server counts a pet running while one is open (events/route.ts).
+    this.petStream = pet;
     if (!this.stream) return;
     this.suspend();
     this.resume();
@@ -1106,7 +1110,7 @@ export class BackendClient {
         heard = checked = Date.now();
         watchdog = setTimeout(check, STREAM_CHECK_MS);
         try {
-          const response = await this.fetcher(this.resolve("/api/backend/events"), { signal,
+          const response = await this.fetcher(this.resolve(this.petStream ? "/api/backend/events?pet=1" : "/api/backend/events"), { signal,
             headers: { accept: "text/event-stream", ...(this.streamKey ? { authorization: `Bearer ${this.streamKey}` } : {}) } });
           heard = Date.now();
           if (!response.ok || !response.body) {
