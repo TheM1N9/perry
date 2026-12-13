@@ -26,6 +26,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { micTrouble, microphoneAllowed, settingsPage } from "../listen.js";
+import { stopSpeechWorker } from "../transcriber.js";
 import { hotkeys } from "../voice.js";
 import { call, reachable } from "./server.js";
 import { throttle } from "../throttle.js";
@@ -200,7 +201,7 @@ export function createTalk({ petDir, models, state, fetch, connection, openRoute
     worker = null;
     clearTimeout(stuckTimer);
     files.clear();
-    gone?.kill();
+    stopSpeechWorker(gone);
   }
   const idleLater = () => {
     clearTimeout(idleTimer);

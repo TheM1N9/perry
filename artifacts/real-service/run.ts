@@ -119,15 +119,15 @@ const git = (cwd: string, ...args: string[]) => {
 
 // --- What is there: processes, the service manager, Perry ----------------------------
 
-type Process = { pid: number; parent: number; born: number; command: string };
+type Process = { pid: number; parent: number; born: number; ticks?: string; command: string };
 /** Every process here; throws when they can't be listed, as none must not read as all gone. */
 function processes(): Process[] {
   if (WINDOWS) {
-    const listed = powershell(`Get-CimInstance Win32_Process | Where-Object CreationDate | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $(([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds()) $($_.CommandLine)" }`);
+    const listed = powershell(`Get-CimInstance Win32_Process | Where-Object CreationDate | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $(([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds()) $($_.CreationDate.ToUniversalTime().Ticks) $($_.CommandLine)" }`);
     must(listed.ok, `the processes couldn't be listed: ${listed.out.slice(0, 500)}`);
     return listed.out.split(/\r?\n/).flatMap((line) => {
-      const [, pid, parent, born, text] = /^(\d+) (\d+) (\d+) (.*)$/.exec(line) ?? [];
-      return pid ? [{ pid: Number(pid), parent: Number(parent), born: Number(born), command: text }] : [];
+      const [, pid, parent, born, ticks, text] = /^(\d+) (\d+) (\d+) (\d+) (.*)$/.exec(line) ?? [];
+      return pid ? [{ pid: Number(pid), parent: Number(parent), born: Number(born), ticks, command: text }] : [];
     });
   }
   const listed = spawnSync("ps", ["-A", "-ww", "-o", "pid=,ppid=,stat=,lstart=,command="], { encoding: "utf8", env: { ...process.env, LC_ALL: "C" }, maxBuffer: 64 * 1024 * 1024 });
@@ -139,12 +139,20 @@ function processes(): Process[] {
   });
 }
 const named = (file: string) => { try { return parseInt(readFileSync(file, "utf8"), 10) || 0; } catch { return 0; } };
-const supervisorPid = () => named(join(HOME, "perry.pid"));
+const supervisorLock = join(HOME, "perry.pid");
+const supervisorPid = () => named(supervisorLock);
+/** Ending the Windows task can leave its lock behind. A new process can have the same PID within seconds.
+ * Compare the full lock, including the same WMI creation ticks that perry run wrote, before claiming that process. */
+function liveSupervisor(now?: Process[]) {
+  let lock: string;
+  try { lock = readFileSync(supervisorLock, "utf8").trim(); } catch { return; }
+  return (now ?? processes()).find(({ pid, ticks }) => (WINDOWS ? `${pid} ${ticks}` : String(pid)) === lock);
+}
 const status = () => { try { return JSON.parse(readFileSync(join(HOME, "service", "status.json"), "utf8")) as { pid: number; state: string; detail: string; children?: { pid: number }[] }; } catch { return null; } };
 /** Everything that is Perry's now: what his own files name, and all it started. */
 function his(): Process[] {
   const now = processes();
-  const pids = new Set([supervisorPid(), ...(status()?.children ?? []).map((child) => child.pid), ...readdirSync(HOME).filter((name) => /^runner-\w+\.lock$/.test(name)).map((name) => named(join(HOME, name)))]);
+  const pids = new Set([liveSupervisor(now)?.pid ?? 0, ...(status()?.children ?? []).map((child) => child.pid), ...readdirSync(HOME).filter((name) => /^runner-\w+\.lock$/.test(name)).map((name) => named(join(HOME, name)))]);
   // A file that isn't there names 0, the parent of the system's first process: everything here would be his.
   pids.delete(0);
   for (let grew = true; grew;) {
@@ -194,7 +202,8 @@ async function ready(since: number, seconds = 120): Promise<number> {
     must(await answers(), "the dashboard doesn't answer");
     const runners = await call<{ revoked: boolean; lastSeenAt?: number }[]>("runner:listRunners");
     must(runners.some((runner) => !runner.revoked && (runner.lastSeenAt ?? 0) >= since), "the runner hasn't checked in");
-    const pid = supervisorPid();
+    const pid = liveSupervisor()?.pid;
+    must(pid, "no live supervisor matches perry.pid");
     const said = status();
     must(said?.pid === pid && said.state === "ready", `perry run says ${said?.state}: ${said?.detail}`);
     const managed = service();
@@ -205,8 +214,8 @@ async function ready(since: number, seconds = 120): Promise<number> {
 /** Off, and left alone for `seconds`: no `perry run` holds his home, no dashboard answers, and at the end nothing of his is there. */
 async function staysOff(seconds: number) {
   for (const end = Date.now() + seconds * 1000; Date.now() < end; await sleep(1000)) {
-    const pid = supervisorPid();
-    must(!pid || !processes().some((one) => one.pid === pid), `perry run is back, as ${pid}`);
+    const supervisor = liveSupervisor();
+    must(!supervisor, `perry run is back, as ${supervisor?.pid}`);
     must(!(await answers()), "his dashboard answers again");
   }
   const managed = service();

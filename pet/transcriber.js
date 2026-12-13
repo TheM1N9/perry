@@ -15,6 +15,20 @@ const WARM_IDLE_MS = 15 * 60_000;
 /** A request that has not been answered or made progress for this long has stalled (a first download can be slow, but it reports). */
 const STUCK_MS = 120_000;
 
+/** Electron cannot kill a utility process until it has a PID. A cancelled
+ * recording may already be gone by the time its worker actually starts. */
+export function stopSpeechWorker(worker) {
+  if (!worker) return;
+  if (worker.pid !== undefined) {
+    worker.kill();
+    return;
+  }
+  const stop = () => worker.kill();
+  worker.once("spawn", stop);
+  // A failed launch can exit without ever spawning.
+  worker.once("exit", () => worker.off("spawn", stop));
+}
+
 export function transcriber({ here, models, onStalled = () => {} }) {
   let worker = null;
   let idle = null;
@@ -30,7 +44,7 @@ export function transcriber({ here, models, onStalled = () => {} }) {
     worker = null;
     clearTimeout(idle);
     clearTimeout(stuck);
-    gone?.kill();
+    stopSpeechWorker(gone);
   };
   const later = (ms = IDLE_MS) => {
     clearTimeout(idle);

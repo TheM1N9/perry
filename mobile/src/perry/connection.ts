@@ -146,6 +146,8 @@ export async function watchConnection(options: {
    * first watch takes its answer instead of asking again, while the phone's network is the one it was asked on. Taken once.
    */
   launch?: { current: LaunchProbe | null };
+  /** No Perry Anywhere address to add to the look already started at launch. */
+  launchCoversAll?: boolean;
   report: (connection: Connection) => void;
   /** Another of the server's addresses answers instead: the caller opens a client for it. */
   moved: (url: string) => void;
@@ -186,9 +188,16 @@ export async function watchConnection(options: {
       const onNetwork = network().changedAt;
       const fresh = handed && handed.url === url && handed.version.serverId === serverId && handed.network === onNetwork
         && Date.now() - handed.at < FOUND_FRESH_MS;
-      // The launch's look still pending doesn't hold back the full look (which also has Perry Anywhere's address):
-      // both run, and the launch's answer is taken only if it found Perry first.
+      // Reuse the launch probe when it already checks every address. With Perry Anywhere the full
+      // look can find an additional route, so it still runs alongside the launch probe.
       const launchedOrAsked = async (pending: Promise<AddressProbe>): Promise<AddressProbe> => {
+        if (options.launchCoversAll) {
+          const result = await until(pending, signal);
+          if (result) return result;
+          early?.abort();
+          if (!signal.aborted) return ask();
+          return { kind: "unreachable", reason: "Stopped.", tailnet: false, silent: true };
+        }
         const asked = ask();
         const first = await Promise.race([until(pending, signal).then(okOnly), asked.then(() => null, () => null)]);
         if (first) return first;
@@ -206,8 +215,6 @@ export async function watchConnection(options: {
       const given = next;
       next = null;
       // The launch's look, while the network is the one it was asked on and its answer is fresh.
-      // It looked only at the paired addresses, not Perry Anywhere's, so only an answer that found Perry is taken;
-      // anything else goes to the full look.
       const launched = early && onNetwork === 0 && (early.settledAt === undefined || Date.now() - early.settledAt < FOUND_FRESH_MS) ? early.probe : null;
       if (early && !launched) early.abort();
       // The key goes to the reused address only once it has said it is this Perry, as after any look.

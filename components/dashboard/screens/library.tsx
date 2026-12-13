@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { WarmLink } from "../warm-link";
 import { useParams, useRouter } from "next/navigation";
 import {
   DownloadIcon, FileIcon, FileTextIcon, FolderIcon, LayoutGridIcon, ListIcon, MusicIcon, PlayIcon, SearchIcon, SparklesIcon, Trash2Icon, XIcon,
@@ -179,13 +180,13 @@ function Gallery({ items }: { items: LibraryItem[] }) {
               <AudioPlayer src={item.url} name={item.name} compact className="mx-1.5 mb-1.5 w-[calc(100%-0.75rem)] max-w-none border-transparent" />
             </div>
           ) : (
-            <Link href={libraryHref(item.id)} tabIndex={-1} aria-hidden className="block aspect-square overflow-hidden rounded-xl bg-muted/60">
+            <WarmLink href={libraryHref(item.id)} tabIndex={-1} aria-hidden className="block aspect-square overflow-hidden rounded-xl bg-muted/60">
               <Thumb item={item} className="transition-transform duration-300 group-hover/tile:scale-[1.02]" />
-            </Link>
+            </WarmLink>
           )}
-          <Link href={libraryHref(item.id)} className="mt-1.5 block truncate text-sm font-medium underline-offset-2 hover:underline" title={item.name}>
+          <WarmLink href={libraryHref(item.id)} className="mt-1.5 block truncate text-sm font-medium underline-offset-2 hover:underline" title={item.name}>
             {item.name}
-          </Link>
+          </WarmLink>
           <p className="flex items-center gap-1 truncate text-xs text-muted-foreground">
             {item.by === "perry" && <SparklesIcon className="size-3 shrink-0" aria-label="Made by Perry" />}
             <RelativeTime at={item.createdAt} />
@@ -203,7 +204,7 @@ function Rows({ items }: { items: LibraryItem[] }) {
         <li key={item.id} className="relative flex items-center gap-3 py-2.5" data-kind={item.kind} data-by={item.by} data-from={item.from}>
           <span className="size-10 shrink-0 overflow-hidden rounded-lg bg-muted/60"><Thumb item={item} /></span>
           <div className="min-w-0 flex-1">
-            <Link href={libraryHref(item.id)} className="block truncate text-md after:absolute after:inset-0 hover:underline underline-offset-2">{item.name}</Link>
+            <WarmLink href={libraryHref(item.id)} className="block truncate text-md after:absolute after:inset-0 hover:underline underline-offset-2">{item.name}</WarmLink>
             <p className="truncate text-xs text-muted-foreground">
               {bytes(item.size)} · {BY[item.by]} · {fromLabel(item)}{item.project ? ` · ${item.project.name}` : ""}
             </p>
@@ -227,7 +228,7 @@ export function LibraryItemScreen() {
   if (item === null) {
     return (
       <Page title="Library">
-        <EmptyState mascot title="This file isn't here" action={<Button variant="outline" size="sm" render={<Link href="/library" />}>Library</Button>}>
+        <EmptyState mascot title="This file isn't here" action={<Button variant="outline" size="sm" render={<WarmLink href="/library" />}>Library</Button>}>
           It may have been deleted.
         </EmptyState>
       </Page>
@@ -264,7 +265,7 @@ function ItemView({ item }: { item: LibraryDetail }) {
           {removing ? <Spinner /> : <Trash2Icon />}Delete
         </Button>
       </>}>
-        <Link href="/library" className="text-muted-foreground hover:text-foreground">Library</Link>
+        <WarmLink href="/library" className="text-muted-foreground hover:text-foreground">Library</WarmLink>
         <span className="text-muted-foreground/60" aria-hidden>/</span>
         <span className="truncate">{item.name}</span>
       </TopBar>

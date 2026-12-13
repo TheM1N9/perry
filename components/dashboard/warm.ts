@@ -2,56 +2,96 @@
 
 import type { BackendClient } from "@/client/backend";
 
-/*
- * Prefetch on intent for the sidebar's screens: a pointer resting on Board, To-dos, Riff, Meetings, Library, Brain
- * or Apps & skills, or focus or a press on it, starts that screen's main queries, so a click finds them loaded. They are held
- * a little while (HOLD_MS), then let go like any query nobody shows; a pointer only passing over (under
- * INTENT_MS) starts nothing.
- */
-
-const INTENT_MS = 60;
-const HOLD_MS = 10_000;
-
-/** Each screen's first queries, by the name and arguments the screen itself asks with, so they are the same ones. */
-const SCREENS: Record<string, (key: string) => Array<[string, Record<string, unknown>]>> = {
-  "/board": (key) => [["board:get", { key }], ["dashboard:getInbox", { key }]],
-  "/todos": (key) => [["todos:board", { key }]],
-  "/live": (key) => [["notes:listLive", { key }]],
-  "/meetings": (key) => [["meetings:list", { key }]],
-  "/library": (key) => [["library:list", { key }]],
-  // Brain asks these together, then its memories: all of them, so a click finds none still to come.
-  "/brain": (key) => [["notes:list", { key }], ["memories:embedProgress", { key }], ["compaction:list", { key }], ["pages:memoryPages", { key }],
-    ["pages:pinnedUsage", { key }], ["dashboard:listMemories", { key, query: "" }]],
-  // Apps & skills waits for the keys before it asks Composio (screens/apps.tsx).
-  "/apps/connectors": (key) => [["dashboard:getKeys", { key }]],
+/** The first reads the destination subscribes to. The normal live query client owns all answers. */
+const SCREENS: Record<string, string[]> = {
+  "/": ["dashboard:getStatus", "dashboard:listChats"],
+  "/chat": ["dashboard:getStatus", "dashboard:getDefaultAccess", "dashboard:getLastPicks", "dashboard:getDefaultEngine"],
+  "/board": ["board:get", "dashboard:getInbox"],
+  "/todos": ["todos:board"],
+  "/live": ["notes:listLive"],
+  "/meetings": ["meetings:list", "meetings:recommendations"],
+  "/library": ["library:list"],
+  "/brain": ["notes:list", "memories:embedProgress", "compaction:list", "pages:memoryPages", "pages:pinnedUsage"],
+  "/apps/connectors": ["dashboard:getKeys"],
+  "/settings/general": ["dashboard:getPersona", "archive:getSetting"],
+  "/settings/engines": ["engines:list", "dashboard:getDefaultEngine", "dashboard:getGuestEngine", "usage:overview"],
+  "/settings/devices": ["devices:list", "dashboard:getCompute", "sync:status"],
+  "/settings/people": ["contacts:listForDashboard", "contacts:othersForDashboard"],
+  "/settings/chats": ["settle:getRetention"],
+  "/settings/notifications": ["dashboard:getManners"],
+  "/settings/activity": ["dashboard:listActivitySessions", "dashboard:listRuns"],
+  "/settings/access": ["dashboard:getDefaultAccess", "approvals:recent"],
+  "/settings/approval-rules": ["dashboard:getCompute", "approvals:rules"],
+  "/settings/desktop-pet": ["screen:getSetting", "meetings:settings", "meetings:templates"],
+};
+const DETAILS: Record<string, string> = {
+  "/brain": "notes:get",
+  "/projects": "projects:get",
+  "/meetings": "meetings:get",
+  "/library": "library:get",
+  "/settings/people": "contacts:personForDashboard",
 };
 
-type Held = { stops: Array<() => void>; timer: ReturnType<typeof setTimeout> };
-/** What is held now, by screen; an entry leaves when its hold ends, so this never holds more than seven. */
-const held = new Map<string, Held>();
+/** One intended destination per dashboard. A different target, lock or unmount releases it immediately. */
+let held: { path: string; stops: Array<() => void>; timer: ReturnType<typeof setTimeout> } | undefined;
+let dashboard: { client: BackendClient; key: string } | undefined;
 
-/** Start loading `href`'s screen if it is one of these; returns what cancels a start that has not happened yet. */
-export function warmScreen(client: BackendClient, key: string, href: string): () => void {
-  const queries = SCREENS[href];
-  if (!queries) return () => {};
-  const start = setTimeout(() => {
-    const now = held.get(href);
-    if (now) { clearTimeout(now.timer); now.timer = setTimeout(() => release(href), HOLD_MS); return; }
-    const stops = queries(key).map(([name, args]) => client.subscribe(name, args, () => {}));
-    held.set(href, { stops, timer: setTimeout(() => release(href), HOLD_MS) });
-  }, INTENT_MS);
-  return () => clearTimeout(start);
+/** Only an unlocked dashboard can start reads from the router hook. */
+export function startNavigation(client: BackendClient, key: string) {
+  dashboard = { client, key };
+  // NavigationReads starts a direct chat after the first event stream connects,
+  // since the start of a stream discards any unseen data from before it opened.
+  if (!location.search && !location.pathname.startsWith("/chat/")) warmScreen(client, key, location.pathname);
+  return () => {
+    dashboard = undefined;
+    releaseScreen();
+  };
 }
 
-function release(href: string) {
-  const now = held.get(href);
-  if (!now) return;
-  held.delete(href);
-  clearTimeout(now.timer);
-  for (const stop of now.stops) stop();
+export function warmNavigation(href: string) {
+  if (!dashboard) return;
+  const url = new URL(href, window.location.href);
+  if (url.origin !== window.location.origin) return;
+  if (!url.pathname.startsWith("/chat/")) dashboard.client.releaseChatHold();
+  if (url.search) return;
+  warmScreen(dashboard.client, dashboard.key, url.pathname, true);
 }
 
-/** Let everything go: on sign-out, so nothing keeps asking with a key that no longer works. */
-export function releaseAll() {
-  for (const href of [...held.keys()]) release(href);
+export function warmScreen(client: BackendClient, key: string, href: string, navigating = false) {
+  const path = href.split(/[?#]/)[0];
+  if (held?.path === path) {
+    // A click after a long hover still needs the hold through the route transition.
+    clearTimeout(held.timer);
+    held.timer = setTimeout(releaseScreen, 5000);
+    return;
+  }
+  releaseScreen();
+  const slash = path.lastIndexOf("/");
+  const parent = path.slice(0, slash);
+  const id = path.slice(slash + 1);
+  if (parent === "/chat") {
+    client.prefetchChat(key, id, navigating);
+    return;
+  }
+  const queries: Array<[string, Record<string, unknown>]> = (SCREENS[path] ?? []).map((name) => [name, { key }]);
+  // Wait for actual navigation before asking for login metadata or contacts.
+  if (navigating && path === "/settings/logins") queries.push(["dashboard:getVault", { key }]);
+  if (navigating && path === "/people") queries.push(["people:list", { key, search: "", limit: 50 }]);
+  if (navigating && parent === "/people" && id) queries.push(["people:get", { key, id }]);
+  if (path === "/brain") queries.push(["dashboard:listMemories", { key, query: "" }]);
+  if (DETAILS[parent]) queries.push([DETAILS[parent], { key, id }]);
+  if (parent === "/projects") queries.push(["notes:list", { key, projectId: id }], ["pages:memoryPages", { key }]);
+  if (!queries.length) return;
+  // A speculative failure must not take the destination to its error boundary on a later click.
+  const stops = queries.map(([name, args]) => client.subscribe(name, args, () => {
+    if (held?.path === path && client.snapshot(name, args).error) releaseScreen();
+  }, { background: true }));
+  held = { path, stops, timer: setTimeout(releaseScreen, 5000) };
+}
+
+export function releaseScreen() {
+  if (!held) return;
+  clearTimeout(held.timer);
+  for (const stop of held.stops) stop();
+  held = undefined;
 }

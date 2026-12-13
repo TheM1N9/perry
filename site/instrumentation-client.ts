@@ -1,10 +1,8 @@
-import posthog from "posthog-js";
-
 const key = process.env.NEXT_PUBLIC_POSTHOG_KEY ?? "phc_qeCkb5s5b6x4T5adoyZWdCKsmwK27dKq3RginMwWAwqn";
 const enabled = process.env.NEXT_PUBLIC_POSTHOG_ENABLED === "true";
 
 if (enabled && key) {
-  try {
+  void import("posthog-js").then(({ default: posthog }) => {
     posthog.init(key, {
       api_host: "https://us.i.posthog.com",
       ui_host: "https://us.posthog.com",
@@ -34,7 +32,7 @@ if (enabled && key) {
         return event;
       },
     });
-  } catch {
+  }).catch(() => {
     // Tracking must never prevent the landing page from loading.
-  }
+  });
 }

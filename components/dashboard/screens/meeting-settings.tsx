@@ -60,7 +60,7 @@ export function MeetingSettings({ groqKey }: { groqKey?: ReactNode }) {
 /** The people Perry knows by voice, as names only: the voiceprints are on the computer and are not sent here. */
 function RememberedVoices() {
   const { dashboardKey: key } = useSession();
-  const read = useAction(api.speakers.voices);
+  const read = useAction(api.speakers.voices, { refresh: false });
   const forget = useAction(api.speakers.forgetVoice);
   const forgetAll = useAction(api.speakers.forgetAllVoices);
   const [voices, setVoices] = useState<Awaited<ReturnType<typeof read>> | null | undefined>(undefined);

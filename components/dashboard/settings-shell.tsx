@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { WarmLink } from "./warm-link";
 import { Autocomplete } from "@base-ui/react/autocomplete";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Fragment, Suspense, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
@@ -77,7 +77,7 @@ function SettingsSearch() {
                 {(hit: Hit) => {
                   const Icon = SECTION_ICONS[hit.section];
                   return (
-                    <Autocomplete.Item key={`${hit.section}:${hit.label}:${hit.find ?? ""}`} value={hit} render={<Link href={settingsHref(hit)} />} onClick={() => { setQuery(""); setOpen(false); }}
+                    <Autocomplete.Item key={`${hit.section}:${hit.label}:${hit.find ?? ""}`} value={hit} render={<WarmLink href={settingsHref(hit)} />} onClick={() => { setQuery(""); setOpen(false); }}
                       className="flex min-h-10 items-center gap-2.5 rounded-md px-2 py-1.5 font-medium text-muted-foreground outline-none data-highlighted:bg-muted [@media(pointer:coarse)]:min-h-11">
                       <Icon aria-hidden className="size-4 shrink-0 stroke-[1.75]" />
                       <span className="grid min-w-0">
@@ -137,10 +137,10 @@ function SectionNav({ current }: { current?: string }) {
                 <ul aria-labelledby="settings-group-elsewhere" className="grid gap-0.5" data-settings-elsewhere>
                   {ELSEWHERE.pages.map((page) => (
                     <li key={page.href}>
-                      <Link href={page.href} className={link}>
+                      <WarmLink href={page.href} className={link}>
                         <page.icon aria-hidden className="size-4 shrink-0 stroke-[1.75]" />
                         {page.label}
-                      </Link>
+                      </WarmLink>
                     </li>
                   ))}
                 </ul>
@@ -171,10 +171,10 @@ function SectionLink({ slug, label, current, className }: { slug: SettingsSectio
   const Icon = SECTION_ICONS[slug];
   return (
     <li>
-      <Link href={`/settings/${slug}`} aria-current={slug === current ? "page" : undefined} className={cn(className, slug === current && "bg-muted text-foreground")}>
+      <WarmLink href={`/settings/${slug}`} aria-current={slug === current ? "page" : undefined} className={cn(className, slug === current && "bg-muted text-foreground")}>
         <Icon aria-hidden className="size-4 shrink-0 stroke-[1.75]" />
         {label}
-      </Link>
+      </WarmLink>
     </li>
   );
 }

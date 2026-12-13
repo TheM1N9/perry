@@ -1,7 +1,7 @@
 import { backend, dashboardShutdownSignal } from "@/server/live";
 import { authorizeDeviceKey, bearerOf, keyIsTheirs } from "@/server/devices";
 import { requestOriginAllowed } from "@/server/request-limits";
-import { deviceSessionToken, ownerKey } from "@/server/session";
+import { deviceSessionToken, hasSession, ownerKey } from "@/server/session";
 import type { Runtime } from "@/server/runtime";
 
 /**
@@ -119,13 +119,16 @@ export async function GET(request: Request) {
   const signal = shutdown ? AbortSignal.any([request.signal, shutdown]) : request.signal;
   const pet = await petOf(request);
   if (request.signal.aborted) return new Response(null, { status: 499 });
+  const runtime = backend();
+  const hub = hubOf(runtime);
+  // The pet uses a bearer key even when its Electron session also has the dashboard cookie.
+  const dashboard = !bearerOf(request) && hasSession(request);
   // After the last await: from the limit check to hub.add (in the stream's start, run synchronously) nothing yields,
   // so concurrent requests cannot all pass the limit before one registers.
-  const hub = hubOf(backend());
   if (hub.streams.size >= STREAM_LIMIT) {
     return new Response("Too many open change streams.", { status: 429, headers: { "Retry-After": "5" } });
   }
-  const unlink = pet ? link(backend(), pet) : () => {};
+  const unlink = pet ? link(runtime, pet) : () => {};
   let cleanup = () => {};
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
@@ -138,6 +141,7 @@ export async function GET(request: Request) {
       const send = (text: string) => enqueue(encoder.encode(text));
       const abort = () => { cleanup(); try { controller.close(); } catch { /* already closed by the client going away */ } };
       hub.add(enqueue);
+      if (dashboard) runtime.dashboardStreams++;
       // A comment every 15 seconds keeps proxies and the browser from closing an idle stream.
       // Each time, who opened it is looked at again, so a removed device or revoked token loses it.
       const keepAlive = setInterval(() => {
@@ -150,6 +154,9 @@ export async function GET(request: Request) {
         unlink();
         clearInterval(keepAlive);
         hub.remove(enqueue);
+        // A broken stream retries after one second. Give that tab a chance
+        // without keeping a timer or a reference to the disconnected client.
+        if (dashboard && --runtime.dashboardStreams === 0) runtime.dashboardReconnectUntil = Date.now() + 2_000;
         signal.removeEventListener("abort", abort);
       };
       signal.addEventListener("abort", abort, { once: true });

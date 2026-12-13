@@ -38,7 +38,8 @@ export function useChatPages(key: string, search: string, settled?: boolean, per
   const legacy = known.settled;
   const filter = legacy ? undefined : settled;
   const own = personal && !known.personal;
-  const preview = !known.preview;
+  // Search rows show the matching snippet instead of the last message. Skip its history scan.
+  const preview = !search && !known.preview;
   const projectsKnown = !known.projectId;
   const inProject = projectsKnown ? project : null;
   // Every chat of this list, whatever the search or project.
@@ -72,11 +73,25 @@ export function useChatPages(key: string, search: string, settled?: boolean, per
     cursor = page.continueCursor;
   }
 
-  // One subscription per page in the chain; a page whose cursor moved is asked again.
-  const chainKey = JSON.stringify(chain);
+  // Re-subscribing to a page triggers a refresh. Keep the unchanged pages live when a scroll
+  // adds one, and let go of just the pages whose cursors or filters changed.
+  const watching = useRef(new Map<string, () => void>());
+  const chainKey = chain.map((args) => JSON.stringify(args)).join("\n");
   useEffect(() => {
-    const stops = (JSON.parse(chainKey) as Args[]).map((args) => client.subscribe(NAME, args, changed));
-    return () => { for (const stop of stops) stop(); };
+    const stops = watching.current;
+    return () => { for (const stop of stops.values()) stop(); stops.clear(); };
+  }, [client]);
+  useEffect(() => {
+    const stops = watching.current;
+    const pages = new Set(chainKey.split("\n"));
+    for (const [page, stop] of stops) {
+      if (pages.has(page)) continue;
+      stop();
+      stops.delete(page);
+    }
+    for (const page of pages) {
+      if (!stops.has(page)) stops.set(page, client.subscribe(NAME, JSON.parse(page), changed));
+    }
   }, [client, chainKey, changed]);
 
   // While a page is asked again, what it showed stays rather than blinking out.

@@ -201,6 +201,7 @@ try {
       await sleep(250);
     }
     report.native = probe;
+    if (probe?.error) console.error(probe.error);
     check("native Electron completed", probe?.phase === "done");
     report.loopbackCoverage = probe.loopbackCoverage ?? "failed";
     if (cloudFixture) report.cloudTransportCoverage = "cloud transport fixture";
