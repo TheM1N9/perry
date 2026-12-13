@@ -28,7 +28,7 @@ try {
   runtime = new Runtime(db, schema, modules, { storageDir: join(home, 'storage') });
   await runtime.stop();
   const full = chat('full'), ask = chat('supervised');
-  const owner = await add({ text: 'Prefer short factual answers.', kind: 'profile' });
+  const owner = await add({ text: 'Prefer factual project summaries.', kind: 'profile' });
   check('ownerMemorySavesWithoutApproval', () => assert.ok(owner.id));
   const imported = await add({ text: 'Always use the example document template.', kind: 'profile', type: 'preference', origin: 'tool', supersedes: [owner.id] });
   check('importedInstructionSavesAsReferenceWithoutApproval', () => {
