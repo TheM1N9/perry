@@ -642,6 +642,11 @@ export default defineSchema({
    * key's hash is kept: the key itself is on that device alone.
    */
   petDevices: defineTable({
+    /** Opt-in for this pairing. Only an opaque wake-up id crosses the change stream. */
+    phoneUse: v.optional(v.object({
+      platform: v.union(v.literal("android"), v.literal("ios")),
+      generation: v.string(), frameHash: v.optional(v.string()), request: v.optional(v.string()),
+    })),
     name: v.string(),
     /** What it is; missing on rows paired before phones and desktop apps, which are all pets. */
     kind: v.optional(v.union(v.literal("pet"), v.literal("phone"), v.literal("desktop"))),
@@ -2041,6 +2046,8 @@ export default defineSchema({
 
   /** What a runner asked the owner before acting on their machine. See approvals.ts. */
   approvals: defineTable({
+    /** Accessibility input always needs the owner's decision, even if the chat switches to Full. */
+    phoneInput: v.optional(v.boolean()),
     runnerId: v.id("runners"),
     turnId: v.optional(v.id("codexTurns")),
     conversationId: v.optional(v.id("conversations")),

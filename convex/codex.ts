@@ -982,7 +982,8 @@ export const traceTurn = mutation({
     const runner = await authenticate(ctx, token);
     const job = await ctx.db.get(id);
     if (!job || job.runnerId !== runner._id || job.status !== "running") return null;
-    await recordTrace(ctx, job, trace);
+    // The server records phone actions itself. Never persist a provider's copy of the screen or input.
+    await recordTrace(ctx, job, { ...trace, spans: trace.spans.filter(span => span.name !== "phone_use") });
     return null;
   },
 });
@@ -1045,6 +1046,17 @@ async function recordAgents(ctx: MutationCtx, job: Doc<"codexTurns">, agents: No
     });
   }
 }
+
+/** A provider can omit MCP spans or include sensitive content. Log only the operation, once. */
+export const phoneActivity = internalMutation({
+  args: { turnId: v.id("codexTurns"), callId: v.string(), action: v.string(), startedAt: v.number(), status: vSpanStatus },
+  handler: async (ctx, { turnId, callId, action, startedAt, status }) => {
+    const job = await ctx.db.get(turnId);
+    if (job) await recordTrace(ctx, job, { spans: [{
+      kind: "mcpToolCall", name: "phone_use", input: JSON.stringify({ action }), callId, startedAt, status,
+    }] });
+  },
+});
 
 async function recordTrace(ctx: MutationCtx, job: Doc<"codexTurns">, trace: Infer<typeof vTrace>) {
   await recordAgents(ctx, job, trace.agents ?? []);

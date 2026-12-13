@@ -53,10 +53,11 @@ internal object PerryClient {
     false
   }
 
-  fun reach(context: Context): Reached {
+  fun reach(context: Context, secureOnly: Boolean = false): Reached {
     val session = SessionVault.load(context)?.let { try { JSONObject(it) } catch (error: Exception) { null } } ?: throw notPaired()
     val urlsJson = session.optJSONArray("urls")
     val urls = (0 until (urlsJson?.length() ?: 0)).map { urlsJson!!.getString(it) }
+      .filter { !secureOnly || !unencrypted(it) }
     val key = session.optString("key")
     val serverId = session.optString("serverId")
     if (urls.isEmpty() || key.isEmpty() || serverId.isEmpty()) throw notPaired()
