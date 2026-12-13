@@ -54,12 +54,27 @@ export class MachineHost {
     await this.flushReceipts();
     await this.client.mutation(api.machines.recover, { token: this.token, receipts: [...this.receipts.values()].map(receipt => receipt.id) });
     if (this.stopped) return;
-    this.timer = setInterval(() => { void this.report(); this.expire(); if (Date.now() > this.retryAt) { this.retryAt = Date.now() + 2000; void this.flushReceipts().then(() => this.pump()); } }, 150);
+    this.wake();
+  }
+  /** Something to look after: a terminal's output, a device panel, a request or a receipt. */
+  private get busy() { return this.terminals.size > 0 || this.devices.size > 0 || this.queued.size > 0 || this.receipts.size > 0 || this.runningLanes.size > 0; }
+  /**
+   * The one timer, 150 ms, runs only while there is something to look after, and ends itself when there is not: a
+   * computer with no terminal, device or request open wakes for nothing. Whatever starts one of those calls this.
+   */
+  private wake() {
+    if (this.timer || this.stopped || !this.busy) return;
+    this.timer = setInterval(() => {
+      void this.report(); this.expire();
+      if (Date.now() > this.retryAt) { this.retryAt = Date.now() + 2000; void this.flushReceipts().then(() => this.pump()); }
+      if (!this.busy && !this.reporting && !this.pumping && !this.flushing) { clearInterval(this.timer); this.timer = undefined; }
+    }, 150);
     this.timer.unref();
   }
   accept(requests: Doc<"machineRequests">[]) {
     if (this.stopped) return;
     this.queued = new Map(requests.map(request => [request._id, request]));
+    this.wake();
     void this.pump();
   }
   private async pump() {
@@ -91,6 +106,7 @@ export class MachineHost {
     await writeFile(`${path}.tmp`, JSON.stringify(receipt), { mode: 0o600 });
     await rename(`${path}.tmp`, path);
     this.receipts.set(request._id, receipt);
+    this.wake();
     await this.flushReceipts();
   }
   private flushReceipts(): Promise<void> {
@@ -130,6 +146,7 @@ export class MachineHost {
         terminal.data = pty.onData(data => appendOutput(terminal, data));
         terminal.exit = pty.onExit(({ exitCode }) => { terminal.status = "exited"; appendOutput(terminal, `\r\n[Process exited ${exitCode}]\r\n`); });
         this.terminals.set(id, terminal);
+        this.wake();
         try { await this.client.mutation(api.machines.terminal, { token: this.token, conversationId: chat, sessionId: id, cwd, output: "", offset: 0, status: "running" }); }
         catch (error) { this.closeTerminal(id, chat); throw error; }
         return { sessionId: id, cwd };
@@ -195,7 +212,7 @@ export class MachineHost {
           await client.sessions.close().catch(() => {});
           throw error;
         }
-        this.devices.set(sessionId, { client, chat, viewedAt: Date.now() }); return { sessionId };
+        this.devices.set(sessionId, { client, chat, viewedAt: Date.now() }); this.wake(); return { sessionId };
       }
       case "device.screenshot": case "device.action": case "device.close": {
         const device = this.devices.get(input.sessionId);
@@ -260,7 +277,7 @@ export class MachineHost {
   }
   stop() {
     if (this.stopped) return;
-    this.stopped = true; clearInterval(this.timer); this.queued.clear();
+    this.stopped = true; clearInterval(this.timer); this.timer = undefined; this.queued.clear();
     for (const terminal of this.terminals.values()) { terminal.data.dispose(); terminal.exit.dispose(); terminal.pty.kill(); }
     this.terminals.clear();
     for (const device of this.devices.values()) void device.client.sessions.close().catch(error => console.error(`Could not close device: ${String(error)}`));
