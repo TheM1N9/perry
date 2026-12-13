@@ -19,7 +19,7 @@ const PLATFORMS: Record<string, string> = { ios: "iPhone", android: "Android pho
 export function PhoneStep({ say, next, back, heading }: StepProps) {
   const { dashboardKey } = useSession();
   const devices = useQuery(api.devices.list, { key: dashboardKey });
-  const away = useQuery(api.anywhere.status, { key: dashboardKey });
+  const away = devices?.anywhere;
   const setAway = useMutation(api.anywhere.set);
   const start = useAction(api.devices.pairStart);
   const cancel = useMutation(api.devices.cancelPairing);

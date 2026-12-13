@@ -65,12 +65,11 @@ export default function Todos() {
   }, [serverId]);
   // Skipping the read on blur still leaves the last snapshot queued for disk.
   const snapshot = live ?? last;
-  const keptJson = useMemo(() => snapshot ? JSON.stringify(snapshot) : null, [snapshot]);
   useEffect(() => {
-    if (!keptJson) return;
-    const timer = setTimeout(() => writeCachedTodos(serverId, JSON.parse(keptJson) as Board), KEEP_AFTER_MS);
+    if (!snapshot) return;
+    const timer = setTimeout(() => writeCachedTodos(serverId, snapshot), KEEP_AFTER_MS);
     return () => clearTimeout(timer);
-  }, [serverId, keptJson]);
+  }, [serverId, snapshot]);
   const shown = live ?? last ?? kept;
   const readOnly = offline || !live;
   // A read Perry couldn't answer ends the wait and says so, rather than updating for ever.

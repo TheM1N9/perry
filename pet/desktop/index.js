@@ -115,6 +115,9 @@ export function createDesktop(host) {
   let menuShown = "";
   let screenState = null;
   let wantedRoute = "/";
+  // The latest link offered to the renderer. Unlike the saved page this
+  // survives replaceState while the dashboard strips its key.
+  let offeredRoute = null;
   let signedIn = false;
   let loads = 0;
   /** How often in a row Perry's page didn't load. */
@@ -162,6 +165,18 @@ export function createDesktop(host) {
   const replying = new Set();
   /** A look at Perry begun as the pointer came onto the tray icon (WARM_MS), for the open that may follow. */
   let warm = null;
+  // A paired Perry reports its frame support in locate. Locally the health and version checks are independent.
+  const probeWindow = (target) => {
+    const source = watcher;
+    const shared = source?.locating();
+    // Replacing the watcher aborts its pending probe. That says nothing about server health.
+    const found = shared ? shared.then(result => enabled && source !== watcher && target === connection ? locate(fetch, target) : result)
+      : locate(fetch, target);
+    return {
+      found: found.catch(() => ({ state: "down", base: target.base })),
+      version: hasTray !== false && !target.serverId ? serverVersion(fetch, target.base) : null,
+    };
+  };
 
   const originOf = (url) => { try { return new URL(url).origin; } catch { return null; } };
   const onDashboard = () => {
@@ -199,6 +214,7 @@ export function createDesktop(host) {
    * by itself, not the owner opening it: a Perry stopped in a terminal meanwhile stays so.
    */
   async function load(route, { again = false } = {}) {
+    offeredRoute = null;
     wantedRoute = route;
     const ask = ++loads;
     let window = win?.window();
@@ -226,9 +242,9 @@ export function createDesktop(host) {
       tidied = true;
       void removeOldSetup(home);
     }
-    const fresh = warm && warm.connection === connection && Date.now() - warm.at < WARM_MS ? warm.found : null;
+    const probe = warm && warm.connection === connection && Date.now() - warm.at < WARM_MS ? warm : probeWindow(connection);
     warm = null;
-    const found = await (fresh ?? locate(fetch, connection));
+    const found = await probe.found;
     if (ask !== loads || window.isDestroyed()) return;
     // Opened while the Quit before is still stopping him: the Perry who answers is going, and the next is started.
     if (found.state === "ok" && runsPerry() && !again && quitPending()) return bringBack();
@@ -250,7 +266,7 @@ export function createDesktop(host) {
     if (connection.mode === "local") leaveSetup();
     // No title bar of its own when this Perry's dashboard makes room for the window's buttons (an older one does
     // not). Window-only, its menu is in the title bar, which keeps it.
-    const own = hasTray !== false && (await serverVersion(fetch, connection.base))?.desktopFrame === 1;
+    const own = hasTray !== false && (found.desktopFrame ?? (await probe.version)?.desktopFrame) === 1;
     if (ask !== loads || window.isDestroyed()) return;
     const before = window;
     window = win.frame(own);
@@ -345,6 +361,14 @@ export function createDesktop(host) {
   };
   const watchRoute = (window) => {
     window.webContents.on("before-input-event", onKey);
+    // A deep link can arrive after the page loads but before it has traded
+    // the key for its session. Only retry the destination we actually sent.
+    const ipc = window.webContents.ipc;
+    const fallback = (_event, route) => {
+      if (offeredRoute && route === offeredRoute && win?.window() === window && onDashboard()) void load(offeredRoute);
+    };
+    ipc.on("desktop:load-route", fallback);
+    window.once("closed", () => ipc.off("desktop:load-route", fallback));
     const keep = () => {
       if (win?.window() !== window || !onDashboard()) return;
       const route = wantedRoute = currentRoute();
@@ -366,27 +390,26 @@ export function createDesktop(host) {
   };
 
   /**
-   * To a page of the dashboard as its own links go, without loading it all again: through the sidebar's link to
-   * it where there is one. Otherwise (or on the app's own screen) it is loaded.
+   * Prefer the dashboard router, including for chats outside the sidebar. Older
+   * dashboards can still follow a visible link or load the requested page.
    */
   async function go(route) {
     // No window yet: it opens on that page, with one look for Perry (the tray hover's, when there was one).
     const existing = win?.window();
     const window = open(existing ? undefined : route);
     if (!window || !existing) return;
-    if (onDashboard() && signedIn) {
-      const followed = await window.webContents.executeJavaScript(`(() => {
-        const link = [...document.querySelectorAll("a[href]")].find((a) => a.getAttribute("href") === ${JSON.stringify(route)});
-        if (!link) return false;
-        link.click();
-        return true;
-      })()`).catch(() => false);
-      if (followed) return;
+    if (onDashboard() && signedIn && !window.webContents.isLoadingMainFrame()) {
+      // Supersede any older load still waiting for a connection or version probe.
+      ++loads;
+      offeredRoute = route;
+      window.webContents.send("desktop:navigate", route);
+      return;
     }
     void load(route);
   }
 
   const onClosed = () => {
+    offeredRoute = null;
     pages?.closeAll();
     showDock(false);
     signedIn = false;
@@ -555,6 +578,7 @@ export function createDesktop(host) {
     if (next === "other") host.otherPerry();
     looked = true;
     if (next === "connected") {
+      host.perryReady?.(connection.base, connection.serverId);
       // Brought back, he is shown by onKept.
       if (keeper.state() !== "up") keeper.up();
       else if (screenState && ["down", "other"].includes(screenState.view) && win.window() && !onDashboard()) void load(wantedRoute);
@@ -1322,7 +1346,7 @@ export function createDesktop(host) {
       // window that opens skips that wait. Only a look, and only with no window up.
       tray.on("mouse-enter", () => {
         if (win?.window() || connection.mode === "unpaired" || (warm && Date.now() - warm.at < WARM_MS)) return;
-        warm = { at: Date.now(), connection, found: locate(fetch, connection).catch(() => ({ state: "down", base: connection.base })) };
+        warm = { at: Date.now(), connection, ...probeWindow(connection) };
       });
     }
     // With a tray, the app's menu is the application's (macOS's menu bar; Alt on the others). Window-only, it is the window's.
@@ -1409,6 +1433,8 @@ export function createDesktop(host) {
     enabled: () => enabled,
     /** Whether its window shows the Perry at this address. */
     serves: (base) => enabled && connection.mode !== "unpaired" && originOf(base) === originOf(connection.base),
+    /** The pet may have a separate pairing. Share only a pending check for the exact same address and identity. */
+    locating: (base, id) => connection?.base === base && (connection.serverId ?? null) === (id ?? null) ? watcher?.locating() : null,
     /**
      * `--reload`, after `perry update`: the page is loaded again, on the new build, a new key or not. With `newKey` (`perry pet reload`,
      * which Settings' Rotate key runs) it is left alone while its session works, whether this or the watch of
@@ -1419,7 +1445,12 @@ export function createDesktop(host) {
       const next = resolveConnection({ repo, home });
       if (changed(next)) use(next, { reload: !newKey });
       else if (newKey) void signInAgain();
-      else if (win.window()) void load(currentRoute(), { again: true });
+      else if (win.window()) {
+        // A link arriving during the probe must load the new build at that
+        // destination, even if the old dashboard could still handle the link.
+        signedIn = false;
+        void load(currentRoute(), { again: true });
+      }
     },
     /** For the end-to-end check (artifacts/desktop-app): what the tray offers and what is up, as the owner would see them. */
     inspect: () => ({

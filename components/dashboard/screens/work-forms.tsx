@@ -138,7 +138,7 @@ function writeWhen(when: When): { schedule?: string; at?: string; folder?: strin
 export function ScheduleDialog({ editing, timezone, onClose }: { editing: Editing<JobView>; timezone: string; onClose: () => void }) {
   const { dashboardKey } = useSession();
   const saveJob = useMutation(api.jobs.saveFromDashboard);
-  const notes = useQuery(api.notes.list, editing ? { key: dashboardKey } : "skip");
+  const notes = useQuery(api.notes.list, editing && !editing.item?.routine ? { key: dashboardKey } : "skip");
   const { saving, save } = useSave(onClose);
   const job = editing?.item;
   const builtin = Boolean(job?.builtin);
@@ -172,7 +172,7 @@ export function ScheduleDialog({ editing, timezone, onClose }: { editing: Editin
             <FieldLabel htmlFor="schedule-prompt">What Perry does</FieldLabel>
             <Textarea id="schedule-prompt" value={prompt} maxLength={4000} rows={4} placeholder="Summarise today's calendar and anything urgent in my inbox. If there is nothing, say nothing."
               onChange={(event) => setPrompt(event.target.value)} />
-            <FieldDescription>&ldquo;Only tell me if…&rdquo; keeps a quiet run silent.</FieldDescription>
+            <FieldDescription>{job?.routine ? "This routine can only read. Results stay in its chat." : "“Only tell me if…” keeps a quiet run silent."}</FieldDescription>
           </Field>
         </>
       )}
@@ -198,7 +198,7 @@ export function ScheduleDialog({ editing, timezone, onClose }: { editing: Editin
           <FieldDescription>Its full path. Each new file starts a run.</FieldDescription>
         </Field>
       )}
-      {when.repeat === "event" && job?.trigger && (
+      {when.repeat === "event" && job?.trigger?.kind === "app" && (
         <FieldDescription>Set up in a chat. For another event, delete it and ask Perry.</FieldDescription>
       )}
       {when.repeat === "custom" && (
@@ -208,7 +208,7 @@ export function ScheduleDialog({ editing, timezone, onClose }: { editing: Editin
           <FieldDescription>Minute, hour, day of the month, month, day of the week.</FieldDescription>
         </Field>
       )}
-      <Choice id="schedule-note" label="Also add each result to" value={note} items={noteItems} onChange={setNote} />
+      {!job?.routine && <Choice id="schedule-note" label="Also add each result to" value={note} items={noteItems} onChange={setNote} />}
     </FormDialog>
   );
 }

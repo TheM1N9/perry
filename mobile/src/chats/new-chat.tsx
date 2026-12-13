@@ -7,7 +7,7 @@
  * moves with the keyboard frame by frame. Where it no longer fits it goes, and what it offered moves above the composer.
  */
 import { Stack, useRouter } from "expo-router";
-import { memo, useEffect, useMemo, useState, type ComponentProps, type ReactNode } from "react";
+import { memo, useMemo, useState, type ComponentProps, type ReactNode } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import Animated, { useAnimatedStyle, type SharedValue } from "react-native-reanimated";
@@ -16,8 +16,7 @@ import { SymbolView } from "~/t3/components/ui/AppSymbol";
 import { AppText as Text } from "~/t3/components/ui/AppText";
 import { ComposerInlineControl } from "~/t3/components/ComposerToolbar";
 import { Menu } from "~/t3/components/ui/Menu";
-import { readCachedChats } from "./cache";
-import { useChatPages } from "./pages";
+import { usePersonalChats } from "./badge";
 import type { ChatPicks } from "./picks";
 import { NO_PROJECT, ProjectMenu } from "./project-menu";
 import type { Project } from "./projects";
@@ -134,13 +133,6 @@ export function Question({ chatKey, serverId, projects, project, areaHeight, com
 }) {
   const { height: keyboard } = useReanimatedKeyboardAnimation();
   const [height, setHeight] = useState(0);
-  // With chats kept from before this isn't the first; without, Perry is asked.
-  const [noneKept, setNoneKept] = useState(false);
-  useEffect(() => {
-    let current = true;
-    void readCachedChats(serverId).then((chats) => { if (current) setNoneKept(!chats?.length); });
-    return () => { current = false; };
-  }, [serverId]);
   const style = useAnimatedStyle(() => {
     const space = areaHeight - composerHeight.value - Math.max(0, -keyboard.value - keyboardOffset) - height;
     // Out of the way as it stops fitting, rather than all at once.
@@ -152,15 +144,14 @@ export function Question({ chatKey, serverId, projects, project, areaHeight, com
       onLayout={(event) => { const next = Math.round(event.nativeEvent.layout.height); setHeight(next); onHeight(next); }}>
       {projects && project ? <AskInProject serverId={serverId} projects={projects} project={project} /> : <Text accessibilityRole="header" {...ASK}>{"What would you like\nto get done?"}</Text>}
       {children ? <View className="mt-1 flex-row flex-wrap items-center justify-center">{children}</View> : null}
-      {noneKept ? <Starters chatKey={chatKey} onStart={onStart} /> : null}
+      <Starters chatKey={chatKey} onStart={onStart} />
     </Animated.View>
   );
 }
 
 /** Three things to start with, while there has been no chat at all. */
 function Starters({ chatKey, onStart }: { chatKey: string; onStart: (text: string) => void }) {
-  const { chats, loadingFirst, error } = useChatPages(chatKey, "", undefined, true);
-  if (loadingFirst || error || chats.length) return null;
+  if (usePersonalChats(chatKey)?.page.length !== 0) return null;
   return (
     <View className="mt-4 w-full max-w-[330px] border-t border-border">
       {STARTERS.map((text) => (

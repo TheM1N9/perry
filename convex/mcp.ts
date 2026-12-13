@@ -207,10 +207,10 @@ async function handleRpc(ctx: ActionCtx, request: Request): Promise<Response> {
   // Paused, a turn still winding down does nothing more: the owner's pause holds mid-turn too (pause.ts).
   if (access.paused && message.method === "tools/call") return toolError(message.id, new Error(PAUSED_ERROR));
 
-  const bounded = Boolean(access.initiativeTaskId || access.heartbeat);
+  const bounded = Boolean(access.preparation || access.heartbeat);
   const tools: readonly ToolName[] = access.guest ? GUEST_TOOLS
     : bounded ? [...PREPARATION_TOOLS.filter(name => name !== "set_plan" && name !== "finish_task" && name !== "update_goal"),
-      ...(access.heartbeat ? ["take_initiative", "review_initiative", "review_decision"] as const : ["set_plan", "finish_task", "update_goal"] as const)]
+      ...(access.heartbeat ? ["take_initiative", "review_initiative", "review_decision"] as const : access.initiativeTaskId ? ["set_plan", "finish_task", "update_goal"] as const : [])]
     : (interactiveEnabled() ? CODEX_TOOLS : CODEX_TOOLS.filter((name) => !name.startsWith("interactive_")))
       .filter(name => name !== "take_initiative" && name !== "review_initiative" && name !== "review_decision");
   switch (message.method) {

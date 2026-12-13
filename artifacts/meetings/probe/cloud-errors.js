@@ -30,10 +30,12 @@ export async function cloudErrors({ ears, fault, call, report, save }) {
       assert.equal(attempts, 1);
       report.checks[`cloud ${kind} key error ends capture without retries`] = true;
     } else {
-      await until(async () => (await call("meetings:transcript", { id: started.id })).some((segment) => segment.seq === (kind === "invalid" ? 1001 : 1000)));
+      // Stored sequence numbers reserve 1,000 speaker turns for each injected chunk.
+      const expected = (kind === "invalid" ? 1001 : 1000) * 1000;
+      await until(async () => (await call("meetings:transcript", { id: started.id })).some((segment) => segment.seq === expected));
       assert.ok(fault.attempts >= 2);
       if (kind === "invalid") {
-        assert.equal((await call("meetings:transcript", { id: started.id })).some((segment) => segment.seq === 1000), false);
+        assert.equal((await call("meetings:transcript", { id: started.id })).some((segment) => segment.seq === 1000 * 1000), false);
         assert.ok(ears.state().droppedMs >= 1000);
       }
       report.checks[`cloud ${kind} failure preserves later transcription`] = true;

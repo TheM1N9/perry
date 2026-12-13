@@ -7,6 +7,7 @@
 // library reads. One message at a time: { type: "load", download } and { type: "transcribe", id, audio }, where
 // audio is 16 kHz mono PCM16, base64.
 
+import { recognize } from "../pet/whisper.js";
 import { env, pipeline } from "@huggingface/transformers";
 
 const [modelsDir, language, model] = process.argv.slice(2);
@@ -46,9 +47,8 @@ async function handle(message) {
     const samples = new Float32Array(Math.floor(bytes.length / 2));
     for (let index = 0; index < samples.length; index++) samples[index] = bytes.readInt16LE(index * 2) / 32_768;
     const whisper = await load();
-    const { text } = await whisper(samples, { ...(language === "auto" ? {} : { language }), task: "transcribe" });
-    // Whisper names silence and noise rather than leaving them out (as pet/whisper.js strips them).
-    process.send?.({ type: "text", id: message.id, text: text.replace(/\[(BLANK_AUDIO|MUSIC|NOISE|SILENCE)\]|\((silence|music|noise)\)/gi, "").trim() });
+    const text = await recognize(whisper, samples, language, message.vocabulary);
+    process.send?.({ type: "text", id: message.id, text });
   } catch (error) {
     process.send?.({ type: "failed", id: message.id, error: error instanceof Error ? error.message : String(error) });
   }

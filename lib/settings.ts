@@ -12,6 +12,7 @@ export const SETTINGS_GROUPS = [
   ] },
   { label: "Preferences", sections: [
     { slug: "chats", label: "Chats" },
+    { slug: "writing", label: "How you write & like answers" },
     { slug: "notifications", label: "Notifications" },
     { slug: "desktop-pet", label: "Desktop pet" },
   ] },
@@ -64,6 +65,9 @@ export const SETTINGS_ITEMS: ReadonlyArray<{ section: SettingsSection; find: str
   { section: "approval-rules", find: "Always allowed", words: "rules approvals learned manual revoke always allow telegram" },
   { section: "access", find: "Recent requests", words: "approvals history answered declined" },
   { section: "chats", find: "Settled chats", words: "settle auto-settle archive done tidy delete old chats retention keep clean up" },
+  { section: "writing", find: "Answer preferences", words: "tone format language length units engine model bullets" },
+  { section: "writing", find: "Writing style", words: "email sent mail drafts replies follow-ups" },
+  { section: "writing", find: "Vocabulary", words: "speech whisper names jargon dictation" },
   { section: "notifications", find: "Weekly recap", words: "last week summary time saved brief notifications" },
   { section: "notifications", find: "Quiet hours", words: "notifications proactive reminders messages do not disturb" },
   { section: "notifications", find: "Daily limit", words: "notifications proactive messages how many per day" },

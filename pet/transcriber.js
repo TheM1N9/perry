@@ -15,6 +15,20 @@ const WARM_IDLE_MS = 15 * 60_000;
 /** A request that has not been answered or made progress for this long has stalled (a first download can be slow, but it reports). */
 const STUCK_MS = 120_000;
 
+/** Electron cannot kill a utility process until it has a PID. A cancelled
+ * recording may already be gone by the time its worker actually starts. */
+export function stopSpeechWorker(worker) {
+  if (!worker) return;
+  if (worker.pid !== undefined) {
+    worker.kill();
+    return;
+  }
+  const stop = () => worker.kill();
+  worker.once("spawn", stop);
+  // A failed launch can exit without ever spawning.
+  worker.once("exit", () => worker.off("spawn", stop));
+}
+
 export function transcriber({ here, models, onStalled = () => {} }) {
   let worker = null;
   let idle = null;
@@ -30,7 +44,7 @@ export function transcriber({ here, models, onStalled = () => {} }) {
     worker = null;
     clearTimeout(idle);
     clearTimeout(stuck);
-    gone?.kill();
+    stopSpeechWorker(gone);
   };
   const later = (ms = IDLE_MS) => {
     clearTimeout(idle);
@@ -82,7 +96,7 @@ export function transcriber({ here, models, onStalled = () => {} }) {
     if (job || !queue.length || disposed) return;
     job = queue.shift();
     try {
-      start().postMessage({ seq: job.seq, samples: job.samples, mode: "plain", ...(job.language ? { language: job.language } : {}) });
+      start().postMessage({ seq: job.seq, samples: job.samples, vocabulary: job.vocabulary, mode: "plain", ...(job.language ? { language: job.language } : {}) });
       watch();
     } catch (error) {
       finish(error instanceof Error ? error : new Error(String(error)));
@@ -90,9 +104,9 @@ export function transcriber({ here, models, onStalled = () => {} }) {
   }
   return {
     /** What was said, as text; `progress` hears how the model's first download goes. */
-    transcribe: (samples, progress, language) => new Promise((resolve, reject) => {
+    transcribe: (samples, progress, language, vocabulary) => new Promise((resolve, reject) => {
       if (disposed) return reject(new Error("Perry is closing."));
-      queue.push({ seq: ++seq, samples, progress, language, resolve, reject });
+      queue.push({ seq: ++seq, samples, progress, language, vocabulary, resolve, reject });
       pump();
     }),
     /** Load the model ahead of the words, and let the worker go again if none come. */

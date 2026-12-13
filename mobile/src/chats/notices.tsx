@@ -22,6 +22,7 @@ function hrefOf(action: Extract<NoticeAction, { kind: "open" }>): Href | null {
  */
 export function Notices({ serverKey }: { serverKey: string }) {
   const found = useOptionalQuery(api.notices.open, { key: serverKey }, { missingOk: true }).value;
+  const accept = useMutation(api.routines.accept);
   const dismiss = useMutation(api.notices.dismiss);
   const setDone = useMutation(api.todos.setDone);
   const pushBack = useMutation(api.todos.pushBack);
@@ -36,7 +37,9 @@ export function Notices({ serverKey }: { serverKey: string }) {
   return (
     <View className="gap-3">
       {found.map((notice) => (
-        <Notice key={notice.id} tone="quiet" message={`${notice.text}${failed?.id === notice.id ? `\n${failed.text}` : ""}`}>
+        <Notice key={notice.id} tone="quiet" message={`${notice.text}${notice.offer?.kind === "skill" ? `\nInputs · ${notice.offer.inputs}\n${notice.offer.steps.map((step, i) => `${i + 1}. ${step}`).join("\n")}` : ""}${failed?.id === notice.id ? `\n${failed.text}` : ""}`}>
+          {notice.offer && <Button label={notice.offer.kind === "job" ? "Yes" : "Save skill"} busy={busy === `${notice.id}:accept`}
+            onPress={() => void run(notice.id, "accept", () => accept({ key: serverKey, id: notice.id }))} />}
           {notice.actions.map((action) => {
             if (action.kind === "open") {
               const href = hrefOf(action);
@@ -49,7 +52,7 @@ export function Notices({ serverKey }: { serverKey: string }) {
                   : pushBack({ key: serverKey, id: action.todoId, minutes: action.minutes }))} />
             );
           })}
-          <Button variant="secondary" label="Dismiss" onPress={() => void run(notice.id, "Dismiss", () => dismiss({ key: serverKey, id: notice.id }))} />
+          <Button variant="secondary" label={notice.offer ? "No" : "Dismiss"} onPress={() => void run(notice.id, "Dismiss", () => dismiss({ key: serverKey, id: notice.id }))} />
         </Notice>
       ))}
     </View>

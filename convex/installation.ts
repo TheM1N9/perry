@@ -1,3 +1,4 @@
+import { ownerText } from "./writing";
 import { learnChat } from "./people";
 import { v } from "convex/values";
 import { ArgumentError } from "../server/validate";
@@ -398,6 +399,7 @@ export const ownerWrote = internalMutation({
   returns: v.null(),
   handler: async (ctx, args) => {
     const install = await read(ctx);
+    if (args.text) await ownerText(ctx, args.text);
     if (install?.learnPeople !== false && args.text) await learnChat(ctx, args.text);
     if (install) await ctx.db.patch(install._id, { ownerWroteAt: Date.now() });
     return null;

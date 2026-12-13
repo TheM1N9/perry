@@ -402,6 +402,7 @@ function jobFields(job: JobView, timezone: string, now: number, { models, prefer
         <SelectContent>{items.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectContent>
       </Select>
     </Row>,
+    ...(job.routine ? [<Row key="routine" label="Access">Read-only routine</Row>] : []),
     ...tokenRow(summarize(job.tokenUse, now, timezone)),
     ...(job.waiting ? [<Row key="waiting" label="Waiting"><span className="text-warning">{job.waiting.why}</span></Row>] : []),
     ...(job.noEngine && job.enabled && !job.waiting ? [<Row key="engine" label="Waiting"><span className="text-muted-foreground">{job.noEngine}</span></Row>] : []),
