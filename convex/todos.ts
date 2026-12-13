@@ -1,5 +1,6 @@
 import { v } from "convex/values";
 import { CronDate } from "cron-parser";
+import { vDesktop } from "./schema";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalAction, internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
@@ -447,7 +448,7 @@ const TALKING_MS = 6 * 60_000;
  */
 export const presence = mutation({
   args: {
-    key: v.string(), idleSeconds: v.number(), desktop: v.optional(v.boolean()), hotkey: v.optional(v.string()), hotkeyError: v.optional(v.string()), hotkeyHold: v.optional(v.string()),
+    key: v.string(), idleSeconds: v.number(), desktop: v.optional(vDesktop), hotkey: v.optional(v.string()), hotkeyError: v.optional(v.string()), hotkeyHold: v.optional(v.string()),
     keys: v.optional(v.record(v.string(), v.object({ hotkey: v.optional(v.string()), error: v.optional(v.string()) }))),
     device: v.optional(v.id("petDevices")),
     /** The owner is talking to him right now, which an update must not interrupt. */

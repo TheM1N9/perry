@@ -32,7 +32,7 @@ async function until(read) {
 try {
   rt.store.insert("installation", { defaultEngine: "codex", onboarding: "skipped", claimedAt: Date.now(), createdAt: Date.now() });
   rt.store.insert("runners", { name: "Fixture", token, createdAt: Date.now(), lastSeenAt: Date.now(), engines: [{ kind: "codex", installed: true, signedIn: true, auth: {}, models: [], updatedAt: Date.now() }] });
-  await call("todos:presence", { key, desktop: true, idleSeconds: 0 });
+  await call("todos:presence", { key, desktop: { control: false, namedWindow: false }, idleSeconds: 0 });
   const other = rt.store.insert("petDevices", { name: "Other pet" });
   const chat = await call("dashboard:createChat", { key });
   const runId = await call("runs:start", { conversationId: chat, prompt: "Verify desktop policy" });
@@ -49,6 +49,12 @@ try {
   };
   const tools = (await rpc()).tools.map(t => t.name);
   const actions = { screenshot: { which: "window" }, read_ui: {}, click: { x: 10, y: 20 }, type: { text: "Hello" }, key: { key: "cmd+a" }, scroll: { x: 10, y: 20, lines: 2 }, open_app: {} };
+  rt.store.patch(chat, { access: "supervised" });
+  assert.match(JSON.stringify(await rpc("click", { app: "Fixture", x: 10, y: 20 })), /turned off/);
+  assert.match(JSON.stringify(await rpc("screenshot", { app: "Fixture" })), /front window only/);
+  assert.equal(rt.store.all("approvals").length, 0);
+  results.push("unsupported actions refused before approval");
+  await call("todos:presence", { key, desktop: { control: true, namedWindow: true }, idleSeconds: 0 });
   const picture = join(home, "uploads", "screen.png");
   mkdirSync(join(home, "uploads"), { recursive: true });
   writeFileSync(picture, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVQYV2NgYAAAAAMAASsJTYQAAAAASUVORK5CYII=", "base64"));

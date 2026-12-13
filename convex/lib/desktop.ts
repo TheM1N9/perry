@@ -23,7 +23,7 @@ async function perform(ctx: ToolCtx, action: Action, input: { why: string }): Pr
   const { conversationId, turnId, signal } = ctx;
   if (!conversationId || !turnId || ctx.fromJob || ctx.readOnly) return { error: "Desktop actions require a live owner chat." };
   signal?.throwIfAborted();
-  const target = await ctx.runMutation(internal.screen.begin, { conversationId, turnId, action });
+  const target = await ctx.runMutation(internal.screen.begin, { conversationId, turnId, action, namedWindow: action === "screenshot" && "app" in input && Boolean(input.app) });
   const { why, ...parameters } = input;
   let outcome: "ok" | "declined" | "error" = "error";
   let pending: Id<"approvals"> | undefined;
@@ -48,15 +48,16 @@ async function perform(ctx: ToolCtx, action: Action, input: { why: string }): Pr
       return { error: "Desktop action declined or expired. Do not attempt another way." };
     }
     signal?.throwIfAborted();
+    const until = Date.now() + LOOK_WAIT_MS;
     const request = await ctx.runMutation(internal.screen.ask, {
       conversationId, turnId, revision: target.revision, presence: target.presence, device: target.device, approvalId: approval.id,
       action, why, parameters: JSON.stringify(parameters),
     });
     id = request;
-    const until = Date.now() + LOOK_WAIT_MS;
     while (Date.now() < until) {
       await delay(150, undefined, { signal });
       const row = await ctx.runQuery(internal.screen.get, { id: request });
+      if (!row && Date.now() >= until) break;
       if (!row || row.status === "failed") return { error: row?.error ?? "Desktop action stopped." };
       if (row.status !== "done") continue;
       if (row.path) await ctx.runMutation(internal.media.shareFromTurn, { turnId, path: row.path, look: true });

@@ -168,13 +168,25 @@ func input(_ request: Request, deliver: ([CGEvent]) throws -> Void) throws {
 #if !PERRY_FIXTURE
 @main
 struct Computer {
+    @MainActor static func activate(_ app: NSRunningApplication) async throws {
+        let failure = Failure("Could not activate the app. Bring it to the front and try again.")
+        if app.isActive { return }
+        guard app.activate(options: []) else { throw failure }
+        for _ in 0..<30 {
+            try await Task.sleep(nanoseconds: 50_000_000)
+            if app.isActive { return }
+            if app.isTerminated { break }
+        }
+        throw failure
+    }
+
     @MainActor static func perform(_ r: Request) async throws -> Object {
         let workspace = NSWorkspace.shared
         let named = r.app.flatMap { name in workspace.runningApplications.first { matches($0, name) } }
         if r.action == "open_app", let name = r.app {
             let running: NSRunningApplication
             if let named {
-                guard named.isActive || named.activate(options: []) else { throw Failure("Could not activate the app.") }
+                try await activate(named)
                 running = named
             }
             else {
@@ -199,19 +211,24 @@ struct Computer {
             return data
         }
         guard r.app != nil, AXIsProcessTrusted() else { throw Failure("Enable Accessibility for Perry in System Settings.") }
-        if !app.isActive {
-            app.activate(options: [])
-            try await Task.sleep(nanoseconds: 200_000_000)
-        }
+        try await activate(app)
+        let system = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(system, 0.3)
         let pid = app.processIdentifier
         if let x = r.x, let y = r.y {
             var hit: AXUIElement?
             var owner: pid_t = 0
-            AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(x), Float(y), &hit)
+            AXUIElementCopyElementAtPosition(system, Float(x), Float(y), &hit)
             guard let hit, AXUIElementGetPid(hit, &owner) == .success, owner == pid else { throw Failure("The point is outside the requested app. Check the screen again.") }
         }
         try input(r) { events in
-            guard app.isActive, !app.isTerminated, getppid() != 1 else { throw Failure("The active app changed. Check the result before retrying.") }
+            // NSRunningApplication caches state until the run loop turns. Query live focus between event pairs.
+            var owner: pid_t = 0
+            guard getppid() != 1, let front = attr(system, kAXFocusedApplicationAttribute),
+                  CFGetTypeID(front) == AXUIElementGetTypeID(),
+                  AXUIElementGetPid(front as! AXUIElement, &owner) == .success, owner == pid else {
+                throw Failure("The active app changed. Check the result before retrying.")
+            }
             for event in events { event.postToPid(pid) }
             if r.action == "type" { usleep(5000) }
         }

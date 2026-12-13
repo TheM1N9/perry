@@ -193,7 +193,15 @@ try {
 
   // --- The real pet (pet/main.js), asked through his page's bridge as his chat's button and Perry's tool ask ---
   // A stand-in for Perry's server: an empty /pet page, for his window to load and his bridge to be in.
-  const page = createServer((_request, response) => { response.writeHead(200, { "content-type": "text/html" }); response.end("<!doctype html><title>stand-in</title><body style='background:transparent'></body>"); });
+  const page = createServer((request, response) => {
+    if (request.method === "POST" && request.url === "/api/backend/call") {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ value: true })); // screen:getSetting
+      return;
+    }
+    response.writeHead(200, { "content-type": "text/html" });
+    response.end("<!doctype html><title>stand-in</title><body style='background:transparent'></body>");
+  });
   const pagePort = await freePort();
   await new Promise<void>((done) => page.listen(pagePort, "127.0.0.1", done));
   const devtools = await freePort();

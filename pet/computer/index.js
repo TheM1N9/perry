@@ -24,8 +24,13 @@ async function macHelper(home, signal) {
   try {
     await run("/usr/bin/xcrun", ["swiftc", "-parse-as-library", source, "-o", temp], { signal, timeout: 20000 });
     await rename(temp, path);
-  } catch {
-    throw new Error("Building the desktop helper needs Xcode Command Line Tools. Install them or use the Perry desktop app.");
+  } catch (error) {
+    signal.throwIfAborted();
+    if (error.killed) throw new Error("Building the desktop helper took too long. Try again.");
+    if (error.code === "ENOENT" || /unable to find utility|install requested|developer path/i.test(error.stderr ?? "")) {
+      throw new Error("Building the desktop helper needs Xcode Command Line Tools. Install them or use the Perry desktop app.");
+    }
+    throw new Error("Could not build the desktop helper. Check disk space and the installed Swift tools.");
   } finally { await rm(temp, { force: true }); }
   return path;
 }
@@ -54,6 +59,12 @@ async function native(command, args, request, signal) {
 
 /** Only a live ID from this pet's own server can become native input. Losing that ID aborts the child. */
 export function computer(home, call, shoot) {
+  const mac = process.platform === "darwin";
+  const control = mac || (["linux", "win32"].includes(process.platform) && process.env.PERRY_EXPERIMENTAL_DESKTOP === "1");
+  const namedWindow = mac ? parseInt(process.getSystemVersion(), 10) >= 14 : control;
+  const flags = [];
+  if (control) flags.push("--perry-desktop-control");
+  if (namedWindow) flags.push("--perry-named-window");
   let current;
   function stop(id) {
     if (current && (!id || current.id === id)) current.controller.abort();
@@ -67,10 +78,6 @@ export function computer(home, call, shoot) {
     const deadline = setTimeout(() => controller.abort(), 29000);
     let timer;
     try {
-      const mac = process.platform === "darwin";
-      const experimental = process.env.PERRY_EXPERIMENTAL_DESKTOP === "1";
-      const program = mac ? await macHelper(home, signal) : null;
-      signal.throwIfAborted();
       const request = await call("screen:claim", { id }, signal);
       if (!request || signal.aborted) return null;
       // The live subscription normally cancels immediately. Fail closed if the pet loses its server mid-action.
@@ -81,6 +88,16 @@ export function computer(home, call, shoot) {
         } catch { controller.abort(); }
       };
       timer = setTimeout(verify, 300);
+      // macOS 13 predates SCScreenshotManager. Keep Electron capture there and on non-opted-in PCs.
+      if (request.action === "screenshot" && !namedWindow) {
+        if (request.app) throw new Error("Named window capture is unavailable on this computer.");
+        const shot = await shoot(false);
+        signal.throwIfAborted();
+        const picture = shot[request.which];
+        if (!picture) throw new Error(shot.error ?? "No matching picture.");
+        return { image: picture.image, result: JSON.stringify({ name: picture.name }) };
+      }
+      if (!control) throw new Error("Desktop control on this platform is experimental and turned off.");
       if (mac) {
         if (request.action === "screenshot" && systemPreferences.getMediaAccessStatus("screen") !== "granted") {
           throw new Error("Allow " + MAC_APP + " in System Settings → Privacy & Security → Screen & System Audio Recording, then restart Perry.");
@@ -88,16 +105,9 @@ export function computer(home, call, shoot) {
         if (!["screenshot", "open_app"].includes(request.action) && !systemPreferences.isTrustedAccessibilityClient(false)) {
           throw new Error("Allow " + MAC_APP + " in System Settings → Privacy & Security → Accessibility to read controls, click, type and scroll.");
         }
-        return await native(program, [], request, signal);
-      }
-      if (!experimental) {
-        // Keep the pre-existing screen and foreground window captures available during platform rollout.
-        if (request.action !== "screenshot" || request.app) throw new Error("Desktop control on this platform is experimental and turned off.");
-        const shot = await shoot(false);
+        const program = await macHelper(home, signal);
         signal.throwIfAborted();
-        const picture = shot[request.which];
-        if (!picture) throw new Error(shot.error ?? "No matching picture.");
-        return { image: picture.image, result: JSON.stringify({ name: picture.name }) };
+        return await native(program, [], request, signal);
       }
       if (process.platform === "linux") return await native("/usr/bin/python3", [join(folder, "linux.py")], request, signal);
       if (process.platform === "win32") return await native(join(folder, "windows", "publish", "PerryComputer.exe"), [], request, signal);
@@ -109,5 +119,5 @@ export function computer(home, call, shoot) {
       if (current?.controller === controller) current = null;
     }
   }
-  return { stop, perform };
+  return { flags, stop, perform };
 }

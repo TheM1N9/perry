@@ -56,12 +56,13 @@ import ScreenCaptureKit
         try await Task.sleep(nanoseconds: 250_000_000)
         var png: Data?
         var method = "NSView"
-        if #available(macOS 14.0, *), CGPreflightScreenCaptureAccess() {
+        if #available(macOS 14.0, *), CGDisplayIsAsleep(CGMainDisplayID()) == 0, CGPreflightScreenCaptureAccess() {
             let shot = try await screenshot(here)
             precondition(shot["width"] as? Int == Int(window.frame.width))
             png = Data(base64Encoded:shot["image"] as! String)
             method = "ScreenCaptureKit"
         } else {
+            tree["captureSkipped"] = CGDisplayIsAsleep(CGMainDisplayID()) != 0 ? "display asleep" : "ScreenCaptureKit unavailable or not authorized"
             let view = window.contentView!
             let image = view.bitmapImageRepForCachingDisplay(in:view.bounds)!
             view.cacheDisplay(in:view.bounds,to:image)

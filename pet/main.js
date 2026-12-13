@@ -681,6 +681,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       show: false,
       webPreferences: {
         preload: join(HERE, "preload.cjs"),
+        additionalArguments: desktopActions.flags,
         contextIsolation: true,
         sandbox: true,
       },
@@ -1369,13 +1370,12 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     ipcMain.on("pet:cancel-desktop", cancelDesktop);
     ipcMain.handle("pet:desktop", (event, id) => {
       if (!fromPet(event)) return null;
-      const state = power.state();
-      if (state.locked || state.suspended) throw new Error("Unlock this computer first.");
+      if (away()) throw new Error("Unlock this computer first.");
       return desktopActions.perform(id);
     });
     // The shortcut and tray share directly through lookNow. Older pet pages must respect the chat switch too.
     ipcMain.handle("pet:look", async (event, byOwner) => {
-      if (!fromPet(event) || !await callBackend("screen:getSetting", {})) return { error: "Screen access is off." };
+      if (!fromPet(event) || !await callBackend("screen:getSetting", {}).catch(() => false)) return { error: "Screen access is off." };
       return await shoot(byOwner === true);
     });
     look = lookKey(() => void lookNow());

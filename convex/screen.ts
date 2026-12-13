@@ -27,15 +27,23 @@ async function allowed(ctx: QueryCtx, args: Chat) {
 
 export const check = internalQuery({ args: { ...chatArgs, revision: v.number() }, handler: allowed });
 
+function supports(pet: Doc<"petPresence">, action: string, namedWindow: boolean) {
+  if (!pet.desktop) return false;
+  return action === "screenshot" ? !namedWindow || pet.desktop.namedWindow : pet.desktop.control;
+}
+
 /** Record the step here, including denials, independently of an engine's optional trace. */
 export const begin = internalMutation({
-  args: { ...chatArgs, action: v.string() },
+  args: { ...chatArgs, action: v.string(), namedWindow: v.boolean() },
   handler: async (ctx, args) => {
     const { revision, runId } = await allowed(ctx, args);
     const previous = await ctx.db.query("screenLooks").withIndex("by_turn", q => q.eq("turnId", args.turnId)).first();
     const pets = await runningPets(ctx);
     const pet = previous ? pets.find(p => p.device === previous.device) : pets[0];
     if (!pet?.desktop) throw new Error("Start or update the desktop pet on that computer to use desktop tools.");
+    if (!supports(pet, args.action, args.namedWindow)) throw new Error(args.namedWindow
+      ? "This computer can capture the front window only. Ask the owner to bring it to the front."
+      : "Desktop control is turned off on that computer. Only screenshots are available.");
     const run = await ctx.db.get(runId);
     if (run?.status !== "running") throw new Error("This run has ended.");
     const span = await ctx.db.insert("runSpans", {
@@ -59,12 +67,12 @@ export const ask = internalMutation({
   handler: async (ctx, { presence, ...args }): Promise<Id<"screenLooks">> => {
     await authorized(ctx, args);
     const pet = (await runningPets(ctx)).find(p => p._id === presence);
-    if (!pet?.desktop || pet.device !== args.device) throw new Error("That computer went offline.");
+    const params = JSON.parse(args.parameters);
+    if (!pet || pet.device !== args.device || !supports(pet, args.action, Boolean(params.app))) throw new Error("That desktop action is no longer available.");
     const previous = await ctx.db.query("screenLooks").withIndex("by_turn", q => q.eq("turnId", args.turnId)).first();
     if (previous && previous.device !== pet.device) throw new Error("The active computer changed. Check the screen again.");
     const pending = await ctx.db.query("screenLooks").withIndex("by_status", q => q.eq("status", "asked").gt("createdAt", Date.now() - LOOK_WAIT_MS)).collect();
     if (pending.some(row => row.device === pet.device)) throw new Error("Another desktop action is in progress. Wait for it to finish.");
-    const params = JSON.parse(args.parameters);
     return await ctx.db.insert("screenLooks", { ...args, device: pet.device, which: params.app || params.which === "window" ? "window" : "screen", status: "asked", createdAt: Date.now() });
   },
 });

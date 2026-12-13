@@ -257,8 +257,9 @@ tools. The Look shortcut still lets you share a picture yourself. Ask and Auto
 show each step for approval in Perry. Full acts directly. Stop in the chat
 withdraws the request. A click or text already delivered cannot be undone.
 
-On macOS 14 or later, grant Perry Screen Recording for screenshots and
-Accessibility to read and operate apps. Launching an app needs neither.
+On macOS, grant Perry Screen Recording for screenshots and Accessibility
+to read and operate apps. macOS 13 uses Electron for the screen and front
+window. Capture by app name needs macOS 14 or later. Launching an app needs neither.
 The pet runs a short-lived Swift child under the existing desktop app's
 permission identity. The installer builds it before signing. A source checkout
 uses Xcode Command Line Tools on first use and runs under Electron's permissions.

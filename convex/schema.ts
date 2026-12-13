@@ -88,6 +88,8 @@ export const vTrigger = v.union(
   }),
   v.object({ kind: v.literal("folder"), path: v.string(), label: v.string() }),
 );
+/** What the desktop pet can do beyond screen and front-window captures. */
+export const vDesktop = v.object({ control: v.boolean(), namedWindow: v.boolean() });
 /** How a runner decides what needs the owner. See approvals.ts. */
 export const vPolicy = v.union(v.literal("ask"), v.literal("review"), v.literal("trust"));
 /**
@@ -614,7 +616,7 @@ export default defineSchema({
    */
   petPresence: defineTable({
     /** A live pet renderer with the native desktop bridge. */
-    desktop: v.optional(v.boolean()),
+    desktop: v.optional(vDesktop),
     device: v.optional(v.id("petDevices")),
     /** The owner is talking to it, until about then: an update waits. */
     talkingUntil: v.optional(v.number()),
