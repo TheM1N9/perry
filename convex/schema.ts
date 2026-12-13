@@ -2115,6 +2115,7 @@ export default defineSchema({
 
   /** Manual command/file rules and learned grants for an exact server-derived scope. */
   approvalRules: defineTable({
+    paused: v.optional(v.object({ scope: v.optional(vLearnable) })),
     runnerId: v.id("runners"),
     kind: v.union(v.literal("command"), v.literal("file"), v.literal("learned")),
     learnable: v.optional(vLearnable),

@@ -11,13 +11,12 @@ import { HOME, PATHS, perryRoot } from "./home";
  * unmarked is theirs and left alone, and one the owner removed stays removed:
  * core-skills.json remembers which were installed once.
  */
-const SHIPPED = join(perryRoot(), "skills");
 const FRONTMATTER = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 const CORE = /^metadata:[ \t]*\r?\n(?:[ \t]+.*\r?\n)*?[ \t]+perry:[ \t]*core[ \t]*\r?$/m;
 /** Marked as Perry's own in its leading frontmatter, not merely quoting the marker somewhere in its body. */
-const isCore = (skill: string) => CORE.test(`${FRONTMATTER.exec(skill)?.[1] ?? ""}\n`);
+export const isCore = (skill: string) => CORE.test(`${FRONTMATTER.exec(skill)?.[1] ?? ""}\n`);
 
-export function installCoreSkills(from = SHIPPED, to = PATHS.skills, record = join(HOME, "core-skills.json")): string[] {
+export function installCoreSkills(from = join(perryRoot(), "skills"), to = PATHS.skills, record = join(HOME, "core-skills.json")): string[] {
   if (!existsSync(from)) return [];
   let installed: Record<string, true> = {};
   try { installed = JSON.parse(readFileSync(record, "utf8")); } catch { /* none yet */ }

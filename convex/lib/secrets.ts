@@ -195,11 +195,25 @@ function spansIn(text: string, saved: SavedValue[]): Span[] {
     if (length <= 0) return;
     spans.push({ from: reading.start[index], to: reading.end[index + length - 1], secret });
   };
-  const readings = [read(text, { lookalikes: false }), read(text, { lookalikes: true }), read(text, { lookalikes: true, joinLines: true })];
-  for (const reading of readings) for (const finder of FINDERS) for (const hit of finder(reading.text)) add(reading, hit.index, hit.length, hit.secret);
+  // Plain ASCII already has the same offsets and letters in every reading.
+  // Avoid the per-character offset arrays when scanning a whole archive.
+  const plain = !/[\u0080-\uffff]/.test(text);
+  if (plain) {
+    for (const finder of FINDERS) for (const hit of finder(text)) spans.push({ from: hit.index, to: hit.index + hit.length, secret: hit.secret });
+  } else {
+    for (const lookalikes of [false, true]) {
+      const reading = read(text, { lookalikes });
+      for (const finder of FINDERS) for (const hit of finder(reading.text)) add(reading, hit.index, hit.length, hit.secret);
+    }
+  }
+  if (text.includes("\n")) {
+    const joined = read(text, { lookalikes: true, joinLines: true });
+    for (const finder of FINDERS) for (const hit of finder(joined.text)) add(joined, hit.index, hit.length, hit.secret);
+  }
   // A saved value, however it is spaced, split or disguised: read with no spaces at all, as written and as it looks.
   const values = saved.filter((item) => item.value.length >= 6).sort((a, b) => b.value.length - a.value.length);
-  if (values.length) {
+  const compact = plain ? text.replace(/\s+/g, "") : "";
+  if (values.length && (!plain || values.some(({ value }) => /[\u0080-\uffff]/.test(value) || compact.includes(value.replace(/\s+/g, ""))))) {
     for (const reading of [read(text, { lookalikes: false, noSpaces: true }), read(text, { lookalikes: true, noSpaces: true })]) {
       for (const { value, label } of values) {
         for (const variant of new Set([value.replace(/\s+/g, ""), read(value, { lookalikes: true, noSpaces: true }).text])) {

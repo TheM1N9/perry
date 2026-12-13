@@ -75,6 +75,7 @@ export default function Settings() {
       </ListSection>
       <AppUpdateSection />
       <ListSection>
+        <SettingsRow testID="settings-knowledge" icon="person.crop.circle" label="What Perry knows about you" href="/settings/knowledge" />
         <SettingsRow testID="settings-computer" icon="laptopcomputer" label="On your computer" value="Brain, Riff, Projects, Apps…" valuePosition="below" href="/settings/computer" />
       </ListSection>
       <ListSection>

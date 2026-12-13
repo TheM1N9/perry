@@ -6,6 +6,7 @@
 export const SETTINGS_GROUPS = [
   { label: "Workspace", sections: [
     { slug: "general", label: "General" },
+    { slug: "knowledge", label: "What Perry knows about you" },
     { slug: "engines", label: "Engines" },
     { slug: "devices", label: "Devices" },
   ] },
@@ -45,6 +46,8 @@ export const ADVANCED_SECTIONS: ReadonlySet<SettingsSection> = new Set(["securit
  * something inside the block that people look for by a name of its own.
  */
 export const SETTINGS_ITEMS: ReadonlyArray<{ section: SettingsSection; find: string; label?: string; words: string }> = [
+  { section: "knowledge", find: "Export your data", words: "download archive backup zip json markdown" },
+  { section: "knowledge", find: "Memories", words: "personalization profile forget people rhythm preferences vocabulary style rules" },
   { section: "general", find: "Assistant", words: "name persona personality voice who perry is" },
   { section: "general", find: "Theme", words: "appearance theme dark light mode colours font text size" },
   { section: "general", find: "Share usage diagnostics", words: "privacy analytics usage data tracking" },
