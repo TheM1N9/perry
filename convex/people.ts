@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { paginationOptsValidator } from "convex/server";
 import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
@@ -329,6 +330,21 @@ export const lookup = internalQuery({
   },
 });
 
+/** Page the directory without a search limit. Return editable fields only,
+ * so a phone doesn't need the person's entire meeting and mail history. */
+export const known = query({
+  args: { key: v.string(), paginationOpts: paginationOptsValidator },
+  handler: async (ctx, { key, paginationOpts }) => {
+    assertDashboardKey(key);
+    const result = await ctx.db.query("contacts").withIndex("by_people", q =>
+      q.eq("channel", "people").eq("mergedInto", undefined)).order("desc").paginate(paginationOpts);
+    return { ...result, page: await Promise.all(result.page.filter(isPerson).map(async row => {
+      const { id, name, aliases, emails, company, role, birthday } = describe(await family(ctx, row));
+      return { id, name, aliases, emails, company, role, birthday };
+    })) };
+  },
+});
+
 export const list = query({
   args: { key: v.string(), search: v.string(), limit: v.number() },
   handler: async (ctx, args) => {
@@ -438,3 +454,31 @@ export const forget = mutation({
     }
   },
 });
+
+/** Rank the saved graph for a single year, folding merged identities before counting shared calls and mail. */
+export async function peopleOfYear(ctx: QueryCtx, from: number, until: number) {
+  const top: Array<{ id: ContactId; name: string; meetings: number; messages: number }> = [];
+  const within = ({ at }: { at: number }) => at >= from && at < until;
+  // Descending by parent puts all merged identities before roots (no parent). Hold only the
+  // matching edge ids of those aliases until their root arrives, never mail subjects or whole profiles.
+  const aliases = new Map<ContactId, { meetings: Set<Id<"meetings">>; mail: Set<string> }>();
+  for await (const row of ctx.db.query("contacts").withIndex("by_people", q => q.eq("channel", "people")).order("desc")) {
+    if (!isPerson(row)) continue;
+    const id = row.mergedInto ?? row._id;
+    const edges = aliases.get(id) ?? { meetings: new Set<Id<"meetings">>(), mail: new Set<string>() };
+    for (const m of row.person.meetings) if (within(m)) edges.meetings.add(m.id);
+    for (const m of row.person.mail) if (within(m)) edges.mail.add(m.id);
+    if (row.mergedInto) {
+      aliases.set(id, edges);
+      continue;
+    }
+    aliases.delete(id);
+    const meetings = edges.meetings.size;
+    const messages = edges.mail.size;
+    if (!meetings && !messages) continue;
+    top.push({ id: row._id, name: row.name, meetings, messages });
+    top.sort((a, b) => b.meetings + b.messages - a.meetings - a.messages || a.name.localeCompare(b.name));
+    if (top.length > 3) top.pop();
+  }
+  return top;
+}

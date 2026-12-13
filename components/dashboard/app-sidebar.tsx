@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import {
-  BlocksIcon, BrainIcon, CheckCircle2Icon, GaugeIcon, LayoutDashboardIcon, LibraryIcon, LockIcon, HeadphonesIcon, UsersIcon,
+  BookHeartIcon, BlocksIcon, BrainIcon, CheckCircle2Icon, GaugeIcon, LayoutDashboardIcon, LibraryIcon, LockIcon, HeadphonesIcon, UsersIcon,
   LifeBuoyIcon, MoreHorizontalIcon, PencilIcon, PinIcon, PinOffIcon, PowerIcon, PowerOffIcon, SearchIcon, SettingsIcon, SquarePenIcon, SunMoonIcon, Trash2Icon,
   RotateCcwIcon, TimerOffIcon, TimerIcon,
 } from "lucide-react";
@@ -602,6 +602,7 @@ function AccountMenu() {
               ))}
               <DropdownMenuSeparator />
             </>}
+            <DropdownMenuItem onClick={() => go("/year")}><BookHeartIcon />A year with Perry</DropdownMenuItem>
             <PauseMenuItem />
             <DropdownMenuSub>
               <DropdownMenuSubTrigger><SunMoonIcon />Theme</DropdownMenuSubTrigger>

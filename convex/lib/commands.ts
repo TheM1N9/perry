@@ -9,6 +9,9 @@ export type ModelOption = {
   id: string;
   name: string;
   isDefault: boolean;
+  /** The engine takes image attachments directly. */
+  images?: boolean;
+  audio?: boolean;
   /** The engine that offers it (models.ts tags each with its engine). */
   engine: EngineKind;
   /** The reasoning efforts it takes, from `model/list`. Unset from a runner that predates them. */

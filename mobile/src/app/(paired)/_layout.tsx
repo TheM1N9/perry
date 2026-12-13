@@ -24,6 +24,7 @@ import { PairLinkWhilePaired } from "~/perry/pair-link-sheet";
 import { clearPlace, Place } from "~/perry/place";
 import { usePerry } from "~/perry/provider";
 import { forgetKeptRetention } from "~/settings/chats";
+import { clearExports } from "~/settings/export";
 import { clearPictureCaches } from "~/ui/picture";
 import { clearCachedTodos } from "~/todos/cache";
 import { TodoNotices } from "~/todos/undo";
@@ -105,6 +106,7 @@ function Outbox() {
     clearCachedTodos();
     clearKeptLibrary();
     clearFiles();
+    clearExports();
     forgetKeptRetention();
     forgetUpdates();
     clearNote();
@@ -163,6 +165,7 @@ function Screens() {
       <Stack.Screen name="settings/notifications" options={{ ...glass, title: "Notifications" }} />
       <Stack.Screen name="settings/chats" options={{ ...glass, title: "Chats" }} />
       <Stack.Screen name="settings/connection" options={{ ...glass, title: "Connection" }} />
+      <Stack.Screen name="settings/knowledge" options={{ ...glass, title: "What Perry knows about you" }} />
       <Stack.Screen name="settings/computer" options={{ ...glass, title: "On your computer" }} />
       <Stack.Screen name="settings/about" options={{ ...glass, title: "About" }} />
       {/* Offered once, after a pairing, before the phone is asked for notifications (~/push/primer.tsx). */}

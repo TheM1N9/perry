@@ -2,7 +2,7 @@ import { TURN_ERROR_CODES } from "../lib/turn-errors";
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 import { vLearnable } from "./lib/approvalLearning";
-import { vNotices, vNoticeActions, vNoticeClass } from "./lib/notices";
+import { vNotices, vNoticeActions, vNoticeClass, vRecap } from "./lib/notices";
 
 export const vTurnErrorCode = v.union(...TURN_ERROR_CODES.map((code) => v.literal(code)));
 
@@ -158,6 +158,8 @@ export const vEngineStatus = v.object({
   update: v.optional(v.string()),
   /** It can be locked down for a chat with someone else (runner/engine.ts, guestLockdown). Unset from a runner from before it said. */
   guestLockdown: v.optional(v.boolean()),
+  images: v.optional(v.boolean()),
+  audio: v.optional(v.boolean()),
   /** The ways in, for an engine with more than one (fx's providers, Gemini's key or Google): Settings shows a button each. */
   methods: v.optional(v.array(v.object({ id: v.string(), label: v.string() }))),
   /** The engine's desktop app is on that computer (runner/apps.ts): a sign-in there is usually the one its CLI takes. */
@@ -345,6 +347,8 @@ export default defineSchema({
     briefAt: v.optional(v.string()),
     /** The day (YYYY-MM-DD, the owner's) a brief was last sent or let go, so there is one a day. */
     briefDay: v.optional(v.string()),
+    /** Monday ending the most recent week considered for a recap, in the owner's timezone. */
+    recapWeek: v.optional(v.string()),
     /** Which of Perry's own notices may speak (lib/notices.ts); a class left out is on. */
     notices: v.optional(vNotices),
     /** True lets an urgent notice (and an approval or question) through quiet hours: "important only". Unset: quiet hours hold everything. */
@@ -624,6 +628,12 @@ export default defineSchema({
     callingUntil: v.optional(v.number()),
     seenAt: v.number(),
     activeAt: v.number(),
+    /** The pet's change stream is open (app/api/backend/events): it is running for as long as that holds, with no check-ins (convex/lib/petLiveness.ts). */
+    linked: v.optional(v.boolean()),
+    /** When its last stream closed: a report from before that is not a pet still running (convex/lib/petLiveness.ts). */
+    stoppedAt: v.optional(v.number()),
+    /** At its last report the owner had touched the computer within PET_ACTIVE_MS; a linked pet says so again only when that changes. */
+    active: v.optional(v.boolean()),
     /** The Talk hotkey the pet holds, or why it could not take the one asked for (another app has it). */
     hotkey: v.optional(v.string()),
     hotkeyError: v.optional(v.string()),
@@ -1775,7 +1785,8 @@ export default defineSchema({
   })
     .index("by_conversation", ["conversationId"])
     .index("by_started", ["startedAt"])
-    .index("by_status_started", ["status", "startedAt"]),
+    .index("by_status_started", ["status", "startedAt"])
+    .index("by_finished", ["finishedAt"]),
 
   /**
    * What Codex did inside a run, one row per item: a command, a file change,
@@ -1973,6 +1984,7 @@ export default defineSchema({
     heldFor: v.optional(v.union(v.literal("quiet"), v.literal("limit"), v.literal("call"))),
     /** A notice of one of Perry's own classes (lib/notices.ts): it is not counted against the daily limit. */
     noticeClass: v.optional(vNoticeClass),
+    recap: v.optional(vRecap),
     /** What the screens offer as a button on a notice (lib/notices.ts, vNoticeAction). */
     actions: v.optional(vNoticeActions),
     /** After this a notice is no longer worth saying, to a phone it waited for or on a screen (a brief once the meeting began). */
@@ -2117,6 +2129,7 @@ export default defineSchema({
 
   /** Manual command/file rules and learned grants for an exact server-derived scope. */
   approvalRules: defineTable({
+    paused: v.optional(v.object({ scope: v.optional(vLearnable) })),
     runnerId: v.id("runners"),
     kind: v.union(v.literal("command"), v.literal("file"), v.literal("learned")),
     learnable: v.optional(vLearnable),

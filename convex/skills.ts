@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 import { action } from "./_generated/server";
 import { assertDashboardKey } from "./lib/auth";
-import { listSkills, readSkill, removeSkill, type InstalledSkill } from "./lib/skills";
+import { editPersonalSkill, listSkills, readSkill, removeSkill, type InstalledSkill } from "./lib/skills";
 
 /**
  * Apps & skills → Skills, and the $ list in the chat composer: the skills in
@@ -36,5 +36,13 @@ export const remove = action({
   handler: async (_ctx, args): Promise<{ name: string }> => {
     assertDashboardKey(args.key);
     return removeSkill(args.folder);
+  },
+});
+
+export const edit = action({
+  args: { key: v.string(), folder: v.string(), before: v.string(), text: v.string() },
+  handler: async (_ctx, args) => {
+    assertDashboardKey(args.key);
+    return editPersonalSkill(args.folder, args.before, args.text);
   },
 });

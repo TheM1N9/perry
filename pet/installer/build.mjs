@@ -214,6 +214,7 @@ const config = {
       notarize: signing.notarized,
     } : { identity: "-", hardenedRuntime: false, notarize: false }),
     extendInfo: {
+      NSCameraUsageDescription: "When you turn on the camera in Perry Live, Perry attaches a snapshot to each spoken message.",
       NSMicrophoneUsageDescription: "Perry listens when you talk to him, and when you ask him to take meeting notes.",
       NSAudioCaptureUsageDescription: "Perry hears the other side of a call to take meeting notes, when you ask him to.",
       NSLocalNetworkUsageDescription: "Perry connects to your Perry server on your own network.",

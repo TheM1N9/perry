@@ -1,3 +1,4 @@
+import { paginationOptsValidator } from "convex/server";
 import { v } from "convex/values";
 import { editedLines, editProposal } from "./compaction";
 import { internal } from "./_generated/api";
@@ -138,6 +139,7 @@ function alwaysAllowFor(request: Request, amendment?: string[]): Doc<"approvals"
 }
 
 function ruleMatches(rule: Doc<"approvalRules">, request: Request): boolean {
+  if (rule.paused) return false;
   if (request.kind === "tool" || request.kind === "permission") return false;
   if (request.kind === "command") {
     if (rule.kind !== "command" || !rule.command) return false;
@@ -1149,7 +1151,7 @@ export const rules = query({
   args: { key: v.string() },
   handler: async (ctx, args): Promise<ApprovalRule[]> => {
     assertDashboardKey(args.key);
-    const rows = await ctx.db.query("approvalRules").order("desc").collect();
+    const rows = await ctx.db.query("approvalRules").order("desc").filter(q => q.eq(q.field("paused"), undefined)).collect();
     return await Promise.all(rows.map(async (rule) => ({
       id: rule._id,
       runner: (await ctx.db.get(rule.runnerId))?.name ?? "a runner",
@@ -1175,5 +1177,36 @@ export const deleteRule = mutation({
     assertDashboardKey(args.key);
     if (await ctx.db.get(args.id)) await ctx.db.delete(args.id);
     return null;
+  },
+});
+
+export const knownRules = query({
+  args: { key: v.string(), paginationOpts: paginationOptsValidator },
+  handler: async (ctx, { key, paginationOpts }) => {
+    assertDashboardKey(key);
+    const result = await ctx.db.query("approvalRules").order("desc").paginate(paginationOpts);
+    return { ...result, page: await Promise.all(result.page.map(async (rule) => {
+      const scope = rule.learnable ?? rule.paused?.scope;
+      return {
+        id: rule._id, paused: !!rule.paused, runner: (await ctx.db.get(rule.runnerId))?.name ?? "a computer",
+        description: scope ? `${scope.action} · ${scope.where}` : rule.command && !rule.prefix
+          ? [rule.command, rule.cwd].filter(Boolean).join(" · ") : describeRule(rule, rule.cwd),
+      };
+    })) };
+  },
+});
+
+/** Keep the verified scope on the server, outside the exact-match index while paused. */
+export const pauseRule = mutation({
+  args: { key: v.string(), id: v.id("approvalRules"), paused: v.boolean() },
+  handler: async (ctx, { key, id, paused }) => {
+    assertDashboardKey(key);
+    const rule = await ctx.db.get(id);
+    if (!rule || !!rule.paused === paused) return;
+    const scope = rule.learnable ?? rule.paused?.scope;
+    await ctx.db.patch(id, {
+      paused: paused ? { scope } : undefined,
+      ...(scope ? { learnable: paused ? undefined : scope } : {}),
+    });
   },
 });
