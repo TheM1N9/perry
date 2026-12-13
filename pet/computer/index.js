@@ -91,11 +91,15 @@ export function computer(home, call, shoot) {
       // macOS 13 predates SCScreenshotManager. Keep Electron capture there and on non-opted-in PCs.
       if (request.action === "screenshot" && !namedWindow) {
         if (request.app) throw new Error("Named window capture is unavailable on this computer.");
-        const shot = await shoot(false);
+        const shot = await shoot(false, true);
         signal.throwIfAborted();
         const picture = shot[request.which];
         if (!picture) throw new Error(shot.error ?? "No matching picture.");
-        return { image: picture.image, result: JSON.stringify({ name: picture.name }) };
+        const { image, name, bounds, width, height, scaleFactor } = picture;
+        if (control && (!bounds || !Number.isFinite(bounds.x) || !Number.isFinite(bounds.y) || !(bounds.width > 0 && bounds.height > 0))) {
+          throw new Error("Could not locate the picture on the desktop. Use read_ui to check positions before clicking.");
+        }
+        return { image, result: JSON.stringify({ name, bounds, width, height, scaleFactor }) };
       }
       if (!control) throw new Error("Desktop control on this platform is experimental and turned off.");
       if (mac) {
