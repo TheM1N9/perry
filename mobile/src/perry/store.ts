@@ -1,4 +1,5 @@
 /** The paired server and this phone's key, in the Keychain or Keystore. Only ever add to it: an older version of the app may read it (src/chats/kept.ts). */
+import { stopPhone } from "~/phone/access";
 import * as SecureStore from "expo-secure-store";
 import { forgetForIntents, keepForIntents } from "~/intents/session";
 
@@ -11,7 +12,10 @@ const ANYWHERE = "perry.anywhere";
 /** At once, so the app opens on its first screen, not on a wait for it. */
 export const readStored = () => SecureStore.getItem(NAME);
 export const writeStored = async (value: string) => { await SecureStore.setItemAsync(NAME, value); await keepForIntents(value); };
-export const clearStored = async () => { await Promise.all([SecureStore.deleteItemAsync(NAME), SecureStore.deleteItemAsync(ANYWHERE), forgetForIntents()]); };
+export const clearStored = async () => {
+  try { stopPhone(); }
+  finally { await Promise.all([SecureStore.deleteItemAsync(NAME), SecureStore.deleteItemAsync(ANYWHERE), forgetForIntents()]); }
+};
 export const readAnywhere = () => SecureStore.getItem(ANYWHERE);
 export const writeAnywhere = (value: string) => SecureStore.setItemAsync(ANYWHERE, value, { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY });
 export const readInstallId = () => SecureStore.getItemAsync(INSTALL);

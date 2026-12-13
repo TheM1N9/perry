@@ -331,6 +331,7 @@ async function settleRow(ctx: MutationCtx, row: Doc<"approvals">, answer: { appr
     : undefined;
   await ctx.db.patch(row._id, {
     status: answer.by === "timeout" ? "expired" : answer.approved ? "approved" : "declined",
+    ...(row.phoneInput ? { detail: undefined } : {}),
     decidedBy: answer.by,
     decidedAt: now,
     ...(answer.device ? { decidedDevice: answer.device, decidedByName: answer.name } : {}),
@@ -369,7 +370,7 @@ export async function accessChanged(ctx: MutationCtx, conversationId: Id<"conver
   const pending = await ctx.db.query("approvals").withIndex("by_status", (q) => q.eq("status", "pending")).take(200);
   const now = Date.now();
   for (const row of pending) {
-    if (row.connectedAction?.requiresConfirmation || row.conversationId !== conversationId || !await activeRequest(ctx, row)) continue;
+    if (row.phoneInput || row.connectedAction?.requiresConfirmation || row.conversationId !== conversationId || !await activeRequest(ctx, row)) continue;
     await ctx.db.patch(row._id, { status: "auto", decidedBy: "trust", decidedAt: now });
     if (row.telegramMessageId) await ctx.scheduler.runAfter(0, internal.approvals.showOutcomeOnTelegram, { id: row._id });
   }
@@ -495,7 +496,7 @@ export const forgetConnectedResult = internalMutation({
  * tool waits for the answer (decisionOf).
  */
 export const askForBrowser = internalMutation({
-  args: { conversationId: v.optional(v.id("conversations")), turnId: v.optional(v.id("codexTurns")), title: v.string(), detail: v.optional(v.string()), explicit: v.optional(v.boolean()), searchOrigin: v.optional(v.string()) },
+  args: { conversationId: v.optional(v.id("conversations")), turnId: v.optional(v.id("codexTurns")), title: v.string(), detail: v.optional(v.string()), explicit: v.optional(v.boolean()), searchOrigin: v.optional(v.string()), phoneInput: v.optional(v.boolean()) },
   returns: v.object({ id: v.id("approvals"), status: v.string() }),
   handler: async (ctx, args) => {
     const chat = args.conversationId ? await ctx.db.get(args.conversationId) : null;
@@ -503,9 +504,9 @@ export const askForBrowser = internalMutation({
     if (!runnerId) throw new Error("No computer is connected to ask on.");
     const now = Date.now();
     if (args.title.length > 64_000 || (args.detail?.length ?? 0) > 64_000) throw new Error("Split this operation into smaller reviewable steps.");
-    const row = { runnerId, conversationId: args.conversationId, turnId: args.turnId, kind: args.explicit ? "tool" as const : "browser" as const, title: args.title, detail: args.detail, createdAt: now };
+    const row = { runnerId, conversationId: args.conversationId, turnId: args.turnId, phoneInput: args.phoneInput, kind: args.explicit ? "tool" as const : "browser" as const, title: args.title, detail: args.detail, createdAt: now };
     if (!args.turnId || !await activeRequest(ctx, row)) throw new Error("This operation requires its active turn.");
-    if (chat?.access === "full") {
+    if (!args.phoneInput && chat?.access === "full") {
       const id = await ctx.db.insert("approvals", { ...row, status: "auto", decidedBy: "trust", decidedAt: now });
       return { id, status: "auto" };
     }
@@ -624,9 +625,12 @@ export async function askPreference(ctx: MutationCtx, proposalId: Id<"brainPropo
 async function ask(ctx: MutationCtx, id: Id<"approvals">) {
   const row = await ctx.db.get(id);
   if (row) await ctx.scheduler.runAfter(Math.max(0, row.createdAt + ttlOf(row) - Date.now() + 1), internal.approvals.expireUnanswered, { id });
-  await ctx.scheduler.runAfter(0, internal.approvals.promptOnTelegram, { id });
-  await ctx.scheduler.runAfter(0, internal.approvals.promptOnWhatsApp, { id });
-  await ctx.scheduler.runAfter(0, internal.approvals.escalate, { id });
+  // Phone approvals can include private input. Keep the full request inside Perry.
+  if (row?.phoneInput === undefined) {
+    await ctx.scheduler.runAfter(0, internal.approvals.promptOnTelegram, { id });
+    await ctx.scheduler.runAfter(0, internal.approvals.promptOnWhatsApp, { id });
+    await ctx.scheduler.runAfter(0, internal.approvals.escalate, { id });
+  }
   // The phone app, which says when it may go itself (notify.ts).
   await ctx.scheduler.runAfter(0, internal.notify.app, { kind: "approval", id, askedAt: Date.now() });
   // Its Live Activity says the reply needs the owner.

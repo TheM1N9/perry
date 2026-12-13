@@ -1,5 +1,17 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
   <application>
+    <service android:name=".PhoneAccessibility" android:exported="true"
+      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" android:label="Perry">
+      <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
+      <meta-data android:name="android.accessibilityservice" android:resource="@xml/phone_access" />
+    </service>
+    <service android:name=".ScreenCapture" android:exported="false" android:foregroundServiceType="mediaProjection" />
+    <service android:name=".PhoneWake" android:exported="false">
+      <intent-filter android:priority="1"><action android:name="com.google.firebase.MESSAGING_EVENT" /></intent-filter>
+    </service>
+    <receiver android:name=".StopPhone" android:exported="false" />
     <!-- Stop on a chat's notification: the call to Perry is made here, with no JavaScript (StopChatReceiver.kt). -->
     <receiver android:name="app.perry.intents.StopChatReceiver" android:exported="false" />
     <!-- "Add a to-do" and "Today's list" from the launcher's shortcuts and from voice: a small dialog over whatever is open, no Perry screen.

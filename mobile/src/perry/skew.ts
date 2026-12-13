@@ -18,7 +18,7 @@ export const skewMessage = (error: unknown, fallback: (error: unknown) => string
   isMissingFunction(error) ? missing : fallback(error);
 
 /** What this app relies on Perry to do, by the name /api/version gives it, and what is lost without it. */
-const APP_FEATURES: Record<string, string> = { phoneRecording: "recording meetings from this phone", knowledge: "reviewing what Perry knows" };
+const APP_FEATURES: Record<string, string> = { phoneRecording: "recording meetings from this phone", knowledge: "reviewing what Perry knows", phoneUse: "phone access" };
 
 /** `behind`: Perry on the computer lacks what this app relies on (update Perry). `ahead`: it can do more than this app knows (update the app). */
 export type Skew = { kind: "behind"; lost: string[] } | { kind: "ahead" };
