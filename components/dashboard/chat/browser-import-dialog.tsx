@@ -135,7 +135,7 @@ export function BrowserImportDialog({ open, onOpenChange, state, call, apply }: 
             </label>;
           })}</div>
         </div>
-        {source && <p className="text-xs leading-relaxed text-muted-foreground">Quit {source.browser} first. This replaces the same kind of data already in Perry’s browser.{protectedData && (found.platform === "mac" ? ` macOS will ask you to allow access to ${source.browser}’s saved key${selected.includes("passwords") ? ", and to Perry’s browser’s key so it can fill your passwords" : ""}.` : found.platform === "windows" ? " Windows may ask you to approve access to protected data." : "")}</p>}
+        {source && <p className="text-xs leading-relaxed text-muted-foreground">Quit {source.browser} first. This replaces the same kind of data already in Perry’s browser.{protectedData && (found.platform === "mac" ? ` macOS will ask you to allow access to ${source.browser}’s saved key${selected.includes("passwords") ? ". It may also ask for Perry’s browser’s key, so Perry’s browser can fill your passwords" : ""}.` : found.platform === "windows" ? " Windows may ask you to approve access to protected data." : "")}</p>}
       </>}
       <DialogFooter><Button variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>Cancel</Button><Button disabled={busy || reading || loading || !selected.length} onClick={() => void importData()}>{busy ? "Importing…" : fileMode && data ? `Import ${data.kind}` : selected.length ? `Import ${plural(selected.length, "item")}` : "Import"}</Button></DialogFooter>
     </DialogContent>
