@@ -86,7 +86,7 @@ export function replaceHistory(file: string, data: Extract<BrowserExport, { kind
       history.exec(`DELETE FROM "${name}"`);
     }
     const add = history.prepare("INSERT INTO urls(url,title,visit_count,typed_count,last_visit_time,hidden) VALUES(?,?,1,0,?,0)");
-    const update = history.prepare("UPDATE urls SET visit_count=visit_count+1, title=?, last_visit_time=? WHERE id=?");
+    const update = history.prepare("UPDATE urls SET visit_count=visit_count+1, title=COALESCE(NULLIF(?, ''), title), last_visit_time=? WHERE id=?");
     const visit = history.prepare("INSERT INTO visits(url,visit_time,transition) VALUES(?,?,805306368)");
     const pages = new Map<string, number | bigint>();
     for (const item of [...data.items].sort((a, b) => a.time_usec - b.time_usec)) {

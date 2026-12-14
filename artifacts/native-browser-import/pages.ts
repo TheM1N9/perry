@@ -34,7 +34,7 @@ const web = await import("../../convex/lib/browser");
 const runtime = backend();
 const chat = await runtime.runMutation("dashboard:createChat", { key }) as string;
 const origin = "http://127.0.0.1:17943";
-async function route(request: any, peer = "127.0.0.1", token = key) {
+async function route(request: any, peer = "127.0.0.1", token: string = key) {
   const upload = request.action === "importFile";
   const body = JSON.stringify(upload ? request : { conversationId: chat, request });
   return (upload ? file : control)(new Request(origin + "/api/browser" + (upload ? "/import-file" : ""), {
@@ -118,15 +118,15 @@ try {
   await upload("Bookmarks.html", '<!DOCTYPE NETSCAPE-Bookmark-file-1><DL><p><DT><H3 PERSONAL_TOOLBAR_FOLDER="true">Toolbar</H3><DL><p><DT><H3>Favorites</H3><DL><p><DT><A HREF="https://safari.invalid/">A &amp; B</A><DT><A HREF="file:///private">Ignore</A></DL></DL></DL>', "Import bookmarks");
   check("HTML import works with all profiles denied", counts.bookmarks === 1 && readFileSync(bookmarks, "utf8").includes("A & B"));
   const time = Date.now() * 1000 - 60_000_000;
-  await upload("History.json", JSON.stringify({ history: [time, time - 1000].map(time_usec => ({ title: "Safari fixture", url: "https://history.invalid/", time_usec })) }), "Import history");
+  await upload("History.json", JSON.stringify({ history: [time, time - 1000].map(time_usec => ({ title: time_usec === time ? undefined : "Safari fixture", url: "https://history.invalid/", time_usec })) }), "Import history");
   check("Safari history counts distinct pages", counts.history === 1 && counts.bookmarks === 0);
   await close();
   const db = new DatabaseSync(join(owned, "Default", "History"), { readOnly: true });
   try {
-    const visits = db.prepare("SELECT count(*) n, max(visit_time) t FROM visits JOIN urls ON visits.url=urls.id WHERE urls.url='https://history.invalid/'");
+    const visits = db.prepare("SELECT count(*) n, max(visit_time) t, urls.title FROM visits JOIN urls ON visits.url=urls.id WHERE urls.url='https://history.invalid/'");
     visits.setReadBigInts(true);
     const row = visits.get();
-    check("visits and epoch survive Chromium restart", row?.n === 2n && row.t === BigInt(time) + 11644473600000000n);
+    check("visits and epoch survive Chromium restart", row?.n === 2n && row.title === "Safari fixture" && row.t === BigInt(time) + 11644473600000000n);
   } finally { db.close(); }
   const recovery = mkdtempSync(join(dirname(owned), "native-import-"));
   mkdirSync(join(recovery, "old", "Default"), { recursive: true });
