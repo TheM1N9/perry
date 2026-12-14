@@ -52,6 +52,8 @@ function checkTarget(target, destination) {
 }
 
 function copyFile(source, target, budget) {
+  // The service may have given up (timeout) and deleted the destination: never create it again.
+  if (!lstatSync(budget.destination, { throwIfNoEntry: false })?.isDirectory()) throw Object.assign(new Error("destination"), { code: "EGONE" });
   // O_NOFOLLOW: a link swapped in after the check is refused rather than followed.
   const input = openSync(source, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
@@ -76,6 +78,7 @@ function copyFolder(source, target, budget, depth = 0) {
   const info = lstatSync(source);
   if (info.isSymbolicLink()) throw Object.assign(new Error("source"), { code: "ELINK" });
   if (!info.isDirectory()) throw Object.assign(new Error("source"), { code: "ENOTDIR" });
+  if (!lstatSync(budget.destination, { throwIfNoEntry: false })?.isDirectory()) throw Object.assign(new Error("destination"), { code: "EGONE" });
   mkdirSync(target, { recursive: true, mode: 0o700 });
   for (const entry of readdirSync(source, { withFileTypes: true })) {
     if (entry.isSymbolicLink()) throw Object.assign(new Error("source"), { code: "ELINK" });
@@ -126,7 +129,7 @@ export function copyBrowserData(manifestPath, packaged) {
     if (manifest?.version !== 1 || !Array.isArray(manifest.items) || manifest.items.length > MAX_ITEMS) throw new Error("manifest");
     checkDestination(manifest.destination, base);
     const roots = browserRoots(packaged).map((root) => resolve(root));
-    const budget = { files: 0, bytes: 0 };
+    const budget = { files: 0, bytes: 0, destination: manifest.destination };
     const items = manifest.items.map((item) => {
       try {
         const target = checkTarget(item?.target, manifest.destination);

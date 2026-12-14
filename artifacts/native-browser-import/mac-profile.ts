@@ -209,11 +209,14 @@ try {
   });
   let filled = false;
   await wait(async () => {
-    const value = await web.withOwnerBrowser(chat, () => web.hostCommand("Runtime.evaluate", { expression: `document.querySelector('#password').value === ${JSON.stringify(password)} && document.querySelector('#username').value === 'fixture-user'`, returnByValue: true })) as any;
-    return filled = value.result?.value === true;
+    const value = await web.withOwnerBrowser(chat, () => web.hostCommand("Runtime.evaluate", { expression: "[document.querySelector('#username').value, document.querySelector('#password').value]", returnByValue: true })) as any;
+    return filled = value.result?.value?.[0] === "fixture-user" && value.result?.value?.[1] === password;
   }, 8000).catch(() => {});
   check("Perry's browser autofills the imported password", filled);
-  await web.withOwnerBrowser(chat, () => web.hostCommand("Runtime.evaluate", { expression: `document.body.textContent=${JSON.stringify(password)}`, returnByValue: true }));
+  await web.withOwnerBrowser(chat, async () => {
+    const body = await web.hostCommand("Runtime.evaluate", { expression: "document.body" }) as any;
+    await web.hostCommand("Runtime.callFunctionOn", { objectId: body.result.objectId, functionDeclaration: "function (text) { this.textContent = text; }", arguments: [{ value: password }] });
+  });
   const redacted = await web.withOwnerBrowser(chat, () => web.snapshot());
   check("imported password is redacted from the agent's page text on macOS", !redacted.text.includes(password) && redacted.text.includes("[browser credential]"));
   await web.withOwnerBrowser(chat, () => web.hostCommand("Page.navigate", { url: `${url}/account` }));

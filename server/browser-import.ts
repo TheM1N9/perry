@@ -276,7 +276,8 @@ async function replaceImport(scope: string, identity: BrowserIdentity, input: { 
   const journal: Recovery = { stage: relative(dirname(profile), stage), changes: [] };
   let keys: ImportKeys | undefined;
   let copy: Awaited<ReturnType<typeof copiedProfiles>> | undefined;
-  // What the import reads: the profile itself, or Perry.app's copy of it. The source checks use the real one.
+  // What the import reads: the profile itself, or Perry.app's copy of it, taken once while the browser was closed.
+  // For a copy, the closing check before and after the import is what guards it; the copy itself can't change.
   let reader = source;
   activeImports.add(profile);
   try {
