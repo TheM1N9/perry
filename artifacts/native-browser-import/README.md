@@ -206,6 +206,8 @@ Written before `mac-profile.ts`:
 - Redaction of imported passwords is skipped on macOS, or asks the Keychain on
   every page snapshot.
 - A test reads the owner's Keychain or real browser data.
+- Another program running as the owner starts Perry.app with the flag and borrows
+  its Full Disk Access, or replays a request the service made earlier.
 
 ## Repeat Perry.app copy-out and Mac passwords
 

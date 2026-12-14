@@ -14,7 +14,7 @@ const copyRequest = process.argv.indexOf("--perry-copy-browser-data");
 if (copyRequest > 0) {
   app.dock?.hide();
   const { copyBrowserData } = await import("./browser-copy.js");
-  copyBrowserData(process.argv[copyRequest + 1], app.isPackaged);
+  await copyBrowserData(process.argv[copyRequest + 1], app.isPackaged);
   app.exit(0);
   await new Promise(() => {});
 }

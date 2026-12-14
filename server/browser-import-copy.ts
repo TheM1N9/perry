@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -38,6 +39,20 @@ export async function desktopApp(): Promise<string | null> {
   return null;
 }
 
+/**
+ * Requests this service has in flight, by one-time nonce: the manifest's digest. Perry.app copies nothing until
+ * the service confirms one (routes/copy-check.ts), so another program can't borrow its Full Disk Access.
+ * Kept on globalThis: the route and the import may load separate copies of this module. Entries live only
+ * while their `open` runs.
+ */
+const requests = ((globalThis as { __perryCopyRequests?: Map<string, string> }).__perryCopyRequests ??= new Map<string, string>());
+export function confirmCopy(nonce: string, digest: string) {
+  const expected = requests.get(nonce);
+  if (!expected) return false;
+  requests.delete(nonce);
+  return timingSafeEqual(Buffer.from(expected), Buffer.from(digest));
+}
+
 export type CopyItem = { source: string; target: string; kind: "file" | "dir" | "manifests" };
 const resultSchema = z.object({ version: z.literal(1), error: z.string().optional(), items: z.array(z.object({ ok: z.boolean(), code: z.string().optional(), size: z.number().optional(), mtimeMs: z.number().optional() })).optional() });
 export type CopyResult = { ok: boolean; code?: string; size?: number; mtimeMs?: number };
@@ -60,21 +75,26 @@ export async function copyThroughApp(items: CopyItem[]): Promise<{ dir: string; 
   const dir = mkdtempSync(join(real, "import-copy-")), request = mkdtempSync(join(real, "import-request-"));
   chmodSync(dir, 0o700); chmodSync(request, 0o700);
   const done = () => { rmSync(dir, { recursive: true, force: true }); };
+  const cleanup: Array<() => void> = [];
   try {
-    const manifest = join(request, "manifest.json");
-    writeFileSync(manifest, JSON.stringify({ version: 1, destination: dir, items }), { mode: 0o600, flag: "wx" });
+    const manifest = join(request, "manifest.json"), nonce = randomBytes(32).toString("hex");
+    const text = JSON.stringify({ version: 1, nonce, destination: dir, items });
+    writeFileSync(manifest, text, { mode: 0o600, flag: "wx" });
+    requests.set(nonce, createHash("sha256").update(text).digest("hex"));
+    cleanup.push(() => requests.delete(nonce));
     const env = process.env.PERRY_HOME ? ["--env", `PERRY_HOME=${process.env.PERRY_HOME}`] : [];
     const fixtures = sourceBrowsers().some(browser => browser.fixture)
-      ? (["PERRY_IMPORT_CHROME_ROOT", "PERRY_IMPORT_BRAVE_ROOT"] as const).flatMap(name => process.env[name] !== undefined ? ["--env", `${name}=${process.env[name]}`] : [])
+      ? (["PERRY_IMPORT_CHROME_ROOT", "PERRY_IMPORT_BRAVE_ROOT", "PERRY_URL", "DASHBOARD_KEY"] as const).flatMap(name => process.env[name] !== undefined ? ["--env", `${name}=${process.env[name]}`] : [])
       : [];
     try { await exec("/usr/bin/open", ["-n", "-g", "-W", ...env, ...fixtures, "-a", app, "--args", "--perry-copy-browser-data", manifest], { timeout: 120_000 }); }
     catch { throw new Error("Perry.app couldn't copy your browser data. Update Perry.app, open it once, then retry."); }
     let parsed: z.infer<typeof resultSchema>;
     try { parsed = resultSchema.parse(JSON.parse(readFileSync(join(request, "result.json"), "utf8"))); }
     catch { throw new Error("Perry.app didn't copy your browser data. Update Perry.app, open it once, then retry."); }
+    if (parsed.error === "unconfirmed") throw new Error("Perry.app couldn't reach Perry to confirm the copy. Check that Perry is running, then retry.");
     if (parsed.error || !parsed.items || parsed.items.length !== items.length) throw new Error("Perry.app refused the copy request. Retry the import.");
     if (parsed.items.some(item => item.code === "EPERM" || item.code === "EACCES")) throw new Error(appDenied);
     return { dir, results: parsed.items, done };
   } catch (error) { done(); throw error; }
-  finally { rmSync(request, { recursive: true, force: true }); }
+  finally { cleanup.forEach(run => run()); rmSync(request, { recursive: true, force: true }); }
 }

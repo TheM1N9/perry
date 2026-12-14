@@ -7,12 +7,16 @@
  *
  * The manifest only names files. Sources must sit inside a known browser data folder with no links on the way;
  * the destination must be a fresh, empty, private folder under Perry's home. Each item gets its own result, and
- * the manifest is deleted as soon as it is read.
+ * the manifest is deleted as soon as it is read. Nothing is copied until this computer's Perry confirms it wrote
+ * that manifest (its one-time nonce and digest), so another program can't borrow this app's Full Disk Access.
  */
 
+import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { resolveConnection } from "./desktop/server.js";
 
 const MAX_ITEMS = 512;
 const MAX_FILES = 20_000;
@@ -111,9 +115,29 @@ function checkDestination(destination, base) {
   if (realpathSync(destination) !== destination || dirname(destination) !== base || readdirSync(destination).length) throw new Error("destination");
 }
 
+/**
+ * Ask this computer's own Perry whether it wrote this manifest. The installed app takes Perry's address and key
+ * only from Perry's settings, never from its environment, which whoever starts it chooses.
+ */
+async function confirmed(text, nonce, home, packaged) {
+  const env = packaged ? {} : process.env;
+  const connection = resolveConnection({ repo: join(dirname(fileURLToPath(import.meta.url)), ".."), home, env });
+  if (connection.mode !== "local" || typeof nonce !== "string") return false;
+  const base = new URL(connection.base);
+  if (!["127.0.0.1", "localhost", "[::1]"].includes(base.hostname)) return false;
+  try {
+    const response = await fetch(new URL("/api/browser/copy-check", base), {
+      method: "POST", headers: { "content-type": "application/json", "x-perry-key": connection.key },
+      body: JSON.stringify({ nonce, digest: createHash("sha256").update(text).digest("hex") }), signal: AbortSignal.timeout(10_000),
+    });
+    return response.ok && (await response.json())?.ok === true;
+  } catch { return false; }
+}
+
 /** Returns once the result is written; the caller exits. Never throws. */
-export function copyBrowserData(manifestPath, packaged) {
-  const home = process.env.PERRY_HOME ?? join(homedir(), ".perry");
+export async function copyBrowserData(manifestPath, packaged) {
+  // The installed app ignores PERRY_HOME from whoever started it: Perry's home is ~/.perry.
+  const home = (!packaged && process.env.PERRY_HOME) || join(homedir(), ".perry");
   let result;
   let resultPath = null;
   try {
@@ -124,10 +148,12 @@ export function copyBrowserData(manifestPath, packaged) {
     if (realpathSync(folder) !== folder || dirname(folder) !== base || !folderInfo.isDirectory() || !owned(folderInfo) || (folderInfo.mode & 0o777) !== 0o700
       || !fileInfo.isFile() || !owned(fileInfo)) throw new Error("manifest");
     resultPath = join(folder, "result.json");
-    let manifest;
-    try { manifest = JSON.parse(readFileSync(file, "utf8")); } finally { rmSync(file, { force: true }); }
+    let text;
+    try { text = readFileSync(file, "utf8"); } finally { rmSync(file, { force: true }); }
+    const manifest = JSON.parse(text);
     if (manifest?.version !== 1 || !Array.isArray(manifest.items) || manifest.items.length > MAX_ITEMS) throw new Error("manifest");
     checkDestination(manifest.destination, base);
+    if (!await confirmed(text, manifest.nonce, home, packaged)) { result = { version: 1, error: "unconfirmed" }; throw new Error("unconfirmed"); }
     const roots = browserRoots(packaged).map((root) => resolve(root));
     const budget = { files: 0, bytes: 0, destination: manifest.destination };
     const items = manifest.items.map((item) => {
@@ -146,7 +172,7 @@ export function copyBrowserData(manifestPath, packaged) {
     });
     result = { version: 1, items };
   } catch {
-    result = { version: 1, error: "invalid" };
+    result ??= { version: 1, error: "invalid" };
   }
   if (!resultPath) return;
   try {

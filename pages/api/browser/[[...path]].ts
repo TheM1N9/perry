@@ -6,6 +6,7 @@ import { POST as control } from "@/server/browser-routes/control";
 import { POST as stream } from "@/server/browser-routes/stream";
 import { POST as importFile } from "@/server/browser-routes/import-file";
 import { POST as upload } from "@/server/browser-routes/upload";
+import { POST as copyCheck } from "@/server/browser-routes/copy-check";
 
 export const config = { api: { bodyParser: false, responseLimit: false } };
 
@@ -14,7 +15,7 @@ export default async function browser(request: NextApiRequest, response: NextApi
   response.setHeader("Cache-Control", "no-store, private");
   if (request.method !== "POST") { response.setHeader("Allow", "POST"); response.status(405).end(); return; }
   const path = request.query.path;
-  const handler = path === undefined ? control : Array.isArray(path) && path.length === 1 ? path[0] === "stream" ? stream : path[0] === "upload" ? upload : path[0] === "import-file" ? importFile : null : null;
+  const handler = path === undefined ? control : Array.isArray(path) && path.length === 1 ? path[0] === "stream" ? stream : path[0] === "upload" ? upload : path[0] === "import-file" ? importFile : path[0] === "copy-check" ? copyCheck : null : null;
   if (!handler) { response.status(404).end(); return; }
   const abort = new AbortController();
   const close = () => abort.abort();

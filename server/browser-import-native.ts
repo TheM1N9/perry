@@ -79,7 +79,8 @@ async function ownMacKey(item: Keychain, snapshot = false) {
 export async function macKeys(source: Keychain, target?: Keychain): Promise<ImportKeys> {
   const legacy = macKey(await keychainPassword(source));
   if (!target) return { mac: true, legacy, target: randomBytes(16) };
-  return { mac: true, legacy, target: target.service === source.service ? Buffer.from(legacy) : await ownMacKey(target) };
+  try { return { mac: true, legacy, target: target.service === source.service ? Buffer.from(legacy) : await ownMacKey(target) }; }
+  catch (error) { legacy.fill(0); throw error; }
 }
 
 const ownPasswords = z.object({ imported: z.literal(true), keychain: z.object({ service: z.string(), account: z.string() }).optional() });
@@ -95,7 +96,9 @@ export async function ownPasswordValues(profile: string): Promise<string[]> {
   if (process.platform === "darwin") {
     const keychain = ownPasswords.parse(JSON.parse(readFileSync(join(profile, "perry-passwords.json"), "utf8"))).keychain;
     if (!keychain) throw new Error(failed);
-    const key = await ownMacKey(keychain, true);
+    let key: Buffer;
+    try { key = await ownMacKey(keychain, true); }
+    catch { throw new Error("Perry needs your approval to read its browser\u2019s key, so it can hide your imported passwords from what it reads. Pause and retry."); }
     try {
       return rows.map(row => {
         const bytes = Buffer.from(row.password_value);

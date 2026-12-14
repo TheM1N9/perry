@@ -1,13 +1,14 @@
 /** macOS: Perry.app copy-out through LaunchServices, and saved passwords imported into Perry's own browser. Failure cases in README.md. */
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
-import { createCipheriv, createDecipheriv, pbkdf2Sync, randomUUID } from "node:crypto";
+import { execFile, execFileSync, spawn } from "node:child_process";
+import { createCipheriv, createDecipheriv, createHash, pbkdf2Sync, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { promisify } from "node:util";
 
 const zip = process.env.PERRY_E2E_ELECTRON_ZIP;
 assert(zip && existsSync(zip), "Set PERRY_E2E_ELECTRON_ZIP to the Electron 44.9.1 macOS zip");
@@ -54,6 +55,8 @@ mkdirSync(bundle);
 writeFileSync(join(bundle, "package.json"), JSON.stringify({ name: "perry-fixture", type: "module", main: "packaged.js" }));
 copyFileSync("pet/installer/entry.js", join(bundle, "packaged.js"));
 for (const file of ["browser-copy.js", "compile-cache.js"]) copyFileSync(join("pet", file), join(bundle, file));
+mkdirSync(join(bundle, "desktop"));
+for (const file of ["server.js", "release.js", "version.js"]) copyFileSync(join("pet", "desktop", file), join(bundle, "desktop", file));
 writeFileSync(join(bundle, "main.js"), `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(marker)}, "loaded");\nprocess.exit(3);\n`);
 execFileSync("/usr/bin/codesign", ["--force", "--deep", "--sign", "-", app], { stdio: "ignore" });
 // The same, as an installed app would be (not named Electron): it must ignore fixture folders from its environment.
@@ -63,20 +66,39 @@ renameSync(join(packaged, "Contents", "MacOS", "Electron"), join(packaged, "Cont
 execFileSync("/usr/bin/plutil", ["-replace", "CFBundleExecutable", "-string", "Perry", join(packaged, "Contents", "Info.plist")]);
 execFileSync("/usr/bin/codesign", ["--force", "--deep", "--sign", "-", packaged], { stdio: "ignore" });
 
-/** Drive the handler exactly as the service does: LaunchServices, a manifest, a result. */
-function request(bundlePath: string, items: unknown[], prepare?: (destination: string) => void) {
-  const base = join(home, "browser");
+// The service's confirm route, on loopback, as Perry.app reaches it. Requests the service registered are confirmed once.
+const { POST: copyCheck } = await import("../../server/browser-routes/copy-check");
+const api = createServer(async (req, res) => {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) chunks.push(chunk as Buffer);
+  const headers = new Headers();
+  for (const [name, value] of Object.entries(req.headers)) if (typeof value === "string") headers.set(name, value);
+  const reply = await copyCheck(new Request(`http://127.0.0.1${req.url}`, { method: "POST", headers, body: Buffer.concat(chunks) }), req.socket.remoteAddress);
+  res.statusCode = reply.status; res.end(await reply.text());
+});
+await new Promise<void>(done => api.listen(0, "127.0.0.1", done));
+const apiPort = (api.address() as { port: number }).port;
+process.env.PERRY_URL = `http://127.0.0.1:${apiPort}`;
+const registry = (globalThis as { __perryCopyRequests?: Map<string, string> }).__perryCopyRequests!;
+const run = promisify(execFile);
+
+/** Drive the handler exactly as the service does: LaunchServices, a manifest, a confirmation, a result. */
+async function request(bundlePath: string, items: unknown[], options: { prepare?: (destination: string) => void; register?: boolean; nonce?: string; base?: string; env?: string[] } = {}) {
+  const base = options.base ?? join(home, "browser");
   mkdirSync(base, { recursive: true, mode: 0o700 });
   const destination = mkdtempSync(join(base, "import-copy-")), folder = mkdtempSync(join(base, "import-request-"));
   chmodSync(destination, 0o700); chmodSync(folder, 0o700);
-  prepare?.(destination);
-  const manifest = join(folder, "manifest.json");
-  writeFileSync(manifest, JSON.stringify({ version: 1, destination, items }), { mode: 0o600 });
-  execFileSync("/usr/bin/open", ["-n", "-g", "-W", "--env", `PERRY_HOME=${home}`, "--env", `PERRY_IMPORT_CHROME_ROOT=${chrome}`, "-a", bundlePath, "--args", "--perry-copy-browser-data", manifest], { timeout: 60_000 });
+  options.prepare?.(destination);
+  const manifest = join(folder, "manifest.json"), nonce = options.nonce ?? randomBytes(32).toString("hex");
+  const text = JSON.stringify({ version: 1, nonce, destination, items });
+  writeFileSync(manifest, text, { mode: 0o600 });
+  if (options.register !== false) registry.set(nonce, createHash("sha256").update(text).digest("hex"));
+  await run("/usr/bin/open", ["-n", "-g", "-W", "--env", `PERRY_HOME=${home}`, "--env", `PERRY_IMPORT_CHROME_ROOT=${chrome}`, "--env", `PERRY_URL=${process.env.PERRY_URL}`, "--env", `DASHBOARD_KEY=${key}`, ...(options.env ?? []), "-a", bundlePath, "--args", "--perry-copy-browser-data", manifest], { timeout: 60_000 });
+  registry.delete(nonce);
   const result = existsSync(join(folder, "result.json")) ? JSON.parse(readFileSync(join(folder, "result.json"), "utf8")) : null;
   const manifestGone = !existsSync(manifest);
   rmSync(folder, { recursive: true, force: true });
-  return { result, destination, manifestGone, done: () => rmSync(destination, { recursive: true, force: true }) };
+  return { result, destination, manifestGone, nonce, done: () => rmSync(destination, { recursive: true, force: true }) };
 }
 
 let runtime: any, chat = "", state: any, counts: any, passed = false, seed: ReturnType<typeof spawn> | undefined;
@@ -130,7 +152,7 @@ try {
   mkdirSync(join(chrome, "Default", "Extensions-fixture"));
   writeFileSync(join(chrome, "Default", "Extensions-fixture", "a.js"), "a");
   symlinkSync(join(root, "outside.txt"), join(chrome, "Default", "Extensions-fixture", "b.js"));
-  const direct = request(app, [
+  const direct = await request(app, [
     { source: join(chrome, "Local State"), target: "0/Local State", kind: "file" },
     { source: join(root, "outside.txt"), target: "1", kind: "file" },
     { source: join(chrome, "Default", "linked-file"), target: "2", kind: "file" },
@@ -150,12 +172,27 @@ try {
   check("missing file is ENOENT, not a denial", codes[7] === "ENOENT");
   check("main.js never ran: no lock, window or tray", !existsSync(marker));
   direct.done();
-  const open0755 = request(app, [{ source: join(chrome, "Local State"), target: "0", kind: "file" }], destination => chmodSync(destination, 0o755));
-  const nonEmpty = request(app, [{ source: join(chrome, "Local State"), target: "0", kind: "file" }], destination => writeFileSync(join(destination, "planted"), ""));
+  const open0755 = await request(app, [{ source: join(chrome, "Local State"), target: "0", kind: "file" }], { prepare: destination => chmodSync(destination, 0o755) });
+  const nonEmpty = await request(app, [{ source: join(chrome, "Local State"), target: "0", kind: "file" }], { prepare: destination => writeFileSync(join(destination, "planted"), "") });
   check("destination must be private and empty", open0755.result?.error === "invalid" && nonEmpty.result?.error === "invalid" && !existsSync(join(open0755.destination, "0")));
   open0755.done(); nonEmpty.done();
-  const installed = request(packaged, [{ source: join(chrome, "Local State"), target: "0", kind: "file" }]);
-  check("installed app ignores fixture folders from its environment", installed.result?.items?.[0]?.code === "EOUTSIDE" && !existsSync(marker));
+  const unconfirmed = await request(app, [{ source: join(chrome, "Local State"), target: "0", kind: "file" }], { register: false });
+  check("a manifest Perry didn't write copies nothing", unconfirmed.result?.error === "unconfirmed" && !existsSync(join(unconfirmed.destination, "0")) && unconfirmed.manifestGone);
+  unconfirmed.done();
+  const replayed = await request(app, [{ source: join(chrome, "Local State"), target: "0", kind: "file" }], { register: false, nonce: direct.nonce });
+  check("a confirmed nonce can't be replayed", replayed.result?.error === "unconfirmed" && !existsSync(join(replayed.destination, "0")));
+  replayed.done();
+  // The installed app under a throwaway HOME: Perry's home, address and key come from there, never from its environment.
+  const appHome = join(root, "apphome"), appPerry = join(appHome, ".perry"), appChrome = join(appHome, "Library", "Application Support", "Google", "Chrome");
+  mkdirSync(join(appPerry, "browser"), { recursive: true, mode: 0o700 });
+  writeFileSync(join(appPerry, "settings.env"), `PERRY_PORT=${apiPort}\nDASHBOARD_KEY=${key}\n`);
+  mkdirSync(appChrome, { recursive: true });
+  copyFileSync(join(chrome, "Local State"), join(appChrome, "Local State"));
+  const installed = await request(packaged, [
+    { source: join(appChrome, "Local State"), target: "0", kind: "file" },
+    { source: join(chrome, "Local State"), target: "1", kind: "file" },
+  ], { base: join(appPerry, "browser"), env: ["--env", `HOME=${appHome}`] });
+  check("installed app copies from its real browser folders and ignores fixture folders and PERRY_HOME from its environment", installed.result?.items?.[0]?.ok === true && installed.result.items[1].code === "EOUTSIDE" && !existsSync(marker));
   installed.done();
 
   // 3. The service: discovery, counts and import all go through the app.
@@ -236,7 +273,7 @@ try {
     }
   } catch (error) { passed = false; console.error("Could not close the fixture browser cleanly.", error); }
   if (seed && seed.exitCode === null) seed.kill();
-  site.close();
+  site.close(); api.close();
   if (runtime) { runtime.stop(); runtime.sql.close(); }
   rmSync(root, { recursive: true, force: true });
   mkdirSync(join(dir, "results"), { recursive: true });
