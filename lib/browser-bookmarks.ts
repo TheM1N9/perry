@@ -8,6 +8,8 @@ export function emptyRoots() {
 }
 export type Roots = ReturnType<typeof emptyRoots>;
 
+export const bookmarkReadError = "The import couldn't read the bookmarks. Export them as HTML and choose that file.";
+
 /** Copy only display names, web addresses and the folder hierarchy, never sync metadata. */
 export function parseChromiumBookmarks(text: string) {
   try {
@@ -34,5 +36,5 @@ export function parseChromiumBookmarks(text: string) {
       if (input.roots[key]) copy(input.roots[key], roots[key], 0);
     }
     return { roots, count };
-  } catch { throw new Error("The import couldn't read the bookmarks. Export them as HTML and choose that file."); }
+  } catch { throw new Error(bookmarkReadError); }
 }

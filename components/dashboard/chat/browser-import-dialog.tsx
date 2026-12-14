@@ -54,7 +54,7 @@ export function BrowserImportDialog({ open, onOpenChange, state, call, apply }: 
   const chosen = kinds.filter(kind => choices[kind.key] && can(kind.key));
   const selected = fileMode ? data ? [data.kind] : [] : chosen.map(kind => kind.key);
   const protectedData = selected.includes("cookies") || selected.includes("passwords");
-  const desktop = found?.platform === "mac" && typeof window !== "undefined" && typeof window.chooseBrowserPages === "function";
+  const desktop = !loading && typeof window !== "undefined" && typeof window.chooseBrowserPages === "function";
   async function choose(browser: typeof macBrowsers[number]) {
     setData(null); setError(""); setPickedBrowser(""); setReading(true); setFileMode(true);
     try {

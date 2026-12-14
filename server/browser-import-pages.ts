@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { emptyRoots, folder, parseChromiumBookmarks, type Bookmark, type Folder, type Roots } from "../lib/browser-bookmarks";
+import { bookmarkReadError, emptyRoots, folder, parseChromiumBookmarks, type Bookmark, type Folder, type Roots } from "../lib/browser-bookmarks";
 import type { BrowserExport } from "../lib/browser-export";
 
 export function chromiumBookmarks(file: string) {
-  return parseChromiumBookmarks(readFileSync(file, "utf8"));
+  let text: string;
+  try { text = readFileSync(file, "utf8"); } catch { throw new Error(bookmarkReadError); }
+  return parseChromiumBookmarks(text);
 }
 
 export function exportedBookmarks(data: Extract<BrowserExport, { kind: "bookmarks" }>) {

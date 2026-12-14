@@ -46,6 +46,8 @@ app.whenReady().then(async () => {
     try {
       if (path === history) {
         db.exec("CREATE TABLE urls(id INTEGER PRIMARY KEY,url TEXT,title TEXT,hidden INTEGER); CREATE TABLE visits(url INTEGER, visit_time INTEGER); INSERT INTO urls VALUES(1,'https://brave.invalid/','Brave test',0)");
+        db.prepare("INSERT INTO urls VALUES(2,?,'Too long',0)").run("https://brave.invalid/" + "x".repeat(16400));
+        db.prepare("INSERT INTO visits VALUES(2,?)").run(BigInt(time) + 11644473600000000n);
         db.prepare("INSERT INTO visits VALUES(1,?)").run(BigInt(time) + 11644473600000000n);
       } else {
         db.exec("CREATE TABLE history_items(id INTEGER PRIMARY KEY,url TEXT); CREATE TABLE history_visits(history_item INTEGER,title TEXT,visit_time REAL); INSERT INTO history_items VALUES(1,'https://safari.invalid/')");
@@ -55,7 +57,12 @@ app.whenReady().then(async () => {
   }
   const plist = join(safari, "Bookmarks.plist");
   execFileSync("/usr/bin/plutil", ["-convert", "binary1", "-o", plist, "-"], { input: JSON.stringify({
-    Children: [{ WebBookmarkType: "WebBookmarkTypeList", Title: "BookmarksBar", Children: [
+    Children: [
+      { WebBookmarkType: "WebBookmarkTypeList", Title: "BookmarksMenu" },
+      { WebBookmarkType: "WebBookmarkTypeList", Title: "com.apple.ReadingList", Children: [
+        { WebBookmarkType: "WebBookmarkTypeLeaf", URLString: "https://reading.invalid/" },
+      ] },
+      { WebBookmarkType: "WebBookmarkTypeList", Title: "BookmarksBar", Children: [
       { WebBookmarkType: "WebBookmarkTypeLeaf", URLString: "https://apple.invalid/", URIDictionary: { title: "Pears & apples" } },
     ] }],
   }) });

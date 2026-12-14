@@ -25,7 +25,7 @@ async function running(executable) {
   // The owned destination may itself use the installed Chrome binary.
   const own = join(process.env.PERRY_HOME ?? join(homedir(), ".perry"), "browser");
   const main = `.app/Contents/MacOS/${executable}`;
-  const { stdout } = await exec("/bin/ps", ["-axo", "command="], { timeout: 5000, maxBuffer: 64 * 1024 * 1024 });
+  const { stdout } = await exec("/bin/ps", ["-axww", "-o", "command="], { timeout: 5000, maxBuffer: 64 * 1024 * 1024 });
   return stdout.split("\n").some(line => {
     const command = line.trim();
     return (command.endsWith(main) || command.includes(main + " ")) && !command.includes(`--user-data-dir=${own}/`);
@@ -50,9 +50,10 @@ async function history(file, safari) {
     let bytes = 0, scanned = 0;
     for (const row of db.prepare(query + " LIMIT ?").iterate(maxVisits + 1)) {
       if (++scanned > maxVisits) return { error: "This history exceeds 100,000 visits. Choose a smaller export." };
-      if (typeof row.url !== "string" || !Number.isSafeInteger(row.time_usec) || row.time_usec <= 0) continue;
+      if (typeof row.url !== "string" || row.url.length > 16384 || !Number.isSafeInteger(row.time_usec) || row.time_usec <= 0) continue;
       const url = URL.parse(row.url);
       if (!url || !["https:", "http:"].includes(url.protocol) || url.username || url.password) continue;
+      row.title = typeof row.title === "string" ? row.title.slice(0, 8192) : "";
       bytes += Buffer.byteLength(JSON.stringify(row)) + 1;
       if (bytes > maxBytes) return { error: "This history is too large. Choose a smaller export." };
       items.push(row);

@@ -24,6 +24,7 @@ function safariBookmarks(xml: string) {
   function visit(dict: Element, parent: Folder, depth: number) {
     if (depth > 64) throw new Error("Choose a bookmark tree up to 64 folders deep.");
     const entries = field(dict, "Children");
+    if (!entries && depth) return; // Empty Safari folders can omit Children.
     if (!entries || entries.localName !== "array") throw new Error("Safari’s bookmark list is unreadable.");
     for (const child of entries.children) {
       const type = field(child, "WebBookmarkType")?.textContent;
@@ -34,7 +35,9 @@ function safariBookmarks(xml: string) {
         parent.children.push({ type: "url", name: (info && field(info, "title")?.textContent) || url, url });
       } else if (type === "WebBookmarkTypeList") {
         const name = field(child, "Title")?.textContent ?? "";
+        if (!depth && name === "com.apple.ReadingList") continue;
         if (!depth && name === "BookmarksBar") visit(child, roots.bookmark_bar, depth + 1);
+        else if (!depth && name === "BookmarksMenu") visit(child, roots.other, depth + 1);
         else {
           const nested = folder(name);
           parent.children.push(nested);
@@ -55,9 +58,10 @@ function bookmarkItems(roots: Roots) {
   let bytes = 0;
   function visit(parent: Folder, root: keyof Roots, folders: string[]) {
     for (const node of parent.children) {
-      if (node.type === "folder") visit(node, root, [...folders, node.name]);
+      if (node.type === "folder") visit(node, root, [...folders, node.name.slice(0, 1024)]);
       else {
-        const item = { title: node.name, url: node.url, toolbar: root === "bookmark_bar", mobile: root === "synced", folders };
+        if (node.url.length > 16384) continue;
+        const item = { title: node.name.slice(0, 8192), url: node.url, toolbar: root === "bookmark_bar", mobile: root === "synced", folders };
         bytes += encoder.encode(JSON.stringify(item)).byteLength + 1;
         if (bytes > exportLimit || items.length >= exportEntryLimit) throw new Error("These bookmarks are too large. Choose a smaller export.");
         items.push(item);
