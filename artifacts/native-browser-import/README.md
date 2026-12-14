@@ -77,7 +77,7 @@ runtime is unavailable. Screenshots cover light, dark, mobile, and completion.
 ## Supported scope
 
 Perry downloads and maintains its own Chrome for Testing engine and uses a
-separate profile per chat. Native import is local-owner-only on Windows and
+separate profile per chat. Native import is local-owner-only and
 requires an explicit category selection and replacement consent. Protected
 Chrome records additionally require the Windows administrator prompt. The
 browser remains private and paused afterward, and source profiles are read-only.
@@ -87,6 +87,54 @@ keeps encrypted backups and a bounded recovery journal for the next browser star
 Extensions are opt-in and limited to compatible Manifest V3 extensions whose
 public key preserves their original ID. Extension storage, browser sync, saved
 cards, passkeys, and enterprise-controlled data are not migrated. On macOS, Perry
-lists Chrome, Arc, Edge, Brave and Chromium profiles and copies cookies, history
+lists Chrome, Arc, Edge, Brave and Chromium profiles and copies bookmarks, cookies, history
 and extensions (the browser's Keychain key, approved by the owner, decrypts
-cookies; saved passwords are not copied). Linux lists profiles but does not import.
+cookies; saved passwords are not copied). Linux imports web bookmarks from the listed Chromium profiles. Windows Chrome
+also supports web bookmarks. These imports use the readable Bookmarks tree.
+For profiles with only encrypted bookmark storage, use an HTML export.
+
+On every platform, the local owner can choose one exported bookmarks HTML
+file or one [Safari history JSON file](https://developer.apple.com/documentation/safariservices/importing-data-exported-from-safari)
+at a time. Only HTTP(S) URLs without embedded credentials are eligible. Limits
+are 16 MiB per file and normalized request, and 100,000 entries. This path
+works even when macOS denies the service access to all browser profiles. It
+doesn't use Perry.app, Full Disk Access, or the Keychain. Safari sessions and
+iCloud Keychain passwords are unsupported.
+
+## Bookmark and exported history failure cases
+
+- A denied browser hides a readable one, a missing app is mistaken for missing
+  permission, or an override silently falls back to a personal profile.
+- A locked source, link, malformed tree, empty export, unsafe URL, oversized input,
+  or unsupported schema replaces good data. HTML loads remote content.
+- An unconfirmed, stale, remote, or wrong-owner request imports an export.
+- Folders, URL counts, times, or repeated visits are lost, the browser rejects
+  the staged files, or recovery omits bookmarks after an interruption.
+- An import writes to a source, leaks URLs in an error or report, keeps files
+  after closing the dialog, or changes an unselected category.
+
+## Repeat on macOS
+
+Set `PERRY_BROWSER_PATH` to the executable inside a dedicated Google Chrome
+for Testing bundle. Set `PERRY_E2E_PLAYWRIGHT` to Playwright's `index.mjs`
+if the Codex runtime is unavailable. Run from this checkout with pnpm, Bun,
+and Node 22.16 or newer.
+
+```sh
+pnpm dlx tsx artifacts/native-browser-import/pages.ts
+```
+
+The run mounts the real dialog in a headless browser, calls the local route
+handlers in process, and starts a separate headless destination with mock
+Keychain storage. It restricts discovery to temporary Chrome and Brave roots.
+Safari exports are generated in memory. It writes the result to
+`results/pages.json` and removes both disposable profiles and the test home.
+The denied-read case uses file permissions. It cannot establish which app
+macOS attributes a read to, and no live profile or installed Perry is involved.
+
+For a manual check, create a fresh Perry browser profile. Export bookmarks
+as HTML from a test browser or [export only history in Safari](https://support.apple.com/guide/safari/export-browsing-data-ibrwebf10132/mac)
+and unzip the archive. Quit that browser. In the local dashboard open Browser →
+Import from your browser. If discovery fails, check that the message identifies
+the service and offers a file. Choose the HTML or JSON, confirm the count, import,
+and reopen Perry’s browser to check the links or visits. Delete the export.

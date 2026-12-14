@@ -34,13 +34,14 @@ export const browserState = z.object({
 });
 export type BrowserState = z.infer<typeof browserState>;
 const point = { x: z.number().min(0).max(1280), y: z.number().min(0).max(900) };
-export const nativeImportChoices = z.object({ cookies: z.boolean(), passwords: z.boolean(), history: z.boolean(), extensions: z.boolean() }).refine(choices => Object.values(choices).some(Boolean), "Choose data to import.");
+export const nativeImportChoices = z.object({ bookmarks: z.boolean().default(false), cookies: z.boolean(), passwords: z.boolean(), history: z.boolean(), extensions: z.boolean() }).refine(choices => Object.values(choices).some(Boolean), "Choose data to import.");
 export type NativeImportChoices = z.infer<typeof nativeImportChoices>;
 const importCount = z.number().nullable();
 export const nativeImportProfiles = z.object({
   platform: z.enum(["mac", "windows", "linux"]),
-  copies: z.object({ cookies: z.boolean(), passwords: z.boolean(), history: z.boolean(), extensions: z.boolean() }),
-  profiles: z.array(z.object({ id: z.string(), browser: z.string(), label: z.string(), account: z.string().nullable(), cookies: importCount, sites: importCount, passwords: importCount, history: importCount, extensions: importCount })),
+  blocked: z.array(z.string()),
+  copies: z.object({ bookmarks: z.boolean(), cookies: z.boolean(), passwords: z.boolean(), history: z.boolean(), extensions: z.boolean() }),
+  profiles: z.array(z.object({ id: z.string(), browser: z.string(), label: z.string(), account: z.string().nullable(), bookmarks: importCount, cookies: importCount, sites: importCount, passwords: importCount, history: importCount, extensions: importCount })),
 });
 export const browserRequest = z.discriminatedUnion("action", [
   z.object({ action: z.literal("browserProfiles") }),
