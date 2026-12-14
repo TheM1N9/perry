@@ -1,6 +1,5 @@
-// What the desktop app's own screen (screen.html) may ask of it. The dashboard, in the same window, gets nothing
-// to call: only marks on its <html> saying it is in the app, and whether the window has no title bar of its own
-// (window.js), and back and forward from the keyboard and the mouse.
+// What the desktop app's own screen (screen.html) may ask of it. The local Mac dashboard can also
+// open a native chooser for bookmarks and history. The main process validates the caller and the chosen file.
 const { contextBridge, ipcRenderer, webFrame } = require("electron");
 
 if (location.protocol === "file:") {
@@ -191,6 +190,12 @@ if (/^https?:$/.test(location.protocol)) {
   // (components/dashboard/screens/connectors.tsx). An older app has the first mark and not this one.
   // `data-desktop-version`: which version of the app this is, for Settings ("development" from a checkout).
   const version = ipcRenderer.sendSync("desktop:version");
+  if (mac && version && ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname)) {
+    contextBridge.exposeInMainWorld("chooseBrowserPages", (browser) => {
+      if (!navigator.userActivation.isActive || !["Google Chrome", "Brave", "Safari"].includes(browser)) return null;
+      return ipcRenderer.invoke("desktop:choose-browser-pages", browser);
+    });
+  }
   whenRoot(() => {
     root().dataset.desktopApp = "";
     root().dataset.desktopLinks = "";

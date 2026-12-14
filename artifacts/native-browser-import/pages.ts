@@ -9,6 +9,8 @@ import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { once } from "node:events";
 
+const electronArchive = process.env.PERRY_E2E_ELECTRON_ZIP;
+assert(electronArchive && existsSync(electronArchive), "Set PERRY_E2E_ELECTRON_ZIP to the Electron 44.9.1 macOS zip");
 const engine = process.env.PERRY_BROWSER_PATH;
 assert(engine && basename(engine) === "Google Chrome for Testing" && existsSync(engine), "Set PERRY_BROWSER_PATH to Google Chrome for Testing");
 const { chromium } = await import(pathToFileURL(process.env.PERRY_E2E_PLAYWRIGHT ?? join(homedir(), ".cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright/index.mjs")).href);
@@ -109,6 +111,35 @@ try {
   check("consent and current identity required", !(await route({ ...testFile, confirmed: false })).ok && !(await route({ ...testFile, identity: native.identity })).ok);
   check("executable URL rejected", !(await route({ ...testFile, data: { kind: "bookmarks", items: [{ url: "javascript:void(0)", folders: [] }] } })).ok);
   chmodSync(chromeState, 0); chmodSync(join(brave, "Local State"), 0);
+  // Run the desktop reader inside the same Electron version Perry packages.
+  // There is no installed Perry, OS input, window, real Keychain or personal profile.
+  const desktop = join(root, "desktop"), electron = join(root, "electron");
+  mkdirSync(desktop);
+  execFileSync("/usr/bin/ditto", ["-x", "-k", electronArchive, electron]);
+  execFileSync(join(electron, "Electron.app", "Contents", "MacOS", "Electron"), [
+    "--headless", "--use-mock-keychain", "--disable-background-networking", "--no-first-run",
+    `--user-data-dir=${join(desktop, "electron-data")}`, join(dir, "desktop-fixture.mjs"),
+  ], { env: { PATH: "/usr/bin:/bin", HOME: desktop, CFFIXED_USER_HOME: desktop, PERRY_HOME: desktop, PERRY_PAGES_FIXTURE: desktop, PERRY_PORT: "17944", TMPDIR: root }, timeout: 30000 });
+  const selections = JSON.parse(readFileSync(join(desktop, "selections.json"), "utf8"));
+  check("Electron desktop reader rejects outside files, links, open sources and pending writes", selections.electron === "44.9.1");
+  let selection: unknown = null;
+  await page.exposeFunction("chooseBrowserPages", () => selection);
+  const choose = async (name: string, data: unknown, category: string) => {
+    selection = data;
+    await open();
+    await dialog.getByRole("button", { name, exact: true }).click();
+    await dialog.getByText(`From ${name} ·`, { exact: false }).waitFor();
+    await dialog.getByRole("button", { name: "Import " + category }).click();
+    await dialog.waitFor({ state: "hidden" });
+  };
+  await choose("Google Chrome", selections.chromium, "bookmarks");
+  check("desktop Chrome bookmarks with service access denied", counts.bookmarks === 1 && readFileSync(bookmarks, "utf8").includes("Chrome test"));
+  await choose("Brave", selections.braveVisits, "history");
+  check("desktop Brave history with service access denied", counts.history === 1);
+  await choose("Safari", selections.apple, "bookmarks");
+  check("Safari binary plist favorites", counts.bookmarks === 1 && JSON.parse(readFileSync(bookmarks, "utf8")).roots.bookmark_bar.children[0].name === "Pears & apples");
+  await choose("Safari", selections.safariVisits, "history");
+  check("Safari history database", counts.history === 1);
   const upload = async (name: string, text: string, label: string) => {
     await open();
     await dialog.locator('input[type=file]').setInputFiles({ name, mimeType: name.endsWith("html") ? "text/html" : "application/json", buffer: Buffer.from(text) });

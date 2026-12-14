@@ -93,6 +93,16 @@ cookies; saved passwords are not copied). Linux imports web bookmarks from the l
 also supports web bookmarks. These imports use the readable Bookmarks tree.
 For profiles with only encrypted bookmark storage, use an HTML export.
 
+In the Mac desktop dashboard, the owner can choose a single bookmark or
+history file directly in the native open panel. Chrome and Brave support
+Default and numbered profile folders. Safari supports the main profile’s
+Bookmarks.plist and History.db. The browser must be closed. A nonempty
+history write-ahead log or journal requires retrying after a clean quit.
+The desktop app validates the selected file and returns the preview to the
+local main dashboard. The service receives only the selected web entries
+after confirmation. No source path is accepted from the page or the service.
+This doesn't copy passwords or sessions.
+
 On every platform, the local owner can choose one exported bookmarks HTML
 file or one [Safari history JSON file](https://developer.apple.com/documentation/safariservices/importing-data-exported-from-safari)
 at a time. Only HTTP(S) URLs without embedded credentials are eligible. Limits
@@ -117,7 +127,9 @@ iCloud Keychain passwords are unsupported.
 
 Set `PERRY_BROWSER_PATH` to the executable inside a dedicated Google Chrome
 for Testing bundle. Set `PERRY_E2E_PLAYWRIGHT` to Playwright's `index.mjs`
-if the Codex runtime is unavailable. Run from this checkout with pnpm, Bun,
+if the Codex runtime is unavailable. Set `PERRY_E2E_ELECTRON_ZIP` to the
+Electron 44.9.1 macOS zip for your architecture, as cached by Electron’s installer.
+Run from this checkout with pnpm, Bun,
 and Node 22.16 or newer.
 
 ```sh
@@ -127,14 +139,42 @@ pnpm dlx tsx artifacts/native-browser-import/pages.ts
 The run mounts the real dialog in a headless browser, calls the local route
 handlers in process, and starts a separate headless destination with mock
 Keychain storage. It restricts discovery to temporary Chrome and Brave roots.
+It unpacks a temporary headless Electron runtime and runs the desktop reader
+on synthetic Chrome, Brave and Safari files with a simulated panel response
+and process state. Playwright delivers those selections to the mounted dialog.
+This exercises the actual desktop reader, conversion and replacement while
+leaving the OS dialog, preload IPC and macOS privacy grant for manual verification.
 Safari exports are generated in memory. It writes the result to
 `results/pages.json` and removes both disposable profiles and the test home.
 The denied-read case uses file permissions. It cannot establish which app
 macOS attributes a read to, and no live profile or installed Perry is involved.
 
-For a manual check, create a fresh Perry browser profile. Export bookmarks
+For a manual check, create a fresh Perry browser profile. Prepare some bookmarks
+and visits in a disposable Chrome, Brave or Safari profile and quit that browser.
+Open a local chat in the updated Perry.app, then Browser → Import from your
+browser. If the service shows a denial, choose the browser button in the Mac
+section. Confirm the native picker opens in the requested browser, choose its
+bookmarks or history file and check the count. Cancel once and confirm no
+replacement. Repeat, import, reopen Perry’s browser and verify the links or visits.
+If macOS denies the app access, check Full Disk Access for Perry.app, restart
+it, and repeat. No grant to a command-line runtime is needed.
+
+To check the fallback, export bookmarks
 as HTML from a test browser or [export only history in Safari](https://support.apple.com/guide/safari/export-browsing-data-ibrwebf10132/mac)
 and unzip the archive. Quit that browser. In the local dashboard open Browser →
 Import from your browser. If discovery fails, check that the message identifies
 the service and offers a file. Choose the HTML or JSON, confirm the count, import,
 and reopen Perry’s browser to check the links or visits. Delete the export.
+
+## Desktop selection failure cases
+
+- A remote page, subframe, paired desktop, or stale window invokes the chooser
+  or receives a result. Cancellation or switching chats retains the previous selection.
+- A picker result outside the chosen browser, a linked file or parent, another
+  category, multiple files, or an unknown browser reaches a reader.
+- A running browser, uncheckpointed history, malformed or oversized document,
+  or a source changing during the read yields a partial replacement.
+- A browser-specific epoch, bookmark root, nested folder or non-web link is
+  handled incorrectly. Reading a database creates sidecars or changes its bytes.
+- A blocked service read still prevents an explicit desktop selection. The
+  dashboard loses the export fallback or passes the source path to the server.

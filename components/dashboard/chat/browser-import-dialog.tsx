@@ -5,6 +5,7 @@ import { z } from "zod";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import type { BrowserExport, ImportFileRequest } from "@/lib/browser-export";
+import { chooseDesktopPages, macBrowsers } from "./browser-desktop-pages";
 import { readBrowserExport } from "./browser-export";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
@@ -29,6 +30,7 @@ export function BrowserImportDialog({ open, onOpenChange, state, call, apply }: 
   const [found, setFound] = useState<Found | null>(null);
   const [fileMode, setFileMode] = useState(false);
   const [data, setData] = useState<BrowserExport | null>(null);
+  const [pickedBrowser, setPickedBrowser] = useState("");
   const [reading, setReading] = useState(false);
   const [profile, setProfile] = useState("");
   const [choices, setChoices] = useState<NativeImportChoices>({ bookmarks: false, cookies: true, passwords: true, history: false, extensions: false });
@@ -36,7 +38,7 @@ export function BrowserImportDialog({ open, onOpenChange, state, call, apply }: 
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
-    setData(null); setFileMode(false); setLoading(true); setError(""); setFound(null); setProfile("");
+    setData(null); setPickedBrowser(""); setFileMode(false); setLoading(true); setError(""); setFound(null); setProfile("");
     void call({ action: "nativeProfiles" }).then(value => {
       if (cancelled) return;
       const next = nativeImportProfiles.parse(value); setFound(next); setFileMode(!next.profiles.length); setProfile(next.profiles[0]?.id ?? "");
@@ -52,8 +54,17 @@ export function BrowserImportDialog({ open, onOpenChange, state, call, apply }: 
   const chosen = kinds.filter(kind => choices[kind.key] && can(kind.key));
   const selected = fileMode ? data ? [data.kind] : [] : chosen.map(kind => kind.key);
   const protectedData = selected.includes("cookies") || selected.includes("passwords");
+  const desktop = found?.platform === "mac" && typeof window !== "undefined" && typeof window.chooseBrowserPages === "function";
+  async function choose(browser: typeof macBrowsers[number]) {
+    setData(null); setError(""); setPickedBrowser(""); setReading(true); setFileMode(true);
+    try {
+      const pages = await chooseDesktopPages(browser);
+      if (pages) { setPickedBrowser(browser); setData(pages); }
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Couldn’t read that profile."); }
+    finally { setReading(false); }
+  }
   async function preview(file?: File) {
-    setData(null); setError("");
+    setData(null); setError(""); setPickedBrowser("");
     if (!file) return;
     setReading(true);
     try { setData(await readBrowserExport(file)); }
@@ -83,19 +94,28 @@ export function BrowserImportDialog({ open, onOpenChange, state, call, apply }: 
       <DialogHeader><DialogTitle>Import from your browser</DialogTitle><DialogDescription>Perry copies what you choose into its own browser. Your browser stays as it is.</DialogDescription></DialogHeader>
       {loading && <p className="text-sm text-muted-foreground">Looking for your browsers…</p>}
       {error && <p role="alert" className="break-words text-sm text-destructive">{error}</p>}
-      {found && found.blocked.length > 0 && <p role="status" className="text-sm text-muted-foreground">
-        Perry’s background service couldn’t read {found.blocked.join(", ")}. {found.platform === "mac" && "Full Disk Access for Perry.app may not cover the service. "}Use an exported file below, even if the desktop app isn’t running or installed.
-      </p>}
-      {found && found.profiles.length > 0 && <Button variant="outline" disabled={busy || reading} onClick={() => { setData(null); setError(""); setFileMode(!fileMode); }}>
+      {found && found.blocked.length > 0 && <output className="block text-sm text-muted-foreground">
+        Perry’s background service couldn’t read {found.blocked.join(", ")}. {found.platform === "mac" && "Full Disk Access for Perry.app may not cover the service. "}
+        {desktop ? "Choose a file directly in Perry.app below." : found.platform === "mac" ? "Install or open the latest Perry.app and import from its dashboard. You can also use an export here." : "Use an exported file below."}
+      </output>}
+      {desktop && <div className="space-y-2">
+        <p className="text-sm font-medium">Choose bookmarks or history on this Mac</p>
+        <p className="text-xs leading-relaxed text-muted-foreground">Quit the browser, then choose Bookmarks or History from its profile. For Safari choose Bookmarks.plist or History.db. Safari sessions and iCloud Keychain passwords can’t be imported.</p>
+        <div className="flex flex-wrap gap-2">{macBrowsers.map(browser =>
+          <Button key={browser} variant="outline" size="sm" disabled={busy || reading} onClick={() => void choose(browser)}>{browser}</Button>
+        )}</div>
+      </div>}
+      {found && found.profiles.length > 0 && <Button variant="outline" disabled={busy || reading} onClick={() => { setData(null); setPickedBrowser(""); setError(""); setFileMode(!fileMode); }}>
         {fileMode ? "Choose a browser profile" : "Use an exported file"}
       </Button>}
       {fileMode && <div className="space-y-3 text-sm">
-        <label className="block">Bookmarks HTML or Safari history JSON
+        {!pickedBrowser && <><label className="block">Bookmarks HTML or Safari history JSON
           <Input className="mt-2" type="file" accept=".html,.htm,.json" disabled={busy || reading} onChange={event => void preview(event.target.files?.[0])} />
         </label>
-        <p className="text-xs leading-relaxed text-muted-foreground">Export bookmarks as HTML from your browser’s bookmark manager. In Safari, choose File → Export Browsing Data to File, select only bookmarks or history, then unzip the download. Perry can’t import Safari passwords from iCloud Keychain or Safari sessions.</p>
-        {reading && <p role="status">Reading export…</p>}
-        {data && <output className="block">Quit the source browser before importing. {data.kind === "bookmarks" ? plural(data.items.length, "bookmark") : plural(data.items.length, "visit")} will replace the {data.kind} in Perry’s browser.</output>}
+        <p className="text-xs leading-relaxed text-muted-foreground">Export bookmarks as HTML from your browser’s bookmark manager. In Safari, choose File → Export Browsing Data to File, select only bookmarks or history, then unzip the download.{!desktop && " Perry can’t import Safari passwords from iCloud Keychain or Safari sessions."}</p></>}
+        {reading && <output className="block">Waiting for the file…</output>}
+        {data && <output className="block">{pickedBrowser ? `From ${pickedBrowser} · ` : "Quit the source browser before importing. "}{data.kind === "bookmarks" ? plural(data.items.length, "bookmark") : plural(data.items.length, "visit")} will replace the {data.kind} in Perry’s browser.</output>}
+        {pickedBrowser && <Button size="sm" variant="ghost" disabled={busy} onClick={() => { setPickedBrowser(""); setData(null); }}>Use an exported file</Button>}
       </div>}
       {found && !fileMode && found.profiles.length > 0 && <>
         <RadioGroup aria-label="Profile to import from" value={profile} onValueChange={value => setProfile(String(value))} className="gap-1.5">

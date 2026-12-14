@@ -20,6 +20,7 @@ export async function readBrowserExport(file: File): Promise<BrowserExport> {
     template.innerHTML = text;
     const links = template.content.querySelectorAll("dl a[href]");
     if (links.length > exportEntryLimit) throw new Error(tooMany);
+    const encoder = new TextEncoder();
     let size = 0;
     for (const link of links) {
       const url = link.getAttribute("href")!;
@@ -34,7 +35,7 @@ export async function readBrowserExport(file: File): Promise<BrowserExport> {
       }
       const item = { url, title: link.textContent ?? "", folders, toolbar };
       // A single folder name may be repeated in thousands of paths on the wire.
-      size += JSON.stringify(item).length;
+      size += encoder.encode(JSON.stringify(item)).byteLength + 1;
       if (size > exportLimit) throw new Error("The converted bookmarks exceed 16 MB. Export fewer folders.");
       items.push(item);
     }

@@ -1287,7 +1287,7 @@ export function createDesktop(host) {
     atLogin = opensAtLogin();
     pages = dashboardPages({ base: () => connection.base, icon, onError: reportError });
     win = mainWindow({
-      state, icon, base: () => connection.base, onError: reportError, onClosed,
+      state, icon, base: () => connection.base, local: () => connection.mode === "local", onError: reportError, onClosed,
       // With no tray and no pet, closing the window ends the app (onClosed): a window let go for being hidden must not.
       mayDrop: () => (hasTray !== false || host.pet.isOn()) && !(pages?.children().length),
       onLoadFailed: () => {

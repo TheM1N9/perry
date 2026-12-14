@@ -1,50 +1,18 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { webAddress, type BrowserExport } from "../lib/browser-export";
+import { emptyRoots, folder, parseChromiumBookmarks, type Bookmark, type Folder, type Roots } from "../lib/browser-bookmarks";
+import type { BrowserExport } from "../lib/browser-export";
 
-type Folder = { type: "folder"; name: string; children: Bookmark[] };
-type Bookmark = Folder | { type: "url"; name: string; url: string };
-const folder = (name: string): Folder => ({ type: "folder", name, children: [] });
-function emptyRoots() {
-  return { bookmark_bar: folder("Bookmarks bar"), other: folder("Other bookmarks"), synced: folder("Mobile bookmarks") };
-}
-type Roots = ReturnType<typeof emptyRoots>;
-
-/** Copy only display names, web addresses and the folder hierarchy, never sync metadata. */
 export function chromiumBookmarks(file: string) {
-  try {
-    const input = JSON.parse(readFileSync(file, "utf8"));
-    if (input.version !== 1 || !input.roots.bookmark_bar) throw new Error();
-    const roots = emptyRoots();
-    let count = 0;
-    function copy(node: typeof input, target: Folder, depth: number) {
-      if (depth > 64 || node.type !== "folder" || !Array.isArray(node.children)) throw new Error();
-      for (const item of node.children) {
-        if (typeof item.name !== "string") throw new Error();
-        if (item.type === "url" && typeof item.url === "string") {
-          if (!webAddress(item.url)) continue;
-          target.children.push({ type: "url", name: item.name, url: item.url });
-          count++;
-        } else {
-          const child = folder(item.name);
-          copy(item, child, depth + 1);
-          target.children.push(child);
-        }
-      }
-    }
-    for (const key of Object.keys(roots) as Array<keyof Roots>) {
-      if (input.roots[key]) copy(input.roots[key], roots[key], 0);
-    }
-    return { roots, count };
-  } catch { throw new Error("The import couldn't read the bookmarks. Export them as HTML and choose that file."); }
+  return parseChromiumBookmarks(readFileSync(file, "utf8"));
 }
 
 export function exportedBookmarks(data: Extract<BrowserExport, { kind: "bookmarks" }>) {
   const roots = emptyRoots();
   const folders = new Map<Folder, Map<string, Folder>>();
   for (const item of data.items) {
-    let parent = item.toolbar ? roots.bookmark_bar : roots.other;
+    let parent = item.toolbar ? roots.bookmark_bar : item.mobile ? roots.synced : roots.other;
     for (const name of item.folders) {
       const children = folders.get(parent) ?? new Map<string, Folder>();
       folders.set(parent, children);
