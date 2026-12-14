@@ -33,7 +33,7 @@ async function discover(): Promise<{ found: SourceProfile[]; blocked: string[]; 
   if (process.platform !== "darwin") return { found, blocked: denied.map(browser => browser.name), reason: null };
   let copy: Awaited<ReturnType<typeof copyThroughApp>>;
   try { copy = await copyThroughApp(denied.map((browser, index) => ({ source: join(browser.root, "Local State"), target: `${index}/Local State`, kind: "file" }))); }
-  catch (error) { return { found, blocked: denied.map(browser => browser.name), reason: error instanceof Error ? error.message : null }; }
+  catch (error) { return { found, blocked: denied.map(browser => browser.name), reason: copyReason(error) }; }
   try {
     const blocked: string[] = [];
     denied.forEach((browser, index) => {
@@ -44,6 +44,8 @@ async function discover(): Promise<{ found: SourceProfile[]; blocked: string[]; 
     return { found, blocked, reason: blocked.length ? "Perry.app couldn't read these browsers' folders." : null };
   } finally { copy.done(); }
 }
+/** Only Perry's own copy-out messages reach the dialog, never a raw error with paths in it. */
+const copyReason = (error: unknown) => error instanceof Error && /^(Install or open Perry\.app|Full Disk Access for Perry\.app|Perry\.app )/.test(error.message) ? error.message : "Perry.app couldn't copy your browser data. Retry.";
 const databases = [cookieFile, "Login Data", "Login Data For Account", "History"];
 /**
  * Copy a profile's files out through Perry.app and return a stand-in profile that points at the copy. SQLite's
@@ -65,19 +67,21 @@ async function copiedProfiles(profiles: SourceProfile[], files: (profile: Source
     if (result.ok || result.code === "ENOENT") return;
     failed[owners[index].profile].add(owners[index].file);
   });
-  const views = profiles.map((profile, index) => {
-    const path = join(copy.dir, String(index));
-    for (const file of databases) {
-      const target = join(path, file);
-      if (!existsSync(target) || !existsSync(target + "-wal") && !existsSync(target + "-journal")) continue;
-      // Our own copy: opening it read-write replays or rolls back its journal.
-      const fold = new DatabaseSync(target);
-      try { fold.exec("PRAGMA trusted_schema=OFF;"); fold.prepare("SELECT count(*) FROM sqlite_schema").get(); fold.exec("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode=DELETE;"); }
-      finally { fold.close(); }
-    }
-    return { ...profile, root: copy.dir, path };
-  });
-  return { views, failed, done: copy.done };
+  try {
+    const views = profiles.map((profile, index) => {
+      const path = join(copy.dir, String(index));
+      for (const file of databases) {
+        const target = join(path, file);
+        if (!existsSync(target) || !existsSync(target + "-wal") && !existsSync(target + "-journal")) continue;
+        // Our own copy: opening it read-write replays or rolls back its journal.
+        const fold = new DatabaseSync(target);
+        try { fold.exec("PRAGMA trusted_schema=OFF;"); fold.prepare("SELECT count(*) FROM sqlite_schema").get(); fold.exec("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode=DELETE;"); }
+        finally { fold.close(); }
+      }
+      return { ...profile, root: copy.dir, path };
+    });
+    return { views, failed, done: copy.done };
+  } catch (error) { copy.done(); throw error; }
 }
 async function listProfiles() {
   const logins = (profile: SourceProfile) => ["Login Data", "Login Data For Account"].map(file => countRows(join(profile.path, file), "SELECT count(*) AS n FROM logins WHERE length(password_value)>0 AND blacklisted_by_user=0"));
@@ -109,7 +113,7 @@ async function listProfiles() {
     try { copy = await copiedProfiles(viaApp, () => [...[...databases, "Bookmarks", "EncryptedBookmarks2"].map(file => ({ file, kind: "file" as const })), { file: "Extensions", kind: "manifests" }]); }
     catch (error) {
       // The profiles stay listed; their counts are unknown and the dialog says why.
-      reason = error instanceof Error ? error.message : reason;
+      reason = copyReason(error);
       list.push(...viaApp.map(profile => ({ id: profile.id, browser: profile.browser.name, label: profile.label, account: profile.account, cookies: null, sites: null, passwords: null, history: null, bookmarks: null, extensions: null })));
     }
     if (copy) try { list.push(...copy.views.map((view, index) => counted(view, copy.failed[index]))); } finally { copy.done(); }

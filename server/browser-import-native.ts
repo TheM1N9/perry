@@ -57,9 +57,14 @@ const macKey = (password: string) => pbkdf2Sync(password, "saltysalt", 1003, 16,
 
 /** Perry's browser's key, kept for redaction once read. One entry, replaced when the item changes. */
 let ownKey: { service: string; key: Buffer } | undefined;
-async function ownMacKey(item: Keychain) {
+/** After a denied prompt, page snapshots wait a while before asking again. */
+let deniedUntil = 0;
+async function ownMacKey(item: Keychain, snapshot = false) {
   if (ownKey?.service !== item.service) {
-    const key = macKey(await keychainPassword(item));
+    if (snapshot && Date.now() < deniedUntil) throw new Error(approval);
+    let key: Buffer;
+    try { key = macKey(await keychainPassword(item)); }
+    catch (error) { deniedUntil = Date.now() + 5 * 60_000; throw error; }
     ownKey?.key.fill(0);
     ownKey = { service: item.service, key };
   }
@@ -90,7 +95,7 @@ export async function ownPasswordValues(profile: string): Promise<string[]> {
   if (process.platform === "darwin") {
     const keychain = ownPasswords.parse(JSON.parse(readFileSync(join(profile, "perry-passwords.json"), "utf8"))).keychain;
     if (!keychain) throw new Error(failed);
-    const key = await ownMacKey(keychain);
+    const key = await ownMacKey(keychain, true);
     try {
       return rows.map(row => {
         const bytes = Buffer.from(row.password_value);

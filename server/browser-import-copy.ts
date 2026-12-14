@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -52,6 +52,11 @@ export async function copyThroughApp(items: CopyItem[]): Promise<{ dir: string; 
   const base = join(HOME, "browser");
   mkdirSync(base, { recursive: true, mode: 0o700 });
   const real = realpathSync(base);
+  // A copy left by a crash or timeout holds browser databases: clear any older than an hour.
+  for (const name of readdirSync(real)) {
+    if (!/^import-(copy|request)-/.test(name)) continue;
+    try { if (Date.now() - lstatSync(join(real, name)).mtimeMs > 3_600_000) rmSync(join(real, name), { recursive: true, force: true }); } catch { /* gone already */ }
+  }
   const dir = mkdtempSync(join(real, "import-copy-")), request = mkdtempSync(join(real, "import-request-"));
   chmodSync(dir, 0o700); chmodSync(request, 0o700);
   const done = () => { rmSync(dir, { recursive: true, force: true }); };
