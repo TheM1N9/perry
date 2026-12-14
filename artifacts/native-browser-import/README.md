@@ -87,9 +87,11 @@ keeps encrypted backups and a bounded recovery journal for the next browser star
 Extensions are opt-in and limited to compatible Manifest V3 extensions whose
 public key preserves their original ID. Extension storage, browser sync, saved
 cards, passkeys, and enterprise-controlled data are not migrated. On macOS, Perry
-lists Chrome, Arc, Edge, Brave and Chromium profiles and copies bookmarks, cookies, history
-and extensions (the browser's Keychain key, approved by the owner, decrypts
-cookies; saved passwords are not copied). Linux imports web bookmarks from the listed Chromium profiles. Windows Chrome
+lists Chrome, Arc, Edge, Brave and Chromium profiles and copies bookmarks, cookies, saved
+passwords, history and extensions. The browser's Keychain key, approved by the owner, decrypts
+cookies and passwords; passwords are sealed again with the Keychain key of Perry's own browser
+(Chromium Safe Storage for Chrome for Testing), which the owner also approves. When macOS refuses
+the service a browser's folder, Perry.app copies the files out (see below). Linux imports web bookmarks from the listed Chromium profiles. Windows Chrome
 also supports web bookmarks. These imports use the readable Bookmarks tree.
 For profiles with only encrypted bookmark storage, use an HTML export.
 
@@ -178,3 +180,45 @@ and reopen Perry’s browser to check the links or visits. Delete the export.
   handled incorrectly. Reading a database creates sidecars or changes its bytes.
 - A blocked service read still prevents an explicit desktop selection. The
   dashboard loses the export fallback or passes the source path to the server.
+
+## Perry.app copy-out and Mac password failure cases
+
+Written before `mac-profile.ts`:
+
+- The launchd service (bun) gets EPERM on a browser folder and the import gives
+  up, or tells the owner to grant access to bun or node instead of Perry.app.
+- Perry.app is missing or an old version without the handler: the service hangs,
+  or a fixture run finds and launches the owner's installed Perry.app.
+- The handler runs after main.js (lock, window, tray, a second dashboard), leaves
+  a Dock icon, or keeps running after the copy.
+- A manifest names a file outside the browser folders, `..` in a target, a link
+  in the file, its folder or an extension folder, or a destination that is not
+  a fresh, empty, private folder under Perry's home. The installed app honours
+  fixture folders from its environment.
+- The manifest or result is left behind, copies outlive the import, or Perry.app
+  denied (Full Disk Access off) is reported as a missing profile.
+- A copied database is read without its journal or WAL and loses the last commit,
+  or the copy is torn because the browser ran while it was taken.
+- Profile counts come from the service's denied view (all zero) rather than copies.
+- Saved passwords are re-encrypted with the staging key, the source key, or a key
+  Perry's browser doesn't use, so they import "successfully" but never fill.
+  Perry's browser drops undecryptable rows, so success needs the browser itself.
+- Redaction of imported passwords is skipped on macOS, or asks the Keychain on
+  every page snapshot.
+- A test reads the owner's Keychain or real browser data.
+
+## Repeat Perry.app copy-out and Mac passwords
+
+Uses only temporary folders, a throwaway Electron bundle built from the cached
+Electron 44.9.1 zip, a throwaway source Safe Storage password and Chrome for
+Testing with `--use-mock-keychain` (Perry's browser's Keychain item is replaced by
+Chromium's fixed mock password through `PERRY_IMPORT_KEYCHAIN_FIXTURE`).
+
+```sh
+PERRY_BROWSER_PATH=".../Google Chrome for Testing" PERRY_E2E_ELECTRON_ZIP=.../electron-v44.9.1-darwin-arm64.zip \
+  pnpm dlx tsx artifacts/native-browser-import/mac-profile.ts
+```
+
+It writes `results/mac-profile.json`. `open` drives the bundle through LaunchServices
+for real, so the copy-out runs exactly as it would from the service; what it can't
+show is macOS attributing Full Disk Access to Perry.app, which needs the manual check.

@@ -87,7 +87,7 @@ try {
   const open = () => page.evaluate(() => window.openImport());
   const dialog = page.getByRole("dialog");
   await open();
-  await dialog.getByText(/background service/).waitFor();
+  await dialog.getByText(/Perry couldn’t read/).waitFor();
   check("service denial explains app access and fallback", (await dialog.innerText()).includes("Perry.app") && await dialog.getByRole("button", { name: "Use an exported file" }).isVisible());
   const choices = { bookmarks: true, cookies: false, passwords: false, history: false, extensions: false };
   state = await call({ action: "start", nativeWindow: false });
@@ -146,6 +146,9 @@ try {
     await dialog.getByRole("button", { name: label }).click();
     await dialog.waitFor({ state: "hidden" });
   };
+  await upload("Folders.html", '<!DOCTYPE NETSCAPE-Bookmark-file-1><DL><p><DT><H3>Work</H3><DD>Described folder<DL><p><DT><A HREF="https://a.invalid/">A</A></DL><DT><H3>Work</H3><DL><p><DT><A HREF="https://b.invalid/">B</A></DL></DL>', "Import bookmarks");
+  const other = JSON.parse(readFileSync(bookmarks, "utf8")).roots.other.children;
+  check("described folder kept and same-named sibling folders stay apart", counts.bookmarks === 2 && other.length === 2 && other.every((item: any) => item.name === "Work" && item.children.length === 1) && other[0].children[0].url !== other[1].children[0].url);
   await upload("Bookmarks.html", '<!DOCTYPE NETSCAPE-Bookmark-file-1><DL><p><DT><H3 PERSONAL_TOOLBAR_FOLDER="true">Toolbar</H3><DL><p><DT><H3>Favorites</H3><DL><p><DT><A HREF="https://safari.invalid/">A &amp; B</A><DT><A HREF="file:///private">Ignore</A></DL></DL></DL>', "Import bookmarks");
   check("HTML import works with all profiles denied", counts.bookmarks === 1 && readFileSync(bookmarks, "utf8").includes("A & B"));
   const time = Date.now() * 1000 - 60_000_000;

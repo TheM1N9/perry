@@ -40,6 +40,8 @@ const importCount = z.number().nullable();
 export const nativeImportProfiles = z.object({
   platform: z.enum(["mac", "windows", "linux"]),
   blocked: z.array(z.string()),
+  /** Why Perry.app couldn't read the blocked browsers, or the profiles' counts, for the owner. */
+  blockedReason: z.string().nullable().default(null),
   copies: z.object({ bookmarks: z.boolean(), cookies: z.boolean(), passwords: z.boolean(), history: z.boolean(), extensions: z.boolean() }),
   profiles: z.array(z.object({ id: z.string(), browser: z.string(), label: z.string(), account: z.string().nullable(), bookmarks: importCount, cookies: importCount, sites: importCount, passwords: importCount, history: importCount, extensions: importCount })),
 });

@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import { z } from "zod";
 import { DatabaseSync } from "node:sqlite";
 import { HOME } from "../runner/home";
+import { sourceBrowsers } from "./browser-import-sources";
 
 const exec = promisify(execFile);
 let compiling: Promise<string> | undefined;
@@ -30,29 +31,83 @@ const keysSchema = z.object({ target: keySchema, legacy: keySchema.optional(), b
 export type ImportKeys = { target: Buffer; legacy?: Buffer; bound?: Buffer; mac?: boolean };
 export function clearImportKeys(keys: ImportKeys) { Object.values(keys).forEach(value => { if (Buffer.isBuffer(value)) value.fill(0); }); }
 
-/** macOS: the source browser's key comes from the login Keychain, which asks the owner to allow it. The destination key is a throwaway used only to stage cookies; Chromium encrypts them itself when they are set. */
-export async function macKeys(keychain: { service: string; account: string }): Promise<ImportKeys> {
-  let password: string;
-  try { password = (await exec("security", ["find-generic-password", "-w", "-s", keychain.service, "-a", keychain.account], { timeout: 120_000 })).stdout.trim(); }
-  catch { throw new Error("Perry needs your approval to read the browser\u2019s saved key. No data was imported."); }
-  const legacy = pbkdf2Sync(password, "saltysalt", 1003, 16, "sha1");
-  return { mac: true, legacy, target: randomBytes(16) };
+type Keychain = { service: string; account: string };
+/** The Keychain item Perry's own browser keeps its Safe Storage password in. Chrome for Testing is built as Chromium. */
+export function browserKeychain(executable: string): Keychain {
+  if (executable.includes("/Google Chrome.app/")) return { service: "Chrome Safe Storage", account: "Chrome" };
+  if (executable.includes("/Microsoft Edge.app/")) return { service: "Microsoft Edge Safe Storage", account: "Microsoft Edge" };
+  return { service: "Chromium Safe Storage", account: "Chromium" };
 }
 
+const approval = "Perry needs your approval to read the browser’s saved key. No data was imported.";
+/** macOS asks the owner to allow each read. Fixture runs name throwaway passwords in a file instead and never reach the Keychain. */
+async function keychainPassword(item: Keychain) {
+  const fixture = process.env.PERRY_IMPORT_KEYCHAIN_FIXTURE;
+  if (fixture !== undefined) {
+    const browsers = sourceBrowsers();
+    if (!browsers.length || browsers.some(browser => !browser.fixture)) throw new Error("Fixture Keychain passwords need fixture browser folders.");
+    const password = z.record(z.string(), z.string()).parse(JSON.parse(readFileSync(fixture, "utf8")))[item.service];
+    if (password === undefined) throw new Error(approval);
+    return password;
+  }
+  try { return (await exec("security", ["find-generic-password", "-w", "-s", item.service, "-a", item.account], { timeout: 120_000 })).stdout.trim(); }
+  catch { throw new Error(approval); }
+}
+const macKey = (password: string) => pbkdf2Sync(password, "saltysalt", 1003, 16, "sha1");
+
+/** Perry's browser's key, kept for redaction once read. One entry, replaced when the item changes. */
+let ownKey: { service: string; key: Buffer } | undefined;
+async function ownMacKey(item: Keychain) {
+  if (ownKey?.service !== item.service) {
+    const key = macKey(await keychainPassword(item));
+    ownKey?.key.fill(0);
+    ownKey = { service: item.service, key };
+  }
+  return Buffer.from(ownKey.key);
+}
+
+/**
+ * macOS: the source browser's key comes from the login Keychain, which asks the owner to allow it. Saved passwords
+ * are re-encrypted with the key of Perry's own browser (`target`), so it can read them. Without passwords the
+ * destination key is a throwaway used only to stage cookies; Chromium encrypts them itself when they are set.
+ */
+export async function macKeys(source: Keychain, target?: Keychain): Promise<ImportKeys> {
+  const legacy = macKey(await keychainPassword(source));
+  if (!target) return { mac: true, legacy, target: randomBytes(16) };
+  return { mac: true, legacy, target: target.service === source.service ? Buffer.from(legacy) : await ownMacKey(target) };
+}
+
+const ownPasswords = z.object({ imported: z.literal(true), keychain: z.object({ service: z.string(), account: z.string() }).optional() });
 /** Read only Perry's imported native credentials for redaction, including after a server restart. */
 export async function ownPasswordValues(profile: string): Promise<string[]> {
-  if (process.platform !== "win32" || !existsSync(join(profile, "perry-passwords.json")) || !existsSync(join(profile, "Default", "Login Data"))) return [];
+  if (!["win32", "darwin"].includes(process.platform) || !existsSync(join(profile, "perry-passwords.json")) || !existsSync(join(profile, "Default", "Login Data"))) return [];
   const input = new DatabaseSync(join(profile, "Default", "Login Data"), { readOnly: true });
   let rows: Array<{ password_value: Uint8Array }>;
   try { input.exec("PRAGMA busy_timeout=5000; PRAGMA query_only=ON; PRAGMA trusted_schema=OFF;"); rows = input.prepare("SELECT password_value FROM logins WHERE length(password_value)>0").all() as Array<{ password_value: Uint8Array }>; }
   finally { input.close(); }
   if (!rows.length) return [];
+  const failed = "The browser's saved credentials couldn't be redacted. Pause and retry.";
+  if (process.platform === "darwin") {
+    const keychain = ownPasswords.parse(JSON.parse(readFileSync(join(profile, "perry-passwords.json"), "utf8"))).keychain;
+    if (!keychain) throw new Error(failed);
+    const key = await ownMacKey(keychain);
+    try {
+      return rows.map(row => {
+        const bytes = Buffer.from(row.password_value);
+        if (!/^v1[01]$/.test(bytes.subarray(0, 3).toString()) || bytes.length < 19 || (bytes.length - 3) % 16) throw new Error(failed);
+        const cipher = createDecipheriv("aes-128-cbc", key, Buffer.alloc(16, 32));
+        let plain: Buffer;
+        try { plain = Buffer.concat([cipher.update(bytes.subarray(3)), cipher.final()]); } catch { throw new Error(failed); }
+        try { return plain.toString("utf8"); } finally { plain.fill(0); }
+      });
+    } finally { key.fill(0); }
+  }
   const targetKey = z.object({ os_crypt: z.object({ encrypted_key: z.string() }) }).parse(JSON.parse(readFileSync(join(profile, "Local State"), "utf8"))).os_crypt.encrypted_key;
   const keys = await importKeys("-", targetKey, false);
   try {
     return rows.map(row => {
       const bytes = Buffer.from(row.password_value);
-      if (!bytes.subarray(0, 3).equals(Buffer.from("v10")) || bytes.length < 31) throw new Error("The browser's saved credentials couldn't be redacted. Pause and retry.");
+      if (!bytes.subarray(0, 3).equals(Buffer.from("v10")) || bytes.length < 31) throw new Error(failed);
       const cipher = createDecipheriv("aes-256-gcm", keys.target, bytes.subarray(3, 15)); cipher.setAuthTag(bytes.subarray(-16));
       const plain = Buffer.concat([cipher.update(bytes.subarray(15, -16)), cipher.final()]);
       try { return plain.toString("utf8"); } finally { plain.fill(0); }

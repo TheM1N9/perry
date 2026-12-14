@@ -21,22 +21,35 @@ export async function readBrowserExport(file: File): Promise<BrowserExport> {
     const links = template.content.querySelectorAll("dl a[href]");
     if (links.length > exportEntryLimit) throw new Error(tooMany);
     const encoder = new TextEncoder();
+    // Each folder heading gets its own number, so same-named sibling folders stay apart.
+    const ids = new Map<Element, number>();
+    // `<DT><H3>Folder</H3><DD>Description<DL>`: the description puts the list inside a DD after the folder's DT.
+    const headingOf = (list: Element) => {
+      const before = list.previousElementSibling;
+      if (before?.matches("h3")) return before;
+      return list.parentElement?.matches("dd") ? list.parentElement.previousElementSibling?.querySelector(":scope > h3") ?? null : null;
+    };
     let size = 0;
     for (const link of links) {
       const url = link.getAttribute("href")!;
       if (!webAddress(url)) continue;
-      const folders: string[] = [];
+      const folders: string[] = [], folderIds: number[] = [];
       let toolbar = false;
       for (let list = link.closest("dl"); list; list = list.parentElement?.closest("dl") ?? null) {
-        const heading = list.previousElementSibling;
+        const heading = headingOf(list);
         if (heading?.matches('h3[personal_toolbar_folder="true" i]')) { toolbar = true; break; }
-        if (heading?.matches("h3")) folders.unshift(heading.textContent ?? "");
+        if (heading) {
+          folders.unshift(heading.textContent ?? "");
+          if (!ids.has(heading)) ids.set(heading, ids.size);
+          folderIds.unshift(ids.get(heading)!);
+        }
         if (folders.length > 64) throw new Error("Choose a bookmark tree up to 64 folders deep.");
       }
-      const item = { url, title: link.textContent ?? "", folders, toolbar };
+      const item = { url, title: link.textContent ?? "", folders, folderIds, toolbar };
       // A single folder name may be repeated in thousands of paths on the wire.
       size += encoder.encode(JSON.stringify(item)).byteLength + 1;
-      if (size > exportLimit) throw new Error("The converted bookmarks exceed 16 MB. Export fewer folders.");
+      // Leave room for the request around the items (action, identity), which the server's limit counts too.
+      if (size > exportLimit - 64 * 1024) throw new Error("The converted bookmarks exceed 16 MB. Export fewer folders.");
       items.push(item);
     }
   }

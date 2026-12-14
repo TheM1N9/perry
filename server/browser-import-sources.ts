@@ -46,29 +46,38 @@ export function sourceBrowsers(): SourceBrowser[] {
 /** Which data Perry can copy on this computer. Everything else is shown, with the reason. */
 export function importCapabilities(): { platform: "mac" | "windows" | "linux"; copies: { bookmarks: boolean; cookies: boolean; passwords: boolean; history: boolean; extensions: boolean } } {
   if (process.platform === "win32") return { platform: "windows", copies: { bookmarks: true, cookies: true, passwords: true, history: true, extensions: true } };
-  if (process.platform === "darwin") return { platform: "mac", copies: { bookmarks: true, cookies: true, passwords: false, history: true, extensions: true } };
+  if (process.platform === "darwin") return { platform: "mac", copies: { bookmarks: true, cookies: true, passwords: true, history: true, extensions: true } };
   return { platform: "linux", copies: { bookmarks: true, cookies: false, passwords: false, history: false, extensions: false } };
 }
 
 const infoCache = z.object({ profile: z.object({ info_cache: z.record(z.string(), z.object({ name: z.string().optional(), user_name: z.string().optional() }).passthrough()) }) });
-export type SourceProfile = { browser: SourceBrowser; root: string; name: string; path: string; id: string; label: string; account: string | null };
+/** `copied`: macOS denied the service, so Perry.app copies this profile's files out (browser-import-copy.ts). */
+export type SourceProfile = { browser: SourceBrowser; root: string; name: string; path: string; id: string; label: string; account: string | null; copied?: boolean };
 
-/** Keep readable profiles visible even if another browser denied access. */
-export function sourceProfiles() {
+/** The profiles a browser's Local State lists. */
+export function profilesIn(browser: SourceBrowser, text: string, copied: boolean): SourceProfile[] {
+  let json: unknown; try { json = JSON.parse(text); } catch { return []; }
+  const parsed = infoCache.safeParse(json); if (!parsed.success) return [];
+  return Object.entries(parsed.data.profile.info_cache).flatMap(([name, info]) => {
+    // A copied browser's folders can't be checked from here; its files are copied by name later.
+    if (!profileName.test(name) || !copied && !existsSync(join(browser.root, name))) return [];
+    return [{ browser, root: browser.root, name, path: join(browser.root, name), id: createHash("sha256").update(`${browser.root}:${name}`).digest("hex"), label: info.name || name, account: info.user_name || null, ...(copied ? { copied } : {}) }];
+  });
+}
+
+/** Keep readable profiles visible even if another browser denied access. `denied`: the browsers whose folder the OS refused. */
+export function sourceProfiles(denyAll = false) {
   const found: SourceProfile[] = [];
-  const blocked: string[] = [];
+  const denied: SourceBrowser[] = [];
   for (const browser of sourceBrowsers()) {
     let text: string;
-    try { text = readFileSync(join(browser.root, "Local State"), "utf8"); }
-    catch (cause) { if ((cause as NodeJS.ErrnoException).code === "EPERM" || (cause as NodeJS.ErrnoException).code === "EACCES") blocked.push(browser.name); continue; }
-    let json: unknown; try { json = JSON.parse(text); } catch { continue; }
-    const parsed = infoCache.safeParse(json); if (!parsed.success) continue;
-    for (const [name, info] of Object.entries(parsed.data.profile.info_cache)) {
-      if (!profileName.test(name) || !existsSync(join(browser.root, name))) continue;
-      found.push({ browser, root: browser.root, name, path: join(browser.root, name), id: createHash("sha256").update(`${browser.root}:${name}`).digest("hex"), label: info.name || name, account: info.user_name || null });
-    }
+    try {
+      if (denyAll) throw Object.assign(new Error("fixture"), { code: "EPERM" });
+      text = readFileSync(join(browser.root, "Local State"), "utf8");
+    } catch (cause) { if ((cause as NodeJS.ErrnoException).code === "EPERM" || (cause as NodeJS.ErrnoException).code === "EACCES") denied.push(browser); continue; }
+    found.push(...profilesIn(browser, text, false));
   }
-  return { found, blocked };
+  return { found, denied };
 }
 
 /** Counts rows in a database a running browser may hold open. Immutable and read-only, so it never locks or writes it. */

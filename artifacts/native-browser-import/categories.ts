@@ -17,7 +17,7 @@ try {
  const extension=join(fixture.root,'Default','Extensions',id,'1.0_0');mkdirSync(extension,{recursive:true});writeFileSync(join(extension,'manifest.json'),JSON.stringify({manifest_version:3,name:'Perry disposable extension',version:'1.0',key:key.toString('base64'),permissions:['history'],options_page:'options.html'}));writeFileSync(join(extension,'options.html'),'<title>Disposable extension</title><h1>Perry extension fixture</h1>');
  const source=readFileSync(join(fixture.root,'Default','History'));
  const state=browserState.parse(await controlBrowser(fixture.chat,{action:'start'},true));
- const counts=await nativeImport(fixture.chat,state.identity!,nativeProfiles().profiles[0].id,{bookmarks:false,cookies:false,passwords:false,history:true,extensions:true});
+ const counts=await nativeImport(fixture.chat,state.identity!,(await nativeProfiles()).profiles[0].id,{bookmarks:false,cookies:false,passwords:false,history:true,extensions:true});
  check('selected history and extension categories imported',counts.history>=1&&counts.extensions>=1);
  check('source history remains unchanged',source.equals(readFileSync(join(fixture.root,'Default','History'))));
  await web.withOwnerBrowser(fixture.chat,()=>web.hostCommand('Page.navigate',{url:`chrome-extension://${id}/options.html`}));await new Promise(done=>setTimeout(done,300));

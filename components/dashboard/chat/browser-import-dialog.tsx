@@ -95,9 +95,10 @@ export function BrowserImportDialog({ open, onOpenChange, state, call, apply }: 
       {loading && <p className="text-sm text-muted-foreground">Looking for your browsers…</p>}
       {error && <p role="alert" className="break-words text-sm text-destructive">{error}</p>}
       {found && found.blocked.length > 0 && <output className="block text-sm text-muted-foreground">
-        Perry’s background service couldn’t read {found.blocked.join(", ")}. {found.platform === "mac" && "Full Disk Access for Perry.app may not cover the service. "}
-        {desktop ? "Choose a file directly in Perry.app below." : found.platform === "mac" ? "Install or open the latest Perry.app and import from its dashboard. You can also use an export here." : "Use an exported file below."}
+        Perry couldn’t read {found.blocked.join(", ")}. {found.blockedReason ? found.blockedReason + " " : ""}
+        {desktop ? "You can also choose a file directly in Perry.app below." : "You can also use an exported file below."}
       </output>}
+      {found && !found.blocked.length && found.blockedReason && <output className="block text-sm text-muted-foreground">Some counts are unknown. {found.blockedReason}</output>}
       {desktop && <div className="space-y-2">
         <p className="text-sm font-medium">Choose bookmarks or history on this Mac</p>
         <p className="text-xs leading-relaxed text-muted-foreground">Quit the browser, then choose Bookmarks or History from its profile. For Safari choose Bookmarks.plist or History.db. Safari sessions and iCloud Keychain passwords can’t be imported.</p>
@@ -134,7 +135,7 @@ export function BrowserImportDialog({ open, onOpenChange, state, call, apply }: 
             </label>;
           })}</div>
         </div>
-        {source && <p className="text-xs leading-relaxed text-muted-foreground">Quit {source.browser} first. This replaces the same kind of data already in Perry’s browser.{protectedData && (found.platform === "mac" ? ` macOS will ask you to allow access to ${source.browser}’s saved key.` : found.platform === "windows" ? " Windows may ask you to approve access to protected data." : "")}</p>}
+        {source && <p className="text-xs leading-relaxed text-muted-foreground">Quit {source.browser} first. This replaces the same kind of data already in Perry’s browser.{protectedData && (found.platform === "mac" ? ` macOS will ask you to allow access to ${source.browser}’s saved key${selected.includes("passwords") ? ", and to Perry’s browser’s key so it can fill your passwords" : ""}.` : found.platform === "windows" ? " Windows may ask you to approve access to protected data." : "")}</p>}
       </>}
       <DialogFooter><Button variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>Cancel</Button><Button disabled={busy || reading || loading || !selected.length} onClick={() => void importData()}>{busy ? "Importing…" : fileMode && data ? `Import ${data.kind}` : selected.length ? `Import ${plural(selected.length, "item")}` : "Import"}</Button></DialogFooter>
     </DialogContent>

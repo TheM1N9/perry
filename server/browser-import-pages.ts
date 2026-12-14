@@ -15,13 +15,14 @@ export function exportedBookmarks(data: Extract<BrowserExport, { kind: "bookmark
   const folders = new Map<Folder, Map<string, Folder>>();
   for (const item of data.items) {
     let parent = item.toolbar ? roots.bookmark_bar : item.mobile ? roots.synced : roots.other;
-    for (const name of item.folders) {
+    for (const [index, name] of item.folders.entries()) {
       const children = folders.get(parent) ?? new Map<string, Folder>();
       folders.set(parent, children);
-      let child = children.get(name);
+      const key = item.folderIds ? `#${item.folderIds[index]}` : `=${name}`;
+      let child = children.get(key);
       if (!child) {
         child = folder(name);
-        children.set(name, child);
+        children.set(key, child);
         parent.children.push(child);
       }
       parent = child;
