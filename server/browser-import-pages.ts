@@ -44,7 +44,7 @@ export function exportedBookmarks(data: Extract<BrowserExport, { kind: "bookmark
   const roots = emptyRoots();
   const folders = new Map<Folder, Map<string, Folder>>();
   for (const item of data.items) {
-    let parent = roots.bookmark_bar;
+    let parent = item.toolbar ? roots.bookmark_bar : roots.other;
     for (const name of item.folders) {
       const children = folders.get(parent) ?? new Map<string, Folder>();
       folders.set(parent, children);

@@ -1,8 +1,9 @@
 import { execFile } from "node:child_process";
 import { createHash, createCipheriv, createDecipheriv, randomBytes, timingSafeEqual } from "node:crypto";
 import { backup, DatabaseSync, type SQLInputValue } from "node:sqlite";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, cpSync, readdirSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, writeFileSync, cpSync, readdirSync } from "node:fs";
 import { dirname, join, resolve, relative } from "node:path";
+import { hostname } from "node:os";
 import { promisify } from "node:util";
 import { z } from "zod";
 import * as browser from "../convex/lib/browser";
@@ -70,7 +71,14 @@ function fingerprint(profile: { root: string; path: string }) {
 async function sourceClosed(source: SourceProfile) {
   const closed = `Quit ${source.browser.name} completely before importing.`;
   // Chromium's SingletonLock can be a dangling symlink. existsSync follows it.
-  if (process.platform !== "win32" && lstatSync(join(source.root, "SingletonLock"), { throwIfNoEntry: false })) throw new Error(closed);
+  const lock = join(source.root, "SingletonLock");
+  if (process.platform !== "win32" && lstatSync(lock, { throwIfNoEntry: false })) {
+    // Ignore a stale local lock only if its process is gone. Never remove the lock.
+    const target = readlinkSync(lock).match(/^(.+)-(\d+)$/);
+    if (target?.[1] !== hostname()) throw new Error(closed + " If it already closed, reopen it and quit normally.");
+    const { stdout } = await exec("ps", ["-axo", "pid="]);
+    if (stdout.split(/\s+/).includes(target[2])) throw new Error(closed);
+  }
   if (source.browser.fixture || process.platform === "linux") return;
   if (process.platform === "darwin") {
     // The app's main process, never its helpers and never Perry's own browser (which may be the same app with a profile under Perry's home).

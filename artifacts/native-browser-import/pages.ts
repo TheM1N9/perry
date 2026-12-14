@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { homedir, hostname, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
@@ -93,10 +93,11 @@ try {
   symlinkSync("fixture-123", join(brave, "SingletonLock"));
   check("locked profile refused", (await (await route(native)).json()).error.startsWith("Quit Brave"));
   rmSync(join(brave, "SingletonLock"));
+  symlinkSync(`${hostname()}-2147483647`, join(brave, "SingletonLock"));
   await dialog.getByRole("switch", { name: "Bookmarks" }).click();
   await dialog.getByRole("button", { name: "Import 1 item" }).click();
   await dialog.waitFor({ state: "hidden" });
-  check("selected native bookmarks only", counts.bookmarks === 1 && !counts.history && state.private && state.state === "paused");
+  check("stale local lock allows selected native bookmarks only", counts.bookmarks === 1 && !counts.history && state.private && state.state === "paused");
   check("source unchanged", original.equals(readFileSync(braveFile)));
   const owned = web.profileDirectory(chat), bookmarks = join(owned, "Default", "Bookmarks");
   check("nested Brave folder preserved", JSON.parse(readFileSync(bookmarks, "utf8")).roots.bookmark_bar.children[0].children[0].name === "Brave");
@@ -114,7 +115,7 @@ try {
     await dialog.getByRole("button", { name: label }).click();
     await dialog.waitFor({ state: "hidden" });
   };
-  await upload("Bookmarks.html", '<!DOCTYPE NETSCAPE-Bookmark-file-1><DL><p><DT><H3>Favorites</H3><DL><p><DT><A HREF="https://safari.invalid/">A &amp; B</A><DT><A HREF="file:///private">Ignore</A></DL></DL>', "Import bookmarks");
+  await upload("Bookmarks.html", '<!DOCTYPE NETSCAPE-Bookmark-file-1><DL><p><DT><H3 PERSONAL_TOOLBAR_FOLDER="true">Toolbar</H3><DL><p><DT><H3>Favorites</H3><DL><p><DT><A HREF="https://safari.invalid/">A &amp; B</A><DT><A HREF="file:///private">Ignore</A></DL></DL></DL>', "Import bookmarks");
   check("HTML import works with all profiles denied", counts.bookmarks === 1 && readFileSync(bookmarks, "utf8").includes("A & B"));
   const time = Date.now() * 1000 - 60_000_000;
   await upload("History.json", JSON.stringify({ history: [time, time - 1000].map(time_usec => ({ title: "Safari fixture", url: "https://history.invalid/", time_usec })) }), "Import history");
@@ -151,8 +152,11 @@ try {
   });
   passed = true;
 } finally {
-  await ui?.close();
-  await close();
+  const cleanup = await Promise.allSettled([ui?.close(), close()]);
+  if (cleanup.some(result => result.status === "rejected")) {
+    passed = false;
+    console.error("Could not close both fixture browsers cleanly.");
+  }
   runtime.stop(); runtime.sql.close();
   rmSync(root, { recursive: true, force: true });
   mkdirSync(join(dir, "results"), { recursive: true });

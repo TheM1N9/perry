@@ -40,7 +40,11 @@ export function BrowserImportDialog({ open, onOpenChange, state, call, apply }: 
     void call({ action: "nativeProfiles" }).then(value => {
       if (cancelled) return;
       const next = nativeImportProfiles.parse(value); setFound(next); setFileMode(!next.profiles.length); setProfile(next.profiles[0]?.id ?? "");
-    }).catch(cause => { if (!cancelled) setError(cause instanceof Error ? cause.message : "Couldn't find your browsers."); }).finally(() => { if (!cancelled) setLoading(false); });
+    }).catch(cause => {
+      if (cancelled) return;
+      setFileMode(true);
+      setError(cause instanceof Error ? cause.message : "Couldn't find your browsers.");
+    }).finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
   }, [open, call]);
   const source = found?.profiles.find(item => item.id === profile);
@@ -85,13 +89,13 @@ export function BrowserImportDialog({ open, onOpenChange, state, call, apply }: 
       {found && found.profiles.length > 0 && <Button variant="outline" disabled={busy || reading} onClick={() => { setData(null); setError(""); setFileMode(!fileMode); }}>
         {fileMode ? "Choose a browser profile" : "Use an exported file"}
       </Button>}
-      {found && fileMode && <div className="space-y-3 text-sm">
+      {fileMode && <div className="space-y-3 text-sm">
         <label className="block">Bookmarks HTML or Safari history JSON
           <Input className="mt-2" type="file" accept=".html,.htm,.json" disabled={busy || reading} onChange={event => void preview(event.target.files?.[0])} />
         </label>
         <p className="text-xs leading-relaxed text-muted-foreground">Export bookmarks as HTML from your browser’s bookmark manager. In Safari, choose File → Export Browsing Data to File, select only bookmarks or history, then unzip the download. Perry can’t import Safari passwords from iCloud Keychain or Safari sessions.</p>
         {reading && <p role="status">Reading export…</p>}
-        {data && <p role="status">Quit the source browser first. {data.kind === "bookmarks" ? plural(data.items.length, "bookmark") : plural(data.items.length, "visit")} will replace the {data.kind} in Perry’s browser.</p>}
+        {data && <output className="block">Quit the source browser before importing. {data.kind === "bookmarks" ? plural(data.items.length, "bookmark") : plural(data.items.length, "visit")} will replace the {data.kind} in Perry’s browser.</output>}
       </div>}
       {found && !fileMode && found.profiles.length > 0 && <>
         <RadioGroup aria-label="Profile to import from" value={profile} onValueChange={value => setProfile(String(value))} className="gap-1.5">

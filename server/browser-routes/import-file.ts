@@ -12,7 +12,7 @@ export async function POST(request: Request, peerAddress?: string) {
     const { importEnabled } = await authorizeBrowser(request, scope, peerAddress);
     if (!importEnabled) throw new Error("Open Perry locally to import browser data.");
     const length = Number(request.headers.get("content-length"));
-    if (!length || length > exportLimit) return Response.json({ error: "Choose a smaller export (up to 16 MB)." }, { status: 413 });
+    if (!length || length > exportLimit) return Response.json({ error: "The converted data exceeds 16 MB. Export fewer entries and try again." }, { status: 413 });
     const input = importFileRequest.parse(await request.json());
     const imported = await withBrowserView(scope, () => importBrowserFile(scope, input.identity, input.data));
     return Response.json({ imported, state: await browserStatus(scope, true) }, { headers: { "Cache-Control": "no-store, private" } });
