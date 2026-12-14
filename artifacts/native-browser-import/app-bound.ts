@@ -33,7 +33,7 @@ try {
   db.prepare("UPDATE logins SET password_value=? WHERE username_value='fixture-user'").run(protectedValue);db.close();
   state=browserState.parse(await controlBrowser(fixture.chat,{action:'start'},true));
   console.log('Waiting for Windows approval to migrate the disposable protected password.');
-  const imported=await nativeImport(fixture.chat,state.identity!,nativeProfiles().profiles[0].id,{passwords:true,cookies:false,history:false,extensions:false});
+  const imported=await nativeImport(fixture.chat,state.identity!,(await nativeProfiles()).profiles[0].id,{bookmarks:false,passwords:true,cookies:false,history:false,extensions:false});
   checks.appBoundPasswordMigrated=imported.passwords===1;
   const own=new DatabaseSync(join(web.profileDirectory(fixture.chat),'Default','Login Data'),{readOnly:true});const stored=Buffer.from(own.prepare("SELECT password_value FROM logins WHERE username_value='fixture-user'").get()!.password_value as Uint8Array);own.close();
   checks.nativeDestinationEncryption=stored.subarray(0,3).toString()==='v10';

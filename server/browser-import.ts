@@ -1,15 +1,19 @@
 import { execFile } from "node:child_process";
 import { createHash, createCipheriv, createDecipheriv, randomBytes, timingSafeEqual } from "node:crypto";
 import { backup, DatabaseSync, type SQLInputValue } from "node:sqlite";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, cpSync, readdirSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, writeFileSync, cpSync, readdirSync } from "node:fs";
 import { dirname, join, resolve, relative } from "node:path";
+import { hostname } from "node:os";
 import { promisify } from "node:util";
 import { z } from "zod";
 import * as browser from "../convex/lib/browser";
 import { HOME } from "../runner/home";
-import { clearImportKeys, importKeys, macKeys, type ImportKeys } from "./browser-import-native";
-import { cookieFile, countRows, importCapabilities, SourceBlocked, sourceProfiles, type SourceProfile } from "./browser-import-sources";
+import { browserKeychain, clearImportKeys, importKeys, macKeys, type ImportKeys } from "./browser-import-native";
+import { cookieFile, countRows, importCapabilities, profilesIn, sourceProfiles, type SourceProfile } from "./browser-import-sources";
+import { copyThroughApp, fixtureCopy, type CopyItem, type CopyResult } from "./browser-import-copy";
 import type { BrowserIdentity, NativeImportChoices } from "../lib/browser-protocol";
+import { chromiumBookmarks, exportedBookmarks, replaceHistory, writeBookmarks } from "./browser-import-pages";
+import type { BrowserExport } from "../lib/browser-export";
 
 const exec = promisify(execFile);
 function noLinks(path: string) {
@@ -18,20 +22,108 @@ function noLinks(path: string) {
   }
 }
 const db = (file: string) => { noLinks(file); const value = new DatabaseSync(file, { readOnly: true }); value.exec("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF;"); return value; };
-export function nativeProfiles() {
-  try { return listProfiles(); }
-  catch (cause) { if (cause instanceof SourceBlocked) throw cause; throw new Error("Perry couldn't read your browsers' profile list. Quit the browser and reopen this."); }
+export async function nativeProfiles() {
+  try { return await listProfiles(); }
+  catch { throw new Error("Perry couldn't read your browsers' profile list. Quit the browser and reopen this."); }
 }
-function listProfiles() {
+/** Browsers macOS refused to the service are read through Perry.app, which has the owner's Full Disk Access. */
+async function discover(): Promise<{ found: SourceProfile[]; blocked: string[]; reason: string | null }> {
+  const { found, denied } = sourceProfiles(fixtureCopy());
+  if (!denied.length) return { found, blocked: [], reason: null };
+  if (process.platform !== "darwin") return { found, blocked: denied.map(browser => browser.name), reason: null };
+  let copy: Awaited<ReturnType<typeof copyThroughApp>>;
+  try { copy = await copyThroughApp(denied.map((browser, index) => ({ source: join(browser.root, "Local State"), target: `${index}/Local State`, kind: "file" }))); }
+  catch (error) { return { found, blocked: denied.map(browser => browser.name), reason: copyReason(error) }; }
+  try {
+    const blocked: string[] = [];
+    denied.forEach((browser, index) => {
+      const result = copy.results[index];
+      if (result.ok) found.push(...profilesIn(browser, readFileSync(join(copy.dir, String(index), "Local State"), "utf8"), true));
+      else if (result.code !== "ENOENT") blocked.push(browser.name);
+    });
+    return { found, blocked, reason: blocked.length ? "Perry.app couldn't read these browsers' folders." : null };
+  } finally { copy.done(); }
+}
+/** Only Perry's own copy-out messages reach the dialog, never a raw error with paths in it. */
+const copyReason = (error: unknown) => error instanceof Error && /^(Install or open Perry\.app|Full Disk Access for Perry\.app|Perry\.app )/.test(error.message) ? error.message : "Perry.app couldn't copy your browser data. Retry.";
+const databases = [cookieFile, "Login Data", "Login Data For Account", "History"];
+/**
+ * Copy a profile's files out through Perry.app and return a stand-in profile that points at the copy. SQLite's
+ * side files come along, and are folded into the copy, so it is what the browser last committed.
+ */
+async function copiedProfiles(profiles: SourceProfile[], files: (profile: SourceProfile) => Array<{ file: string; kind: CopyItem["kind"] }>) {
+  const items: CopyItem[] = [], owners: Array<{ profile: number; file: string }> = [];
+  profiles.forEach((profile, index) => {
+    for (const { file, kind } of files(profile)) {
+      for (const suffix of databases.includes(file) ? ["", "-journal", "-wal"] : [""]) {
+        items.push({ source: join(profile.path, file + suffix), target: `${index}/${file}${suffix}`, kind });
+        owners.push({ profile: index, file: file + suffix });
+      }
+    }
+  });
+  const copy = await copyThroughApp(items);
+  const failed = profiles.map(() => new Set<string>());
+  copy.results.forEach((result: CopyResult, index) => {
+    if (result.ok || result.code === "ENOENT") return;
+    failed[owners[index].profile].add(owners[index].file);
+  });
+  try {
+    const views = profiles.map((profile, index) => {
+      const path = join(copy.dir, String(index));
+      for (const file of databases) {
+        const target = join(path, file);
+        if (!existsSync(target) || !existsSync(target + "-wal") && !existsSync(target + "-journal")) continue;
+        // Our own copy: opening it read-write replays or rolls back its journal.
+        const fold = new DatabaseSync(target);
+        try { fold.exec("PRAGMA trusted_schema=OFF;"); fold.prepare("SELECT count(*) FROM sqlite_schema").get(); fold.exec("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode=DELETE;"); }
+        finally { fold.close(); }
+      }
+      return { ...profile, root: copy.dir, path };
+    });
+    return { views, failed, done: copy.done };
+  } catch (error) { copy.done(); throw error; }
+}
+async function listProfiles() {
   const logins = (profile: SourceProfile) => ["Login Data", "Login Data For Account"].map(file => countRows(join(profile.path, file), "SELECT count(*) AS n FROM logins WHERE length(password_value)>0 AND blacklisted_by_user=0"));
   const add = (values: Array<number | null>) => values.some(value => value === null) ? null : values.reduce<number>((total, value) => total + (value ?? 0), 0);
-  const list = sourceProfiles().map(profile => ({
-    id: profile.id, browser: profile.browser.name, label: profile.label, account: profile.account,
-    cookies: countRows(join(profile.path, cookieFile), "SELECT count(*) AS n FROM cookies"), sites: countRows(join(profile.path, cookieFile), "SELECT count(DISTINCT host_key) AS n FROM cookies"),
-    passwords: add(logins(profile)), history: countRows(join(profile.path, "History"), "SELECT count(*) AS n FROM urls"),
-    extensions: (() => { try { return extensions(profile.path).length; } catch { return null; } })(),
-  }));
-  return { ...importCapabilities(), profiles: list };
+  const discovered = await discover(), { found, blocked } = discovered;
+  let reason = discovered.reason;
+  const counted = (profile: SourceProfile, failed = new Set<string>()) => {
+    const unless = (files: string[], count: () => number | null) => files.some(file => failed.has(file)) ? null : count();
+    return {
+      id: profile.id, browser: profile.browser.name, label: profile.label, account: profile.account,
+      cookies: unless([cookieFile], () => countRows(join(profile.path, cookieFile), "SELECT count(*) AS n FROM cookies")), sites: unless([cookieFile], () => countRows(join(profile.path, cookieFile), "SELECT count(DISTINCT host_key) AS n FROM cookies")),
+      passwords: unless(["Login Data", "Login Data For Account"], () => add(logins(profile))), history: unless(["History"], () => countRows(join(profile.path, "History"), "SELECT count(*) AS n FROM urls")),
+      bookmarks: unless(["Bookmarks", "EncryptedBookmarks2"], () => {
+        const file = join(profile.path, "Bookmarks");
+        try {
+          if (!lstatSync(file, { throwIfNoEntry: false })) {
+            return existsSync(join(profile.path, "EncryptedBookmarks2")) ? null : 0;
+          }
+          return readBookmarks(profile).count;
+        } catch { return null; }
+      }),
+      extensions: unless(["Extensions"], () => { try { return extensions(profile.path).length; } catch { return null; } }),
+    };
+  };
+  const direct = found.filter(profile => !profile.copied), viaApp = found.filter(profile => profile.copied);
+  const list = direct.map(profile => counted(profile));
+  if (viaApp.length) {
+    let copy: Awaited<ReturnType<typeof copiedProfiles>> | undefined;
+    try { copy = await copiedProfiles(viaApp, () => [...[...databases, "Bookmarks", "EncryptedBookmarks2"].map(file => ({ file, kind: "file" as const })), { file: "Extensions", kind: "manifests" }]); }
+    catch (error) {
+      // The profiles stay listed; their counts are unknown and the dialog says why.
+      reason = copyReason(error);
+      list.push(...viaApp.map(profile => ({ id: profile.id, browser: profile.browser.name, label: profile.label, account: profile.account, cookies: null, sites: null, passwords: null, history: null, bookmarks: null, extensions: null })));
+    }
+    if (copy) try { list.push(...copy.views.map((view, index) => counted(view, copy.failed[index]))); } finally { copy.done(); }
+  }
+  return { ...importCapabilities(), blocked, blockedReason: reason, profiles: list };
+}
+function readBookmarks(source: SourceProfile) {
+  const file = join(source.path, "Bookmarks");
+  noLinks(file);
+  return chromiumBookmarks(file);
 }
 function extensions(profile: string) {
   const folder = join(profile, "Extensions"); if (!existsSync(folder)) return [];
@@ -48,11 +140,24 @@ function extensions(profile: string) {
   });
 }
 function fingerprint(profile: { root: string; path: string }) {
-  return [join(profile.root, "Local State"), ...[cookieFile, "Login Data", "Login Data For Account", "History"].map(file => join(/*turbopackIgnore: true*/ profile.path, file))].map(file => { if (!existsSync(/*turbopackIgnore: true*/ file)) return "missing"; noLinks(file); const info = statSync(/*turbopackIgnore: true*/ file); return `${info.size}:${info.mtimeMs}`; }).join("|");
+  return [join(profile.root, "Local State"), ...[cookieFile, "Login Data", "Login Data For Account", "History", "Bookmarks"].map(file => join(/*turbopackIgnore: true*/ profile.path, file))].map(file => { if (!existsSync(/*turbopackIgnore: true*/ file)) return "missing"; noLinks(file); const info = statSync(/*turbopackIgnore: true*/ file); return `${info.size}:${info.mtimeMs}`; }).join("|");
 }
 async function sourceClosed(source: SourceProfile) {
-  if (process.env.PERRY_IMPORT_CHROME_ROOT) return; // Trusted disposable E2E configuration, never dashboard input.
   const closed = `Quit ${source.browser.name} completely before importing.`;
+  // Chromium's SingletonLock can be a dangling symlink. existsSync follows it.
+  const lock = join(source.root, "SingletonLock");
+  // A folder macOS refuses to the service: the running-app check below still applies.
+  let locked = false;
+  try { locked = process.platform !== "win32" && Boolean(lstatSync(lock, { throwIfNoEntry: false })); }
+  catch (cause) { if (!source.copied) throw cause; }
+  if (locked) {
+    // Ignore a stale local lock only if its process is gone. Never remove the lock.
+    const target = readlinkSync(lock).match(/^(.+)-(\d+)$/);
+    if (target?.[1] !== hostname()) throw new Error(closed + " If it already closed, reopen it and quit normally.");
+    const { stdout } = await exec("ps", ["-axo", "pid="]);
+    if (stdout.split(/\s+/).includes(target[2])) throw new Error(closed);
+  }
+  if (source.browser.fixture || process.platform === "linux") return;
   if (process.platform === "darwin") {
     // The app's main process, never its helpers and never Perry's own browser (which may be the same app with a profile under Perry's home).
     const own = join(HOME, "browser"), main = `.app/Contents/MacOS/${source.browser.process ?? source.browser.name}`;
@@ -103,7 +208,10 @@ function checkStage(stage: string, profile: string) {
 }
 const recoveryFile = "perry-native-import.json";
 const activeImports = new Set<string>();
-const recoverySchema = z.object({ stage: z.string().regex(/^native-import-[A-Za-z0-9]+$/), changes: z.array(z.object({ file: z.enum(["Default/Login Data", "Default/History", "Default/PerryExtensions", "Default/Network/Cookies", "perry-extensions.json", "perry-imports.json", "perry-passwords.json"]), hadOld: z.boolean() })) });
+// Chromium may prefer these over Bookmarks. Retire the old copies in the same
+// journal and let the owned browser regenerate them from the new tree.
+const bookmarkCompanions = ["Default/EncryptedBookmarks", "Default/EncryptedBookmarks2", "Default/Bookmarks.bak", "Default/BookmarkMergedSurfaceOrdering"] as const;
+const recoverySchema = z.object({ stage: z.string().regex(/^native-import-[A-Za-z0-9]+$/), changes: z.array(z.object({ file: z.enum([...bookmarkCompanions, "Default/Bookmarks", "Default/Login Data", "Default/History", "Default/PerryExtensions", "Default/Network/Cookies", "perry-extensions.json", "perry-imports.json", "perry-passwords.json"]), hadOld: z.boolean() })) });
 type Recovery = z.infer<typeof recoverySchema>;
 function saveRecovery(profile: string, journal: Recovery) {
   const file = join(profile, recoveryFile);
@@ -137,40 +245,62 @@ async function stopOwnBrowser(scope: string) {
 
 /** Replace only explicitly selected categories. Re-encrypt into the destination's native key, never copy the source key. */
 export async function nativeImport(scope: string, identity: BrowserIdentity, profileId: string, choices: NativeImportChoices) {
+  return replaceImport(scope, identity, { profileId, choices });
+}
+
+export async function importBrowserFile(scope: string, identity: BrowserIdentity, data: BrowserExport) {
+  return replaceImport(scope, identity, { data });
+}
+
+async function replaceImport(scope: string, identity: BrowserIdentity, input: { profileId: string; choices: NativeImportChoices } | { data: BrowserExport }) {
   browser.checkIdentity(identity, scope);
   const state = browser.browserControl(scope);
   if (state.source !== "perry" || state.controller !== "owner") throw new Error("Open Perry's own browser before importing.");
   if (state.ownerBusy || state.busy) throw new Error("Another browser action is still running. Wait for it to finish.");
-  const copies = importCapabilities().copies;
-  if (!Object.values(copies).some(Boolean)) throw new Error("Importing from browsers isn't available on this computer yet.");
-  if ((Object.keys(choices) as Array<keyof NativeImportChoices>).some(key => choices[key] && !copies[key])) throw new Error("Perry can't copy one of the chosen items on this computer. Choose again.");
-  const source = sourceProfiles().find(profile => profile.id === profileId);
-  if (!source) throw new Error("That profile is unavailable. Choose it again.");
-  await sourceClosed(source);
+  const choices = "choices" in input ? input.choices : { cookies: false, passwords: false, extensions: false, history: false, bookmarks: false };
+  let source: SourceProfile | undefined;
+  if ("profileId" in input) {
+    const copies = importCapabilities().copies;
+    if ((Object.keys(choices) as Array<keyof NativeImportChoices>).some(key => choices[key] && !copies[key])) throw new Error("Perry can't copy one of the chosen items on this computer. Choose again.");
+    source = (await discover()).found.find(profile => profile.id === input.profileId);
+    if (!source) throw new Error("That profile is unavailable. Choose it again.");
+    await sourceClosed(source);
+  }
   browser.checkIdentity(identity, scope);
   if (state.controller !== "owner" || state.ownerBusy || state.busy) throw new Error("Another browser action is still running. Wait for it to finish.");
   const profile = browser.profileDirectory(scope), stage = mkdtempSync(join(dirname(profile), "native-import-")); checkStage(stage, profile);
   const staged = join(stage, "new"), saved = join(stage, "old");
   mkdirSync(staged); mkdirSync(saved);
-  const imported = { cookies: 0, passwords: 0, history: 0, extensions: 0 };
+  const imported = { bookmarks: 0, cookies: 0, passwords: 0, history: 0, extensions: 0 };
   const replacements: string[] = [];
   const journal: Recovery = { stage: relative(dirname(profile), stage), changes: [] };
   let keys: ImportKeys | undefined;
+  let copy: Awaited<ReturnType<typeof copiedProfiles>> | undefined;
+  // What the import reads: the profile itself, or Perry.app's copy of it, taken once while the browser was closed.
+  // For a copy, the closing check before and after the import is what guards it; the copy itself can't change.
+  let reader = source;
   activeImports.add(profile);
   try {
     state.ownerBusy = true; state.private = true; state.epoch++; state.controller = "owner"; browser.saveBrowserControl(scope);
-    const before = fingerprint(source);
+    if (source?.copied) {
+      const picked = [...(choices.cookies ? [cookieFile] : []), ...(choices.passwords ? ["Login Data", "Login Data For Account"] : []), ...(choices.history ? ["History"] : []), ...(choices.bookmarks ? ["Bookmarks"] : [])];
+      copy = await copiedProfiles([source], () => [...picked.map(file => ({ file, kind: "file" as const })), ...(choices.extensions ? [{ file: "Extensions", kind: "dir" as const }] : [])]);
+      if (copy.failed[0].size) throw new Error("Perry.app couldn't copy part of this profile. It may contain a filesystem link. No data was imported.");
+      reader = copy.views[0];
+    }
+    const before = reader && fingerprint(reader);
     await stopOwnBrowser(scope);
-    if (choices.cookies || choices.passwords) {
-      if (process.platform === "darwin") keys = await macKeys(source.browser.keychain!);
+    if (source && (choices.cookies || choices.passwords)) {
+      // Saved passwords must open in Perry's browser, so they are sealed with its own Keychain key.
+      if (process.platform === "darwin") keys = await macKeys(source.browser.keychain!, choices.passwords ? browserKeychain(await (await import("./browser-runtime")).browserExecutable()) : undefined);
       else {
         const local = z.object({ os_crypt: z.object({ encrypted_key: z.string() }) }).parse(JSON.parse(readFileSync(join(profile, "Local State"), "utf8")));
         keys = await importKeys(source.root, local.os_crypt.encrypted_key, needsBound(source.path, choices));
       }
     }
     const domains = new Set<string>();
-    if (choices.cookies && existsSync(join(source.path, cookieFile))) {
-      const file = join("Default", cookieFile), target = join(staged, file); await snapshot(join(source.path, cookieFile), target);
+    if (reader && choices.cookies && existsSync(join(reader.path, cookieFile))) {
+      const file = join("Default", cookieFile), target = join(staged, file); await snapshot(join(reader.path, cookieFile), target);
       const targetDb = new DatabaseSync(target); targetDb.exec("PRAGMA trusted_schema=OFF;");
       try {
         const version = Number(targetDb.prepare("SELECT value FROM meta WHERE key='version'").get()?.value);
@@ -190,7 +320,7 @@ export async function nativeImport(scope: string, identity: BrowserIdentity, pro
       // The staged encrypted snapshot is a transfer source, not a replacement DB.
       if (existsSync(join(profile, file))) await snapshot(join(profile, file), join(saved, file));
     }
-    if (choices.passwords) {
+    if (source && reader && choices.passwords) {
       const file = join("Default", "Login Data"), target = join(staged, file);
       await snapshot(join(profile, file), target);
       const output = new DatabaseSync(target); output.exec("PRAGMA trusted_schema=OFF;");
@@ -199,7 +329,7 @@ export async function nativeImport(scope: string, identity: BrowserIdentity, pro
         if (columns.some(name => !/^\w+$/.test(name))) throw new Error();
         output.exec("BEGIN; DELETE FROM logins;");
         for (const name of ["Login Data", "Login Data For Account"]) {
-          const path = join(/*turbopackIgnore: true*/ source.path, name); if (!existsSync(/*turbopackIgnore: true*/ path)) continue;
+          const path = join(/*turbopackIgnore: true*/ reader.path, name); if (!existsSync(/*turbopackIgnore: true*/ path)) continue;
           const input = db(path);
           try {
             const sourceColumns = new Set(input.prepare("PRAGMA table_info(logins)").all().map(row => String(row.name)));
@@ -219,17 +349,33 @@ export async function nativeImport(scope: string, identity: BrowserIdentity, pro
         output.exec("COMMIT");
       } finally { output.close(); }
       replacements.push(file);
-      writeFileSync(join(staged, "perry-passwords.json"), JSON.stringify({ imported: true }), { mode: 0o600 });
+      // Redaction finds the key again from this (browser-import-native.ts). Never the key itself.
+      const keychain = process.platform === "darwin" ? browserKeychain(await (await import("./browser-runtime")).browserExecutable()) : undefined;
+      writeFileSync(join(staged, "perry-passwords.json"), JSON.stringify({ imported: true, ...(keychain ? { keychain } : {}) }), { mode: 0o600 });
       replacements.push("perry-passwords.json");
     }
-    if (choices.history && existsSync(join(source.path, "History"))) {
-      const file = join("Default", "History"), target = join(staged, file); await snapshot(join(source.path, "History"), target);
+    if ("data" in input && input.data.kind === "history") {
+      const file = join("Default", "History"), target = join(staged, file);
+      await snapshot(join(profile, file), target);
+      imported.history = replaceHistory(target, input.data);
+      replacements.push(file);
+    }
+    const bookmarks = reader && choices.bookmarks ? readBookmarks(reader)
+      : "data" in input && input.data.kind === "bookmarks" ? exportedBookmarks(input.data) : null;
+    if (bookmarks) {
+      const file = join("Default", "Bookmarks");
+      mkdirSync(join(staged, "Default"), { recursive: true });
+      imported.bookmarks = writeBookmarks(join(staged, file), bookmarks);
+      replacements.push(file, ...bookmarkCompanions);
+    }
+    if (reader && choices.history && existsSync(join(reader.path, "History"))) {
+      const file = join("Default", "History"), target = join(staged, file); await snapshot(join(reader.path, "History"), target);
       const history = new DatabaseSync(target); try { for (const name of ["downloads_url_chains", "downloads"]) if (history.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name)) history.exec(`DELETE FROM ${name}`); imported.history = Number(history.prepare("SELECT count(*) AS n FROM urls").get()?.n ?? 0); } finally { history.close(); }
       replacements.push(file);
     }
-    if (choices.extensions) {
+    if (reader && choices.extensions) {
       const paths: string[] = [];
-      for (const extension of extensions(source.path)) {
+      for (const extension of extensions(reader.path)) {
         const file = join("Default", "PerryExtensions", extension.id, extension.version);
         cpSync(extension.path, join(staged, file), { recursive: true, filter: path => { noLinks(path); return true; } });
         paths.push(file.replaceAll("\\", "/")); imported.extensions++;
@@ -238,21 +384,23 @@ export async function nativeImport(scope: string, identity: BrowserIdentity, pro
       replacements.push(join("Default", "PerryExtensions"), "perry-extensions.json");
       mkdirSync(join(staged, "Default", "PerryExtensions"), { recursive: true });
     }
-    if (choices.cookies || choices.passwords) {
+    if (source && (choices.cookies || choices.passwords)) {
       // Only domain metadata reaches the approval gate; credential values and usernames never do.
       let previous: Record<string, unknown> = {};
       try { previous = JSON.parse(readFileSync(join(profile, "perry-imports.json"), "utf8")); } catch { /* first import: nothing before */ }
       const manifest = { ...previous, ...Object.fromEntries([...domains].map(domain => [domain, { importedAt: Date.now(), source: `${source.browser.name} · ${source.label}`, inspected: false }])) };
       writeFileSync(join(staged, "perry-imports.json"), JSON.stringify(manifest), { mode: 0o600 }); replacements.push("perry-imports.json");
     }
-    await sourceClosed(source);
-    if (fingerprint(source) !== before) throw new Error("The source profile changed. Close Chrome and retry.");
+    if (source && reader) {
+      await sourceClosed(source);
+      if (fingerprint(reader) !== before) throw new Error(`The source profile changed. Quit ${source.browser.name} and retry.`);
+    }
     for (const file of replacements) {
       const destination = join(profile, file), old = join(saved, file), next = join(staged, file);
       mkdirSync(dirname(destination), { recursive: true }); mkdirSync(dirname(old), { recursive: true });
       journal.changes.push({ file: file.replaceAll("\\", "/") as Recovery["changes"][number]["file"], hadOld: existsSync(destination) }); saveRecovery(profile, journal);
       if (existsSync(destination)) renameSync(destination, old);
-      renameSync(next, destination);
+      if (!bookmarkCompanions.some(path => path === file)) renameSync(next, destination);
     }
     await browser.withBrowserView(scope, async () => {
       await browser.hostTargets();
@@ -287,6 +435,7 @@ export async function nativeImport(scope: string, identity: BrowserIdentity, pro
     throw error;
   } finally {
     activeImports.delete(profile);
+    copy?.done();
     if (keys) clearImportKeys(keys);
     if (!existsSync(join(profile, recoveryFile))) { checkStage(stage, profile); rmSync(stage, { recursive: true, force: true }); }
     state.ownerBusy = false; state.controller = "owner"; state.private = true; browser.saveBrowserControl(scope);

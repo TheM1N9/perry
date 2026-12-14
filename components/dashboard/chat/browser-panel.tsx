@@ -12,6 +12,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { InfoTip } from "../common";
 import { Spinner } from "./work";
+import type { ImportFileRequest } from "@/lib/browser-export";
 import { BrowserImportDialog } from "./browser-import-dialog";
 import { BrowserPage } from "./browser-page";
 import { BrowserProfiles } from "./browser-profiles";
@@ -57,8 +58,9 @@ export function BrowserPanel({ conversationId, onClose }: { conversationId: stri
     return () => { controller.abort(); stateRef.current = null; };
   }, [conversationId, dashboardKey]);
 
-  const call = useCallback(async (request: BrowserRequest, signal?: AbortSignal): Promise<unknown> => {
-    const response = await fetch("/api/browser", { method: "POST", headers: { "content-type": "application/json", "x-perry-key": dashboardKey }, body: JSON.stringify({ conversationId, request }), cache: "no-store", signal: AbortSignal.any([...(signal ? [signal] : []), ...(requests.current ? [requests.current.signal] : [])]) });
+  const call = useCallback(async (request: BrowserRequest | ImportFileRequest, signal?: AbortSignal): Promise<unknown> => {
+    const file = request.action === "importFile";
+    const response = await fetch(file ? "/api/browser/import-file" : "/api/browser", { method: "POST", headers: { "content-type": "application/json", "x-perry-key": dashboardKey, ...(file ? { "x-perry-chat": conversationId } : {}) }, body: JSON.stringify(file ? request : { conversationId, request }), cache: "no-store", signal: AbortSignal.any([...(signal ? [signal] : []), ...(requests.current ? [requests.current.signal] : [])]) });
     const data: unknown = await response.json();
     if (!response.ok) throw new Error(z.object({ error: z.string() }).parse(data).error);
     return data;
@@ -299,6 +301,6 @@ export function BrowserPanel({ conversationId, onClose }: { conversationId: stri
         </DialogFooter>
       </DialogContent>
     </Dialog>
-    <BrowserImportDialog open={importOpen} onOpenChange={setImportOpen} state={state} call={call} apply={apply} />
+    {importOpen && <BrowserImportDialog key={conversationId} open onOpenChange={setImportOpen} state={state} call={call} apply={apply} />}
   </section>;
 }

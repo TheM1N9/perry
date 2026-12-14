@@ -8,6 +8,17 @@ import { spawn } from "node:child_process";
 import { app } from "electron";
 import { enableCompileCache } from "./compile-cache.js";
 
+// The service asks this app to copy browser files it may not read itself (browser-copy.js). Before anything
+// else: no compile cache, lock, window or tray, and no Dock icon; then quit.
+const copyRequest = process.argv.indexOf("--perry-copy-browser-data");
+if (copyRequest > 0) {
+  app.dock?.hide();
+  const { copyBrowserData } = await import("./browser-copy.js");
+  await copyBrowserData(process.argv[copyRequest + 1], app.isPackaged);
+  app.exit(0);
+  await new Promise(() => {});
+}
+
 // Before main.js and everything it loads: what Electron's Node compiles of them is kept for the next start.
 enableCompileCache();
 

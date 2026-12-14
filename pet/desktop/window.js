@@ -7,7 +7,8 @@
  * the last move, nothing read from a minimized window.
  */
 
-import { app, BrowserWindow, ipcMain, nativeTheme, screen, session, shell, systemPreferences } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, screen, session, shell, systemPreferences } from "electron";
+import { chooseBrowserPages } from "./browser-pages.js";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -111,7 +112,7 @@ const isScreen = (url) => String(url).split(/[?#]/)[0] === SCREEN_URL;
  * `base()` is the Perry whose pages the window may show and use permissions
  * for. `onClosed` runs once it is gone. `dispose()` takes it all down.
  */
-export function mainWindow({ state, base, icon, onError, onClosed, onLoadFailed, onCrashed, mayDrop = () => true }) {
+export function mainWindow({ state, base, local = () => false, icon, onError, onClosed, onLoadFailed, onCrashed, mayDrop = () => true }) {
   let win = null;
   /** The window hidden or minimised for this long is let go (a renderer and its page's memory); the next Open Perry makes it again, where it was. */
   let dropTimer = null;
@@ -196,6 +197,30 @@ export function mainWindow({ state, base, icon, onError, onClosed, onLoadFailed,
     if (framed && process.platform !== "darwin") window.setTitleBarOverlay(overlay(dark === true));
     placeButtons(window);
   };
+  // A visible file chooser in the local main dashboard. Paired desktops, embedded
+  // frames, popup windows and pages that navigate away cannot receive a selection.
+  let choosing = false;
+  if (process.platform === "darwin") ipcMain.handle("desktop:choose-browser-pages", async (event, browser) => {
+    const window = fromPage(event);
+    const frame = event.senderFrame;
+    const page = frame?.url;
+    const allowed = () => {
+      if (!window || !frame || fromPage(event) !== window || window.webContents.mainFrame !== frame || !local()) return false;
+      if (frame.url !== page) return false;
+      const url = new URL(page);
+      return /^\/chat(?:\/[^/]+)?\/?$/.test(url.pathname) && ["http:", "https:"].includes(url.protocol) && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) && url.origin === origin(base());
+    };
+    if (choosing || !allowed() || !window.isFocused()) return null;
+    choosing = true;
+    try {
+      const result = await chooseBrowserPages(browser, async options => {
+        if (!allowed() || !window.isFocused()) return { canceled: true };
+        const selection = await dialog.showOpenDialog(window, options);
+        return allowed() ? selection : { canceled: true };
+      });
+      return allowed() ? result : null;
+    } finally { choosing = false; }
+  });
   ipcMain.on("desktop:frame", onFrame);
   ipcMain.on("desktop:version", onVersion);
   ipcMain.on("desktop:look", onLook);
@@ -310,6 +335,7 @@ export function mainWindow({ state, base, icon, onError, onClosed, onLoadFailed,
       save();
       screen.off("display-removed", refit);
       screen.off("display-metrics-changed", refit);
+      if (process.platform === "darwin") ipcMain.removeHandler("desktop:choose-browser-pages");
       ipcMain.off("desktop:frame", onFrame);
       ipcMain.off("desktop:version", onVersion);
       ipcMain.off("desktop:look", onLook);
