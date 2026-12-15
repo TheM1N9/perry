@@ -68,11 +68,14 @@ execFileSync("/usr/bin/codesign", ["--force", "--deep", "--sign", "-", packaged]
 
 // The service's confirm route, on loopback, as Perry.app reaches it. Requests the service registered are confirmed once.
 const { POST: copyCheck } = await import("../../server/browser-routes/copy-check");
+let forgedHop: string | undefined;
 const api = createServer(async (req, res) => {
   const chunks: Buffer[] = [];
   for await (const chunk of req) chunks.push(chunk as Buffer);
   const headers = new Headers();
   for (const [name, value] of Object.entries(req.headers)) if (typeof value === "string") headers.set(name, value);
+  // As Next's server does for every request (base-server.js): the socket's address, or a test's forged hop.
+  headers.set("x-forwarded-for", forgedHop ?? req.socket.remoteAddress ?? "");
   const reply = await copyCheck(new Request(`http://127.0.0.1${req.url}`, { method: "POST", headers, body: Buffer.concat(chunks) }), req.socket.remoteAddress);
   res.statusCode = reply.status; res.end(await reply.text());
 });
@@ -182,6 +185,11 @@ try {
   const replayed = await request(app, [{ source: join(chrome, "Local State"), target: "0", kind: "file" }], { register: false, nonce: direct.nonce });
   check("a confirmed nonce can't be replayed", replayed.result?.error === "unconfirmed" && !existsSync(join(replayed.destination, "0")));
   replayed.done();
+  forgedHop = "203.0.113.7";
+  const remoteHop = await request(app, [{ source: join(chrome, "Local State"), target: "0", kind: "file" }]);
+  forgedHop = undefined;
+  check("a request forwarded from another computer copies nothing", remoteHop.result?.error === "unconfirmed" && !existsSync(join(remoteHop.destination, "0")));
+  remoteHop.done();
   // The installed app under a throwaway HOME: Perry's home, address and key come from there, never from its environment.
   const appHome = join(root, "apphome"), appPerry = join(appHome, ".perry"), appChrome = join(appHome, "Library", "Application Support", "Google", "Chrome");
   mkdirSync(join(appPerry, "browser"), { recursive: true, mode: 0o700 });
