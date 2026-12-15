@@ -271,6 +271,7 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
   if (voiceSession && !live) setVoiceSession(null);
   else if (live && voiceSession.scope !== draftScope) setVoiceSession({ scope: draftScope, typing: voiceSession.typing });
   const stopChat = useMutation(api.dashboard.stopChat);
+  const voiceControl = useMutation(api.screen.voice);
   const compactChat = useAction(api.dashboard.compactChat);
   const registerAttachment = useMutation(api.dashboard.registerAttachment);
   const markSeen = useMutation(api.dashboard.markChatSeen);
@@ -945,6 +946,10 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
         && (!(cause instanceof BackendError) || cause instanceof WriteOutcomeUnknownError || [408, 429, 502, 503, 504].includes(cause.status));
       const error = submission.controller.signal.aborted ? "Sending cancelled." : cause instanceof WriteOutcomeUnknownError ? "Perry couldn't confirm it arrived." : errorText(cause);
       Object.assign(job, { error, retryable });
+      // Desktop input must not wait on a failed send: release its speech hold. A retry still sends the words.
+      if (job.voice && "voiceFinal" in job.voice && job.chatId) {
+        void voiceControl({ key: dashboardKey, chat: job.chatId as Id<"conversations">, id: job.voice.voiceFinal, command: "finish" }).catch(() => { /* expires on the server */ });
+      }
       void saveOutboxJob(job);
       setPending(items => items.map(item => item.requestId !== requestId ? item : { ...item, delivery: { stage: "failed" }, failed: { error, retryable } }));
       return false;

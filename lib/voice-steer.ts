@@ -33,17 +33,23 @@ export function voiceSteer(io: {
   let current: { id: string; words: string[]; previewed: number } | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let closed = false;
+  // Sends wait for the start command, so a preview never arrives before its hold.
+  let started: Promise<unknown> = Promise.resolve();
+  const send = (text: string, voice: VoiceSend) => {
+    started = started.then(() => io.send(text, voice));
+  };
   const fail = () => { /* The hold expires on the server; the final message still releases it. */ };
 
   const begin = () => {
     if (current) return current;
     current = { id: io.id(), words: [], previewed: 0 };
-    void io.command(current.id, "start").catch(fail);
+    const start = io.command(current.id, "start").catch(fail);
+    started = started.then(() => start);
     return current;
   };
   const preview = () => {
     if (!current || current.previewed === current.words.length) return;
-    io.send(current.words.slice(current.previewed).join(" "), { voicePreview: current.id });
+    send(current.words.slice(current.previewed).join(" "), { voicePreview: current.id });
     current.previewed = current.words.length;
   };
   const settle = () => {
@@ -54,7 +60,7 @@ export function voiceSteer(io: {
       if (io.talking() || io.transcribing()) return settle();
       const { id, words } = current;
       current = null;
-      if (words.length) io.send(words.join(" "), { voiceFinal: id });
+      if (words.length) send(words.join(" "), { voiceFinal: id });
       else void io.command(id, "finish").catch(fail);
     }, SETTLE_MS);
   };
