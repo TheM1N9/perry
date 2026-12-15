@@ -10,8 +10,10 @@ export type VoiceSend = { voicePreview: string } | { voiceFinal: string };
 
 /** Silence after a transcribed piece before the utterance counts as finished. */
 export const SETTLE_MS = 450;
-const STOP = /^\s*(?:stop|wait|hold on|pause)\b[\s.,!?;:-]*/i;
-const RESUME = /^\s*(?:go on|go ahead|continue|resume|carry on|keep going)\b[\s.,!?;:-]*/i;
+// Commands only on their own or before punctuation: "Stop." or "Wait, the
+// other one", never "Stop using Gmail" or "Continue reading the article".
+const STOP = /^\s*(?:stop|wait|hold on|pause)(?:\s+(?:please|perry))?\s*(?:$|[.,!?;:]+\s*)/i;
+const RESUME = /^\s*(?:go on|go ahead|continue|resume|carry on|keep going)(?:\s+(?:please|perry))?\s*(?:$|[.,!?;:]+\s*)/i;
 
 export function voiceSteer(io: {
   command(id: string, command: VoiceCommand): Promise<unknown>;
@@ -22,6 +24,8 @@ export function voiceSteer(io: {
   transcribing(): boolean;
   /** The running turn paused by the owner, if any. */
   paused(): string | undefined;
+  /** A turn is running in this chat, so stop and go on are commands for it. */
+  acting(): boolean;
   id(): string;
 }) {
   let current: { id: string; words: string[]; previewed: number } | null = null;
@@ -58,16 +62,17 @@ export function voiceSteer(io: {
     voice() {
       if (closed) return;
       begin();
-      clearTimeout(timer);
-      timer = undefined;
       // The owner went on after a pause: what they said so far is a preview.
       preview();
+      // A piece can end with no words (noise, a dropped recording, playback).
+      // The settle check waits while speech or transcription continues.
+      settle();
     },
     /** One recorded piece was written down. */
     words(text: string) {
       if (closed) return;
       let rest = text.trim();
-      if (STOP.test(rest)) {
+      if (io.acting() && STOP.test(rest)) {
         rest = rest.replace(STOP, "");
         const id = current?.id ?? io.id();
         current = null;

@@ -59,9 +59,11 @@ async function allowed(ctx: QueryCtx, args: Chat, speech = true) {
 }
 
 async function uninterrupted(ctx: QueryCtx, args: Chat & { generation?: number }) {
-  const state = await allowed(ctx, args);
+  // Speech withdraws an asked step by moving the generation. Report that as a
+  // takeover, since input may already have been sent, before the speech hold.
+  const state = await allowed(ctx, args, false);
   if ((args.generation ?? 0) !== state.generation) throw new Error(tookOver);
-  return state;
+  return await allowed(ctx, args);
 }
 
 export const check = internalQuery({ args: { ...chatArgs, revision: v.number(), generation: v.number() }, handler: uninterrupted });
@@ -408,6 +410,8 @@ export const voiceState = query({
     const turn = chat && await running(ctx, chat);
     return {
       available: !!install && !install.paused && install.screenLook !== false && !!(await runningPets(ctx))[0]?.desktop?.control,
+      /** Stop, wait and go on are commands only while a turn runs in this chat. */
+      running: !!turn,
       paused: turn?.desktopTakeover?.paused ? turn._id : undefined,
     };
   },

@@ -170,6 +170,8 @@ export default function PerryLive({ typing, onTyping, options, onStop, chatId, m
   const steering = listening && !!chatId && !!voiceState?.available && !direct;
   const pausedTurn = useRef<string>(undefined);
   pausedTurn.current = voiceState?.paused;
+  const acting = useRef(false);
+  acting.current = !!voiceState?.running;
   const live = useRef(speech);
   live.current = speech;
   useEffect(() => {
@@ -181,6 +183,7 @@ export default function PerryLive({ typing, onTyping, options, onStop, chatId, m
       talking: () => live.current.talking(),
       transcribing: () => live.current.transcribing(),
       paused: () => pausedTurn.current,
+      acting: () => acting.current,
       id: randomUUID,
     });
     // Mute, a changed chat or exit releases the hold at once.

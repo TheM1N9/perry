@@ -116,6 +116,8 @@ export type QueuedTurn = {
 const MEMORIES_MARKER = /\n?<!-- memories: ([^>]+) -->/;
 
 const ATTACHMENTS_MARKER = /\n?<!-- attachments:([^>]+) -->\s*$/;
+/** sendChat's Perry Live preview note, for the engine only. */
+const VOICE_PREVIEW_MARKER = /\n*<!-- Perry Live preview:[^>]*-->/;
 
 function webChat(conversation: Doc<"conversations"> | null) {
   if (!conversation || conversation.channel !== WEB_CHANNEL) {
@@ -437,7 +439,7 @@ async function previewOf(ctx: QueryCtx, chat: Doc<"conversations">, busy: boolea
     return words.length > 120 ? `${words.slice(0, 119).trimEnd()}…` : words;
   };
   // The words alone, as getChatMessages shows them: no attachments or cited-memories marker, a question's answer as its words.
-  const words = (text: string) => line(shownText(chat, text.replace(ATTACHMENTS_MARKER, "").replace(MEMORIES_MARKER, "").trimEnd()));
+  const words = (text: string) => line(shownText(chat, text.replace(ATTACHMENTS_MARKER, "").replace(MEMORIES_MARKER, "").replace(VOICE_PREVIEW_MARKER, "").trimEnd()));
   if (chat.providerAgent) return chat.providerAgent.text ? words(chat.providerAgent.text) || undefined : undefined;
   const sent = (chat.outbox ?? []).filter((item) => item.at > Date.now() - OUTBOX_TTL_MS).map((item) => ({ text: item.text, at: item.at }));
   if (busy) {
@@ -1119,7 +1121,7 @@ export const getChatMessages = query({
               attachmentMap.has(`codex-${turn._id}`),
             )
           : undefined;
-        const text = shownText(conversation, (marker ? raw.slice(0, marker.index) : raw).replace(MEMORIES_MARKER, "").trimEnd());
+        const text = shownText(conversation, (marker ? raw.slice(0, marker.index) : raw).replace(MEMORIES_MARKER, "").replace(VOICE_PREVIEW_MARKER, "").trimEnd());
         return {
           id: doc._id,
           ...(doc.ownerReaction || doc.perryReaction ? { reactions: { owner: doc.ownerReaction, perry: doc.perryReaction } } : {}),
@@ -1196,7 +1198,7 @@ async function steersOf(ctx: QueryCtx, turns: Doc<"codexTurns">[]): Promise<Doc<
  * it) until its reply is saved with it.
  */
 function inFlight(conversation: Doc<"conversations">, turns: Doc<"codexTurns">[], steers: Doc<"codexSteers">[], activeOutput: ReadonlySet<string>): InFlight[] {
-  const entry = (prompt: string, at: number): InFlight => ({ prompt, at, text: shownText(conversation, prompt.replace(ATTACHMENTS_MARKER, "").trimEnd()) });
+  const entry = (prompt: string, at: number): InFlight => ({ prompt, at, text: shownText(conversation, prompt.replace(ATTACHMENTS_MARKER, "").replace(VOICE_PREVIEW_MARKER, "").trimEnd()) });
   const running = turns.find((turn) => turn.status === "running") ?? null;
   const byId = new Map(turns.map((turn) => [turn._id, turn]));
   const next = running ? undefined : turns.filter((turn) => turn.status === "queued" && !turn.waiting && turn.finalizedAt === undefined).sort(byQueuePosition)[0];

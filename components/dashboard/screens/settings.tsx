@@ -686,6 +686,12 @@ function Manners() {
   );
 }
 
+const MOUSE_SPEEDS = [
+  { value: "slow", label: "Slow" },
+  { value: "normal", label: "Normal" },
+  { value: "instant", label: "Instant" },
+] as const;
+
 const CORNERS = [
   { value: "top-left", label: "Top left" }, { value: "top-right", label: "Top right" },
   { value: "bottom-left", label: "Bottom left" }, { value: "bottom-right", label: "Bottom right" },
@@ -775,16 +781,12 @@ function DesktopPet() {
             ))}
           </ToggleGroup>} />
         <SettingRow label="Mouse speed" description="Slow down Perry’s pointer to follow along, or jump straight to each target."
-          control={<Select modal={false} value={speed ?? null} disabled={!speed}
+          control={<Select modal={false} items={MOUSE_SPEEDS} value={speed ?? null} disabled={!speed}
             onValueChange={value => {
               if (value) void changeSpeed({ key: dashboardKey, speed: value }).catch(cause => toast.error(errorText(cause)));
             }}>
             <SelectTrigger aria-label="Mouse speed" className="w-40"><SelectValue placeholder="Loading…" /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="slow">Slow</SelectItem>
-              <SelectItem value="normal">Normal</SelectItem>
-              <SelectItem value="instant">Instant</SelectItem>
-            </SelectContent>
+            <SelectContent>{MOUSE_SPEEDS.map(({ value, label }) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent>
           </Select>} />
         <SettingRow label="On-screen hints" description="Choose the colour and text size Perry uses when you ask him to show you how."
           control={<div className="flex items-center gap-3">

@@ -90,6 +90,7 @@ export async function voice({ call, key, token, rt, sql, store, until, pending, 
     talking: () => talking,
     transcribing: () => false,
     paused: () => pausedTurn,
+    acting: () => store.all("codexTurns").some(row => row.conversationId === chat && row.status === "running"),
     id: randomUUID,
   });
   async function deliver(text, voice) {
@@ -163,7 +164,7 @@ export async function voice({ call, key, token, rt, sql, store, until, pending, 
     const retargetAbortMs = Math.round(performance.now() - spoke);
     talking = false;
     steer.words("No, the other one.");
-    assert.match(await wrong, /owner|speaking|interrupted/);
+    assert.match(await wrong, /owner took over/);
     assert.equal(app.selected, null);
     assert.match(await steered(), /No, the other one/);
     assert.match(await rpc("click", { app: "Files", ...files["Q4 report"] }), /"ok":true/);
@@ -178,7 +179,7 @@ export async function voice({ call, key, token, rt, sql, store, until, pending, 
     await until(() => store.get(turn).desktopTakeover?.paused);
     const stopPausedMs = Math.round(performance.now() - stopAt);
     assert.ok(stopPausedMs < 300, `stop took ${stopPausedMs} ms`);
-    assert.match(await typing, /owner|speaking|interrupted/);
+    assert.match(await typing, /owner took over/);
     assert.equal(log.at(-1).done, undefined);
     assert.equal(holds(), 0);
     assert.match(await rpc("click", { app: "Files", ...sendButton }), /owner took over/);
@@ -205,6 +206,21 @@ export async function voice({ call, key, token, rt, sql, store, until, pending, 
     assert.ok(app.sent && send.at > sendFinal && countdowns === 1);
     assert.ok(!log.some(entry => entry.heldInput), JSON.stringify(log));
     results.push({ sensitiveAfterFinalMs: send.at - sendFinal, inputDuringSpeech: 0, countdownKept: true });
+
+    // A request that starts with a command word is still a request.
+    await say("Stop using the Q3 report");
+    await until(() => sent.at(-1).text === "Stop using the Q3 report");
+    assert.equal(await steered(), "Stop using the Q3 report");
+    assert.ok(!store.get(turn).desktopTakeover.paused);
+    results.push("stop inside a request is not a pause");
+
+    // A piece that yields no words still releases its hold.
+    talking = true;
+    steer.voice();
+    await until(() => holds() === 1);
+    talking = false;
+    await until(() => holds() === 0);
+    results.push("wordless speech released its hold");
 
     // 5. Muting mid-utterance releases the hold and drops unsent words.
     await say("and then", { more: true });
