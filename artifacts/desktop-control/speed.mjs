@@ -90,6 +90,7 @@ try {
       bounds: { x: -200, y: 180 + i * 90, width: 480, height: 50 },
     }));
     nodes.push({ role: "button", name: "Send", bounds: { x: 350, y: 450, width: 120, height: 40 } });
+    if (problem === "reveal" && focus === 0) nodes.push({ role: "button", name: "Pay", bounds: { x: 490, y: 450, width: 120, height: 40 } });
     nodes.push({ role: "status", value: saved ? performance.now() - changedAt < 45 ? "Saving" : "Saved" : "Draft" });
     return { app, nodes };
   }
@@ -116,6 +117,7 @@ try {
     if (r.action === "screenshot") {
       await delay(latency.capture);
       assert.equal(r.which, fast ? "window" : "screen");
+      assert.equal(Boolean(r.jpeg), fast);
       const canvas = createCanvas(1920, 1080), ctx = canvas.getContext("2d");
       ctx.scale(2, 2);
       ctx.fillStyle = "#f8f8fa";
@@ -184,8 +186,9 @@ try {
       await call("screen:fulfil", { key, id, error: error.message });
     } finally { active = undefined; }
   }
+  let streamDown = false;
   const client = new BackendClient("http://127.0.0.1:48689", { fetch: async (url, init) => {
-    if (url.includes("/events")) return GET(new Request(url, init));
+    if (url.includes("/events")) return streamDown ? new Response(null, { status: 503 }) : GET(new Request(url, init));
     const { path, args } = JSON.parse(init.body);
     assert.equal(path, "screen:pending");
     reads++;
@@ -262,11 +265,25 @@ try {
       const reply = JSON.stringify(await rpc("act", { app, steps: exercise }));
       assert.match(reply, /error/);
       assert.deepEqual(recorded, ["click"]);
+      if (problem === "takeover") assert.match(reply, /1 confirmed/);
       if (problem === "sensitive") {
         assert.match(reply, /owner cancelled/);
         assert.match(card.description, /Sending/);
       }
     }
+    problem = "reveal";
+    reset();
+    const pay = { action: "click", x: 495, y: 455 };
+    const revealed = (await rpc("act", { app, steps: steps.slice(0, 2) })).content[0].text;
+    assert.match(revealed, /Pay/);
+    assert.doesNotMatch(revealed, /"controls":/);
+    assert.match(JSON.stringify(await rpc("act", { app, steps: [pay] })), /owner cancelled/);
+    assert.match(card.description, /payment/);
+    assert.deepEqual(recorded, ["click", "type"]);
+    reset();
+    await rpc("read_ui", { app });
+    assert.match(JSON.stringify(await rpc("act", { app, steps: [steps[0], pay] })), /sensitive control appeared/);
+    assert.deepEqual(recorded, ["click"]);
     problem = undefined;
     rt.store.patch(chat, { access: "supervised" });
     const reply = rpc("act", { app, steps: steps.slice(0, 2) });
@@ -283,9 +300,10 @@ try {
     client.suspend();
     const fallback = rpc("read_ui", { app });
     await until(pending);
-    await client.refresh(["screenLooks"]);
+    streamDown = true;
+    client.resume();
     assert.match((await fallback).content[0].text, /Fruit/);
-    result.checks = ["fallback", "private trace", "missing tree", "settle cap", "region", "failure", "takeover", "countdown", "approval", "cleanup"];
+    result.checks = ["newly revealed sensitive controls", "fallback", "private trace", "missing tree", "settle cap", "region", "failure", "takeover", "countdown", "approval", "cleanup"];
   }
   console.log(result);
   writeFileSync(join(out, mode + ".json"), JSON.stringify(result, null, 2));

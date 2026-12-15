@@ -58,6 +58,11 @@ async function native(command, args, request, signal) {
   }
   const { image, jpeg, error, ...result } = reply;
   if (error) throw new Error(error);
+  // Older servers only accept PNG uploads. The claim advertises JPEG support.
+  if (image && !request.jpeg) {
+    const png = jpeg ? nativeImage.createFromBuffer(Buffer.from(image, "base64")).toPNG().toString("base64") : image;
+    return { result: JSON.stringify(result), image: "data:image/png;base64," + png };
+  }
   if (image && !jpeg) return frame(result, request.region, nativeImage.createFromBuffer(Buffer.from(image, "base64")));
   return { result: JSON.stringify(result), image: image && "data:image/jpeg;base64," + image };
 }
@@ -82,6 +87,7 @@ export function computer(home, call, shoot) {
       if (control && (!bounds || !Number.isFinite(bounds.x) || !Number.isFinite(bounds.y) || !(bounds.width > 0 && bounds.height > 0))) {
         throw new Error("Could not locate the picture on the desktop. Use read_ui to check positions before clicking.");
       }
+      if (!request.jpeg) return { image, result: JSON.stringify({ name, bounds, width: picture.width, height: picture.height }) };
       return frame({ name, bounds }, request.region, nativeImage.createFromDataURL(image));
     }
     if (!control) throw new Error("Desktop control on this platform is experimental and turned off.");

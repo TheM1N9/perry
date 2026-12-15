@@ -162,7 +162,7 @@ export const pending = query({
 
 async function release(ctx: MutationCtx, row: Doc<"screenLooks">) {
   await ctx.db.patch(row._id, { claimed: true, parameters: undefined, countdown: undefined });
-  return { ...JSON.parse(row.parameters ?? "{}"), action: row.action, which: row.which };
+  return { ...JSON.parse(row.parameters ?? "{}"), action: row.action, which: row.which, ...(row.action === "screenshot" ? { jpeg: true } : {}) };
 }
 
 /** Only the native pet claims an action. A countdown claim gets no executable parameters. */
@@ -214,11 +214,24 @@ export const fulfil = mutation({
     }
     if (!row.claimed || !args.result || args.result.length > 100_000 || (row.action === "screenshot") !== Boolean(args.path)) throw new Error("Invalid desktop result.");
     if (args.path && (!resolve(args.path).startsWith(resolve(PATHS.uploads) + sep) || !/\.(png|jpg)$/.test(args.path))) throw new Error("Only a screenshot in Perry's uploads folder can be shared.");
-    if (row.action === "read_ui" && row.turnId && row.revision !== undefined) {
-      const pet = (await runningPets(ctx)).find(p => p.device === row.device);
-      if (pet) await ctx.db.patch(pet._id, { desktopUI: desktopUI(args.result, row.turnId, row.revision) });
+    let result = args.result;
+    if (row.turnId && row.revision !== undefined) {
+      let reading = row.action === "read_ui" ? args.result : undefined;
+      if (row.action !== "read_ui" && row.action !== "screenshot") {
+        // Recompute countdown hit boxes before a later step can use the diff.
+        // Strip the private hint from the queue and the model response.
+        const { controls, ...report } = JSON.parse(args.result);
+        if (controls) {
+          reading = JSON.stringify(controls);
+          result = JSON.stringify(report);
+        }
+      }
+      if (reading) {
+        const pet = (await runningPets(ctx)).find(p => p.device === row.device);
+        if (pet) await ctx.db.patch(pet._id, { desktopUI: desktopUI(reading, row.turnId, row.revision) });
+      }
     }
-    await ctx.db.patch(row._id, { status: "done", path: args.path, result: args.result });
+    await ctx.db.patch(row._id, { status: "done", path: args.path, result });
   },
 });
 

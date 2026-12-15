@@ -1230,6 +1230,12 @@ export class BackendClient {
         } finally { release(); clearTimeout(watchdog); watchdog = undefined; }
         this.setConnection(false);
         if (controller.signal.aborted || this.closed) break;
+        // If only the stream is down, poll the pet queue at the same backoff.
+        // Reuse the subscription's in-flight guard, cancellation and retry policy.
+        if (this.petStream && !refused) {
+          const pending = this.subscriptions.get(keyOf("screen:pending", { key: this.streamKey }));
+          if (pending?.listeners.size) void this.fetch(pending);
+        }
         // The next wait doubles now, so the network coming back mid-wait (online) resets it for good. A stream that
         // only went quiet (revive) is opened again at once, and leaves the backoff as it was.
         const wait = quick ? 0 : Math.max(delay, retryAfter);

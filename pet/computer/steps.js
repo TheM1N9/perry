@@ -1,4 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
+import { safetyControls, newlySensitive } from "./controls.js";
 import { isDeepStrictEqual } from "node:util";
 
 // A fresh tree, never a screenshot behind the owner's back. A slow or inaccessible
@@ -8,8 +9,8 @@ async function observe(app, dispatch, signal, timeout) {
   const timer = setTimeout(() => controller.abort(), timeout);
   try {
     const reply = await dispatch({ action: "read_ui", app }, AbortSignal.any([signal, controller.signal]));
-    const { nodes } = JSON.parse(reply.result);
-    if (Array.isArray(nodes) && nodes.length) return nodes;
+    const tree = JSON.parse(reply.result);
+    if (Array.isArray(tree.nodes) && tree.nodes.length) return tree;
   } catch {
     signal.throwIfAborted();
   } finally { clearTimeout(timer); }
@@ -17,19 +18,19 @@ async function observe(app, dispatch, signal, timeout) {
 
 async function settle(app, dispatch, signal) {
   const deadline = performance.now() + 1200;
-  let nodes, since;
+  let tree, since;
   while (performance.now() < deadline) {
     const next = await observe(app, dispatch, signal, deadline - performance.now());
     signal.throwIfAborted();
     if (!next) break;
     const now = performance.now();
-    if (!isDeepStrictEqual(next, nodes)) {
-      nodes = next;
+    if (!isDeepStrictEqual(next, tree)) {
+      tree = next;
       since = now;
-    } else if (now - since >= 150) return { nodes, settled: true };
+    } else if (now - since >= 150) return { tree, settled: true };
     if (now < deadline) await delay(Math.min(75, 150 - (now - since), deadline - now), undefined, { signal });
   }
-  return { nodes, settled: false };
+  return { tree, settled: false };
 }
 
 function changes(before, after) {
@@ -58,22 +59,25 @@ export async function runSteps(request, signal, dispatch) {
   const before = await observe(app, dispatch, signal, 800);
   const steps = request.steps ?? [request];
   let completed = 0, after;
-  for (const step of steps) {
-    signal.throwIfAborted();
-    try {
+  let controls = safetyControls(before);
+  try {
+    for (const step of steps) {
+      signal.throwIfAborted();
+      if (!step.sensitive && newlySensitive(step, controls)) {
+        throw new Error("A sensitive control appeared. Use read_ui and request this step separately.");
+      }
       const reply = await dispatch({ ...step, app }, signal);
       if (JSON.parse(reply.result).ok !== true) throw new Error("Input was not confirmed.");
-    } catch (error) {
+      completed++;
       signal.throwIfAborted();
-      throw new Error(`Step ${completed + 1} (${step.action}) failed after ${completed} completed. ${error.message} Verify before retrying.`);
+      after = await settle(app, dispatch, signal);
+      if (!after.settled && completed < steps.length) throw new Error("Could not confirm stable controls.");
+      controls = safetyControls(after.tree);
     }
-    completed++;
-    signal.throwIfAborted();
-    after = await settle(app, dispatch, signal);
-    if (!after.settled && completed < steps.length) {
-      throw new Error(`Stopped after ${completed} steps. Could not confirm stable controls. Verify the result before continuing.`);
-    }
+  } catch (error) {
+    const reason = signal.aborted ? "Desktop control interrupted." : error.message;
+    throw new Error(`Stopped after ${completed} confirmed steps. ${reason} Verify the result before continuing.`);
   }
-  const { nodes, settled } = after;
-  return { result: JSON.stringify({ completed, settled, ...changes(before, nodes) }) };
+  return { result: JSON.stringify({ completed, settled: after.settled, controls,
+    ...changes(before?.nodes, after.tree?.nodes) }) };
 }
