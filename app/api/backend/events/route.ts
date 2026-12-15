@@ -13,7 +13,7 @@ import type { Runtime } from "@/server/runtime";
  */
 const HUB = Symbol.for("perry.changeStreams");
 const STREAM_LIMIT = 32;
-type Send = (bytes: Uint8Array) => void;
+type Send = (bytes: Uint8Array, tables: string[]) => void;
 type Hub = { streams: Set<Send>; add(send: Send): void; remove(send: Send): void };
 const encoder = new TextEncoder();
 
@@ -23,7 +23,7 @@ function hubOf(runtime: Runtime): Hub {
   const streams = new Set<Send>();
   const onChange = (tables: string[]) => {
     const frame = encoder.encode(`data: ${JSON.stringify({ tables })}\n\n`);
-    for (const send of [...streams]) send(frame);
+    for (const send of [...streams]) send(frame, tables);
   };
   return holder[HUB] = {
     streams,
@@ -86,7 +86,7 @@ function link(runtime: Runtime, pet: { device?: string }): () => void {
 
 /**
  * Whether a request may follow the change stream, which tells when things happen
- * even though it carries no data: the owner (the dashboard's session cookie, or
+ * (the pet also receives its opaque desktop request ID): the owner (the dashboard's session cookie, or
  * the dashboard key), a paired device's dashboard session, or, as
  * `Authorization: Bearer`, a paired device's own key (a pet, phone or desktop
  * app: server/devices.ts) or a connected runner's token.
@@ -110,8 +110,8 @@ async function mayWatch(request: Request, opening = false): Promise<boolean> {
 
 /**
  * Server-sent events: which tables each committed change wrote, so the
- * dashboard and the runner re-run the queries that read them. Carries table
- * names only, never data, and only to who mayWatch lets in.
+ * dashboard and the runner re-run the queries that read them. Only the target
+ * pet gets its desktop ID. Input and screen contents never go over this stream.
  */
 export async function GET(request: Request) {
   if (!requestOriginAllowed(request)) return new Response("Foreign browser origin.", { status: 403 });
@@ -145,7 +145,17 @@ export async function GET(request: Request) {
       };
       const send = (text: string) => enqueue(encoder.encode(text));
       const abort = () => { cleanup(); try { controller.close(); } catch { /* already closed by the client going away */ } };
-      hub.add(enqueue);
+      // Push the same device-scoped ID as the fallback query. Claim still checks
+      // authorization and consumes parameters exactly once. Ignore obsolete reads.
+      let revision = 0;
+      const change: Send = (bytes, tables) => {
+        if (!pet || !tables.includes("screenLooks")) return enqueue(bytes);
+        const current = ++revision;
+        void runtime.runQuery("screen:pendingForPet", pet, { internal: true }).then(({ value, reads }) => {
+          if (!closed) send(`data: ${JSON.stringify({ tables, desktop: current === revision ? { value, reads } : undefined })}\n\n`);
+        }, () => { if (!closed) enqueue(bytes); });
+      };
+      hub.add(change);
       if (dashboard) runtime.dashboardStreams++;
       // A comment every 15 seconds keeps proxies and the browser from closing an idle stream.
       // Each time, who opened it is looked at again, so a removed device or revoked token loses it.
@@ -158,7 +168,7 @@ export async function GET(request: Request) {
         closed = true;
         unlink();
         clearInterval(keepAlive);
-        hub.remove(enqueue);
+        hub.remove(change);
         // A broken stream retries after one second. Give that tab a chance
         // without keeping a timer or a reference to the disconnected client.
         if (dashboard && --runtime.dashboardStreams === 0) runtime.dashboardReconnectUntil = Date.now() + 2_000;

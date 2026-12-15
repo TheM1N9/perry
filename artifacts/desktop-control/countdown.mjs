@@ -17,7 +17,7 @@ export async function countdownReplay({ call, rpc, key, chat, other, store, unti
   let backend, show, dispatch;
   const session = desktopRunner({
     call: (...args) => backend(...args), showCountdown: (...args) => show(...args),
-    panel: () => ({ ready: Promise.resolve() }), watch() {},
+    panel: () => ({ ready: Promise.resolve(), avoid() {} }), watch() {},
     dispatch: request => dispatch(request),
   });
   async function replay(action, input, decision, description, access = "full") {
@@ -62,6 +62,7 @@ export async function countdownReplay({ call, rpc, key, chat, other, store, unti
       return decision;
     };
     dispatch = async request => {
+      if (request.action === "read_ui" && action !== "read_ui") return { result: JSON.stringify(ui) };
       dispatched.push(request);
       return { result: JSON.stringify(action === "read_ui" ? ui : { ok: true }) };
     };

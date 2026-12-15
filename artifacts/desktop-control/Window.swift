@@ -15,11 +15,12 @@ import ScreenCaptureKit
         let button = NSButton(title: "Verify", target: nil, action: nil)
         button.frame = NSRect(x: 40, y: 35, width: 112, height: 42)
         window.contentView!.addSubview(button)
-        window.orderFrontRegardless()
+        let offline = CommandLine.arguments.contains("--offline")
+        if !offline { window.orderFrontRegardless() }
         window.display()
         try await Task.sleep(nanoseconds: 350_000_000)
         let here = NSRunningApplication.current
-        var tree = readUI(here)
+        var tree: Object = offline ? [:] : readUI(here)
         let points = window.convertPoint(toScreen: button.frame.origin)
         let x = Int(points.x) + 50
         let y = Int(NSScreen.screens[0].frame.height - points.y) - 20
@@ -56,13 +57,15 @@ import ScreenCaptureKit
         try await Task.sleep(nanoseconds: 250_000_000)
         var png: Data?
         var method = "NSView"
-        if #available(macOS 14.0, *), CGDisplayIsAsleep(CGMainDisplayID()) == 0, CGPreflightScreenCaptureAccess() {
+        if #available(macOS 14.0, *), !offline, CGDisplayIsAsleep(CGMainDisplayID()) == 0, CGPreflightScreenCaptureAccess() {
             let shot = try await screenshot(here)
             precondition(shot["width"] as? Int == Int(window.frame.width))
-            png = Data(base64Encoded:shot["image"] as! String)
+            let jpeg = Data(base64Encoded: shot["image"] as! String)!
+            precondition(jpeg.starts(with: [0xff, 0xd8]))
+            png = NSBitmapImageRep(data: jpeg)?.representation(using: .png, properties: [:])
             method = "ScreenCaptureKit"
         } else {
-            tree["captureSkipped"] = CGDisplayIsAsleep(CGMainDisplayID()) != 0 ? "display asleep" : "ScreenCaptureKit unavailable or not authorized"
+            tree["captureSkipped"] = offline ? "offline fixture" : CGDisplayIsAsleep(CGMainDisplayID()) != 0 ? "display asleep" : "ScreenCaptureKit unavailable or not authorized"
             let view = window.contentView!
             let image = view.bitmapImageRepForCachingDisplay(in:view.bounds)!
             view.cacheDisplay(in:view.bounds,to:image)

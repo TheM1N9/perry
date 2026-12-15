@@ -298,9 +298,9 @@ export const detachScreenshots = internalMutation({
         if (turn?.status === "running" || turn?.status === "queued") continue;
         if (turn && (turn.finishedAt ?? frame.createdAt) + PIN_GRACE_MS > now) continue;
       } else if (frame.createdAt + 60_000 > now) continue; // A reserved upload still in flight.
-      // Only Perry's own flat, UUID-named PNG uploads. Never follow a supplied path.
+      // Only Perry's own flat, UUID-named PNG or JPEG uploads. Never follow a supplied path.
       const name = basename(frame.path.replaceAll("\\", "/"));
-      if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\.png$/i.test(name)) continue;
+      if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\.(?:png|jpg)$/i.test(name)) continue;
       const path = join(PATHS.uploads, name);
       const files = await ctx.db.query("chatAttachments").withIndex("by_path", q => q.eq("localPath", path)).collect();
       // Earlier versions also uploaded a copy to storage, leaving only originPath.

@@ -623,10 +623,10 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
    * that, the owner asking opens System Settings where they allow it. Whether
    * it has asked is kept in pet.json: macOS tells an app only yes or no.
    */
-  const shoot = async (byOwner, primary = false) => {
+  const shoot = async (byOwner, primary = false, request) => {
     // Electron capture (including macOS 13) has no application exclusion
     // filter. Remove the hint before enumerating sources.
-    const shot = await desktopActions.capture(() => capture([win, dismiss], primary ? null : bodyPoint())).catch((error) => ({ error: String(error) }));
+    const shot = await desktopActions.capture(() => capture([win, dismiss], primary ? null : bodyPoint(), request)).catch((error) => ({ error: String(error) }));
     if (shot.needs === "screen-recording") {
       if (!readState().screenRecordingAsked) saveState({ screenRecordingAsked: true });
       else if (byOwner) openExternal(SCREEN_RECORDING_SETTINGS);

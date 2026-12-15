@@ -152,7 +152,7 @@ const CHAT_PREFETCH_HOLD_MS = 5_000;
  * tab in the background asks Perry nothing while replies stream (pingdotgg/t3code#49750, #9052). The pet's ask to open
  * a page is claimed by a hidden tab when no tab is in view (components/dashboard/shell.tsx).
  */
-const HIDDEN_LIVE = new Set(["pet:openRequest"]);
+const HIDDEN_LIVE = new Set(["pet:openRequest", "screen:pending"]);
 
 /** The key a list's item keeps from one answer to the next, when it has one. */
 function itemKey(item: unknown): string | undefined {
@@ -922,7 +922,7 @@ export class BackendClient {
    * has just opened again, after a time it heard nothing, so a vault change may have gone by unheard. `heard`: the
    * change stream told of it, not a write of this page's own: while the page is hidden, what it touched waits.
    */
-  refresh(tables?: string[], reopened = false, heard = false): Promise<unknown> {
+  refresh(tables?: string[], reopened = false, heard = false, pushed?: Subscription): Promise<unknown> {
     // A mutation that wrote nothing (the dashboard's timezone, unchanged, on every page load) changed no answer.
     // Asking again would fetch every query still loading a second time once its first answer came.
     if (tables?.length === 0) return Promise.resolve();
@@ -953,7 +953,7 @@ export class BackendClient {
       for (const listener of [...this.droppedListeners]) listener();
     }
     // A vault change asks every live query again: Perry hides the saved value wherever it may show.
-    let changed = [...this.subscriptions.values()].filter(sub => sub.listeners.size > 0
+    let changed = [...this.subscriptions.values()].filter(sub => sub !== pushed && sub.listeners.size > 0
       && (!wanted || sub.reads === null || readsChanged(sub.reads, wanted) || sensitive));
     // A hidden page's queries wait to be shown (askHiddenDue); a write of its own is still asked at once, so the write
     // settles showing itself (mutation), and what HIDDEN_LIVE names goes on. A vault change does not wait: what it
@@ -1116,6 +1116,31 @@ export class BackendClient {
     return changed;
   }
 
+  /** A pet stream carries the result of its own screen:pending subscription.
+   * Keep the query live for reconnects, permission changes and older servers. */
+  private change(data: string) {
+    const { tables, desktop } = JSON.parse(data) as { tables: string[]; desktop?: { value: string | null; reads: string[] } };
+    if (this.petStream && desktop && (desktop.value === null || typeof desktop.value === "string")) {
+      const sub = this.subscriptions.get(keyOf("screen:pending", { key: this.streamKey }));
+      if (sub?.listeners.size && sub.loaded && !sub.error) {
+        // A slow fallback response must never withdraw a newer pushed request.
+        sub.revision++;
+        sub.controller?.abort();
+        sub.again = false;
+        sub.etag = sub.text = undefined;
+        if (sub.value !== desktop.value) {
+          sub.value = desktop.value;
+          this.notify(sub);
+        }
+        // Keep watching the tables that can revoke this request even when
+        // the previous query found an empty queue.
+        sub.reads = desktop.reads;
+        return this.refresh(tables, false, true, sub);
+      }
+    }
+    return this.refresh(tables, false, true);
+  }
+
   // --- The change stream --------------------------------------------------------------
 
   private connect() {
@@ -1195,7 +1220,7 @@ export class BackendClient {
               buffer = buffer.slice(end + 2);
               const data = event.split("\n").filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trim()).join("\n");
               if (!data) continue;
-              try { void this.refresh((JSON.parse(data) as { tables: string[] }).tables, false, true); }
+              try { void this.change(data); }
               // The server writes these itself, so one that does not parse is a bug: the page misses that refresh.
               catch (error) { console.warn("Perry: could not read a change event; the page may stay stale until the next one", error); }
             }
@@ -1205,6 +1230,12 @@ export class BackendClient {
         } finally { release(); clearTimeout(watchdog); watchdog = undefined; }
         this.setConnection(false);
         if (controller.signal.aborted || this.closed) break;
+        // If only the stream is down, poll the pet queue at the same backoff.
+        // Reuse the subscription's in-flight guard, cancellation and retry policy.
+        if (this.petStream && !refused) {
+          const pending = this.subscriptions.get(keyOf("screen:pending", { key: this.streamKey }));
+          if (pending?.listeners.size) void this.fetch(pending);
+        }
         // The next wait doubles now, so the network coming back mid-wait (online) resets it for good. A stream that
         // only went quiet (revive) is opened again at once, and leaves the backoff as it was.
         const wait = quick ? 0 : Math.max(delay, retryAfter);

@@ -4,7 +4,8 @@ import { access, mkdir, readFile, rename, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { globalShortcut, systemPreferences } from "electron";
+import { frame } from "./frame.js";
+import { globalShortcut, nativeImage, systemPreferences } from "electron";
 import { desktopRunner } from "./runner.js";
 import { drawHint } from "./overlay.js";
 import { controlPanel } from "./panel.js";
@@ -56,9 +57,15 @@ async function native(command, args, request, signal) {
   } finally {
     pipe?.off("error", closed);
   }
-  const { image, error, ...result } = reply;
+  const { image, jpeg, error, ...result } = reply;
   if (error) throw new Error(error);
-  return { result: JSON.stringify(result), image: image && "data:image/png;base64," + image };
+  // Older servers only accept PNG uploads. The claim advertises JPEG support.
+  if (image && !request.jpeg) {
+    const png = jpeg ? nativeImage.createFromBuffer(Buffer.from(image, "base64")).toPNG().toString("base64") : image;
+    return { result: JSON.stringify(result), image: "data:image/png;base64," + png };
+  }
+  if (image && !jpeg) return frame(result, request.region, nativeImage.createFromBuffer(Buffer.from(image, "base64")));
+  return { result: JSON.stringify(result), image: image && "data:image/jpeg;base64," + image };
 }
 
 // The child sends readiness, activity, Escape or a local target hit/miss.
@@ -71,6 +78,7 @@ function observe(program, args, signal, input, lost, target) {
     const timer = setTimeout(close, 5000);
     function receive(bytes) {
       for (const byte of bytes) {
+        if (closed) return;
         if (target && byte === "W") {
           reject(new Error("Bring the requested window to the front and check the target again."));
           return close();
@@ -146,15 +154,16 @@ export function computer(home, call, shoot, parent) {
     // macOS 13 predates SCScreenshotManager. Keep Electron capture there and on non-opted-in PCs.
     if (request.action === "screenshot" && !namedWindow) {
       if (request.app) throw new Error("Named window capture is unavailable on this computer.");
-      const shot = await shoot(false, true);
+      const shot = await shoot(false, true, request);
       signal.throwIfAborted();
       const picture = shot[request.which];
       if (!picture) throw new Error(shot.error ?? "No matching picture.");
-      const { image, name, bounds, width, height, scaleFactor } = picture;
+      const { image, name, bounds } = picture;
       if (control && (!bounds || !Number.isFinite(bounds.x) || !Number.isFinite(bounds.y) || !(bounds.width > 0 && bounds.height > 0))) {
         throw new Error("Could not locate the picture on the desktop. Use read_ui to check positions before clicking.");
       }
-      return { image, result: JSON.stringify({ name, bounds, width, height, scaleFactor }) };
+      if (!request.jpeg) return { image, result: JSON.stringify({ name, bounds, width: picture.width, height: picture.height }) };
+      return frame({ name, bounds }, request.region, nativeImage.createFromDataURL(image));
     }
     if (mac && request.action === "screenshot" && systemPreferences.getMediaAccessStatus("screen") !== "granted") {
       throw new Error("Allow " + MAC_APP + " in System Settings → Privacy & Security → Screen & System Audio Recording, then restart Perry.");

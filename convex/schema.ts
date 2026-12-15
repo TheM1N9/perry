@@ -98,7 +98,7 @@ export const vTrigger = v.union(
   v.object({ kind: v.literal("folder"), path: v.string(), label: v.string() }),
 );
 /** What the desktop pet can do beyond screen and front-window captures. */
-export const vDesktop = v.object({ control: v.boolean(), namedWindow: v.boolean(), point: v.optional(v.boolean()) });
+export const vDesktop = v.object({ control: v.boolean(), namedWindow: v.boolean(), point: v.optional(v.boolean()), batch: v.optional(v.boolean()) });
 /** How a runner decides what needs the owner. See approvals.ts. */
 export const vPolicy = v.union(v.literal("ask"), v.literal("review"), v.literal("trust"));
 /**
@@ -2240,8 +2240,8 @@ export default defineSchema({
 
   /** Subscription turns are queued for the owner's outbound local runner. */
   codexTurns: defineTable({
-    /** Each owner takeover invalidates earlier desktop requests and approvals, even after Resume. */
     desktopTeaching: v.optional(v.boolean()),
+    /** Each owner takeover invalidates earlier desktop requests and approvals, even after Resume. */
     desktopTakeover: v.optional(v.object({ generation: v.number(), paused: v.boolean(), needsRead: v.boolean() })),
     whatsappProgress: v.optional(v.object({ at: v.number(), callId: v.string(), hash: v.string(), count: v.number() })),
     deliverySeenAt: v.optional(v.number()),

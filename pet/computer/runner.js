@@ -1,3 +1,4 @@
+import { runSteps } from "./steps.js";
 import { guide } from "./guide.js";
 
 // One watcher for the whole controlling turn, including gaps between MCP calls.
@@ -100,6 +101,7 @@ export function desktopRunner({ call, dispatch, watch, panel, draw, showCountdow
         controls = panel(signal, resume, stopThis);
         await Promise.all([controls.ready, watch(signal, input, stopThis)]);
         signal.throwIfAborted();
+        return controls;
       } catch (error) {
         end(task);
         throw error;
@@ -161,7 +163,7 @@ export function desktopRunner({ call, dispatch, watch, panel, draw, showCountdow
       if (turnId && turnId === stoppedTurn) throw new Error("The owner stopped desktop control.");
       if (action.action === "point") {
         if (session?.paused) throw new Error("The owner took over. Wait for Resume.");
-        if (session && !action.teach) throw new Error("Use teach mode or start a new turn to point after controlling an app.");
+        if (session && !action.teach && action.kind !== "clear") throw new Error("Use teach mode or start a new turn to point after controlling an app.");
         if (action.teach) {
           // The server has locked this turn against further input. Hand off
           // its watcher before attaching this step to the turn.
@@ -176,8 +178,9 @@ export function desktopRunner({ call, dispatch, watch, panel, draw, showCountdow
       if (controls) hints.clear();
       if (controls && !turnId) throw new Error("Update Perry to enable desktop takeover.");
       const task = session ?? (controls ? start(id, turnId) : null);
+      let livePanel;
       if (task) {
-        await task.ready;
+        livePanel = await task.ready;
         await task.changes;
         if (task.paused) throw new Error("The owner took over. Check the screen after Resume.");
         // The claim can predate watcher startup or a quick pause/resume.
@@ -185,9 +188,14 @@ export function desktopRunner({ call, dispatch, watch, panel, draw, showCountdow
       }
       signal.throwIfAborted();
       if (action.action === "screenshot") return await hints.capture(() => dispatch(action, signal));
-      return await dispatch(action, signal);
+      return await runSteps(action, signal, (step, abort) => {
+        if (step.action === "click" || step.action === "scroll") livePanel.avoid(step);
+        return dispatch(step, abort);
+      });
     } catch (error) {
-      if (session?.paused) throw new Error("The owner took over. Call read_ui or screenshot to wait for Resume.");
+      if (session?.paused && step.turnId === session.turnId && signal.aborted) {
+        throw new Error(`${error.message} The owner took over. Call read_ui or screenshot to wait for Resume.`);
+      }
       throw error;
     } finally {
       clearTimeout(deadline);

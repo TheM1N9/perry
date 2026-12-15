@@ -21,7 +21,7 @@ const fresh = (row: Doc<"screenLooks">) => row.createdAt > Date.now() - (row.tea
 const chatArgs = { conversationId: v.id("conversations"), turnId: v.id("codexTurns") };
 type Chat = { conversationId: Id<"conversations">; turnId: Id<"codexTurns">; revision?: number; action?: string };
 
-const tookOver = "The owner took over. Do not retry this step. Call read_ui or screenshot to wait for Resume and check the screen before continuing.";
+const tookOver = "The owner took over. Some input may already have been sent. Do not retry this step. Call read_ui or screenshot to wait for Resume and check the screen before continuing.";
 const reads = (action?: string) => action === "read_ui" || action === "screenshot";
 
 async function allowed(ctx: QueryCtx, args: Chat) {
@@ -65,12 +65,13 @@ function clean(value: unknown, values: string[], limit = 100) {
 export const begin = internalMutation({
   args: { ...chatArgs, action: v.string(), app: v.optional(v.string()), target: v.optional(v.string()), namedWindow: v.boolean() },
   handler: async (ctx, args) => {
-    const { revision, runId, generation, paused, needsRead } = await allowed(ctx, args);
+    const { revision, runId, full, generation, paused, needsRead } = await allowed(ctx, args);
     if (needsRead && !reads(args.action)) throw new Error(tookOver);
     const previous = await ctx.db.query("screenLooks").withIndex("by_turn", q => q.eq("turnId", args.turnId)).first();
     const pets = await runningPets(ctx);
     const pet = previous ? pets.find(p => p.device === previous.device) : pets[0];
     if (!pet?.desktop) throw new Error("Start or update the desktop pet on that computer to use desktop tools.");
+    if (args.action === "act" && !pet.desktop.batch) throw new Error("Update the desktop pet to use batched actions.");
     if (!supports(pet, args.action, args.namedWindow)) throw new Error(args.action === "point"
       ? "Pointing needs an updated desktop pet with owner input detection." : args.namedWindow
       ? "This computer can capture the front window only. Ask the owner to bring it to the front."
@@ -85,7 +86,9 @@ export const begin = internalMutation({
     });
     await ctx.db.patch(runId, { toolCalls: [...(run.toolCalls ?? []), args.action] });
     const name = pet.device ? (await ctx.db.get(pet.device))?.name : "this computer";
-    return { span, generation, paused, device: pet.device, presence: pet._id, name: name ?? "the paired computer", revision };
+    const reading = pet.desktopUI;
+    const ui = reading?.turnId === args.turnId && reading.revision === revision ? reading : undefined;
+    return { span, full, ui, generation, paused, device: pet.device, presence: pet._id, name: name ?? "the paired computer", revision };
   },
 });
 
@@ -95,6 +98,7 @@ async function authorized(ctx: QueryCtx, args: Chat & { approvalId: Id<"approval
   const grant = await ctx.db.get(args.approvalId);
   if (!grant?.desktop || grant.turnId !== args.turnId || grant.conversationId !== args.conversationId || grant.kind !== "tool" ||
       !(grant.status === "approved" || (full && grant.status === "auto"))) throw new Error("Desktop permission expired.");
+  if (args.action === "act" && !full) throw new Error("Approve desktop steps individually after an access change.");
   return seconds;
 }
 
@@ -105,6 +109,7 @@ export const ask = internalMutation({
     const pet = (await runningPets(ctx)).find(p => p._id === presence);
     const params = JSON.parse(args.parameters);
     if (!pet || pet.device !== args.device || !supports(pet, args.action, Boolean(params.app))) throw new Error("That desktop action is no longer available.");
+    if ((args.action === "act" || params.after || params.region) && !pet.desktop?.batch) throw new Error("Update the desktop pet for batches and full-resolution regions.");
     const previous = await ctx.db.query("screenLooks").withIndex("by_turn", q => q.eq("turnId", args.turnId)).first();
     if (previous && previous.device !== pet.device) throw new Error("The active computer changed. Check the screen again.");
     const pending = await ctx.db.query("screenLooks").withIndex("by_status", q => q.eq("status", "asked").gt("createdAt", Date.now() - TEACH_WAIT_MS)).collect();
@@ -112,10 +117,17 @@ export const ask = internalMutation({
     const teach = args.action === "point" && params.teach === true;
     if (teach) await ctx.db.patch(args.turnId, { desktopTeaching: true });
     const reading = pet.desktopUI;
-    const description = sensitiveAction(args.action, params, args.why,
-      reading?.turnId === args.turnId && reading.revision === args.revision ? reading : undefined);
+    const ui = reading?.turnId === args.turnId && reading.revision === args.revision ? reading : undefined;
+    if (args.action === "act" && params.steps.some((step: { action: string }) =>
+      sensitiveAction(step.action, { ...step, app: params.app }, args.why, ui))) {
+      throw new Error("The controls changed. Check the target with read_ui before continuing.");
+    }
+    const description = sensitiveAction(args.action, params, args.why, ui);
     const values = await savedValues(ctx);
     const countdown = seconds && description ? { seconds, description: clean(description, values, 200) ?? "Desktop action" } : undefined;
+    // A previous segment may have just revealed this target. Tell the pet
+    // the server has already applied its countdown policy to this step.
+    if (description && params.after) args.parameters = JSON.stringify({ ...params, sensitive: true });
     return await ctx.db.insert("screenLooks", {
       ...args, countdown, teach, device: pet.device, why: clean(args.why, values) ?? "Desktop task",
       name: clean(params.target, values) ?? clean(params.app, values),
@@ -142,6 +154,12 @@ export const get = internalQuery({
     if (row?.turnId) await uninterrupted(ctx, { ...row, turnId: row.turnId });
     return row && await active(ctx, row) ? row : null;
   },
+});
+
+/** A completed segment is discarded before the next approval can wait. */
+export const clearResult = internalMutation({
+  args: { id },
+  handler: async (ctx, { id }) => { await ctx.db.patch(id, { result: undefined }); },
 });
 
 /** The tool has consumed the response or stopped waiting. Retain no UI tree or typed text in the queue. */
@@ -176,21 +194,30 @@ export const asked = query({
   handler: (_ctx, args) => { assertDashboardKey(args.key); return []; },
 });
 
-/** A live subscription. Stop, pause, revocation or completion removes the ID and cancels the local child. */
+async function pendingId(ctx: QueryCtx, args: { device?: Id<"petDevices"> }) {
+  const rows = await ctx.db.query("screenLooks").withIndex("by_status", q => q.eq("status", "asked").gt("createdAt", Date.now() - TEACH_WAIT_MS)).collect();
+  const row = rows.find(r => r.device === args.device && fresh(r));
+  return row && await active(ctx, row) ? row._id : null;
+}
+
+export const pendingForPet = internalQuery({
+  args: { device: petArgs.device },
+  handler: pendingId,
+});
+
+/** Stop, pause, revocation or completion withdraw the ID and cancel the local child. */
 export const pending = query({
   args: petArgs,
-  handler: async (ctx, args) => {
+  handler: (ctx, args) => {
     assertDashboardKey(args.key);
-    const rows = await ctx.db.query("screenLooks").withIndex("by_status", q => q.eq("status", "asked").gt("createdAt", Date.now() - TEACH_WAIT_MS)).collect();
-    const row = rows.find(r => r.device === args.device && fresh(r));
-    return row && await active(ctx, row) ? row._id : null;
+    return pendingId(ctx, args);
   },
 });
 
 async function release(ctx: MutationCtx, row: Doc<"screenLooks">) {
   await ctx.db.patch(row._id, { claimed: true, parameters: undefined, countdown: undefined });
   const style = row.action === "point" ? await pointStyle(ctx) : undefined;
-  return { ...JSON.parse(row.parameters ?? "{}"), ...(style && { style }), action: row.action, which: row.which, turnId: row.turnId };
+  return { ...JSON.parse(row.parameters ?? "{}"), ...(style && { style }), action: row.action, which: row.which, turnId: row.turnId, ...(row.action === "screenshot" ? { jpeg: true } : {}) };
 }
 
 /** Only the native pet claims an action. A countdown claim gets no executable parameters. */
@@ -233,7 +260,8 @@ export const countdown = mutation({
 // Reserve before the upload. Even if the pet disappears before fulfil, the sweep
 // knows the file. A paired pet cannot nominate an owner's upload for deletion.
 export const reservePicture = mutation({
-  args: { ...petArgs, id },
+  // Frames are JPEG unless the pet falls back to Electron's PNG capture.
+  args: { ...petArgs, id, format: v.optional(v.union(v.literal("png"), v.literal("jpg"))) },
   handler: async (ctx, args) => {
     assertDashboardKey(args.key);
     const row = await ctx.db.get(args.id);
@@ -241,7 +269,7 @@ export const reservePicture = mutation({
       throw new Error("This screenshot request has ended.");
     }
     const uploadId = randomUUID();
-    await ctx.db.patch(row._id, { path: join(PATHS.uploads, uploadId + ".png") });
+    await ctx.db.patch(row._id, { path: join(PATHS.uploads, `${uploadId}.${args.format ?? "png"}`) });
     return uploadId;
   },
 });
@@ -292,21 +320,32 @@ export const fulfil = mutation({
       return;
     }
     if (!row.claimed || !args.result || args.result.length > 100_000 || (row.action === "screenshot") !== Boolean(args.path)) throw new Error("Invalid desktop result.");
-    const result = JSON.parse(args.result);
+    let result = args.result;
+    let reading = row.action === "read_ui" ? args.result : undefined;
+    if (row.turnId && row.revision !== undefined && !reads(row.action) && row.action !== "point") {
+      // Recompute countdown hit boxes before a later step can use the diff.
+      // Strip the private hint from the queue and the model response.
+      const { controls, ...report } = JSON.parse(args.result);
+      if (controls) {
+        reading = JSON.stringify(controls);
+        result = JSON.stringify(report);
+      }
+    }
     if (args.path) {
       if (!row.turnId || args.path !== row.path) throw new Error("This file was not reserved for this screenshot.");
+      const parsed = JSON.parse(result);
       const values = await savedValues(ctx);
-      const summary = [...new Set([clean(result?.app, values), clean(result?.name, values), row.name, row.why].filter(Boolean))].join(", ").slice(0, 200);
+      const summary = [...new Set([clean(parsed?.app, values), clean(parsed?.name, values), row.name, row.why].filter(Boolean))].join(", ").slice(0, 200);
       const retention = (await ctx.db.query("installation").first())?.screenshotRetention;
       const kept = retention === "keep";
       await ctx.runMutation(internal.media.shareFromTurn, { turnId: row.turnId, path: args.path, screenshot: { id: row._id, summary, kept } });
       await ctx.db.patch(row._id, { kept: kept || undefined, expiresAt: retention === "day" ? Date.now() + 86_400_000 : undefined });
     }
-    if (row.action === "read_ui" && row.turnId && row.revision !== undefined) {
+    if (reading && row.turnId && row.revision !== undefined) {
       const pet = (await runningPets(ctx)).find(p => p.device === row.device);
-      if (pet) await ctx.db.patch(pet._id, { desktopUI: desktopUI(args.result, row.turnId, row.revision) });
+      if (pet) await ctx.db.patch(pet._id, { desktopUI: desktopUI(reading, row.turnId, row.revision) });
     }
-    await ctx.db.patch(row._id, { status: "done", result: args.result });
+    await ctx.db.patch(row._id, { status: "done", result });
   },
 });
 

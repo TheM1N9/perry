@@ -1,10 +1,9 @@
+import { safetyControls } from "../../pet/computer/controls.js";
 import type { Doc } from "../_generated/dataModel";
 
 type UI = NonNullable<Doc<"petPresence">["desktopUI"]>;
 type Target = UI["targets"][number];
 type Input = { app?: string; sensitive?: boolean; key?: string; text?: string; x?: number; y?: number };
-
-const controls = /^(send|post|reply|submit|pay|buy|confirm|delete|empty trash|move to trash)\b/i;
 
 /** Replace the last reading with just sensitive hit boxes and a composer hint. No labels or field contents. */
 export function desktopUI(result: string, turnId: UI["turnId"], revision: number): UI | undefined {
@@ -13,15 +12,9 @@ export function desktopUI(result: string, turnId: UI["turnId"], revision: number
   const apps = [tree.app, tree.appName].filter((app): app is string => typeof app === "string" && app.length <= 150);
   const targets: Target[] = [];
   let composer = false;
-  for (const node of tree.nodes) {
-    const names = [node?.name, node?.title, node?.label].filter((name): name is string => typeof name === "string");
-    if (node?.focused && names.some(name => /\b(message|reply|compose|chat)\b/i.test(name))) composer = true;
-    const verb = names.map(name => controls.exec(name.trim())?.[1]).find(Boolean);
-    if (!verb || !node.bounds) continue;
-    const { x, y, width, height } = node.bounds;
-    if ([x, y, width, height].every(Number.isFinite) && width > 0 && height > 0) {
-      targets.push({ x, y, width, height, verb: verb.toLowerCase() });
-    }
+  for (const node of safetyControls(tree)?.nodes ?? []) {
+    if (node.focused) composer = true;
+    if (node.bounds) targets.push({ ...node.bounds, verb: node.name });
   }
   return { apps, targets, composer, turnId, revision };
 }

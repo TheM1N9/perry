@@ -8,7 +8,7 @@ export async function takeover({ call, key, other, newTurn, store, until, pendin
   const owner = new EventEmitter();
   const dispatched = [];
   let controls, pausedAt, interrupted, failRead = false;
-  let countdown;
+  let countdown, interruptBatch = false;
   const pet = desktopRunner({
     call: (name, args) => call(name, { key, ...args }),
     watch(signal, input) {
@@ -18,7 +18,7 @@ export async function takeover({ call, key, other, newTurn, store, until, pendin
     panel(signal, resume, stop) {
       controls = { resume, stop, paused: false };
       signal.addEventListener("abort", () => { controls = null; }, { once: true });
-      return { ready: Promise.resolve(), update(paused) {
+      return { ready: Promise.resolve(), avoid() {}, update(paused) {
         controls.paused = paused;
         if (paused) pausedAt = performance.now();
       } };
@@ -31,8 +31,13 @@ export async function takeover({ call, key, other, newTurn, store, until, pendin
       assert.equal(signal.aborted, countdown === "escape");
       return countdown === "escape" ? "cancel" : countdown;
     },
-    async dispatch({ action }, signal) {
+    async dispatch({ action, app }, signal) {
       assert.ok(controls && !controls.paused);
+      // Explicit reads in this replay use the front app. Named reads sample the batch locally.
+      if (action === "read_ui" && app) {
+        if (interruptBatch && dispatched.at(-1) === "scroll") owner.emit("input", "movement");
+        return { result: '{"nodes":[{"role":"field"}]}' };
+      }
       dispatched.push(action);
       if (action === "type") {
         interrupted = signal;
@@ -45,6 +50,7 @@ export async function takeover({ call, key, other, newTurn, store, until, pendin
   async function answer() {
     const id = await until(pending);
     const reply = await pet.perform(id).catch(error => ({ error: error.message }));
+    if (interruptBatch) assert.match(reply.error, /1 confirmed step.*owner took over/);
     if (reply) await call("screen:fulfil", { key, id, ...reply });
     pet.stop(id); // renderer effect cleanup between actions
     return id;
@@ -91,6 +97,36 @@ export async function takeover({ call, key, other, newTurn, store, until, pendin
     assert.deepEqual(dispatched, ["type", "read_ui", "read_ui", "click"]);
     results.push({ afterResume: [...dispatched], failedReadBlockedInput: true });
 
+    await call("todos:presence", { key, desktop: { control: true, namedWindow: true, batch: true, point: true }, idleSeconds: 0 });
+    interruptBatch = true;
+    const batch = { app: "Fixture", steps: [{ action: "scroll", x: 1, y: 1, lines: 1 }, { action: "click", x: 2, y: 2 }] };
+    const beforeBatch = dispatched.length;
+    const interruptedBatch = rpc("act", batch);
+    await answer();
+    assert.match(JSON.stringify(await interruptedBatch), /owner took over/);
+    assert.deepEqual(dispatched.slice(beforeBatch), ["scroll"]);
+    assert.ok(controls.paused);
+    interruptBatch = false;
+    controls.resume();
+    await until(() => !store.get(turn).desktopTakeover.paused);
+    assert.match(JSON.stringify(await rpc("act", batch)), /owner took over/);
+    assert.equal(await pending(), null);
+    const refreshed = rpc("read_ui", {});
+    await answer();
+    assert.match((await refreshed).content[0].text, /"ok":true/);
+    const resumed = rpc("act", batch);
+    await answer();
+    assert.match((await resumed).content[0].text, /"completed":2/);
+    assert.deepEqual(dispatched.slice(beforeBatch), ["scroll", "read_ui", "scroll", "click"]);
+    results.push("batch stopped at first owner input, Resume required fresh read");
+
+    const cleared = rpc("point", { kind: "clear" });
+    await answer();
+    assert.match((await cleared).content[0].text, /"cleared":true/);
+    assert.equal(owner.listenerCount("input"), 1);
+    await call("todos:presence", { key, desktop: { control: true, namedWindow: true }, idleSeconds: 0 });
+    results.push("clear leaves owner watcher active");
+
     for (countdown of ["now", "cancel", "elapsed", "escape"]) {
       const before = dispatched.length;
       const result = rpc("click", { app: "Fixture", x: 10, y: 20, sensitive: true });
@@ -101,6 +137,8 @@ export async function takeover({ call, key, other, newTurn, store, until, pendin
       results.push("active countdown " + countdown);
     }
 
+    // The countdown Escape must not count as the first key of the separate Esc Esc test.
+    await wait(650);
     // A prompt already on screen before takeover must not become executable later.
     store.patch(chat, { access: "supervised" });
     const stale = rpc("key", { app: "Fixture", key: "enter" });

@@ -100,6 +100,7 @@ type Bridge = VoiceBridge & MeetingBridge & {
   /** A note's save, for the window to wait on before it closes (quit, update): registered by note id, the last wins; the returned function takes it back. Absent in a pet window from before. */
   setNotesFlush?: (id: string, flush: () => Promise<unknown>) => () => void;
   /** Showing him the screen (pet/look.js): a picture now, for the owner (`byOwner`) or for Perry; one taken with the Look hotkey; which keys that is on. Absent in a pet window from before. */
+  desktopBatch?: boolean;
   desktopSupport?: { control: boolean; namedWindow: boolean };
   desktopPoint?: boolean;
   desktop?: (id: string) => Promise<{ result: string; image?: string } | null>;
@@ -928,7 +929,7 @@ function Pet() {
         if (!pet.desktop) throw new Error("Restart or update the desktop pet to use this computer.");
         const reply = await pet.desktop(id);
         if (signal.aborted || !reply) return;
-        const kept = reply.image ? await keepPicture(reply.image, signal, await reservePicture({ key, id })) : null;
+        const kept = reply.image ? await keepPicture(reply.image, signal, await reservePicture({ key, id, format: reply.image.startsWith("data:image/jpeg") ? "jpg" : "png" })) : null;
         if (signal.aborted) return;
         if (kept && mayRemark("looked")) say("I looked at your screen", undefined, 6000, undefined, { ambient: true });
         await fulfilLook({ key, id, result: reply.result, path: kept?.path });
@@ -1301,7 +1302,11 @@ const standing = (state: HotkeyState) => ({ ...(state.hotkey ? { hotkey: state.h
 const reported = (talk: HotkeyState, look: HotkeyState, listen: HotkeyState, paste: HotkeyState) => {
   const { hotkey, error } = standing(talk);
   const support = window.perryPet?.desktopSupport;
-  const desktop = support && window.perryPet?.desktopPoint ? { ...support, point: true } : support;
+  const desktop = support && {
+    ...support,
+    ...(window.perryPet?.desktopBatch && { batch: true }),
+    ...(window.perryPet?.desktopPoint && { point: true }),
+  };
   return { desktop, ...(hotkey ? { hotkey } : {}), ...(error ? { hotkeyError: error } : {}), ...(talk.hold ? { hotkeyHold: talk.hold } : {}), keys: { look: standing(look), listen: standing(listen), paste: standing(paste) } };
 };
 
