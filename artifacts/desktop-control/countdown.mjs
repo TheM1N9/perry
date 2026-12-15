@@ -49,6 +49,7 @@ export async function countdownReplay({ call, rpc, key, chat, other, store, unti
       const decide = (decision, device) => call("screen:countdown", { key, id, token, decision, device });
       assert.equal(await decide("now"), null);
       assert.equal(await shown(), true);
+      if (action === "screenshot") await assert.rejects(call("screen:reservePicture", { key, id }), /ended/);
       assert.equal(await decide("now", other), null);
       assert.equal(await decide("elapsed"), null);
       assert.equal(await call("screen:claim", { key, id, canCountDown: true }), null);
@@ -78,6 +79,10 @@ export async function countdownReplay({ call, rpc, key, chat, other, store, unti
     }
     if (decision === "cancel" || decision === "revoke") {
       assert.equal(dispatched.length, 0);
+      if (action === "screenshot") {
+        await assert.rejects(call("screen:reservePicture", { key, id }), /ended/);
+        assert.equal(store.get(id).path, undefined);
+      }
       assert.match(outcome, decision === "cancel" ? /owner cancelled/ : /interrupted/);
     } else {
       assert.equal(dispatched.length, 1);
@@ -111,6 +116,8 @@ export async function countdownReplay({ call, rpc, key, chat, other, store, unti
     await set(10);
     const why = "Changing the account address";
     await replay("click", { app: "Fixture", x: 90, y: 90, sensitive: true, why }, "cancel", why);
+    const capture = "Checking a private window";
+    await replay("screenshot", { app: "Fixture", target: "Private window", sensitive: true, why: capture }, "cancel", capture);
     await replay("click", send, "revoke", message);
     await set(3);
   } finally { session.stop(); }

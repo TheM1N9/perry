@@ -1,13 +1,15 @@
 import { v } from "convex/values";
-import { vFileDelivery } from "./schema";
-import { internalMutation, internalQuery, query } from "./_generated/server";
+import { vFileDelivery, vScreenshot, vScreenshotRetention } from "./schema";
+import { internalAction, internalMutation, internalQuery, mutation, query } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
 import { assertDashboardKey } from "./lib/auth";
 import { index, isLocalAttachment } from "./library";
 import { authenticate } from "./runner";
 import { fileHere } from "./lib/sync";
-import { join } from "node:path";
-import { HOME } from "../runner/home";
+import { basename, join } from "node:path";
+import { rm } from "node:fs/promises";
+import { internal } from "./_generated/api";
+import { HOME, PATHS } from "../runner/home";
 import { isVoiceNote } from "../lib/voice-note";
 
 /**
@@ -129,21 +131,21 @@ export const canStoreLocally = query({
 /** Where a chat attachment lives, for the authenticated media server. */
 export const localAttachment = query({
   args: { key: v.string(), id: v.string() },
-  returns: v.union(v.null(), v.object({ localPath: v.string(), fileName: v.string(), contentType: v.string(), remote: v.optional(v.boolean()) })),
+  returns: v.union(v.null(), v.object({ localPath: v.string(), fileName: v.string(), contentType: v.string(), temporary: v.optional(v.boolean()), remote: v.optional(v.boolean()) })),
   handler: async (ctx, args) => {
     assertDashboardKey(args.key);
     const id = ctx.db.normalizeId("chatAttachments", args.id);
     const row = id ? await ctx.db.get(id) : null;
     if (row?.storageId && !row.removedAt && await ctx.storage.getMetadata(row.storageId)) return { localPath: join(HOME, "storage", row.storageId), fileName: row.fileName, contentType: row.contentType };
-    if (row?.localPath && !row.removedAt && await isLocalAttachment(ctx, row)) return { localPath: row.localPath, fileName: row.fileName, contentType: row.contentType };
+    if (row?.localPath && !row.removedAt && await isLocalAttachment(ctx, row)) return { localPath: row.localPath, fileName: row.fileName, contentType: row.contentType, temporary: row.screenshot && !row.screenshot.kept };
     // Synced: a file another computer wrote, outside Perry's folders; the media server asks that computer for it.
     return row?.localPath && !row.removedAt && !fileHere(row._id, row.localPath) ? { localPath: "", fileName: row.fileName, contentType: row.contentType, remote: true } : null;
   },
 });
 
-/** Codex's share_file: show a file from the owner's machine in the reply to this turn. A look is the pet's picture of the screen (look_at_screen). */
+/** Codex's share_file: show a file from the owner's machine in the reply to this turn. */
 export const shareFromTurn = internalMutation({
-  args: { turnId: v.id("codexTurns"), path: v.string(), look: v.optional(v.boolean()), delivery: v.optional(vFileDelivery) },
+  args: { turnId: v.id("codexTurns"), path: v.string(), screenshot: v.optional(vScreenshot), delivery: v.optional(vFileDelivery) },
   returns: v.object({ fileName: v.string(), contentType: v.string() }),
   handler: async (ctx, args) => {
     const job = await ctx.db.get(args.turnId);
@@ -161,11 +163,13 @@ export const shareFromTurn = internalMutation({
         messageKey: mediaKey,
         localPath: args.path,
         ...described,
+        screenshot: args.screenshot,
         delivery: args.delivery,
         size: 0,
         createdAt: Date.now(),
       });
-      await index(ctx, id, args.look ? { how: "look", from: "pet", by: "perry" } : {});
+      if (args.screenshot) await ctx.db.patch(args.screenshot.id, { attachmentId: id });
+      await index(ctx, id, args.screenshot ? { how: "look", from: "pet", by: "perry" } : {});
     }
     const attached = existing.find(row => row.localPath === args.path);
     if (attached && args.delivery) await ctx.db.patch(attached._id, { delivery: args.delivery });
@@ -235,5 +239,123 @@ export const attachPreview = internalMutation({
       size: 0,
       createdAt: Date.now(),
     });
+  },
+});
+
+export const screenshotRetention = query({
+  args: { key: v.string() },
+  handler: async (ctx, { key }) => {
+    assertDashboardKey(key);
+    return (await ctx.db.query("installation").first())?.screenshotRetention ?? "off" as const;
+  },
+});
+
+export const setScreenshotRetention = mutation({
+  args: { key: v.string(), retention: vScreenshotRetention },
+  handler: async (ctx, { key, retention }) => {
+    assertDashboardKey(key);
+    const install = await ctx.db.query("installation").first();
+    if (!install) throw new Error("Run setup first.");
+    await ctx.db.patch(install._id, { screenshotRetention: retention });
+  },
+});
+
+export const keepScreenshot = mutation({
+  args: { key: v.string(), id: v.id("screenLooks") },
+  handler: async (ctx, { key, id }) => {
+    assertDashboardKey(key);
+    const frame = await ctx.db.get(id);
+    const file = frame?.attachmentId ? await ctx.db.get(frame.attachmentId) : null;
+    if (!frame?.path || file?.screenshot?.id !== id || file.removedAt) throw new Error("This screenshot is no longer available.");
+    if (frame.kept) return;
+    if (!file.localPath) throw new Error("This screenshot is no longer available.");
+    await ctx.db.patch(id, { kept: true, expiresAt: undefined });
+    const copies = await ctx.db.query("chatAttachments").withIndex("by_path", q => q.eq("localPath", file.localPath)).collect();
+    for (const copy of copies) {
+      if (copy.screenshot?.id !== id) continue;
+      await ctx.db.patch(copy._id, { screenshot: { ...copy.screenshot, kept: true } });
+      await index(ctx, copy._id, { how: "look", from: "pet", by: "perry" });
+    }
+  },
+});
+
+const PIN_GRACE_MS = 30_000;
+type Disposal = { id: Id<"screenLooks">; path: string };
+
+// Detach in the same transaction that checks the pin. The path stays in the
+// queue until unlink succeeds, even across a crash or a Windows file lock.
+export const detachScreenshots = internalMutation({
+  args: {},
+  handler: async (ctx): Promise<Disposal[]> => {
+    const now = Date.now();
+    const pending: Disposal[] = [];
+    const frames = await ctx.db.query("screenLooks").withIndex("by_capture",
+      q => q.eq("action", "screenshot").eq("kept", undefined).gt("path", "")).collect();
+    for (const frame of frames) {
+      if (!frame.turnId || !frame.path || (frame.expiresAt ?? 0) > now) continue;
+      const turn = await ctx.db.get(frame.turnId);
+      if (frame.status === "done") {
+        if (turn?.status === "running" || turn?.status === "queued") continue;
+        if (turn && (turn.finishedAt ?? frame.createdAt) + PIN_GRACE_MS > now) continue;
+      } else if (frame.createdAt + 60_000 > now) continue; // A reserved upload still in flight.
+      // Only Perry's own flat, UUID-named PNG uploads. Never follow a supplied path.
+      const name = basename(frame.path.replaceAll("\\", "/"));
+      if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\.png$/i.test(name)) continue;
+      const path = join(PATHS.uploads, name);
+      const files = await ctx.db.query("chatAttachments").withIndex("by_path", q => q.eq("localPath", path)).collect();
+      // Earlier versions also uploaded a copy to storage, leaving only originPath.
+      const original = frame.attachmentId ? await ctx.db.get(frame.attachmentId)
+        : (await ctx.db.query("chatAttachments").withIndex("by_message", q =>
+          q.eq("conversationId", frame.conversationId).eq("messageKey", "codex-" + frame.turnId)).collect())
+          .find(file => file.originPath === frame.path || file.localPath === path);
+      if (original && !files.some(file => file._id === original._id)) files.push(original);
+      const shared = files.some(file => file.screenshot ? file.screenshot.id !== frame._id : !file.messageKey.startsWith("codex-"));
+      const library = await ctx.db.query("library").withIndex("by_path", q => q.eq("localPath", path)).first();
+      if (shared || (library && library.how !== "look" && !original)) {
+        // A legacy path also owned by another upload is not ours to delete.
+        // Drop it from the sweep index without touching the owner's file.
+        await ctx.db.patch(frame._id, { path: undefined, parameters: undefined, result: undefined });
+        continue;
+      }
+      if (library) await ctx.runMutation(internal.library.forget, { id: library._id });
+      const screenshot = original?.screenshot ?? { id: frame._id, summary: frame.why, kept: false };
+      for (const file of files) {
+        if (file.libraryId && file.libraryId !== library?._id) await ctx.runMutation(internal.library.forget, { id: file.libraryId });
+        await ctx.db.patch(file._id, {
+          localPath: undefined, originPath: file.originPath ?? path, storageId: undefined, libraryId: undefined,
+          removedAt: file.removedAt ?? now, screenshot,
+        });
+      }
+      // A legacy backend copy can predate Library indexing.
+      if (original?.storageId && !await ctx.db.query("chatAttachments").withIndex("by_storage", q => q.eq("storageId", original.storageId)).first()
+        && !await ctx.db.query("library").withIndex("by_storage", q => q.eq("storageId", original.storageId)).first()) {
+        await ctx.storage.delete(original.storageId);
+      }
+      await ctx.db.patch(frame._id, { parameters: undefined, result: undefined });
+      pending.push({ id: frame._id, path });
+    }
+    return pending;
+  },
+});
+
+export const clearScreenshotPaths = internalMutation({
+  args: { ids: v.array(v.id("screenLooks")) },
+  handler: async (ctx, { ids }) => {
+    for (const id of ids) await ctx.db.patch(id, { path: undefined, expiresAt: undefined });
+  },
+});
+
+export const sweepScreenshots = internalAction({
+  args: {},
+  handler: async (ctx): Promise<void> => {
+    const pending: Disposal[] = await ctx.runMutation(internal.media.detachScreenshots, {});
+    const ids = [];
+    for (const { id, path } of pending) {
+      try {
+        await rm(/*turbopackIgnore: true*/ path, { force: true });
+        ids.push(id);
+      } catch { /* Retry at the next sweep. */ }
+    }
+    if (ids.length) await ctx.runMutation(internal.media.clearScreenshotPaths, { ids });
   },
 });

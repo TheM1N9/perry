@@ -52,7 +52,7 @@ import { StatusIndicator } from "../status-indicator";
 import { ProviderIcon } from "../provider-icon";
 import { PlanChecklist } from "./plan";
 import { PAUSED_TOAST, usePause } from "../pause";
-import type { Attachment } from "./attachments";
+import { AttachmentList, type Attachment } from "./attachments";
 import { NoEngineNote } from "../default-engine";
 import { HealthNotice } from "../health-notice";
 import { ComposerDraft, type ComposerHandle, type DraftHandle, Composer, ComposerNote, MAX_BYTES, MAX_FILES, levelName, type Suggestion } from "./composer";
@@ -1284,6 +1284,7 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
               {shownTimeline.map((entry) => {
                 if ("live" in entry) return <Enter key={entry.key} on={enters(entry.key)}>
                   {chat?.taskPlan && chat.taskPlan.plan.length > 0 && <PlanChecklist steps={chat.taskPlan.plan} active={["queued", "running", "blocked"].includes(chat.taskPlan.status)} running={chat.isRunning && chat.taskPlan.status === "running"} />}
+                  {chat?.screenshot && <AttachmentList attachments={[chat.screenshot]} />}
                   <LiveReply conversationId={selectedId} onContentChange={followLiveReply} workFrom={entry.from}
                     work={liveWork} agents={agentsForWork(agents, liveWork)} approving={here.length > 0} unresponsive={chat?.unresponsive} waitingForSlot={waitingForSlot}
                     since={waitingForSlot ? sentAt : replySince} stage={replyHead?.delivery} engine={engine} />

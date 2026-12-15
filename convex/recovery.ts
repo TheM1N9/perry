@@ -2,7 +2,7 @@ import { streamBody } from "./lib/turn-stream";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { internalMutation, type MutationCtx } from "./_generated/server";
-import { clearedInputs, FINALIZE_LEASE_MS, pickRunner, queueSteer } from "./codex";
+import { forgetScreenSession, clearedInputs, FINALIZE_LEASE_MS, pickRunner, queueSteer } from "./codex";
 import { turnHealth } from "./lib/turn-health";
 import { settleRunSpans } from "./lib/settle-traces";
 import { settleHandoffs } from "./tasks";
@@ -135,6 +135,8 @@ export const sweep = internalMutation({
         }
       }
       if (health.abandon) {
+        if (turn.mediaKey && (await ctx.db.query("screenLooks").withIndex("by_turn", q => q.eq("turnId", turn._id)).collect())
+          .some(frame => frame.path && !frame.kept)) await forgetScreenSession(ctx, turn);
         // What it had written so far is kept, as when the owner stops a turn.
         await ctx.db.patch(turn._id, {
           status: "error",

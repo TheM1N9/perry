@@ -1226,11 +1226,14 @@ export const finishTurn = mutation({
         .withIndex("by_message", (q) => q.eq("conversationId", job.conversationId).eq("messageKey", job.mediaKey!))
         .collect()
       : [];
+    // A resumed native session can replay tool images even after their files disappear.
+    if (shared.some(file => file.screenshot && !file.screenshot.kept)) await forgetScreenSession(ctx, job);
     for (const item of args.media ?? []) {
       const stored = item.storageId ? await ctx.storage.getMetadata(item.storageId) : null;
       const local = item.localPath && ABSOLUTE_PATH.test(item.localPath) ? item.localPath : undefined;
       if (!stored && !local) continue;
-      if (local && shared.some(existing => existing.removedAt && existing.originPath === local)) {
+      if (local && shared.some(existing => (existing.removedAt && existing.originPath === local)
+        || (existing.screenshot && !existing.screenshot.kept && existing.localPath === local))) {
         if (item.storageId && !await ctx.db.query("chatAttachments").withIndex("by_storage", q => q.eq("storageId", item.storageId)).first()
           && !await ctx.db.query("library").withIndex("by_storage", q => q.eq("storageId", item.storageId)).first()) await ctx.storage.delete(item.storageId);
         continue;
@@ -1409,6 +1412,13 @@ export const retryOn = internalMutation({
   },
 });
 
+export async function forgetScreenSession(ctx: MutationCtx, turn: Doc<"codexTurns">) {
+  const chat = await ctx.db.get(turn.conversationId);
+  if (chat && turn.sessionCursor && resumeOf(chat, turn.engine)?.cursor === turn.sessionCursor) {
+    await ctx.db.patch(chat._id, { ...FORGET_SESSION, recallDigest: undefined, projectDigest: undefined, contextFill: undefined, contextWindow: undefined });
+  }
+}
+
 const vTurnFile = v.object({
   delivery: v.optional(vFileDelivery),
   storageId: v.optional(v.id("_storage")),
@@ -1428,7 +1438,7 @@ export const turnFiles = internalQuery({
       .withIndex("by_message", (q) => q.eq("conversationId", args.conversationId).eq("messageKey", args.messageKey))
       .collect();
     // A file deleted from the Library is not sent.
-    return await Promise.all(rows.filter((row) => !row.removedAt).map(async (row) => ({
+    return await Promise.all(rows.filter((row) => !row.removedAt && (!row.screenshot || row.screenshot.kept)).map(async (row) => ({
       storageId: row.storageId, localPath: !row.storageId && row.localPath && await isLocalAttachment(ctx, row) ? row.localPath : undefined,
       fileName: row.fileName, contentType: row.contentType, size: row.size, delivery: row.delivery,
     })));
@@ -1449,7 +1459,7 @@ export const sharedFiles = query({
     const rows = await ctx.db.query("chatAttachments")
       .withIndex("by_message", (q) => q.eq("conversationId", job.conversationId).eq("messageKey", job.mediaKey!))
       .collect();
-    return rows.filter((row) => row.localPath && !row.storageId)
+    return rows.filter((row) => row.localPath && !row.storageId && (!row.screenshot || row.screenshot.kept))
       .map((row) => ({ localPath: row.localPath!, fileName: row.fileName, contentType: row.contentType }));
   },
 });

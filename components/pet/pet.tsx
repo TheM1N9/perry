@@ -915,6 +915,7 @@ function Pet() {
 
   // Stop, pause, a lost turn and the desktop switch all withdraw this ID.
   const desktopId = useQuery(api.screen.pending, window.perryPet ? { key } : "skip");
+  const reservePicture = useMutation(api.screen.reservePicture);
   const fulfilLook = useMutation(api.screen.fulfil);
   useEffect(() => {
     const pet = window.perryPet;
@@ -927,7 +928,7 @@ function Pet() {
         if (!pet.desktop) throw new Error("Restart or update the desktop pet to use this computer.");
         const reply = await pet.desktop(id);
         if (signal.aborted || !reply) return;
-        const kept = reply.image ? await keepPicture(reply.image, signal) : null;
+        const kept = reply.image ? await keepPicture(reply.image, signal, await reservePicture({ key, id })) : null;
         if (signal.aborted) return;
         if (kept && mayRemark("looked")) say("I looked at your screen", undefined, 6000, undefined, { ambient: true });
         await fulfilLook({ key, id, result: reply.result, path: kept?.path });
@@ -939,7 +940,7 @@ function Pet() {
       }
     })();
     return () => { controller.abort(); pet.cancelDesktop?.(id); };
-  }, [desktopId, key, fulfilLook, say, mayRemark]);
+  }, [desktopId, key, fulfilLook, reservePicture, say, mayRemark]);
 
   // The notes page. Listening starting anywhere (its round button, the Listen keys, the dashboard) brings him to it, so
   // the stop is where he looks; the header's Notes button only opens it.

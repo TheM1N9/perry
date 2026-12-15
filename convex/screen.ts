@@ -3,7 +3,9 @@ import { internalMutation, internalQuery, mutation, query, type MutationCtx, typ
 import type { Doc, Id } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
 import { randomUUID } from "node:crypto";
-import { resolve, sep } from "node:path";
+import { join } from "node:path";
+import { hide, savedValues } from "./vault";
+import { scrub } from "./lib/secrets";
 import { assertDashboardKey } from "./lib/auth";
 import { desktopUI, sensitiveAction } from "./lib/desktopSensitivity";
 import { runningPets } from "./todos";
@@ -54,9 +56,14 @@ function supports(pet: Doc<"petPresence">, action: string, namedWindow: boolean)
   return action === "screenshot" ? !namedWindow || pet.desktop.namedWindow : pet.desktop.control;
 }
 
+function clean(value: unknown, values: string[], limit = 100) {
+  if (typeof value !== "string") return undefined;
+  return scrub(hide(value, values)).text.replace(/\s+/g, " ").trim().slice(0, limit) || undefined;
+}
+
 /** Record the step here, including denials, independently of an engine's optional trace. */
 export const begin = internalMutation({
-  args: { ...chatArgs, action: v.string(), namedWindow: v.boolean() },
+  args: { ...chatArgs, action: v.string(), app: v.optional(v.string()), target: v.optional(v.string()), namedWindow: v.boolean() },
   handler: async (ctx, args) => {
     const { revision, runId, generation, paused, needsRead } = await allowed(ctx, args);
     if (needsRead && !reads(args.action)) throw new Error(tookOver);
@@ -70,7 +77,10 @@ export const begin = internalMutation({
       : "Desktop control is turned off on that computer. Only screenshots are available.");
     const run = await ctx.db.get(runId);
     if (run?.status !== "running") throw new Error("This run has ended.");
+    const values = await savedValues(ctx);
+    const app = clean(args.app, values);
     const span = await ctx.db.insert("runSpans", {
+      desktop: { app, target: clean(args.target, values) ?? (args.namedWindow ? "Window" : app ?? "Screen") },
       runId, kind: "mcpToolCall", name: args.action, callId: "desktop:" + randomUUID(), status: "running", startedAt: Date.now(),
     });
     await ctx.db.patch(runId, { toolCalls: [...(run.toolCalls ?? []), args.action] });
@@ -104,8 +114,13 @@ export const ask = internalMutation({
     const reading = pet.desktopUI;
     const description = sensitiveAction(args.action, params, args.why,
       reading?.turnId === args.turnId && reading.revision === args.revision ? reading : undefined);
-    const countdown = seconds && description ? { seconds, description } : undefined;
-    return await ctx.db.insert("screenLooks", { ...args, countdown, teach, device: pet.device, which: params.app || params.which === "window" ? "window" : "screen", status: "asked", createdAt: Date.now() });
+    const values = await savedValues(ctx);
+    const countdown = seconds && description ? { seconds, description: clean(description, values, 200) ?? "Desktop action" } : undefined;
+    return await ctx.db.insert("screenLooks", {
+      ...args, countdown, teach, device: pet.device, why: clean(args.why, values) ?? "Desktop task",
+      name: clean(params.target, values) ?? clean(params.app, values),
+      which: params.app || params.which === "window" ? "window" : "screen", status: "asked", createdAt: Date.now(),
+    });
   },
 });
 
@@ -145,7 +160,12 @@ export const finish = internalMutation({
     const span = await ctx.db.get(args.span);
     if (span?.status === "running") {
       const endedAt = Date.now();
-      await ctx.db.patch(span._id, { status: args.status, endedAt, durationMs: endedAt - span.startedAt });
+      const result = JSON.parse(row?.result ?? "{}");
+      const values = await savedValues(ctx);
+      const app = span.desktop?.app ?? clean(result?.app, values);
+      const target = row?.name ?? clean(result?.name, values) ?? span.desktop?.target;
+      await ctx.db.patch(span._id, { status: args.status, endedAt, durationMs: endedAt - span.startedAt,
+        ...(target ? { desktop: { app, target } } : {}) });
     }
   },
 });
@@ -210,6 +230,22 @@ export const countdown = mutation({
   },
 });
 
+// Reserve before the upload. Even if the pet disappears before fulfil, the sweep
+// knows the file. A paired pet cannot nominate an owner's upload for deletion.
+export const reservePicture = mutation({
+  args: { ...petArgs, id },
+  handler: async (ctx, args) => {
+    assertDashboardKey(args.key);
+    const row = await ctx.db.get(args.id);
+    if (!row || row.device !== args.device || !row.claimed || row.action !== "screenshot" || row.status !== "asked" || row.path || !await active(ctx, row)) {
+      throw new Error("This screenshot request has ended.");
+    }
+    const uploadId = randomUUID();
+    await ctx.db.patch(row._id, { path: join(PATHS.uploads, uploadId + ".png") });
+    return uploadId;
+  },
+});
+
 // A claimed action anchors the pet to one turn between tool calls. The individual
 // request can be finished, but its device, turn and access revision must still match.
 async function controlling(ctx: QueryCtx, args: { key: string; device?: Id<"petDevices">; id: Id<"screenLooks"> }) {
@@ -256,12 +292,21 @@ export const fulfil = mutation({
       return;
     }
     if (!row.claimed || !args.result || args.result.length > 100_000 || (row.action === "screenshot") !== Boolean(args.path)) throw new Error("Invalid desktop result.");
-    if (args.path && (!resolve(args.path).startsWith(resolve(PATHS.uploads) + sep) || !args.path.endsWith(".png"))) throw new Error("Only a screenshot in Perry's uploads folder can be shared.");
+    const result = JSON.parse(args.result);
+    if (args.path) {
+      if (!row.turnId || args.path !== row.path) throw new Error("This file was not reserved for this screenshot.");
+      const values = await savedValues(ctx);
+      const summary = [...new Set([clean(result?.app, values), clean(result?.name, values), row.name, row.why].filter(Boolean))].join(", ").slice(0, 200);
+      const retention = (await ctx.db.query("installation").first())?.screenshotRetention;
+      const kept = retention === "keep";
+      await ctx.runMutation(internal.media.shareFromTurn, { turnId: row.turnId, path: args.path, screenshot: { id: row._id, summary, kept } });
+      await ctx.db.patch(row._id, { kept: kept || undefined, expiresAt: retention === "day" ? Date.now() + 86_400_000 : undefined });
+    }
     if (row.action === "read_ui" && row.turnId && row.revision !== undefined) {
       const pet = (await runningPets(ctx)).find(p => p.device === row.device);
       if (pet) await ctx.db.patch(pet._id, { desktopUI: desktopUI(args.result, row.turnId, row.revision) });
     }
-    await ctx.db.patch(row._id, { status: "done", path: args.path, result: args.result });
+    await ctx.db.patch(row._id, { status: "done", result: args.result });
   },
 });
 

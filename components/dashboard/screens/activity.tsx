@@ -219,6 +219,7 @@ function Trace({ run }: { run: RunView }) {
   return (
     <ol className="space-y-1" aria-label="Trace">
       {spans.map((span) => {
+        const label = span.desktop ? [span.name, span.desktop.app, span.desktop.target, new Date(span.startedAt).toLocaleTimeString()].filter(Boolean).join(" · ") : span.name;
         const left = percent(span.startedAt - origin);
         const width = Math.max(0.8, Math.min(100 - left, percent(span.durationMs ?? Date.now() - span.startedAt)));
         const bar = span.status === "error" ? "bg-destructive" : span.status === "declined" ? "bg-warning" : span.status === "running" ? "bg-primary motion-safe:animate-pulse" : "bg-primary/70";
@@ -226,9 +227,9 @@ function Trace({ run }: { run: RunView }) {
           <li key={span.id}>
             <Collapsible disabled={!span.input && !span.output}>
               <CollapsibleTrigger className="group grid w-full grid-cols-[minmax(0,14rem)_1fr_4.5rem] items-center gap-3 rounded-md px-1 py-1 text-left text-xs outline-none enabled:cursor-pointer enabled:hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50">
-                <span className="flex min-w-0 items-center gap-1.5" title={span.name}>
+                <span className="flex min-w-0 items-center gap-1.5" title={label}>
                   <span className="shrink-0 rounded bg-muted px-1 font-mono text-2xs text-muted-foreground uppercase">{SPAN_KINDS[span.kind]}</span>
-                  <span className="truncate">{span.name}</span>
+                  <span className="truncate">{label}</span>
                 </span>
                 <span className="relative h-1.5 rounded-full bg-muted" aria-hidden><span className={cn("absolute inset-y-0 rounded-full", bar)} style={{ left: `${left}%`, width: `${width}%` }} /></span>
                 <span className="nums text-right text-muted-foreground">
