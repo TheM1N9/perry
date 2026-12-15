@@ -101,6 +101,7 @@ type Bridge = VoiceBridge & MeetingBridge & {
   setNotesFlush?: (id: string, flush: () => Promise<unknown>) => () => void;
   /** Showing him the screen (pet/look.js): a picture now, for the owner (`byOwner`) or for Perry; one taken with the Look hotkey; which keys that is on. Absent in a pet window from before. */
   desktopSupport?: { control: boolean; namedWindow: boolean };
+  desktopPoint?: boolean;
   desktop?: (id: string) => Promise<{ result: string; image?: string } | null>;
   cancelDesktop?: (id: string) => void;
   look?: (byOwner?: boolean) => Promise<TakenShot>;
@@ -1299,7 +1300,9 @@ function Pet() {
 const standing = (state: HotkeyState) => ({ ...(state.hotkey ? { hotkey: state.hotkey } : {}), ...(state.error ? { error: state.error } : {}) });
 const reported = (talk: HotkeyState, look: HotkeyState, listen: HotkeyState, paste: HotkeyState) => {
   const { hotkey, error } = standing(talk);
-  return { desktop: window.perryPet?.desktopSupport, ...(hotkey ? { hotkey } : {}), ...(error ? { hotkeyError: error } : {}), ...(talk.hold ? { hotkeyHold: talk.hold } : {}), keys: { look: standing(look), listen: standing(listen), paste: standing(paste) } };
+  const support = window.perryPet?.desktopSupport;
+  const desktop = support && window.perryPet?.desktopPoint ? { ...support, point: true } : support;
+  return { desktop, ...(hotkey ? { hotkey } : {}), ...(error ? { hotkeyError: error } : {}), ...(talk.hold ? { hotkeyHold: talk.hold } : {}), keys: { look: standing(look), listen: standing(listen), paste: standing(paste) } };
 };
 
 /** A line or two of a reply, for a bubble: its start, or while it is being written, its end. */
