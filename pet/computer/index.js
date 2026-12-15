@@ -6,6 +6,8 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { systemPreferences } from "electron";
 import { MAC_APP } from "../look.js";
+import { showCountdown } from "./countdown.js";
+import { desktopSession } from "./session.js";
 
 const run = promisify(execFile);
 const folder = dirname(fileURLToPath(import.meta.url)).replace(/app\.asar([/\\])/, "app.asar.unpacked$1");
@@ -65,63 +67,35 @@ export function computer(home, call, shoot) {
   const flags = [];
   if (control) flags.push("--perry-desktop-control");
   if (namedWindow) flags.push("--perry-named-window");
-  let current;
-  function stop(id) {
-    if (current && (!id || current.id === id)) current.controller.abort();
-  }
-  async function perform(id) {
-    if (typeof id !== "string" || !id || id.length > 200) throw new Error("Invalid request.");
-    stop();
-    const controller = new AbortController();
-    current = { id, controller };
-    const signal = controller.signal;
-    const deadline = setTimeout(() => controller.abort(), 29000);
-    let timer;
-    try {
-      const request = await call("screen:claim", { id }, signal);
-      if (!request || signal.aborted) return null;
-      // The live subscription normally cancels immediately. Fail closed if the pet loses its server mid-action.
-      const verify = async () => {
-        try {
-          if (await call("screen:pending", {}, AbortSignal.any([signal, AbortSignal.timeout(1200)])) !== id) return controller.abort();
-          if (!signal.aborted) timer = setTimeout(verify, 300);
-        } catch { controller.abort(); }
-      };
-      timer = setTimeout(verify, 300);
-      // macOS 13 predates SCScreenshotManager. Keep Electron capture there and on non-opted-in PCs.
-      if (request.action === "screenshot" && !namedWindow) {
-        if (request.app) throw new Error("Named window capture is unavailable on this computer.");
-        const shot = await shoot(false, true);
-        signal.throwIfAborted();
-        const picture = shot[request.which];
-        if (!picture) throw new Error(shot.error ?? "No matching picture.");
-        const { image, name, bounds, width, height, scaleFactor } = picture;
-        if (control && (!bounds || !Number.isFinite(bounds.x) || !Number.isFinite(bounds.y) || !(bounds.width > 0 && bounds.height > 0))) {
-          throw new Error("Could not locate the picture on the desktop. Use read_ui to check positions before clicking.");
-        }
-        return { image, result: JSON.stringify({ name, bounds, width, height, scaleFactor }) };
+  async function dispatch(request, signal) {
+    // macOS 13 predates SCScreenshotManager. Keep Electron capture there and on non-opted-in PCs.
+    if (request.action === "screenshot" && !namedWindow) {
+      if (request.app) throw new Error("Named window capture is unavailable on this computer.");
+      const shot = await shoot(false, true);
+      signal.throwIfAborted();
+      const picture = shot[request.which];
+      if (!picture) throw new Error(shot.error ?? "No matching picture.");
+      const { image, name, bounds, width, height, scaleFactor } = picture;
+      if (control && (!bounds || !Number.isFinite(bounds.x) || !Number.isFinite(bounds.y) || !(bounds.width > 0 && bounds.height > 0))) {
+        throw new Error("Could not locate the picture on the desktop. Use read_ui to check positions before clicking.");
       }
-      if (!control) throw new Error("Desktop control on this platform is experimental and turned off.");
-      if (mac) {
-        if (request.action === "screenshot" && systemPreferences.getMediaAccessStatus("screen") !== "granted") {
-          throw new Error("Allow " + MAC_APP + " in System Settings → Privacy & Security → Screen & System Audio Recording, then restart Perry.");
-        }
-        if (!["screenshot", "open_app"].includes(request.action) && !systemPreferences.isTrustedAccessibilityClient(false)) {
-          throw new Error("Allow " + MAC_APP + " in System Settings → Privacy & Security → Accessibility to read controls, click, type and scroll.");
-        }
-        const program = await macHelper(home, signal);
-        signal.throwIfAborted();
-        return await native(program, [], request, signal);
-      }
-      if (process.platform === "linux") return await native("/usr/bin/python3", [join(folder, "linux.py")], request, signal);
-      if (process.platform === "win32") return await native(join(folder, "windows", "publish", "PerryComputer.exe"), [], request, signal);
-      throw new Error("Unsupported desktop.");
-    } finally {
-      clearTimeout(deadline);
-      clearTimeout(timer);
-      controller.abort();
-      if (current?.controller === controller) current = null;
+      return { image, result: JSON.stringify({ name, bounds, width, height, scaleFactor }) };
     }
+    if (!control) throw new Error("Desktop control on this platform is experimental and turned off.");
+    if (mac) {
+      if (request.action === "screenshot" && systemPreferences.getMediaAccessStatus("screen") !== "granted") {
+        throw new Error("Allow " + MAC_APP + " in System Settings → Privacy & Security → Screen & System Audio Recording, then restart Perry.");
+      }
+      if (!["screenshot", "open_app"].includes(request.action) && !systemPreferences.isTrustedAccessibilityClient(false)) {
+        throw new Error("Allow " + MAC_APP + " in System Settings → Privacy & Security → Accessibility to read controls, click, type and scroll.");
+      }
+      const program = await macHelper(home, signal);
+      signal.throwIfAborted();
+      return await native(program, [], request, signal);
+    }
+    if (process.platform === "linux") return await native("/usr/bin/python3", [join(folder, "linux.py")], request, signal);
+    if (process.platform === "win32") return await native(join(folder, "windows", "publish", "PerryComputer.exe"), [], request, signal);
+    throw new Error("Unsupported desktop.");
   }
-  return { flags, stop, perform };
+  return { flags, ...desktopSession(call, showCountdown, dispatch) };
 }

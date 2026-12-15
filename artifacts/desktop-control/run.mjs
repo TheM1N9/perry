@@ -1,6 +1,7 @@
 // Authenticated turn -> MCP -> approvals -> pet queue -> result. No real OS input.
+import { countdownReplay } from "./countdown.mjs";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -142,6 +143,7 @@ try {
   assert.equal(await pending(), null);
   results.push("revoked during approval");
   rt.store.patch(chat, { access: "full" });
+  await countdownReplay({ call, rpc, key, chat, other, store: rt.store, until, pending, results });
   for (const reason of ["disconnect", "downgrade", "switch", "stop"]) {
     const controller = new AbortController();
     const reply = rpc("type", { app: "Fixture", text: "do not type" }, controller.signal);
@@ -168,6 +170,14 @@ try {
     assert.equal(await call("screen:claim", { key, id }), null);
     results.push(reason);
   }
+  // A cancelled countdown must not lose the cleanup record of an earlier frame.
+  assert.ok(existsSync(picture));
+  await call("codex:finishTurn", { token, id: turn, stopped: true });
+  rt.store.patch(turn, { finishedAt: Date.now() - 61_000 });
+  await call("media:sweepScreenshots", {});
+  assert.ok(!existsSync(picture));
+  assert.ok(rt.store.all("screenLooks").every(row => !row.path && !row.countdown));
+  results.push("stopped turn cleaned up after countdown cancellation");
   console.log(results);
   const { retention } = await import("./retention.mjs");
   await retention({ out, home, key, token, database, restart, call, pending, capture, pixel, until, runtime: () => rt });
