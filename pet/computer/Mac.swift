@@ -166,6 +166,48 @@ func input(_ request: Request, deliver: ([CGEvent]) throws -> Void) throws {
 }
 
 #if !PERRY_FIXTURE
+// Listen without swallowing or recording input. Only one-byte signals cross
+// the pipe. The parent keeps stdin open for the lifetime of the turn.
+private let perryTag: Int64 = 0x5045525259
+
+private func watch() {
+    // Use a passive tap with existing Input Monitoring. Otherwise use the same
+    // Accessibility-authorized tap as the pet's voice shortcut, passing every
+    // event through unchanged. Never request another permission here.
+    guard AXIsProcessTrusted() else { return }
+    let options: CGEventTapOptions = CGPreflightListenEventAccess() ? .listenOnly : .defaultTap
+    guard fcntl(STDOUT_FILENO, F_SETFL, O_NONBLOCK) != -1 else { return }
+    let types: [CGEventType] = [.mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown,
+                                .leftMouseDragged, .rightMouseDragged, .otherMouseDragged,
+                                .scrollWheel, .keyDown, .flagsChanged]
+    let mask = types.reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
+    guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
+        options: options, eventsOfInterest: mask, callback: { _, type, event, _ in
+            if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+                CFRunLoopStop(CFRunLoopGetCurrent())
+            } else if event.getIntegerValueField(.eventSourceUserData) != perryTag {
+                let escape = type == .keyDown && event.getIntegerValueField(.keyboardEventKeycode) == 53
+                    && event.getIntegerValueField(.keyboardEventAutorepeat) == 0
+                var byte: UInt8 = escape ? 69 : (type == .mouseMoved ? 77 : 73) // E, M or I
+                if write(STDOUT_FILENO, &byte, 1) != 1 { CFRunLoopStop(CFRunLoopGetCurrent()) }
+            }
+            return Unmanaged.passUnretained(event)
+        }, userInfo: nil) else { return }
+    let loop = CFRunLoopGetCurrent()
+    let source = CFMachPortCreateRunLoopSource(nil, tap, 0)
+    CFRunLoopAddSource(loop, source, .commonModes)
+    FileHandle.standardInput.readabilityHandler = { pipe in
+        if pipe.availableData.isEmpty { CFRunLoopStop(loop) }
+    }
+    defer {
+        FileHandle.standardInput.readabilityHandler = nil
+        CFRunLoopRemoveSource(loop, source, .commonModes)
+        CFMachPortInvalidate(tap)
+    }
+    FileHandle.standardOutput.write(Data([82])) // ready
+    CFRunLoopRun()
+}
+
 @main
 struct Computer {
     @MainActor static func activate(_ app: NSRunningApplication) async throws {
@@ -229,13 +271,17 @@ struct Computer {
                   AXUIElementGetPid(front as! AXUIElement, &owner) == .success, owner == pid else {
                 throw Failure("The active app changed. Check the result before retrying.")
             }
-            for event in events { event.postToPid(pid) }
+            for event in events {
+                event.setIntegerValueField(.eventSourceUserData, value: perryTag)
+                event.postToPid(pid)
+            }
             if r.action == "type" { usleep(5000) }
         }
         return ["ok": true]
     }
 
     static func main() async {
+        if CommandLine.arguments.dropFirst().first == "--watch" { watch(); return }
         do {
             let request = try JSONDecoder().decode(Request.self, from: FileHandle.standardInput.readDataToEndOfFile())
             let response = try await perform(request)

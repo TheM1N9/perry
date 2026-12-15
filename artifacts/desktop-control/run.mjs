@@ -1,5 +1,6 @@
 // Authenticated turn -> MCP -> approvals -> pet queue -> result. No real OS input.
 import assert from "node:assert/strict";
+import { takeover } from "./takeover.mjs";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -34,19 +35,24 @@ try {
   rt.store.insert("runners", { name: "Fixture", token, createdAt: Date.now(), lastSeenAt: Date.now(), engines: [{ kind: "codex", installed: true, signedIn: true, auth: {}, models: [], updatedAt: Date.now() }] });
   await call("todos:presence", { key, desktop: { control: false, namedWindow: false }, idleSeconds: 0 });
   const other = rt.store.insert("petDevices", { name: "Other pet" });
-  const chat = await call("dashboard:createChat", { key });
-  const runId = await call("runs:start", { conversationId: chat, prompt: "Verify desktop policy" });
-  const turn = await call("codex:enqueueTurn", { conversationId: chat, runId, engine: "codex", prompt: "Verify desktop policy", instructions: "Synthetic fixture only", policy: "queue" });
-  const { mcpGrant } = await call("codex:claimTurn", { token, id: turn });
-  const rpc = async (name, args, signal) => {
-    const response = await rt.runHttp("/mcp", new Request("http://127.0.0.1:48689/mcp", {
-      method: "POST", signal, headers: { authorization: "Bearer " + token, "x-perry-turn": turn, "x-perry-grant": mcpGrant },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: name ? "tools/call" : "tools/list", params: { name, arguments: { why: "Verify fixture", ...args } } }),
-    }));
-    const json = await response.json();
-    assert.ok(json.result, JSON.stringify(json));
-    return json.result;
-  };
+  async function newTurn() {
+    const chat = await call("dashboard:createChat", { key });
+    const runId = await call("runs:start", { conversationId: chat, prompt: "Verify desktop policy" });
+    const turn = await call("codex:enqueueTurn", { conversationId: chat, runId, engine: "codex", prompt: "Verify desktop policy", instructions: "Synthetic fixture only", policy: "queue" });
+    const { mcpGrant } = await call("codex:claimTurn", { token, id: turn });
+    const rpc = async (name, args, signal) => {
+      const response = await rt.runHttp("/mcp", new Request("http://127.0.0.1:48689/mcp", {
+        method: "POST", signal, headers: { authorization: "Bearer " + token, "x-perry-turn": turn, "x-perry-grant": mcpGrant },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: name ? "tools/call" : "tools/list", params: { name, arguments: { why: "Verify fixture", ...args } } }),
+      }));
+      const json = await response.json();
+      assert.ok(json.result, JSON.stringify(json));
+      return json.result;
+    };
+    rt.store.patch(chat, { access: "full" });
+    return { turn, chat, rpc, runId };
+  }
+  const { turn, chat, rpc, runId } = await newTurn();
   const tools = (await rpc()).tools.map(t => t.name);
   const actions = { screenshot: { which: "window" }, read_ui: {}, click: { x: 10, y: 20 }, type: { text: "Hello" }, key: { key: "cmd+a" }, scroll: { x: 10, y: 20, lines: 2 }, open_app: {} };
   rt.store.patch(chat, { access: "supervised" });
@@ -154,6 +160,7 @@ try {
     assert.equal(await call("screen:claim", { key, id }), null);
     results.push(reason);
   }
+  await takeover({ call, key, other, newTurn, store: rt.store, until, pending, results });
   console.log(results);
 } finally {
   sql.close();

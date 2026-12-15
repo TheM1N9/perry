@@ -176,7 +176,8 @@ static class Computer {
         return new { ok = true };
     }
 
-    static async Task Main() {
+    static async Task Main(string[] args) {
+        if (args is ["--watch"]) { OwnerInput.Watch(); return; }
         try {
             SetProcessDpiAwarenessContext(-4);
             var r = JsonSerializer.Deserialize<Request>(Console.OpenStandardInput())!;

@@ -638,6 +638,7 @@ export default defineSchema({
    * With pets on several computers, the one the owner was last at is asked.
    */
   screenLooks: defineTable({
+    generation: v.optional(v.number()),
     turnId: v.optional(v.id("codexTurns")),
     revision: v.optional(v.number()),
     approvalId: v.optional(v.id("approvals")),
@@ -2217,6 +2218,8 @@ export default defineSchema({
 
   /** Subscription turns are queued for the owner's outbound local runner. */
   codexTurns: defineTable({
+    /** Each owner takeover invalidates earlier desktop requests and approvals, even after Resume. */
+    desktopTakeover: v.optional(v.object({ generation: v.number(), paused: v.boolean(), needsRead: v.boolean() })),
     whatsappProgress: v.optional(v.object({ at: v.number(), callId: v.string(), hash: v.string(), count: v.number() })),
     deliverySeenAt: v.optional(v.number()),
     deliveryNoticeAt: v.optional(v.number()),

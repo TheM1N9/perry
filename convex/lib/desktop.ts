@@ -24,12 +24,21 @@ async function perform(ctx: ToolCtx, action: Action, input: { why: string }): Pr
   if (!conversationId || !turnId || ctx.fromJob || ctx.readOnly) return { error: "Desktop actions require a live owner chat." };
   signal?.throwIfAborted();
   const target = await ctx.runMutation(internal.screen.begin, { conversationId, turnId, action, namedWindow: action === "screenshot" && "app" in input && Boolean(input.app) });
+  const check = () => ctx.runQuery(internal.screen.check, { conversationId, turnId, revision: target.revision, generation: target.generation });
   const { why, ...parameters } = input;
   let outcome: "ok" | "declined" | "error" = "error";
   let pending: Id<"approvals"> | undefined;
   let id: Id<"screenLooks"> | undefined;
   try {
     signal?.throwIfAborted();
+    // A read requested after takeover can wait here. Never queue input for automatic replay.
+    if (target.paused) {
+      const deadline = Date.now() + 5 * 60_000;
+      while ((await check()).paused) {
+        if (Date.now() >= deadline) return { error: "The owner has not resumed desktop control. Ask before continuing." };
+        await delay(250, undefined, { signal });
+      }
+    }
     const approval = await ctx.runMutation(internal.approvals.askForBrowser, {
       conversationId, turnId, explicit: true, desktop: true,
       title: title[action] + " on " + target.name,
@@ -40,7 +49,7 @@ async function perform(ctx: ToolCtx, action: Action, input: { why: string }): Pr
     while (status === "pending") {
       await delay(500, undefined, { signal });
       status = await ctx.runMutation(internal.approvals.decisionOf, { id: approval.id });
-      await ctx.runQuery(internal.screen.check, { conversationId, turnId, revision: target.revision });
+      await check();
     }
     pending = undefined;
     if (status !== "approved" && status !== "auto") {
@@ -50,7 +59,7 @@ async function perform(ctx: ToolCtx, action: Action, input: { why: string }): Pr
     signal?.throwIfAborted();
     const until = Date.now() + LOOK_WAIT_MS;
     const request = await ctx.runMutation(internal.screen.ask, {
-      conversationId, turnId, revision: target.revision, presence: target.presence, device: target.device, approvalId: approval.id,
+      conversationId, turnId, revision: target.revision, generation: target.generation, presence: target.presence, device: target.device, approvalId: approval.id,
       action, why, parameters: JSON.stringify(parameters),
     });
     id = request;

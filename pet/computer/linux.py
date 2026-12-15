@@ -60,6 +60,43 @@ def check_target(r):
         raise ValueError("Point is outside the requested window.")
 
 
+def watch():
+    # XI2.1 supplies the physical source id on raw events, including those
+    # delivered while another window owns a grab. Ignore the XTest slaves.
+    import select
+    import struct
+
+    from Xlib import display
+    from Xlib.ext import ge
+    from Xlib.ext import xinput as xi
+    d = display.Display()
+    try:
+        opcode = d.query_extension(xi.extname).major_opcode
+        version = xi.XIQueryVersion(display=d.display, opcode=opcode, major_version=2, minor_version=1)
+        if (version.major_version, version.minor_version) < (2, 1):
+            raise ValueError("Owner input detection requires XInput 2.1.")
+        synthetic = {dev.deviceid for dev in d.xinput_query_device(xi.AllDevices).devices
+                     if "XTEST" in dev.name.upper()}
+        escape = d.keysym_to_keycode(0xff1b)
+        mask = xi.RawMotionMask | xi.RawButtonPressMask | xi.RawKeyPressMask
+        d.screen().root.xinput_select_events([(xi.AllMasterDevices, mask)])
+        d.sync()
+        print("R", end="", flush=True)
+        while True:
+            if not d.pending_events() and sys.stdin in select.select([d, sys.stdin], [], [])[0]:
+                return
+            event = d.next_event()
+            if event.type != ge.GenericEventCode or event.extension != opcode:
+                continue
+            # python-xlib leaves the raw event body (after the GE header) as bytes.
+            detail, source, flags = struct.unpack_from("=6xIH2xI", event.data)
+            if source not in synthetic:
+                esc = event.evtype == xi.RawKeyPress and detail == escape and not flags & xi.KeyRepeat
+                print("E" if esc else "M" if event.evtype == xi.RawMotion else "I", end="", flush=True)
+    finally:
+        d.close()
+
+
 def x11(r):
     from Xlib import X, display
     from Xlib.ext import xtest
@@ -223,6 +260,9 @@ def perform(r):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--watch"]:
+        watch()
+        sys.exit()
     try:
         print(json.dumps(perform(json.load(sys.stdin))))
     except Exception as error:

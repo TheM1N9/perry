@@ -16,3 +16,10 @@ The separate macOS fixture excludes the posting code at compile time. It constru
 xcrun swiftc -parse-as-library -D PERRY_FIXTURE pet/computer/Mac.swift artifacts/desktop-control/Window.swift -o "$OUT/window"
 "$OUT/window" "$OUT/window.png" > "$OUT/fixture.json"
 ```
+
+The same replay drives the production desktop runner with a fake input source,
+fake panel and a recording dispatcher. It never imports Electron or invokes
+any native helper. Check `desktop.json` for the elapsed time to pause and the
+dispatch order. Failures include an extra action while paused, replaying an old
+approval, accepting a failed read as fresh, losing the second Escape between
+steps, stopping a different turn, or leaving a watcher or window after exit.

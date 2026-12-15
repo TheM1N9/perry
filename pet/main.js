@@ -632,7 +632,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     return shot;
   };
 
-  const desktopActions = computer(HOME, callBackend, shoot);
+  const desktopActions = computer(HOME, callBackend, shoot, liveWindow);
 
   /** A picture of the window the owner is in and of the screen, into his chat to ask about; he comes up, ready for the question. */
   const lookNow = async () => {
@@ -1434,7 +1434,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       if (!fromPet(event) || !await callBackend("screen:getSetting", {}).catch(() => false)) return { error: "Screen access is off." };
       return await shoot(byOwner === true);
     });
-    look = lookKey(() => void lookNow());
+    look = lookKey(() => { if (!desktopActions.stopTurn()) void lookNow(); });
     ipcMain.handle("pet:set-look-hotkey", (_event, accelerator) => {
       if (typeof accelerator === "string") {
         const result = look.change(accelerator);

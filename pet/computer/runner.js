@@ -1,0 +1,153 @@
+// One watcher for the whole controlling turn, including gaps between MCP calls.
+// The action's AbortController is shorter lived: a renderer can withdraw one ID.
+export function desktopRunner({ call, dispatch, watch, panel }) {
+  let current, session, stoppedTurn;
+
+  function end(task) {
+    if (session !== task) return;
+    session = null;
+    clearTimeout(task.timer);
+    clearTimeout(task.resumeTimer);
+    task.controller.abort();
+    if (current?.turnId === task.turnId) current.controller.abort();
+  }
+
+  function stop(id) {
+    if (current && (!id || current.id === id)) current.controller.abort();
+    if (!id && session) {
+      // Don't leave a paused tool waiting for a window that no longer exists.
+      if (session.paused) stopTurn();
+      else end(session);
+    }
+  }
+
+  function stopTurn() {
+    const task = session;
+    if (!task) return false;
+    // Tear down now, even if the server is unreachable. Remember the stopped
+    // turn locally so a reconnect cannot dispatch a late step for it.
+    stoppedTurn = task.turnId;
+    end(task);
+    void call("screen:takeover", { id: task.id, command: "stop" }, AbortSignal.timeout(4000))
+      .catch(() => { /* Local stop still holds if the connection was lost. */ });
+    return true;
+  }
+
+  function start(id, turnId) {
+    const task = { id, turnId, controller: new AbortController(), paused: false, changes: Promise.resolve() };
+    session = task;
+    const { signal } = task.controller;
+    let lastEscape = -Infinity;
+    const verify = async () => {
+      try {
+        const live = await call("screen:controllingTurn", { id }, AbortSignal.any([signal, AbortSignal.timeout(3000)]));
+        if (!live) return end(task);
+        if (!signal.aborted) task.timer = setTimeout(verify, 1000);
+      } catch { stopThis(); }
+    };
+    const stopThis = () => { if (session === task) stopTurn(); };
+    // Never wait for a server round trip to close the local dispatch gate.
+    const change = paused => {
+      if (signal.aborted || task.paused === paused) return;
+      task.paused = paused;
+      if (paused) current?.controller.abort();
+      controls.update(paused);
+      const command = paused ? "pause" : "resume";
+      task.changes = task.changes.then(async () => {
+        if (signal.aborted) return;
+        if (!await call("screen:takeover", { id, command }, AbortSignal.any([signal, AbortSignal.timeout(4000)]))) end(task);
+      }).catch(stopThis);
+    };
+    // Keep the gate closed until the pointer settles after the Resume click.
+    // A new click or key cancels Resume. Never ignore movement while acting.
+    const resume = () => {
+      if (signal.aborted || !task.paused) return;
+      clearTimeout(task.resumeTimer);
+      task.resumeTimer = setTimeout(() => {
+        task.resumeTimer = null;
+        change(false);
+      }, 300);
+    };
+    const input = event => {
+      if (task.resumeTimer) {
+        if (event === "movement") return resume();
+        clearTimeout(task.resumeTimer);
+        task.resumeTimer = null;
+      }
+      if (event === "escape") {
+        const now = performance.now();
+        if (now - lastEscape <= 600) return stopThis();
+        lastEscape = now;
+      }
+      change(true);
+    };
+    task.timer = setTimeout(verify, 1000);
+    let controls;
+    task.ready = (async () => {
+      const deadline = setTimeout(stopThis, 28000);
+      try {
+        controls = panel(signal, resume, stopThis);
+        await Promise.all([controls.ready, watch(signal, input, stopThis)]);
+        signal.throwIfAborted();
+      } catch (error) {
+        end(task);
+        throw error;
+      } finally {
+        clearTimeout(deadline);
+      }
+    })();
+    return task;
+  }
+
+  async function perform(id) {
+    if (typeof id !== "string" || !id || id.length > 200) throw new Error("Invalid request.");
+    current?.controller.abort();
+    const controller = new AbortController();
+    const step = current = { id, controller };
+    const signal = controller.signal;
+    const deadline = setTimeout(() => controller.abort(), 29000);
+    let timer;
+    try {
+      const request = await call("screen:claim", { id }, signal);
+      if (!request || signal.aborted) return null;
+      const { turnId, ...action } = request;
+      step.turnId = turnId;
+      // The live subscription normally cancels immediately. Fail closed if the pet loses its server mid-action.
+      const verify = async () => {
+        try {
+          if (await call("screen:pending", {}, AbortSignal.any([signal, AbortSignal.timeout(1200)])) !== id) return controller.abort();
+          if (!signal.aborted) timer = setTimeout(verify, 300);
+        } catch { controller.abort(); }
+      };
+      timer = setTimeout(verify, 300);
+      if (session && session.turnId !== turnId) {
+        const previous = session;
+        if (await call("screen:controllingTurn", { id: previous.id }, signal)) throw new Error("Another chat is controlling this computer.");
+        end(previous);
+      }
+      signal.throwIfAborted();
+      if (turnId && turnId === stoppedTurn) throw new Error("The owner stopped desktop control.");
+      const controls = !["read_ui", "screenshot"].includes(action.action);
+      if (controls && !turnId) throw new Error("Update Perry to enable desktop takeover.");
+      const task = session ?? (controls ? start(id, turnId) : null);
+      if (task) {
+        await task.ready;
+        await task.changes;
+        if (task.paused) throw new Error("The owner took over. Check the screen after Resume.");
+        // The claim can predate watcher startup or a quick pause/resume.
+        if (await call("screen:pending", {}, signal) !== id) return null;
+      }
+      signal.throwIfAborted();
+      return await dispatch(action, signal);
+    } catch (error) {
+      if (session?.paused) throw new Error("The owner took over. Call read_ui or screenshot to wait for Resume.");
+      throw error;
+    } finally {
+      clearTimeout(deadline);
+      clearTimeout(timer);
+      controller.abort();
+      if (current === step) current = null;
+    }
+  }
+  return { stop, stopTurn, perform };
+}

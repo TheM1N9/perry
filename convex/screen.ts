@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 import { internalMutation, internalQuery, mutation, query, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
+import { internal } from "./_generated/api";
 import { randomUUID } from "node:crypto";
 import { resolve, sep } from "node:path";
 import { assertDashboardKey } from "./lib/auth";
@@ -12,6 +13,9 @@ export const LOOK_WAIT_MS = 30_000;
 const chatArgs = { conversationId: v.id("conversations"), turnId: v.id("codexTurns") };
 type Chat = { conversationId: Id<"conversations">; turnId: Id<"codexTurns">; revision?: number };
 
+const tookOver = "The owner took over. Do not retry this step. Call read_ui or screenshot to wait for Resume and check the screen before continuing.";
+const reads = (action?: string) => action === "read_ui" || action === "screenshot";
+
 async function allowed(ctx: QueryCtx, args: Chat) {
   const install = await ctx.db.query("installation").first();
   const revision = install?.screenRevision ?? 0;
@@ -22,10 +26,18 @@ async function allowed(ctx: QueryCtx, args: Chat) {
   const turn = await ctx.db.get(args.turnId);
   if (!chat || chat.contactId || chat.jobId || chat.taskId || !turn || turn.ownerTasks === undefined || turn.guest || turn.conversationId !== chat._id ||
       turn.status !== "running" || turn.stopRequested || turn.stopped) throw new Error("Desktop actions require a live owner chat.");
-  return { revision, full: chat.access === "full", runId: turn.runId };
+  const takeover = turn.desktopTakeover;
+  return { revision, full: chat.access === "full", runId: turn.runId, generation: takeover?.generation ?? 0,
+    paused: !!takeover?.paused, needsRead: !!takeover?.needsRead };
 }
 
-export const check = internalQuery({ args: { ...chatArgs, revision: v.number() }, handler: allowed });
+async function uninterrupted(ctx: QueryCtx, args: Chat & { generation?: number }) {
+  const state = await allowed(ctx, args);
+  if ((args.generation ?? 0) !== state.generation) throw new Error(tookOver);
+  return state;
+}
+
+export const check = internalQuery({ args: { ...chatArgs, revision: v.number(), generation: v.number() }, handler: uninterrupted });
 
 function supports(pet: Doc<"petPresence">, action: string, namedWindow: boolean) {
   if (!pet.desktop) return false;
@@ -36,7 +48,8 @@ function supports(pet: Doc<"petPresence">, action: string, namedWindow: boolean)
 export const begin = internalMutation({
   args: { ...chatArgs, action: v.string(), namedWindow: v.boolean() },
   handler: async (ctx, args) => {
-    const { revision, runId } = await allowed(ctx, args);
+    const { revision, runId, generation, paused, needsRead } = await allowed(ctx, args);
+    if (needsRead && !reads(args.action)) throw new Error(tookOver);
     const previous = await ctx.db.query("screenLooks").withIndex("by_turn", q => q.eq("turnId", args.turnId)).first();
     const pets = await runningPets(ctx);
     const pet = previous ? pets.find(p => p.device === previous.device) : pets[0];
@@ -51,19 +64,20 @@ export const begin = internalMutation({
     });
     await ctx.db.patch(runId, { toolCalls: [...(run.toolCalls ?? []), args.action] });
     const name = pet.device ? (await ctx.db.get(pet.device))?.name : "this computer";
-    return { span, device: pet.device, presence: pet._id, name: name ?? "the paired computer", revision };
+    return { span, generation, paused, device: pet.device, presence: pet._id, name: name ?? "the paired computer", revision };
   },
 });
 
-async function authorized(ctx: QueryCtx, args: Chat & { approvalId: Id<"approvals"> }) {
-  const { full } = await allowed(ctx, args);
+async function authorized(ctx: QueryCtx, args: Chat & { approvalId: Id<"approvals">; action?: string; generation?: number }) {
+  const { full, paused, needsRead } = await uninterrupted(ctx, args);
+  if (paused || (needsRead && !reads(args.action))) throw new Error(tookOver);
   const grant = await ctx.db.get(args.approvalId);
   if (!grant?.desktop || grant.turnId !== args.turnId || grant.conversationId !== args.conversationId || grant.kind !== "tool" ||
       !(grant.status === "approved" || (full && grant.status === "auto"))) throw new Error("Desktop permission expired.");
 }
 
 export const ask = internalMutation({
-  args: { ...chatArgs, device: v.optional(v.id("petDevices")), presence: v.id("petPresence"), revision: v.number(), approvalId: v.id("approvals"), action: v.string(), why: v.string(), parameters: v.string() },
+  args: { ...chatArgs, device: v.optional(v.id("petDevices")), presence: v.id("petPresence"), generation: v.number(), revision: v.number(), approvalId: v.id("approvals"), action: v.string(), why: v.string(), parameters: v.string() },
   handler: async (ctx, { presence, ...args }): Promise<Id<"screenLooks">> => {
     await authorized(ctx, args);
     const pet = (await runningPets(ctx)).find(p => p._id === presence);
@@ -92,6 +106,7 @@ export const get = internalQuery({
   args: { id },
   handler: async (ctx, args): Promise<Doc<"screenLooks"> | null> => {
     const row = await ctx.db.get(args.id);
+    if (row?.turnId) await uninterrupted(ctx, { ...row, turnId: row.turnId });
     return row && await active(ctx, row) ? row : null;
   },
 });
@@ -102,6 +117,13 @@ export const finish = internalMutation({
   handler: async (ctx, args) => {
     const row = args.id ? await ctx.db.get(args.id) : null;
     if (row) await ctx.db.patch(row._id, { parameters: undefined, result: undefined, status: row.status === "asked" ? "failed" : row.status });
+    // A failed, stale or cancelled read cannot unlock a later write.
+    if (args.status === "ok" && row?.status === "done" && row.turnId && reads(row.action)) {
+      const state = (await ctx.db.get(row.turnId))?.desktopTakeover;
+      if (state?.needsRead && !state.paused && state.generation === row.generation) {
+        await ctx.db.patch(row.turnId, { desktopTakeover: { ...state, needsRead: false } });
+      }
+    }
     const span = await ctx.db.get(args.span);
     if (span?.status === "running") {
       const endedAt = Date.now();
@@ -135,7 +157,42 @@ export const claim = mutation({
     const row = await ctx.db.get(args.id);
     if (!row || row.device !== args.device || row.claimed || row.status !== "asked" || !await active(ctx, row)) return null;
     await ctx.db.patch(row._id, { claimed: true, parameters: undefined });
-    return { ...JSON.parse(row.parameters ?? "{}"), action: row.action, which: row.which };
+    return { ...JSON.parse(row.parameters ?? "{}"), action: row.action, which: row.which, turnId: row.turnId };
+  },
+});
+
+// A claimed action anchors the pet to one turn between tool calls. The individual
+// request can be finished, but its device, turn and access revision must still match.
+async function controlling(ctx: QueryCtx, args: { key: string; device?: Id<"petDevices">; id: Id<"screenLooks"> }) {
+  assertDashboardKey(args.key);
+  const row = await ctx.db.get(args.id);
+  if (!row?.claimed || !row.turnId || row.device !== args.device || reads(row.action)) return null;
+  try {
+    const state = await allowed(ctx, { ...row, turnId: row.turnId });
+    return { ...state, turnId: row.turnId, conversationId: row.conversationId };
+  } catch { return null; }
+}
+
+export const controllingTurn = query({
+  args: { ...petArgs, id },
+  handler: async (ctx, args) => !!await controlling(ctx, args),
+});
+
+export const takeover = mutation({
+  args: { ...petArgs, id, command: v.union(v.literal("pause"), v.literal("resume"), v.literal("stop")) },
+  handler: async (ctx, args): Promise<boolean> => {
+    const turn = await controlling(ctx, args);
+    if (!turn) return false;
+    if (args.command === "stop") {
+      // Same transaction as dashboard:stopChat, guarded against stopping a successor turn.
+      await ctx.runMutation(internal.codex.requestStop, { conversationId: turn.conversationId });
+    } else {
+      const paused = args.command === "pause";
+      if (paused !== turn.paused) await ctx.db.patch(turn.turnId, {
+        desktopTakeover: { generation: turn.generation + (paused ? 1 : 0), paused, needsRead: true },
+      });
+    }
+    return true;
   },
 });
 
