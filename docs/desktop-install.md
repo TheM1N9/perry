@@ -257,6 +257,19 @@ tools. The Look shortcut still lets you share a picture yourself. Ask and Auto
 show each step for approval in Perry. Full acts directly. Stop in the chat
 withdraws the request. A click or text already delivered cannot be undone.
 
+Perry reads the app's accessibility controls first. When a visual check is
+needed, screenshots default to a JPEG of the front window, at most 1280 pixels
+on the long side. A region uses global desktop coordinates and keeps the
+source resolution. For each axis, add the image pixel coordinate multiplied by
+`pointsPerPixel` to the origin in `bounds`. Round to the nearest desktop point.
+When the system does not provide a window position, use `read_ui` for coordinates.
+
+One `act` call can include up to eight known clicks, text entries, key presses
+or scrolls for one app. Ask and Auto still require individual approvals.
+Sensitive steps use the same countdown as individual actions. Perry waits for
+150 ms of stable controls after each step, up to 1.2 seconds. If it cannot
+verify stability, it stops before the next step. Check the result before retrying.
+
 On macOS, grant Perry Screen Recording for screenshots and Accessibility
 to read and operate apps. macOS 13 uses Electron for the screen and front
 window. Capture by app name needs macOS 14 or later. Launching an app needs neither.

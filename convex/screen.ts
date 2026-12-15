@@ -62,12 +62,12 @@ export const begin = internalMutation({
   },
 });
 
-async function authorized(ctx: QueryCtx, args: Chat & { approvalId: Id<"approvals"> }) {
+async function authorized(ctx: QueryCtx, args: Chat & { approvalId: Id<"approvals">; action?: string }) {
   const { full, seconds } = await allowed(ctx, args);
   const grant = await ctx.db.get(args.approvalId);
   if (!grant?.desktop || grant.turnId !== args.turnId || grant.conversationId !== args.conversationId || grant.kind !== "tool" ||
       !(grant.status === "approved" || (full && grant.status === "auto"))) throw new Error("Desktop permission expired.");
-  if ("action" in args && args.action === "act" && !full) throw new Error("Approve desktop steps individually after an access change.");
+  if (args.action === "act" && !full) throw new Error("Approve desktop steps individually after an access change.");
   return seconds;
 }
 

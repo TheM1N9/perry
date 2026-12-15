@@ -27,7 +27,7 @@ async function settle(app, dispatch, signal) {
       nodes = next;
       since = now;
     } else if (now - since >= 150) return { nodes, settled: true };
-    await delay(Math.min(75, deadline - now), undefined, { signal });
+    if (now < deadline) await delay(Math.min(75, 150 - (now - since), deadline - now), undefined, { signal });
   }
   return { nodes, settled: false };
 }
@@ -56,8 +56,9 @@ export async function runSteps(request, signal, dispatch) {
     return reply;
   }
   const before = await observe(app, dispatch, signal, 800);
-  let completed = 0;
-  for (const step of request.steps ?? [request]) {
+  const steps = request.steps ?? [request];
+  let completed = 0, after;
+  for (const step of steps) {
     signal.throwIfAborted();
     try {
       const reply = await dispatch({ ...step, app }, signal);
@@ -67,8 +68,12 @@ export async function runSteps(request, signal, dispatch) {
       throw new Error(`Step ${completed + 1} (${step.action}) failed after ${completed} completed. ${error.message} Verify before retrying.`);
     }
     completed++;
+    signal.throwIfAborted();
+    after = await settle(app, dispatch, signal);
+    if (!after.settled && completed < steps.length) {
+      throw new Error(`Stopped after ${completed} steps. Could not confirm stable controls. Verify the result before continuing.`);
+    }
   }
-  signal.throwIfAborted();
-  const { nodes, settled } = await settle(app, dispatch, signal);
+  const { nodes, settled } = after;
   return { result: JSON.stringify({ completed, settled, ...changes(before, nodes) }) };
 }
