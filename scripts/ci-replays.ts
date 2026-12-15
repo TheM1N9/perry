@@ -45,7 +45,7 @@ const REPLAYS: Replay[] = [
   { name: "folder-trigger-queue", run: "node", script: "artifacts/folder-trigger-queue/run.mjs", out: true, seconds: 56 },
   { name: "windows-background", run: "bun", script: "artifacts/windows-background/run.ts", out: true, only: "win32", seconds: 48 },
   { name: "security-audit", run: "node-audit", script: "artifacts/security-audit-20261028/run.mjs", seconds: 58 },
-  { name: "desktop-control", run: "node", script: "artifacts/desktop-control/run.mjs", out: true, seconds: 6 },
+  { name: "desktop-control", run: "node", script: "artifacts/desktop-control/run.mjs", out: true, seconds: 10 },
   { name: "browser-verification", run: "node", script: "artifacts/browser-verification/run.mjs", out: true, only: "win32", seconds: 126 },
   { name: "security-lifecycle", run: "node-audit", script: "artifacts/security-audit-20261028/lifecycle-replay.mjs", seconds: 30 },
   { name: "engine-protocol", run: "bun", script: "artifacts/auto-routing/run.ts", args: ["--protocol-only"], out: true, seconds: 27 },

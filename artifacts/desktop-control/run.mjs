@@ -3,6 +3,7 @@ import { countdownReplay } from "./countdown.mjs";
 import assert from "node:assert/strict";
 import { pointing } from "./pointing.mjs";
 import { takeover } from "./takeover.mjs";
+import { voice } from "./voice.mjs";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -187,6 +188,7 @@ try {
   results.push("stopped turn cleaned up after countdown cancellation");
   await takeover({ call, key, other, newTurn, store: rt.store, until, pending, results });
   await pointing({ call, key, newTurn, store: rt.store, until, pending, results });
+  await voice({ call, key, token, rt, sql, store: rt.store, until, pending, results });
   console.log(results);
   // The pointing replay ends by revoking access in the disposable installation.
   await call("screen:setSetting", { key, enabled: true });

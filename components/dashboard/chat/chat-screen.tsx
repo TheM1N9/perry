@@ -32,6 +32,7 @@ import { noteHref } from "@/convex/lib/notes";
 import { describeUsage, limitWarning } from "@/convex/lib/usage";
 import { copyText, errorText, timeOf } from "@/lib/format";
 import { visibleInterval } from "@/lib/visible-interval";
+import type { VoiceSend } from "@/lib/voice-steer";
 import { cn } from "@/lib/utils";
 import { ACTIVE_CHAT, useSession } from "@/lib/session";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -270,6 +271,7 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
   if (voiceSession && !live) setVoiceSession(null);
   else if (live && voiceSession.scope !== draftScope) setVoiceSession({ scope: draftScope, typing: voiceSession.typing });
   const stopChat = useMutation(api.dashboard.stopChat);
+  const voiceControl = useMutation(api.screen.voice);
   const compactChat = useAction(api.dashboard.compactChat);
   const registerAttachment = useMutation(api.dashboard.registerAttachment);
   const markSeen = useMutation(api.dashboard.markChatSeen);
@@ -824,9 +826,9 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
   }
 
   // Speech goes through the same durable outbox, steering and approvals. Never take an unsent draft, citation or file along.
-  const sendSpeech = useChatEvent((text: string, media: File[]) => {
+  const sendSpeech = useChatEvent((text: string, media: File[], voice?: VoiceSend) => {
     if (!live || submitting.current || draftScopeNow.current !== draftScope || (selectedId && (chat?.channel !== "web" || chat.contact))) return;
-    const job = makeJob(text, text, [], media, "auto");
+    const job = { ...makeJob(text, text, [], media, "auto"), ...(voice && { voice }) };
     void deliver(job);
     return job.requestId;
   });
@@ -888,7 +890,7 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
         if (current) job.duringReply = current.isRunning && !current.waiting;
         // A new chat takes what was picked before it existed; an existing one already has its own. The dashboard key
         // is added at each send, never kept with the message on disk.
-        job.args = { id, text: job.text, attachmentIds: uploaded, messageKey: requestId, mode: job.mode, requestId, ...(job.picks ?? {}) };
+        job.args = { id, text: job.text, attachmentIds: uploaded, messageKey: requestId, mode: job.mode, requestId, ...(job.picks ?? {}), ...(job.voice ?? {}) };
         void saveOutboxJob(job);
       }
       submission.controller.signal.throwIfAborted();
@@ -944,6 +946,10 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
         && (!(cause instanceof BackendError) || cause instanceof WriteOutcomeUnknownError || [408, 429, 502, 503, 504].includes(cause.status));
       const error = submission.controller.signal.aborted ? "Sending cancelled." : cause instanceof WriteOutcomeUnknownError ? "Perry couldn't confirm it arrived." : errorText(cause);
       Object.assign(job, { error, retryable });
+      // Desktop input must not wait on a failed send: release its speech hold. A retry still sends the words.
+      if (job.voice && "voiceFinal" in job.voice && job.chatId) {
+        void voiceControl({ key: dashboardKey, chat: job.chatId as Id<"conversations">, id: job.voice.voiceFinal, command: "finish" }).catch(() => { /* expires on the server */ });
+      }
       void saveOutboxJob(job);
       setPending(items => items.map(item => item.requestId !== requestId ? item : { ...item, delivery: { stage: "failed" }, failed: { error, retryable } }));
       return false;

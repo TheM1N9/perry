@@ -4,6 +4,7 @@ import io
 import json
 import os
 import sys
+import time
 import uuid
 
 
@@ -179,7 +180,18 @@ def x11(r):
                 for code in reversed(chord):
                     xtest.fake_input(d, X.KeyRelease, code)
         elif r["action"] in ("click", "scroll"):
-            xtest.fake_input(d, X.MotionNotify, x=r["x"], y=r["y"])
+            frames = r.get("frames", 0)
+            if frames:
+                start = d.screen().root.query_pointer()
+                for i in range(1, frames + 1):
+                    xtest.fake_input(d, X.MotionNotify,
+                                     x=round(start.root_x + (r["x"] - start.root_x) * i / frames),
+                                     y=round(start.root_y + (r["y"] - start.root_y) * i / frames))
+                    d.sync()
+                    time.sleep(.016)
+                check_target(r)
+            else:
+                xtest.fake_input(d, X.MotionNotify, x=r["x"], y=r["y"])
             lines = r.get("lines", 0)
             button = (5 if lines > 0 else 4) if lines else (3 if r["button"] == "right" else 1)
             for _ in range(abs(lines) or 1):

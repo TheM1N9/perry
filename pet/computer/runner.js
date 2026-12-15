@@ -43,10 +43,22 @@ export function desktopRunner({ call, dispatch, watch, panel, draw, showCountdow
     session = task;
     const { signal } = task.controller;
     let lastEscape = -Infinity;
+    // A voice pause or Resume can originate in another renderer. Never
+    // overwrite a local takeover or Resume made while this query was in flight.
+    task.sync = async () => {
+      const changes = task.changes;
+      await changes;
+      const live = await call("screen:controllingTurn", { id }, AbortSignal.any([signal, AbortSignal.timeout(3000)]));
+      if (!live) return end(task);
+      if (!signal.aborted && changes === task.changes && !task.resumeTimer && task.paused !== (live === "paused")) {
+        task.paused = live === "paused";
+        if (task.paused) current?.controller.abort();
+        controls.update(task.paused);
+      }
+    };
     const verify = async () => {
       try {
-        const live = await call("screen:controllingTurn", { id }, AbortSignal.any([signal, AbortSignal.timeout(3000)]));
-        if (!live) return end(task);
+        await task.sync();
         if (!signal.aborted) task.timer = setTimeout(verify, 1000);
       } catch { stopThis(); }
     };
@@ -131,10 +143,10 @@ export function desktopRunner({ call, dispatch, watch, panel, draw, showCountdow
       const verify = async () => {
         try {
           if (await call("screen:pending", {}, AbortSignal.any([signal, AbortSignal.timeout(1200)])) !== id) return controller.abort();
-          if (!signal.aborted) timer = setTimeout(verify, 300);
+          if (!signal.aborted) timer = setTimeout(verify, 150);
         } catch { controller.abort(); }
       };
-      timer = setTimeout(verify, 300);
+      timer = setTimeout(verify, 150);
       if (request.countdown) {
         const { token, ...card } = request.countdown;
         const decide = decision => call("screen:countdown", { id, token, decision }, signal);
@@ -182,6 +194,8 @@ export function desktopRunner({ call, dispatch, watch, panel, draw, showCountdow
       if (task) {
         livePanel = await task.ready;
         await task.changes;
+        // Resumed by voice since the last poll: check before refusing the step.
+        if (task.paused) await task.sync().catch(() => { /* stays paused */ });
         if (task.paused) throw new Error("The owner took over. Check the screen after Resume.");
         // The claim can predate watcher startup or a quick pause/resume.
         if (await call("screen:pending", {}, signal) !== id) return null;
@@ -189,7 +203,12 @@ export function desktopRunner({ call, dispatch, watch, panel, draw, showCountdow
       signal.throwIfAborted();
       if (action.action === "screenshot") return await hints.capture(() => dispatch(action, signal));
       return await runSteps(action, signal, (step, abort) => {
-        if (step.action === "click" || step.action === "scroll") livePanel.avoid(step);
+        if (step.action === "click" || step.action === "scroll") {
+          livePanel.avoid(step);
+          // The helper moves in 16 ms increments under this same abort signal.
+          const frames = action.mouseSpeed === "slow" ? 40 : action.mouseSpeed === "normal" ? 15 : 0;
+          if (frames) return dispatch({ ...step, frames }, abort);
+        }
         return dispatch(step, abort);
       });
     } catch (error) {

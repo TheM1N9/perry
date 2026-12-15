@@ -22,9 +22,24 @@ const chatArgs = { conversationId: v.id("conversations"), turnId: v.id("codexTur
 type Chat = { conversationId: Id<"conversations">; turnId: Id<"codexTurns">; revision?: number; action?: string };
 
 const tookOver = "The owner took over. Some input may already have been sent. Do not retry this step. Call read_ui or screenshot to wait for Resume and check the screen before continuing.";
+// Speech holds are short lived even if the browser disappears. A stale close
+// cannot release another tab's utterance or a second phrase still decoding.
+// Each preview refreshes its hold, so a long utterance stays held.
+export const SPEECH_HOLD_MS = 60_000;
+export function liveSpeech(chat: Doc<"conversations">) {
+  return chat.liveSpeech?.filter(item => item.startedAt > Date.now() - SPEECH_HOLD_MS) ?? [];
+}
+
+/** Marks a Perry Live preview in the prompt. Writing instructions explain it (assistant.ts). */
+export const VOICE_PREVIEW = "Perry Live preview: the owner is still speaking.";
+
+export function previewAction(action?: string) {
+  return action === "open_app" || action === "read_ui" || action === "point";
+}
+
 const reads = (action?: string) => action === "read_ui" || action === "screenshot";
 
-async function allowed(ctx: QueryCtx, args: Chat) {
+async function allowed(ctx: QueryCtx, args: Chat, speech = true) {
   const install = await ctx.db.query("installation").first();
   const revision = install?.screenRevision ?? 0;
   if (!install || install.screenLook === false || install.paused || (args.revision !== undefined && revision !== args.revision)) {
@@ -34,6 +49,9 @@ async function allowed(ctx: QueryCtx, args: Chat) {
   const turn = await ctx.db.get(args.turnId);
   if (!chat || chat.contactId || chat.jobId || chat.taskId || !turn || turn.ownerTasks === undefined || turn.guest || turn.conversationId !== chat._id ||
       turn.status !== "running" || turn.stopRequested || turn.stopped) throw new Error("Desktop actions require a live owner chat.");
+  if (speech && args.action && liveSpeech(chat).length && !previewAction(args.action)) {
+    throw new Error("The owner is still speaking. Wait for the final transcript before acting.");
+  }
   if (turn.desktopTeaching && args.action && !reads(args.action) && args.action !== "point") {
     throw new Error("The owner does the clicking in teach mode. Guide them with point.");
   }
@@ -43,9 +61,11 @@ async function allowed(ctx: QueryCtx, args: Chat) {
 }
 
 async function uninterrupted(ctx: QueryCtx, args: Chat & { generation?: number }) {
-  const state = await allowed(ctx, args);
+  // Speech withdraws an asked step by moving the generation. Report that as a
+  // takeover, since input may already have been sent, before the speech hold.
+  const state = await allowed(ctx, args, false);
   if ((args.generation ?? 0) !== state.generation) throw new Error(tookOver);
-  return state;
+  return await allowed(ctx, args);
 }
 
 export const check = internalQuery({ args: { ...chatArgs, revision: v.number(), generation: v.number() }, handler: uninterrupted });
@@ -217,7 +237,8 @@ export const pending = query({
 async function release(ctx: MutationCtx, row: Doc<"screenLooks">) {
   await ctx.db.patch(row._id, { claimed: true, parameters: undefined, countdown: undefined });
   const style = row.action === "point" ? await pointStyle(ctx) : undefined;
-  return { ...JSON.parse(row.parameters ?? "{}"), ...(style && { style }), action: row.action, which: row.which, turnId: row.turnId, ...(row.action === "screenshot" ? { jpeg: true } : {}) };
+  const mouseSpeed = ["act", "click", "scroll"].includes(row.action ?? "") ? await speed(ctx) : undefined;
+  return { ...JSON.parse(row.parameters ?? "{}"), ...(mouseSpeed && { mouseSpeed }), ...(style && { style }), action: row.action, which: row.which, turnId: row.turnId, ...(row.action === "screenshot" ? { jpeg: true } : {}) };
 }
 
 /** Only the native pet claims an action. A countdown claim gets no executable parameters. */
@@ -281,14 +302,18 @@ async function controlling(ctx: QueryCtx, args: { key: string; device?: Id<"petD
   const row = await ctx.db.get(args.id);
   if (!row?.claimed || !row.turnId || row.device !== args.device || reads(row.action)) return null;
   try {
-    const state = await allowed(ctx, { ...row, turnId: row.turnId });
+    // Speech holds new input but keeps the session, its panel and the owner's Pause.
+    const state = await allowed(ctx, { ...row, turnId: row.turnId }, false);
     return { ...state, turnId: row.turnId, conversationId: row.conversationId };
   } catch { return null; }
 }
 
 export const controllingTurn = query({
   args: { ...petArgs, id },
-  handler: async (ctx, args) => !!await controlling(ctx, args),
+  handler: async (ctx, args) => {
+    const turn = await controlling(ctx, args);
+    return turn?.paused ? "paused" : !!turn;
+  },
 });
 
 export const takeover = mutation({
@@ -300,10 +325,7 @@ export const takeover = mutation({
       // Same transaction as dashboard:stopChat, guarded against stopping a successor turn.
       await ctx.runMutation(internal.codex.requestStop, { conversationId: turn.conversationId });
     } else {
-      const paused = args.command === "pause";
-      if (paused !== turn.paused) await ctx.db.patch(turn.turnId, {
-        desktopTakeover: { generation: turn.generation + (paused ? 1 : 0), paused, needsRead: true },
-      });
+      await setTakeover(ctx, turn.turnId, args.command === "pause");
     }
     return true;
   },
@@ -409,5 +431,86 @@ export const setCountdown = mutation({
     if (!install) throw new Error("Run pnpm run setup first.");
     await ctx.db.patch(install._id, { desktopCountdown: seconds });
     return null;
+  },
+});
+
+async function setTakeover(ctx: MutationCtx, id: Id<"codexTurns">, paused: boolean) {
+  const state = (await ctx.db.get(id))?.desktopTakeover;
+  if (paused !== !!state?.paused) await ctx.db.patch(id, {
+    desktopTakeover: { generation: (state?.generation ?? 0) + (paused ? 1 : 0), paused, needsRead: true },
+  });
+}
+
+const voiceArgs = { key: v.string(), chat: v.id("conversations") };
+function running(ctx: QueryCtx, chat: Id<"conversations">) {
+  return ctx.db.query("codexTurns").withIndex("by_conversation_status", q => q.eq("conversationId", chat).eq("status", "running")).first();
+}
+
+export const voiceState = query({
+  args: { key: v.string(), chat: v.optional(v.id("conversations")) },
+  handler: async (ctx, { key, chat }) => {
+    assertDashboardKey(key);
+    const install = await ctx.db.query("installation").first();
+    const turn = chat && await running(ctx, chat);
+    return {
+      available: !!install && !install.paused && install.screenLook !== false && !!(await runningPets(ctx))[0]?.desktop?.control,
+      /** Stop, wait and go on are commands only while a turn runs in this chat. */
+      running: !!turn || !!(chat && await ctx.db.query("codexTurns").withIndex("by_conversation_status", q => q.eq("conversationId", chat).eq("status", "queued")).first()),
+      paused: turn?.desktopTakeover?.paused ? turn._id : undefined,
+    };
+  },
+});
+
+export const voice = mutation({
+  args: { ...voiceArgs, id: v.string(), command: v.union(v.literal("start"), v.literal("finish"), v.literal("pause"), v.literal("resume")) },
+  handler: async (ctx, { key, chat, id, command }) => {
+    assertDashboardKey(key);
+    const owner = await ctx.db.get(chat);
+    if (!owner || owner.channel !== "web" || owner.contactId || owner.jobId || owner.taskId || !id || id.length > 128) throw new Error("Voice control requires your own chat.");
+    const turn = await running(ctx, chat);
+    if (command === "resume") {
+      if (turn?._id === id) await setTakeover(ctx, turn._id, false);
+      return;
+    }
+    const current = liveSpeech(owner);
+    const remaining = current.filter(item => item.id !== id);
+    if (command === "start") {
+      if (remaining.length >= 8) throw new Error("Too many speech requests. Wait for transcription.");
+      remaining.push({ id, startedAt: Date.now() });
+      // Invalidate even a grant waiting for approval. Finishing speech must
+      // never resurrect a withdrawn click, countdown or partially run batch.
+      // A second phrase keeps an app opening for the first one.
+      if (!current.length && turn && !turn.desktopTakeover?.paused) {
+        await ctx.db.patch(turn._id, { desktopTakeover: {
+          generation: (turn.desktopTakeover?.generation ?? 0) + 1, paused: false, needsRead: !!turn.desktopTakeover?.needsRead,
+        } });
+      }
+    } else if (command === "finish" && remaining.length === current.length) return;
+    // A spoken stop pauses even after its hold expired or was released.
+    if (command === "pause") {
+      if (turn) await setTakeover(ctx, turn._id, true);
+      // An early app request may still be in preparation when “stop” arrives.
+      for (const queued of await ctx.db.query("codexTurns").withIndex("by_conversation_status", q => q.eq("conversationId", chat).eq("status", "queued")).collect()) {
+        if (queued.voicePreview === id) await setTakeover(ctx, queued._id, true);
+      }
+    }
+    await ctx.db.patch(chat, { liveSpeech: remaining.length ? remaining : undefined });
+  },
+});
+
+async function speed(ctx: QueryCtx) {
+  return (await ctx.db.query("installation").first())?.mouseSpeed ?? "instant";
+}
+export const getMouseSpeed = query({
+  args: { key: v.string() },
+  handler: (ctx, { key }) => { assertDashboardKey(key); return speed(ctx); },
+});
+export const setMouseSpeed = mutation({
+  args: { key: v.string(), speed: v.union(v.literal("slow"), v.literal("normal"), v.literal("instant")) },
+  handler: async (ctx, { key, speed }) => {
+    assertDashboardKey(key);
+    const install = await ctx.db.query("installation").first();
+    if (!install) throw new Error("Finish setup first.");
+    await ctx.db.patch(install._id, { mouseSpeed: speed });
   },
 });

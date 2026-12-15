@@ -406,6 +406,7 @@ export default defineSchema({
     pointSize: v.optional(v.number()),
     screenLook: v.optional(v.boolean()),
     screenRevision: v.optional(v.number()),
+    mouseSpeed: v.optional(v.union(v.literal("slow"), v.literal("normal"), v.literal("instant"))),
     /** For new desktop tool captures only. Unset means Off. */
     screenshotRetention: v.optional(vScreenshotRetention),
     desktopCountdown: v.optional(v.number()),
@@ -1422,6 +1423,7 @@ export default defineSchema({
   }).index("by_event", ["eventId"]),
 
   conversations: defineTable({
+    liveSpeech: v.optional(v.array(v.object({ id: v.string(), startedAt: v.number() }))),
     followUp: v.optional(v.object({ runId: v.id("runs"), text: v.string(), since: v.number() })),
     createRequestId: v.optional(v.string()),
     /** Idempotency key of the last atomic edit/resend. */
@@ -2241,6 +2243,8 @@ export default defineSchema({
   /** Subscription turns are queued for the owner's outbound local runner. */
   codexTurns: defineTable({
     desktopTeaching: v.optional(v.boolean()),
+    /** The Perry Live speech hold this message was a preview under (screen.voice). */
+    voicePreview: v.optional(v.string()),
     /** Each owner takeover invalidates earlier desktop requests and approvals, even after Resume. */
     desktopTakeover: v.optional(v.object({ generation: v.number(), paused: v.boolean(), needsRead: v.boolean() })),
     whatsappProgress: v.optional(v.object({ at: v.number(), callId: v.string(), hash: v.string(), count: v.number() })),

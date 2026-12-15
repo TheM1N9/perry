@@ -1,3 +1,4 @@
+import { liveSpeech } from "./screen";
 import { deliverTurnInOrder } from "./lib/turn-delivery";
 import { settleAfterTurn } from "./settle";
 import { writingInstructions } from "./assistant";
@@ -2012,7 +2013,7 @@ export const preparingMayRun = internalQuery({
  */
 export const mcpAccess = internalQuery({
   args: { token: v.string(), threads: v.optional(v.array(v.string())), chat: v.optional(v.string()), turn: v.optional(v.string()), grant: v.optional(v.string()), session: v.optional(v.string()) },
-  handler: async (ctx, args): Promise<{ turnId: Id<"codexTurns">; userId: string; threadId: string; fromJob: boolean; conversationId: Id<"conversations">; guest: boolean; initiativeTaskId?: Id<"tasks">; heartbeat?: boolean; preparation?: boolean; unknown?: true; paused?: true; stopped?: true } | null> => {
+  handler: async (ctx, args): Promise<{ turnId: Id<"codexTurns">; userId: string; threadId: string; fromJob: boolean; conversationId: Id<"conversations">; guest: boolean; initiativeTaskId?: Id<"tasks">; heartbeat?: boolean; preparation?: boolean; unknown?: true; speaking?: true; paused?: true; stopped?: true } | null> => {
     const runner = await authenticate(ctx, args.token).catch(() => null);
     if (!runner || !args.grant) return null;
     const grantId = args.turn ? ctx.db.normalizeId("codexTurns", args.turn) : null;
@@ -2034,6 +2035,7 @@ export const mcpAccess = internalQuery({
     const goalInactive = task?.initiative && task.goalId && (await ctx.db.get(task.goalId))?.status !== "active";
     return {
       ...(unknown ? { unknown: true as const } : {}),
+      ...(liveSpeech(conversation).length ? { speaking: true as const } : {}),
       // Paused, a turn still winding down acts on nothing more (mcp.ts).
       ...(await pausedAt(ctx) ? { paused: true as const } : {}),
       ...(job.stopRequested || job.stopped || goalInactive ? { stopped: true as const } : {}),

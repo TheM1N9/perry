@@ -13,6 +13,7 @@ import { describeError, errorText } from "./lib/errors";
 import { PAUSED_ERROR } from "./lib/commands";
 import { ALWAYS_LOADED_TOOLS, GUEST_TOOLS as GUEST_TOOL_NAMES, PREPARATION_TOOLS } from "./lib/engines";
 import { HELD_FOR_OWNER } from "./lib/provenance";
+import { previewAction } from "./screen";
 import { desktopTools } from "./lib/desktop";
 import { phoneTool, usePhone } from "./phoneUse";
 import { TAKE_LONGER_MAX_MIN, TURN_IDLE_MIN, TURN_MAX_MIN } from "./lib/turnLimits";
@@ -239,6 +240,9 @@ async function handleRpc(ctx: ActionCtx, request: Request): Promise<Response> {
         ],
       });
     case "tools/call": {
+      if (access.speaking && !previewAction(String(message.params?.name ?? ""))) {
+        return toolError(message.id, new Error("The owner is still speaking. Wait for the final transcript before acting."));
+      }
       if (!access.guest && !bounded && message.params?.name === SHARE_FILE.name) {
         const parsed = SHARE_FILE.inputSchema.safeParse(message.params?.arguments ?? {});
         if (!parsed.success) return reply(message.id, { isError: true, content: [{ type: "text", text: `Invalid arguments: ${parsed.error.message}` }] });

@@ -687,6 +687,12 @@ function Manners() {
   );
 }
 
+const MOUSE_SPEEDS = [
+  { value: "slow", label: "Slow" },
+  { value: "normal", label: "Normal" },
+  { value: "instant", label: "Instant" },
+] as const;
+
 const CORNERS = [
   { value: "top-left", label: "Top left" }, { value: "top-right", label: "Top right" },
   { value: "bottom-left", label: "Bottom left" }, { value: "bottom-right", label: "Bottom right" },
@@ -730,6 +736,8 @@ function DesktopPet() {
   const [pickedPower, setPickedPower] = useState<PetPower | null>(null);
   const power = pickedPower ?? pet?.power;
   const screenLook = useQuery(api.screen.getSetting, { key: dashboardKey });
+  const speed = useQuery(api.screen.getMouseSpeed, { key: dashboardKey });
+  const changeSpeed = useMutation(api.screen.setMouseSpeed);
   const guide = useQuery(api.screen.getPointStyle, { key: dashboardKey });
   const setGuide = useMutation(api.screen.setPointStyle);
   const changeGuide = (values: { color?: string; size?: number }, picker?: HTMLInputElement) =>
@@ -773,6 +781,14 @@ function DesktopPet() {
               <ToggleGroupItem key={value} value={value} className="min-h-11 rounded-md px-2.5 text-sm text-muted-foreground hover:bg-transparent aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm sm:min-h-8">{name}</ToggleGroupItem>
             ))}
           </ToggleGroup>} />
+        <SettingRow label="Mouse speed" description="Slow down Perry’s pointer to follow along, or jump straight to each target."
+          control={<Select modal={false} items={MOUSE_SPEEDS} value={speed ?? null} disabled={!speed}
+            onValueChange={value => {
+              if (value) void changeSpeed({ key: dashboardKey, speed: value }).catch(cause => toast.error(errorText(cause)));
+            }}>
+            <SelectTrigger aria-label="Mouse speed" className="w-40"><SelectValue placeholder="Loading…" /></SelectTrigger>
+            <SelectContent>{MOUSE_SPEEDS.map(({ value, label }) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent>
+          </Select>} />
         <SettingRow label="On-screen hints" description="Choose the colour and text size Perry uses when you ask him to show you how."
           control={<div className="flex items-center gap-3">
             <input type="color" aria-label="Hint colour" className="size-9 cursor-pointer" disabled={!guide}

@@ -33,6 +33,7 @@ import { APPROVAL_TTL_MS, accessChanged } from "./approvals";
 import { QUIET } from "./jobs";
 import type { VaultEntry } from "./vault";
 import { OUTBOX_TTL_MS } from "./conversations";
+import { liveSpeech, VOICE_PREVIEW } from "./screen";
 import { assertQueueRoom, byQueuePosition, MAX_QUEUED_PER_CHAT, queuePosition, steerable } from "./queue";
 import { beingNamed, cancelTitle, requestTitle } from "./titles";
 import { watchProblem } from "./work";
@@ -115,6 +116,8 @@ export type QueuedTurn = {
 const MEMORIES_MARKER = /\n?<!-- memories: ([^>]+) -->/;
 
 const ATTACHMENTS_MARKER = /\n?<!-- attachments:([^>]+) -->\s*$/;
+/** sendChat's Perry Live preview note, for the engine only. */
+const VOICE_PREVIEW_MARKER = /\n*<!-- Perry Live preview:[^>]*-->/;
 
 function webChat(conversation: Doc<"conversations"> | null) {
   if (!conversation || conversation.channel !== WEB_CHANNEL) {
@@ -436,7 +439,7 @@ async function previewOf(ctx: QueryCtx, chat: Doc<"conversations">, busy: boolea
     return words.length > 120 ? `${words.slice(0, 119).trimEnd()}…` : words;
   };
   // The words alone, as getChatMessages shows them: no attachments or cited-memories marker, a question's answer as its words.
-  const words = (text: string) => line(shownText(chat, text.replace(ATTACHMENTS_MARKER, "").replace(MEMORIES_MARKER, "").trimEnd()));
+  const words = (text: string) => line(shownText(chat, text.replace(ATTACHMENTS_MARKER, "").replace(MEMORIES_MARKER, "").replace(VOICE_PREVIEW_MARKER, "").trimEnd()));
   if (chat.providerAgent) return chat.providerAgent.text ? words(chat.providerAgent.text) || undefined : undefined;
   const sent = (chat.outbox ?? []).filter((item) => item.at > Date.now() - OUTBOX_TTL_MS).map((item) => ({ text: item.text, at: item.at }));
   if (busy) {
@@ -1122,7 +1125,7 @@ export const getChatMessages = query({
               attachmentMap.has(`codex-${turn._id}`),
             )
           : undefined;
-        const text = shownText(conversation, (marker ? raw.slice(0, marker.index) : raw).replace(MEMORIES_MARKER, "").trimEnd());
+        const text = shownText(conversation, (marker ? raw.slice(0, marker.index) : raw).replace(MEMORIES_MARKER, "").replace(VOICE_PREVIEW_MARKER, "").trimEnd());
         return {
           id: doc._id,
           ...(doc.ownerReaction || doc.perryReaction ? { reactions: { owner: doc.ownerReaction, perry: doc.perryReaction } } : {}),
@@ -1199,7 +1202,7 @@ async function steersOf(ctx: QueryCtx, turns: Doc<"codexTurns">[]): Promise<Doc<
  * it) until its reply is saved with it.
  */
 function inFlight(conversation: Doc<"conversations">, turns: Doc<"codexTurns">[], steers: Doc<"codexSteers">[], activeOutput: ReadonlySet<string>): InFlight[] {
-  const entry = (prompt: string, at: number): InFlight => ({ prompt, at, text: shownText(conversation, prompt.replace(ATTACHMENTS_MARKER, "").trimEnd()) });
+  const entry = (prompt: string, at: number): InFlight => ({ prompt, at, text: shownText(conversation, prompt.replace(ATTACHMENTS_MARKER, "").replace(VOICE_PREVIEW_MARKER, "").trimEnd()) });
   const running = turns.find((turn) => turn.status === "running") ?? null;
   const byId = new Map(turns.map((turn) => [turn._id, turn]));
   const next = running ? undefined : turns.filter((turn) => turn.status === "queued" && !turn.waiting && turn.finalizedAt === undefined).sort(byQueuePosition)[0];
@@ -1329,6 +1332,10 @@ export const sendChat = mutation({
     key: vKey,
     id: v.id("conversations"),
     text: v.string(),
+    /** Perry Live: words heard while the owner is still talking, under this speech hold (screen.voice). */
+    voicePreview: v.optional(v.string()),
+    /** Perry Live: the whole utterance. Releases its speech hold in this transaction. */
+    voiceFinal: v.optional(v.string()),
     requestId: v.optional(v.string()),
     attachmentIds: v.optional(v.array(v.id("chatAttachments"))),
     messageKey: v.optional(v.string()),
@@ -1352,7 +1359,7 @@ export const sendChat = mutation({
     const attachmentIds = args.attachmentIds ?? [];
     if (text.length === 0 && attachmentIds.length === 0) return null;
     const chat = ownerChat(await ctx.db.get(args.id));
-    const payload = JSON.stringify({ text, attachmentIds, messageKey: args.messageKey, mode: args.mode ?? "auto", runnerId: args.runnerId });
+    const payload = JSON.stringify({ voicePreview: args.voicePreview, voiceFinal: args.voiceFinal, text, attachmentIds, messageKey: args.messageKey, mode: args.mode ?? "auto", runnerId: args.runnerId });
     if (args.requestId) {
       if (args.requestId.length > 128) throw new Error("Invalid request id.");
       const receipt = await ctx.db.query("chatSends").withIndex("by_request", q => q.eq("conversationId", args.id).eq("requestId", args.requestId!)).first();
@@ -1361,6 +1368,11 @@ export const sendChat = mutation({
         return null;
       }
     }
+    const holds = liveSpeech(chat);
+    if (args.voicePreview && (args.voiceFinal || !holds.some(item => item.id === args.voicePreview))) throw new Error("That voice preview expired.");
+    // A preview keeps its hold alive. The final message releases it with the send.
+    const speech = args.voicePreview ? holds.map(item => item.id === args.voicePreview ? { ...item, startedAt: Date.now() } : item)
+      : args.voiceFinal ? holds.filter(item => item.id !== args.voiceFinal) : undefined;
     // What is written here would reach them as Perry's; the owner tells Perry what to say in their own chat.
     if (chat.contactId) throw new Error("This is Perry's chat with someone else. To have Perry tell them something, ask in your own chat.");
     // Paused, the message is not sent; it stays in the box for when he is back (pause.ts).
@@ -1373,9 +1385,10 @@ export const sendChat = mutation({
     if (attachments.some((attachment) => !attachment || attachment.removedAt || attachment.conversationId !== args.id || attachment.messageKey !== messageKey)) {
       throw new Error("One of the attachments is no longer available.");
     }
+    const said = args.voicePreview ? `${text}\n\n<!-- ${VOICE_PREVIEW} -->` : text;
     const prompt = attachmentIds.length > 0 || args.messageKey
-      ? `${text}\n\n<!-- attachments: ${messageKey} -->`.trim()
-      : text;
+      ? `${said}\n\n<!-- attachments: ${messageKey} -->`.trim()
+      : said;
     // The first message titles a new chat at once; a runner names it properly soon after.
     const first = chat.title === "New chat";
     // Cut by characters, not UTF-16 units, so an emoji at the 80th place is never left as half a surrogate pair.
@@ -1396,9 +1409,11 @@ export const sendChat = mutation({
       ...(args.effort !== undefined ? { effort: args.effort.trim() || (chat.taskId ? "" : undefined) } : {}),
       ...(args.access !== undefined ? { access: args.access } : {}),
       ...computer,
+      ...(speech ? { liveSpeech: speech.length ? speech : undefined } : {}),
     });
 
     const preparingId = await ctx.runMutation(internal.codex.prepareTurn, { conversationId: chat._id, prompt, queue: args.mode === "queue" });
+    if (args.voicePreview) await ctx.db.patch(preparingId, { voicePreview: args.voicePreview });
     if (args.requestId) await ctx.db.insert("chatSends", { conversationId: chat._id, requestId: args.requestId, payload, createdAt: Date.now() });
 
     // Sent while a reply is running, this joins that reply (see codex.enqueueTurn).
