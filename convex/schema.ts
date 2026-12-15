@@ -95,7 +95,7 @@ export const vTrigger = v.union(
   v.object({ kind: v.literal("folder"), path: v.string(), label: v.string() }),
 );
 /** What the desktop pet can do beyond screen and front-window captures. */
-export const vDesktop = v.object({ control: v.boolean(), namedWindow: v.boolean() });
+export const vDesktop = v.object({ control: v.boolean(), namedWindow: v.boolean(), point: v.optional(v.boolean()) });
 /** How a runner decides what needs the owner. See approvals.ts. */
 export const vPolicy = v.union(v.literal("ask"), v.literal("review"), v.literal("trust"));
 /**
@@ -399,6 +399,8 @@ export default defineSchema({
     petSounds: v.optional(v.boolean()),
     petSend: v.optional(v.boolean()),
     /** False when the owner turned off Perry looking at the screen on his own (screen.ts). Unset: on. */
+    pointColor: v.optional(v.string()),
+    pointSize: v.optional(v.number()),
     screenLook: v.optional(v.boolean()),
     screenRevision: v.optional(v.number()),
     desktopCountdown: v.optional(v.number()),
@@ -639,6 +641,8 @@ export default defineSchema({
    * With pets on several computers, the one the owner was last at is asked.
    */
   screenLooks: defineTable({
+    teach: v.optional(v.boolean()),
+    generation: v.optional(v.number()),
     turnId: v.optional(v.id("codexTurns")),
     revision: v.optional(v.number()),
     approvalId: v.optional(v.id("approvals")),
@@ -2225,6 +2229,9 @@ export default defineSchema({
 
   /** Subscription turns are queued for the owner's outbound local runner. */
   codexTurns: defineTable({
+    /** Each owner takeover invalidates earlier desktop requests and approvals, even after Resume. */
+    desktopTeaching: v.optional(v.boolean()),
+    desktopTakeover: v.optional(v.object({ generation: v.number(), paused: v.boolean(), needsRead: v.boolean() })),
     whatsappProgress: v.optional(v.object({ at: v.number(), callId: v.string(), hash: v.string(), count: v.number() })),
     deliverySeenAt: v.optional(v.number()),
     deliveryNoticeAt: v.optional(v.number()),

@@ -17,6 +17,36 @@ xcrun swiftc -parse-as-library -D PERRY_FIXTURE pet/computer/Mac.swift artifacts
 "$OUT/window" "$OUT/window.png" > "$OUT/fixture.json"
 ```
 
+The same replay drives the production desktop runner with a fake input source,
+fake panel and a recording dispatcher. It never imports Electron or invokes
+any native helper. Check `desktop.json` for the elapsed time to pause and the
+dispatch order. Failures include an extra action while paused, replaying an old
+approval, accepting a failed read as fresh, losing the second Escape between
+steps, stopping a different turn, or leaving a watcher or window after exit.
+
+The MCP replay also checks pointing on old and current pets, target validation,
+owner preferences, wrong and correct clicks, cancellation, cleanup, and that
+teaching cannot dispatch input. The Electron replay below uses two virtual
+display frames and hidden fixture windows. It fails on incorrect scale or
+origin, missing click-through configuration, a label interpreted as HTML,
+a stale target, input reaching the control dispatcher, a hint present at
+capture time, or a window or listener surviving teardown. Only the fixture's
+own renderer pixels are saved. The fake input source uses the same local
+hit/miss protocol as the native watcher. No OS input, Screen Recording or
+Accessibility access is needed. This exercises Electron's configuration and
+synthetic event routing, not the OS compositor or real input hooks.
+
+With the pet dependencies installed, from the repository root on macOS:
+
+```sh
+home="$(mktemp -d)"
+env -u ELECTRON_RUN_AS_NODE PERRY_HOME="$home" pnpm --dir pet exec electron ../artifacts/desktop-control/overlay.mjs "$OUT" --user-data-dir="$home"
+```
+
+Use an absolute disposable output directory. Inspect `overlay.json`, the
+annotation PNGs and the clean fixture capture, then remove the temporary
+directories.
+
 The same replay exercises the pet's desktop session with a scripted countdown and a recording native adapter. The countdown entries in `desktop.json` give the access mode, seconds shown, decision, elapsed milliseconds and number of dispatches. No Electron window or system shortcuts are needed.
 
 Check for a Send click missing its countdown in Full access, Cancel reaching native input or failing to inform the model, Do it now waiting or dispatching twice, early expiry, a countdown on an ordinary click or at zero seconds, an out-of-range duration, a lost model flag, a missed composer or deletion shortcut, a countdown before approval, a replayed claim, an old pet getting input, a different device releasing input, a stale reply after revocation, retained UI contents, and a session still running after cancellation.

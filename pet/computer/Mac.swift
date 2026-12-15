@@ -96,6 +96,7 @@ func picture(_ filter: SCContentFilter, frame: CGRect, app: String?) async throw
 func screenshot(_ target: NSRunningApplication?) async throws -> Object {
     let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
     if let app = target {
+        guard app.processIdentifier != getppid() else { throw Failure("Select a window other than Perry.") }
         // SCShareableContent does not promise front-to-back order. Match the app's frontmost visible window.
         let windows = content.windows.filter { $0.owningApplication?.processID == app.processIdentifier && $0.windowLayer == 0 && !$0.frame.isEmpty }
         let order = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
@@ -106,6 +107,7 @@ func screenshot(_ target: NSRunningApplication?) async throws -> Object {
         return try await picture(SCContentFilter(desktopIndependentWindow: window), frame: window.frame, app: describe(app))
     }
     guard let display = content.displays.first(where: { $0.displayID == CGMainDisplayID() }) else { throw Failure("No main display.") }
+    // Exclude the whole pet process, including hints created mid-capture.
     let pet = content.applications.filter { $0.processID == getppid() }
     let filter = SCContentFilter(display: display, excludingApplications: pet, exceptingWindows: [])
     return try await picture(filter, frame: display.frame, app: NSWorkspace.shared.frontmostApplication.map(describe))
@@ -168,6 +170,115 @@ func input(_ request: Request, deliver: ([CGEvent]) throws -> Void) throws {
 }
 
 #if !PERRY_FIXTURE
+// Listen without swallowing or recording input. Only one-byte signals cross
+// the pipe. The parent keeps stdin open for the lifetime of the turn.
+private let perryTag: Int64 = 0x5045525259
+
+private struct Hint: Decodable {
+    let app: String
+    let x, y, width, height: CGFloat
+    var rect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
+}
+
+// Window metadata only. Do not activate an app or read titles, controls
+// or pixels to keep a hint in place. Invalidate on move, resize or cover.
+private struct Target: Equatable {
+    let id: CGWindowID
+    let frame: CGRect
+
+    static func current(_ hint: Hint, at click: CGPoint? = nil) -> Target? {
+        guard let app = NSWorkspace.shared.frontmostApplication, matches(app, hint.app),
+              app.processIdentifier != getppid(),
+              let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [Object]
+        else { return nil }
+        let center = CGPoint(x: hint.rect.midX, y: hint.rect.midY)
+        for w in list where w[kCGWindowLayer as String] as? Int == 0 {
+            guard let raw = w[kCGWindowBounds as String] as? [String: Any],
+                  let frame = CGRect(dictionaryRepresentation: raw as CFDictionary),
+                  frame.contains(center) || click.map(frame.contains) == true else { continue }
+            guard w[kCGWindowOwnerPID as String] as? pid_t == app.processIdentifier,
+                  let id = w[kCGWindowNumber as String] as? CGWindowID,
+                  frame.contains(center), click.map(frame.contains) != false else { return nil }
+            return Target(id: id, frame: frame)
+        }
+        return nil
+    }
+}
+
+private final class Pointing {
+    let hint: Hint
+    let window: Target
+
+    init?() {
+        guard let line = readLine(), let decoded = try? JSONDecoder().decode(Hint.self, from: Data(line.utf8)),
+              let current = Target.current(decoded) else { return nil }
+        hint = decoded
+        window = current
+    }
+}
+
+private func watch(pointing: Bool) {
+    // Use a passive tap with existing Input Monitoring. Otherwise use the same
+    // Accessibility-authorized tap as the pet's voice shortcut, passing every
+    // event through unchanged. Never request another permission here.
+    guard AXIsProcessTrusted() else { return }
+    let guide = pointing ? Pointing() : nil
+    if pointing && guide == nil {
+        FileHandle.standardOutput.write(Data([87])) // W: wrong window
+        return
+    }
+    let options: CGEventTapOptions = CGPreflightListenEventAccess() ? .listenOnly : .defaultTap
+    guard fcntl(STDOUT_FILENO, F_SETFL, O_NONBLOCK) != -1 else { return }
+    let types: [CGEventType] = [.mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown,
+                                .leftMouseDragged, .rightMouseDragged, .otherMouseDragged,
+                                .scrollWheel, .keyDown, .flagsChanged]
+    let mask = types.reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
+    let context = guide.map { Unmanaged.passUnretained($0).toOpaque() }
+    defer { withExtendedLifetime(guide) {} }
+    guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
+        options: options, eventsOfInterest: mask, callback: { _, type, event, context in
+            if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+                CFRunLoopStop(CFRunLoopGetCurrent())
+            } else if event.getIntegerValueField(.eventSourceUserData) != perryTag {
+                var byte: UInt8
+                if let context {
+                    let guide = Unmanaged<Pointing>.fromOpaque(context).takeUnretainedValue()
+                    if type == .mouseMoved { return Unmanaged.passUnretained(event) }
+                    if type == .leftMouseDown {
+                        if !guide.hint.rect.contains(event.location) { byte = 88 } // X: miss
+                        else { byte = Target.current(guide.hint, at: event.location) == guide.window ? 67 : 73 }
+                    } else { byte = 73 } // Scroll, drag or key dismisses the hint.
+                } else {
+                    let escape = type == .keyDown && event.getIntegerValueField(.keyboardEventKeycode) == 53
+                        && event.getIntegerValueField(.keyboardEventAutorepeat) == 0
+                    byte = escape ? 69 : (type == .mouseMoved ? 77 : 73) // E, M or I
+                }
+                if write(STDOUT_FILENO, &byte, 1) != 1 { CFRunLoopStop(CFRunLoopGetCurrent()) }
+            }
+            return Unmanaged.passUnretained(event)
+        }, userInfo: context) else { return }
+    let loop = CFRunLoopGetCurrent()
+    let source = CFMachPortCreateRunLoopSource(nil, tap, 0)
+    CFRunLoopAddSource(loop, source, .commonModes)
+    var timer: Timer?
+    if let guide {
+        timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { _ in
+            if Target.current(guide.hint) != guide.window { CFRunLoopStop(loop) }
+        }
+    }
+    FileHandle.standardInput.readabilityHandler = { pipe in
+        if pipe.availableData.isEmpty { CFRunLoopStop(loop) }
+    }
+    defer {
+        timer?.invalidate()
+        FileHandle.standardInput.readabilityHandler = nil
+        CFRunLoopRemoveSource(loop, source, .commonModes)
+        CFMachPortInvalidate(tap)
+    }
+    FileHandle.standardOutput.write(Data([82])) // ready
+    CFRunLoopRun()
+}
+
 @main
 struct Computer {
     @MainActor static func activate(_ app: NSRunningApplication) async throws {
@@ -231,13 +342,20 @@ struct Computer {
                   AXUIElementGetPid(front as! AXUIElement, &owner) == .success, owner == pid else {
                 throw Failure("The active app changed. Check the result before retrying.")
             }
-            for event in events { event.postToPid(pid) }
+            for event in events {
+                event.setIntegerValueField(.eventSourceUserData, value: perryTag)
+                event.postToPid(pid)
+            }
             if r.action == "type" { usleep(5000) }
         }
         return ["ok": true]
     }
 
     static func main() async {
+        if let mode = CommandLine.arguments.dropFirst().first, mode == "--watch" || mode == "--point" {
+            watch(pointing: mode == "--point")
+            return
+        }
         do {
             let request = try JSONDecoder().decode(Request.self, from: FileHandle.standardInput.readDataToEndOfFile())
             let response = try await perform(request)

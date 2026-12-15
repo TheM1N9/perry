@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'">
+<title>Perry hint</title>
+<style>
+  :root { color-scheme: light dark; --outline: light-dark(white, #16191c); }
+  body { margin: 0; overflow: hidden; color: var(--ink); pointer-events: none; user-select: none }
+  #mark, #tip, #guide { position: absolute }
+  #mark { transform: translate(-50%, -50%); border: 4px solid; border-radius: 9px;
+          box-shadow: 0 0 0 2px var(--outline), inset 0 0 0 2px var(--outline), 0 2px 8px #0005 }
+  #mark.circle { border-radius: 50% }
+  #tip { transform-origin: 0 12px; filter: drop-shadow(0 2px 3px #0005) }
+  path { stroke: var(--outline); stroke-width: 2; fill: currentColor; stroke-linejoin: round }
+  #guide { display: flex; align-items: center; gap: 6px; max-width: min(390px, 85vw);
+           filter: drop-shadow(0 3px 5px #0004) }
+  img { flex: none; background: var(--outline); border: 2px solid; border-radius: 50% }
+  span { padding: .35em .65em; border-radius: .75em; background: var(--ink); border: 2px solid var(--outline);
+         font: 650 var(--size)/1.25 system-ui; overflow-wrap: anywhere; text-wrap: pretty }
+  span:empty { display: none }
+  @media (prefers-reduced-motion: no-preference) {
+    #guide { animation: arrive .18s ease-out }
+    @keyframes arrive { from { translate: 0 -6px; opacity: 0 } }
+  }
+</style>
+<div id="mark" hidden></div>
+<svg id="tip" width="52" height="24" viewBox="0 0 52 24"><path d="M2 12 20 2V8H50V16H20V22Z"/></svg>
+<div id="guide"><img src="../meeting-notice-perry.webp" width="48" height="48" alt="Perry"><span></span></div>
+</html>
