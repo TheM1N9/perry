@@ -64,6 +64,7 @@ import { Writing } from "./writing";
  */
 const SECTIONS: Record<Exclude<SettingsSection, "people">, () => ReactNode> = {
   general: () => <><YourAssistant /><Preferences /><Updates /><ExportData /></>,
+  privacy: () => <Section title="Privacy"><SettingRows><Screenshots /><Privacy /></SettingRows></Section>,
   knowledge: Knowledge,
   engines: () => <EnginesSection />,
   devices: () => <DevicesSection />,
@@ -815,6 +816,29 @@ function DesktopPet() {
   );
 }
 
+const RETENTION = [
+  { value: "off", label: "Off" },
+  { value: "day", label: "Keep for 24 hours" },
+  { value: "keep", label: "Keep" },
+];
+
+function Screenshots() {
+  const key = useSession().dashboardKey;
+  const current = useQuery(api.media.screenshotRetention, { key });
+  const save = useMutation(api.media.setScreenshotRetention);
+  return <SettingRow label="Keep computer-use screenshots"
+    description="Applies to new screenshots. With Off, you have 30 seconds after a task to keep a frame before Perry replaces it with a summary. Pictures you send with Look stay in chat."
+    control={<Select modal={false} items={RETENTION} value={current ?? null} disabled={current === undefined}
+      onValueChange={retention => {
+        if (retention === "off" || retention === "day" || retention === "keep") {
+          void save({ key, retention }).catch(cause => toast.error(errorText(cause)));
+        }
+      }}>
+      <SelectTrigger aria-label="Keep computer-use screenshots" className="min-h-11 w-44 sm:min-h-9"><SelectValue placeholder="Loading…" /></SelectTrigger>
+      <SelectContent>{RETENTION.map(item => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectContent>
+    </Select>} />;
+}
+
 function Privacy() {
   const [enabled, setEnabled] = useState(false);
   const [reload, setReload] = useState(false);
@@ -837,14 +861,13 @@ function Privacy() {
   );
 }
 
-/** Settings → General's plain choices: the theme, the memory archive and diagnostics, a row each. */
+/** Settings → General's plain choices: the theme and the memory archive, a row each. */
 function Preferences() {
   return (
     <Section title="Preferences">
       <SettingRows>
         <ThemeRow />
         <BrainArchive />
-        <Privacy />
       </SettingRows>
     </Section>
   );

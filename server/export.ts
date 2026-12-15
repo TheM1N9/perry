@@ -31,7 +31,7 @@ const sections = [
   ["goals", "goals", "title description milestones status createdAt updatedAt archivedAt"],
   ["persona", "persona", "kind text name personality by createdAt"],
   ["approvals", "approvalRules", "runnerId kind command prefix cwd pathPrefix learnable paused approvals uses lastUsedAt createdAt"],
-  ["settings", "installation", "ownerName timezone ownerChannel homeChannel defaultAccess defaultEngine guestEngine askEngine telegramApprovals autoSettleDays deleteSettledDays archiveAfterDays quietHours dailyLimit briefAt notices quietImportant screenLook meetingHeadsUp meetingNotice meetingSpeech meetingEngine meetingVoiceMemory learnPeople meetingTemplates autoUpdate wake shortcuts"],
+  ["settings", "installation", "ownerName timezone ownerChannel homeChannel defaultAccess defaultEngine guestEngine askEngine telegramApprovals autoSettleDays deleteSettledDays archiveAfterDays quietHours dailyLimit briefAt notices quietImportant screenshotRetention screenLook meetingHeadsUp meetingNotice meetingSpeech meetingEngine meetingVoiceMemory learnPeople meetingTemplates autoUpdate wake shortcuts"],
   ["writing", "writing", "learnAnswers learnWords style words learned"],
   ["rhythm", "rhythm", "disabled days tastes start stop offer"],
   ["skills", "skills", "folder instructions"],
@@ -106,6 +106,7 @@ function* documents(db: DatabaseSync, table: string): Generator<Row> {
   for (const row of db.prepare(`SELECT _id, _creationTime, doc FROM doc_${table} ORDER BY ${order}`).iterate()) {
     const doc = JSON.parse(String(row.doc));
     if (table === "agentMessages" && !["user", "assistant"].includes(doc.message.role)) continue;
+    if (table === "chatAttachments" && doc.screenshot && (!doc.screenshot.kept || doc.removedAt)) continue;
     doc.id = row._id;
     doc.createdAt ??= row._creationTime;
     yield doc;

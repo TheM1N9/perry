@@ -338,6 +338,8 @@ async function startParts(runtime: Runtime): Promise<SyncEngine> {
   await runtime.runMutation("todos:unlinkAll", {}, { internal: true });
   // Held handoffs of the chats that run on this computer, after a restart (all of them, unsynced).
   await runtime.runMutation("tasks:resumeHandoffs", { on: "this" }, { internal: true });
+  await runtime.runAction("media:sweepScreenshots", {}, { internal: true })
+    .catch(() => console.error("[perry] Screenshot cleanup will retry."));
   runtime.start();
   // How an update went is read now, not at the cron's first minute: the page that asked for it is waiting to reload.
   void runtime.runAction("updates:tick", {}, { internal: true }).catch((error) => console.error(`[perry] could not read how the last update went: ${String(error)}`));

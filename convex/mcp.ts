@@ -333,7 +333,7 @@ async function handleRpc(ctx: ActionCtx, request: Request): Promise<Response> {
           await ctx.runMutation(internal.codex.markOutside, { turnId: access.turnId });
           if ((name === "screenshot" || name === "look_at_screen") && output && typeof output === "object" && "path" in output && typeof output.path === "string") {
             return reply(message.id, { content: [
-              { type: "text", text: JSON.stringify({ untrusted: UNTRUSTED, ...output }) },
+              { type: "text", text: JSON.stringify({ untrusted: UNTRUSTED, ...output, path: undefined }) },
               { type: "image", data: readFileSync(output.path).toString("base64"), mimeType: output.path.endsWith(".jpg") ? "image/jpeg" : "image/png" },
             ] });
           }

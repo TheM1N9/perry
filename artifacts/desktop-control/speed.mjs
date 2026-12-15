@@ -180,7 +180,9 @@ try {
       if (!reply) return;
       let path;
       if (reply.image) {
-        path = join(home, "uploads", randomUUID() + (fast ? ".jpg" : ".png"));
+        // The current pet reserves the upload name first (screenshot retention). The archived baseline has no reservation.
+        path = fast ? join(home, "uploads", (await backend("screen:reservePicture", { id, format: "jpg" })) + ".jpg")
+          : join(home, "uploads", randomUUID() + ".png");
         writeFileSync(path, Buffer.from(reply.image.split(",")[1], "base64"));
       }
       await backend("screen:fulfil", { id, result: reply.result, path });

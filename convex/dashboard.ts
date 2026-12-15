@@ -80,7 +80,7 @@ export type ChatMessage = {
   taskUpdate?: true;
   createdAt: number;
   /** Its files; one deleted from the Library is `removed`, with no address. */
-  attachments: Array<{ id?: Id<"chatAttachments">; url: string; fileName: string; contentType: string; removed?: true }>;
+  attachments: Array<{ id?: Id<"chatAttachments">; url: string; fileName: string; contentType: string; screenshot?: Doc<"chatAttachments">["screenshot"]; removed?: true }>;
   /** Sent, and not yet in the history: the history only gets it with its reply. */
   pending?: boolean;
   delivery?: MessageDelivery;
@@ -769,7 +769,7 @@ export const getChat = query({
   handler: async (
     ctx,
     args,
-  ): Promise<{ channel: ChatSummary["channel"]; followUp?: Doc<"conversations">["followUp"]; engine?: EngineKind; moved?: Doc<"conversations">["moved"]; waiting?: { until: number; why: string }; project?: { id: Id<"projects">; name: string }; model?: string; effort?: string; access: Access; title: string; isRunning: boolean; unresponsive?: boolean; lastAliveAt?: number; lastError?: string; lastErrorCode?: TurnErrorCode; lastErrorRunId?: Id<"runs">; contact?: { id: Id<"contacts">; name: string; group: boolean; avatar?: AvatarView }; context?: { fill: number; window: number }; taskPlan?: Pick<Doc<"tasks">, "status" | "plan">; settledAt?: number; deletesAt?: number } | null> => {
+  ): Promise<{ screenshot?: ChatMessage["attachments"][number]; channel: ChatSummary["channel"]; followUp?: Doc<"conversations">["followUp"]; engine?: EngineKind; moved?: Doc<"conversations">["moved"]; waiting?: { until: number; why: string }; project?: { id: Id<"projects">; name: string }; model?: string; effort?: string; access: Access; title: string; isRunning: boolean; unresponsive?: boolean; lastAliveAt?: number; lastError?: string; lastErrorCode?: TurnErrorCode; lastErrorRunId?: Id<"runs">; contact?: { id: Id<"contacts">; name: string; group: boolean; avatar?: AvatarView }; context?: { fill: number; window: number }; taskPlan?: Pick<Doc<"tasks">, "status" | "plan">; settledAt?: number; deletesAt?: number } | null> => {
     assertDashboardKey(args.key);
     const id = ctx.db.normalizeId("conversations", args.id);
     const conversation = id ? await ctx.db.get(id) : null;
@@ -787,6 +787,9 @@ export const getChat = query({
         .first()
       : null;
     const runner = running?.runnerId ? await ctx.db.get(running.runnerId) : null;
+    const latest = running?.mediaKey ? (await ctx.db.query("chatAttachments").withIndex("by_message",
+      q => q.eq("conversationId", conversation._id).eq("messageKey", running.mediaKey!)).order("desc")
+      .filter(q => q.and(q.neq(q.field("screenshot"), undefined), q.eq(q.field("removedAt"), undefined))).first()) : undefined;
     const health = running ? turnHealth(running, runner, Date.now()) : null;
     const waiting = running ? undefined : (await Promise.all((["error", "queued"] as const).map(status => ctx.db.query("codexTurns")
       .withIndex("by_conversation_status", q => q.eq("conversationId", conversation._id).eq("status", status)).collect()))).flat()
@@ -796,6 +799,7 @@ export const getChat = query({
     const taskChoice = conversation.taskId ? await choiceForChat(ctx, conversation) : null;
     const task = conversation.taskId ? await ctx.db.get(conversation.taskId) : null;
     return {
+      ...(latest ? { screenshot: { id: latest._id, url: `/api/media/${latest._id}`, fileName: latest.fileName, contentType: latest.contentType, screenshot: latest.screenshot } } : {}),
       ...(task ? { taskPlan: { status: task.status, plan: task.plan } } : {}),
       channel: conversation.channel,
       ...(!isRunning && conversation.followUp && conversation.followUp.since === (await ctx.db.query("installation").unique())?.suggestSince
@@ -1061,7 +1065,7 @@ export const getChatMessages = query({
       // Deleted from the Library: the chat says so where the file was.
       if (attachment.removedAt) {
         const list = attachmentMap.get(attachment.messageKey) ?? [];
-        list.push({ id: attachment._id, url: "", fileName: attachment.fileName, contentType: attachment.contentType, removed: true });
+        list.push({ id: attachment._id, screenshot: attachment.screenshot, url: "", fileName: attachment.fileName, contentType: attachment.contentType, removed: true });
         attachmentMap.set(attachment.messageKey, list);
         continue;
       }
@@ -1071,7 +1075,7 @@ export const getChatMessages = query({
         : null;
       if (!url) continue;
       const list = attachmentMap.get(attachment.messageKey) ?? [];
-      list.push({ id: attachment._id, url, fileName: attachment.fileName, contentType: attachment.contentType });
+      list.push({ id: attachment._id, screenshot: attachment.screenshot, url, fileName: attachment.fileName, contentType: attachment.contentType });
       attachmentMap.set(attachment.messageKey, list);
     }
     // The chat's turns still to be saved, and every queued or running one, in index order. A long chat's finished
@@ -1972,6 +1976,7 @@ export const listRuns = query({
 });
 
 export type SpanView = {
+  desktop?: Doc<"runSpans">["desktop"];
   id: string;
   kind: Doc<"runSpans">["kind"];
   name: string;

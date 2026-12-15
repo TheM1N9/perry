@@ -5,9 +5,9 @@
  * what is on screen stays put as they come in.
  */
 import { memo, useEffect, useRef, useState } from "react";
-import { Keyboard, Platform, Pressable, useWindowDimensions, View, type GestureResponderEvent } from "react-native";
+import { Alert, Keyboard, Platform, Pressable, useWindowDimensions, View, type GestureResponderEvent } from "react-native";
 import type { SharedValue } from "react-native-reanimated";
-import { useConnection, useOptionalQuery, useQuery } from "@/client/react";
+import { useConnection, useMutation, useOptionalQuery, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { ChatMessage, Work } from "@/convex/dashboard";
@@ -43,7 +43,7 @@ const LANDING_FALLBACK_MS = 1000;
 
 export type Server = { url: string; key: string };
 type Attachment = ChatMessage["attachments"][number];
-type Shown = { url: string; fileName: string; contentType: string; removed?: boolean; local?: boolean; voice?: boolean };
+type Shown = { screenshot?: Attachment["screenshot"]; url: string; fileName: string; contentType: string; removed?: boolean; local?: boolean; voice?: boolean };
 
 export type Entry =
   /** `terminal`: the last of its run's replies, which carries Copy, Share and the time (T3's terminal message). `still`: a reply whose words were on screen as it was written. */
@@ -208,6 +208,7 @@ const VOICE_NOTE = /^voice-note\.(m4a|ogg|webm)$/i;
 
 /** Photos, as T3 shows media: on their own, above the bubble (or under a reply). */
 function Photos({ items, server, mine }: { items: Shown[]; server: Server; mine: boolean }) {
+  const keep = useMutation(api.media.keepScreenshot);
   const uriOf = (item: Shown) => item.local || !item.url.startsWith("/") ? item.url : `${server.url}${item.url}`;
   // Perry's own photos only: an older Perry also lists those a reply links to, on any site.
   const photos = items.filter((item) => !item.removed && !item.voice && !VOICE_NOTE.test(item.fileName) && item.contentType.startsWith("image/") && item.url
@@ -218,9 +219,18 @@ function Photos({ items, server, mine }: { items: Shown[]; server: Server; mine:
       {photos.map((item, index) => {
         const uri = uriOf(item);
         return (
-          <Picture key={index} accessibilityLabel={item.fileName} accessibilityIgnoresInvertColors contentFit="cover" recyclingKey={uri}
-            className="rounded-[14px] bg-subtle" style={{ width: 220, aspectRatio: 1.3 }}
-            source={!item.local ? { uri, headers: { authorization: `Bearer ${server.key}` } } : { uri }} />
+          <View key={index}>
+            <Picture cachePolicy={item.screenshot && !item.screenshot.kept ? "none" : undefined} accessibilityLabel={item.fileName} accessibilityIgnoresInvertColors contentFit="cover" recyclingKey={uri}
+              className="rounded-[14px] bg-subtle" style={{ width: 220, aspectRatio: 1.3 }}
+              source={!item.local ? { uri, headers: { authorization: `Bearer ${server.key}` } } : { uri }} />
+            {item.screenshot && !item.screenshot.kept && (
+              <Pressable accessibilityRole="button" className="py-2" onPress={() => {
+                if (item.screenshot) void keep({ key: server.key, id: item.screenshot.id }).catch(() => Alert.alert("Couldn't keep this screenshot."));
+              }}>
+                <Text className="text-sm text-foreground">Keep this one</Text>
+              </Pressable>
+            )}
+          </View>
         );
       })}
     </View>
@@ -240,6 +250,7 @@ function Files({ items, mine }: { items: Shown[]; mine: boolean }) {
   return (
     <View className={mine ? "gap-2" : "mt-1 gap-2"}>
       {files.map((item, index) => {
+        if (item.removed && item.screenshot) return <Text key={index} className="text-sm text-foreground-muted">Screenshot removed, summary: {item.screenshot.summary}</Text>;
         const voice = item.voice || VOICE_NOTE.test(item.fileName);
         return (
           <View key={index} accessible className={mine ? "flex-row items-center gap-2 rounded-[14px] bg-user-bubble-foreground/10 px-3 py-2" : "flex-row items-center gap-2 self-start rounded-[14px] bg-subtle px-3 py-2"}>
@@ -255,7 +266,7 @@ function Files({ items, mine }: { items: Shown[]; mine: boolean }) {
 }
 
 function shownOf(attachments: Attachment[]): Shown[] {
-  return attachments.map((item) => ({ url: item.url, fileName: item.fileName, contentType: item.contentType, removed: item.removed }));
+  return attachments.map((item) => ({ screenshot: item.screenshot, url: item.url, fileName: item.fileName, contentType: item.contentType, removed: item.removed }));
 }
 
 /** This phone's messages that came in on screen once already: the chat's own copy takes over without doing so again. The oldest go. */
@@ -358,6 +369,7 @@ function TurnErrorRow({ error, errorCode }: { error?: string; errorCode?: string
 function LiveReply({ server, id, since, after, markdownStyles }: { server: Server; id: Id<"conversations">; since?: number; after?: string; markdownStyles: MarkdownStyleSets }) {
   const iconColor = useUniwindTheme()["--color-icon-subtle"]!;
   const rowSizing = useWorkRowSizing();
+  const frame = useQuery(api.dashboard.getChat, { key: server.key, id })?.screenshot;
   const stream = useQuery(api.turnStreams.getChatStream, { key: server.key, id });
   const activity = useOptionalQuery(api.dashboard.getActivity, { key: server.key, id }).value;
   // The words last written, in which run, and the reply they come after. They go with that run, unless they go on in
@@ -376,6 +388,7 @@ function LiveReply({ server, id, since, after, markdownStyles }: { server: Serve
       <RunFoldRow>
         <WorkingFor since={since ?? mounted} rowSizing={rowSizing} />
       </RunFoldRow>
+      {frame && <Photos items={[frame]} server={server} mine={false} />}
       {step || !text ? <ThreadThinkingRow rowSizing={rowSizing} iconSubtleColor={iconColor} label={step ?? "Thinking"} testID="live-step" /> : null}
       {text ? (
         <View testID="live-text" className="px-1">
