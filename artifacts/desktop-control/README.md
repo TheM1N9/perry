@@ -16,3 +16,9 @@ The separate macOS fixture excludes the posting code at compile time. It constru
 xcrun swiftc -parse-as-library -D PERRY_FIXTURE pet/computer/Mac.swift artifacts/desktop-control/Window.swift -o "$OUT/window"
 "$OUT/window" "$OUT/window.png" > "$OUT/fixture.json"
 ```
+
+## Screenshot retention
+
+The Node replay also writes `retention.json`. It injects a one-pixel PNG at the pet boundary, advances the fixture clock and reopens a private SQLite database. Run the Node command above without the native fixture.
+
+Check for a missing live image or MCP image, an older frame shown as latest, missing action details, leaked UI values, accidental runner uploads, resumed image context, premature deletion during a task or pin window, pins lost before or after completion, Keep or 24-hour expiry ignored, and Look attachments removed. Exercise a crash before fulfil, a lost running turn, a restart with finished frames, failed unlink retries, an invalid upload path, stale media URLs, a copied chat retaining files, and removed images in exports or memory.

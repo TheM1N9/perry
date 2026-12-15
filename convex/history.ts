@@ -123,7 +123,7 @@ export const attachmentRow = internalQuery({
   args: { chatId: v.string(), messageKey: v.string(), fileName: v.string() },
   handler: async (ctx, args) => {
     const chatId = ctx.db.normalizeId("conversations", args.chatId); if (!chatId) return null;
-    const row = (await ctx.db.query("chatAttachments").withIndex("by_conversation", q => q.eq("conversationId", chatId)).collect()).find(row => row.messageKey === args.messageKey && row.fileName === args.fileName && !row.removedAt);
+    const row = (await ctx.db.query("chatAttachments").withIndex("by_conversation", q => q.eq("conversationId", chatId)).collect()).find(row => row.messageKey === args.messageKey && row.fileName === args.fileName && !row.removedAt && (!row.screenshot || row.screenshot.kept));
     return row ? { ...row, url: row.storageId ? await ctx.storage.getUrl(row.storageId) : null } : null;
   },
 });

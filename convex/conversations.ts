@@ -292,6 +292,7 @@ export const copyAttachments = internalMutation({
       await ctx.db.insert("chatAttachments", {
         conversationId: args.targetId,
         messageKey: attachment.messageKey,
+        screenshot: attachment.screenshot,
         storageId: attachment.storageId,
         localPath: attachment.localPath,
         libraryId: attachment.libraryId,

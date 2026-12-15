@@ -12,7 +12,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrig
 import { Page, PageInPage } from "./common";
 
 const SECTION_ICONS = {
-  general: Settings2Icon, engines: CpuIcon, devices: MonitorSmartphoneIcon,
+  general: Settings2Icon, privacy: LockKeyholeIcon, engines: CpuIcon, devices: MonitorSmartphoneIcon,
   access: ShieldCheckIcon, chats: MessagesSquareIcon, meetings: HeadphonesIcon, writing: PenLineIcon, notifications: BellIcon, rhythm: ClockIcon, telegram: SendIcon, whatsapp: MessageCircleIcon,
   "desktop-pet": PawPrintIcon, people: UsersIcon, logins: KeyRoundIcon, security: LockKeyholeIcon,
   knowledge: BrainIcon, composio: BlocksIcon, internet: GlobeIcon, activity: ActivityIcon,
