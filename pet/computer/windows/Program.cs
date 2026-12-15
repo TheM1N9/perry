@@ -50,7 +50,7 @@ static class Computer {
             var properties = element.Current;
             var rect = properties.BoundingRectangle;
             var text = properties.IsPassword ? "" : properties.Name ?? "";
-            nodes.Add(new { depth, role = properties.ControlType.ProgrammaticName, name = text[..Math.Min(160, text.Length)],
+            nodes.Add(new { depth, focused = properties.HasKeyboardFocus, role = properties.ControlType.ProgrammaticName, name = text[..Math.Min(160, text.Length)],
                 bounds = rect.IsEmpty ? null : new { x = rect.X, y = rect.Y, width = rect.Width, height = rect.Height } });
             if (depth >= 12 || properties.IsPassword) return;
             for (var child = walker.GetFirstChild(element); child != null && nodes.Count < 200; child = walker.GetNextSibling(child))

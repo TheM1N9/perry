@@ -1,14 +1,18 @@
 import { v } from "convex/values";
-import { internalMutation, internalQuery, mutation, query, type QueryCtx } from "./_generated/server";
+import { internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { randomUUID } from "node:crypto";
 import { resolve, sep } from "node:path";
 import { assertDashboardKey } from "./lib/auth";
+import { desktopUI, sensitiveAction } from "./lib/desktopSensitivity";
 import { runningPets } from "./todos";
 import { PATHS } from "../runner/home";
 
 /** A desktop request is valid only for this turn, device and uninterrupted period of screen access. */
-export const LOOK_WAIT_MS = 30_000;
+// Allow the native helper its usual 30 seconds even with the longest countdown.
+export const LOOK_WAIT_MS = 30_000 + 10_000;
+const DEFAULT_COUNTDOWN = 3;
+export const CANCELLED = "The owner cancelled this desktop action. Do not retry or attempt another way.";
 const chatArgs = { conversationId: v.id("conversations"), turnId: v.id("codexTurns") };
 type Chat = { conversationId: Id<"conversations">; turnId: Id<"codexTurns">; revision?: number };
 
@@ -22,7 +26,7 @@ async function allowed(ctx: QueryCtx, args: Chat) {
   const turn = await ctx.db.get(args.turnId);
   if (!chat || chat.contactId || chat.jobId || chat.taskId || !turn || turn.ownerTasks === undefined || turn.guest || turn.conversationId !== chat._id ||
       turn.status !== "running" || turn.stopRequested || turn.stopped) throw new Error("Desktop actions require a live owner chat.");
-  return { revision, full: chat.access === "full", runId: turn.runId };
+  return { revision, seconds: install.desktopCountdown ?? DEFAULT_COUNTDOWN, full: chat.access === "full", runId: turn.runId };
 }
 
 export const check = internalQuery({ args: { ...chatArgs, revision: v.number() }, handler: allowed });
@@ -56,16 +60,17 @@ export const begin = internalMutation({
 });
 
 async function authorized(ctx: QueryCtx, args: Chat & { approvalId: Id<"approvals"> }) {
-  const { full } = await allowed(ctx, args);
+  const { full, seconds } = await allowed(ctx, args);
   const grant = await ctx.db.get(args.approvalId);
   if (!grant?.desktop || grant.turnId !== args.turnId || grant.conversationId !== args.conversationId || grant.kind !== "tool" ||
       !(grant.status === "approved" || (full && grant.status === "auto"))) throw new Error("Desktop permission expired.");
+  return seconds;
 }
 
 export const ask = internalMutation({
   args: { ...chatArgs, device: v.optional(v.id("petDevices")), presence: v.id("petPresence"), revision: v.number(), approvalId: v.id("approvals"), action: v.string(), why: v.string(), parameters: v.string() },
   handler: async (ctx, { presence, ...args }): Promise<Id<"screenLooks">> => {
-    await authorized(ctx, args);
+    const seconds = await authorized(ctx, args);
     const pet = (await runningPets(ctx)).find(p => p._id === presence);
     const params = JSON.parse(args.parameters);
     if (!pet || pet.device !== args.device || !supports(pet, args.action, Boolean(params.app))) throw new Error("That desktop action is no longer available.");
@@ -73,7 +78,11 @@ export const ask = internalMutation({
     if (previous && previous.device !== pet.device) throw new Error("The active computer changed. Check the screen again.");
     const pending = await ctx.db.query("screenLooks").withIndex("by_status", q => q.eq("status", "asked").gt("createdAt", Date.now() - LOOK_WAIT_MS)).collect();
     if (pending.some(row => row.device === pet.device)) throw new Error("Another desktop action is in progress. Wait for it to finish.");
-    return await ctx.db.insert("screenLooks", { ...args, device: pet.device, which: params.app || params.which === "window" ? "window" : "screen", status: "asked", createdAt: Date.now() });
+    const reading = pet.desktopUI;
+    const description = sensitiveAction(args.action, params, args.why,
+      reading?.turnId === args.turnId && reading.revision === args.revision ? reading : undefined);
+    const countdown = seconds && description ? { seconds, description } : undefined;
+    return await ctx.db.insert("screenLooks", { ...args, countdown, device: pet.device, which: params.app || params.which === "window" ? "window" : "screen", status: "asked", createdAt: Date.now() });
   },
 });
 
@@ -101,7 +110,7 @@ export const finish = internalMutation({
   args: { id: v.optional(id), span: v.id("runSpans"), status: v.union(v.literal("ok"), v.literal("declined"), v.literal("error")) },
   handler: async (ctx, args) => {
     const row = args.id ? await ctx.db.get(args.id) : null;
-    if (row) await ctx.db.patch(row._id, { parameters: undefined, result: undefined, status: row.status === "asked" ? "failed" : row.status });
+    if (row) await ctx.db.patch(row._id, { parameters: undefined, result: undefined, countdown: undefined, status: row.status === "asked" ? "failed" : row.status });
     const span = await ctx.db.get(args.span);
     if (span?.status === "running") {
       const endedAt = Date.now();
@@ -127,15 +136,45 @@ export const pending = query({
   },
 });
 
-/** Only the native pet claims an action. No replay on reload, reconnect or a second renderer. */
+async function release(ctx: MutationCtx, row: Doc<"screenLooks">) {
+  await ctx.db.patch(row._id, { claimed: true, parameters: undefined, countdown: undefined });
+  return { ...JSON.parse(row.parameters ?? "{}"), action: row.action, which: row.which };
+}
+
+/** Only the native pet claims an action. A countdown claim gets no executable parameters. */
 export const claim = mutation({
-  args: { ...petArgs, id },
+  args: { ...petArgs, id, canCountDown: v.optional(v.boolean()) },
   handler: async (ctx, args) => {
     assertDashboardKey(args.key);
     const row = await ctx.db.get(args.id);
-    if (!row || row.device !== args.device || row.claimed || row.status !== "asked" || !await active(ctx, row)) return null;
-    await ctx.db.patch(row._id, { claimed: true, parameters: undefined });
-    return { ...JSON.parse(row.parameters ?? "{}"), action: row.action, which: row.which };
+    if (!row || row.device !== args.device || row.claimed || row.countdown?.token || row.status !== "asked" || !await active(ctx, row)) return null;
+    if (!row.countdown) return release(ctx, row);
+    if (!args.canCountDown) throw new Error("Update the desktop pet to show the countdown before this action.");
+    const countdown = { ...row.countdown, token: randomUUID() };
+    await ctx.db.patch(row._id, { countdown });
+    return { countdown };
+  },
+});
+
+/** Start only once the pet shows its card. Network delay and a sleeping pet cannot spend the owner's time. */
+export const countdown = mutation({
+  args: { ...petArgs, id, token: v.string(), decision: v.union(v.literal("shown"), v.literal("elapsed"), v.literal("now"), v.literal("cancel")) },
+  handler: async (ctx, args) => {
+    assertDashboardKey(args.key);
+    const row = await ctx.db.get(args.id);
+    const card = row?.countdown;
+    if (!row || row.device !== args.device || row.status !== "asked" || !card || card.token !== args.token || !await active(ctx, row)) return null;
+    if (args.decision === "cancel") {
+      await ctx.db.patch(row._id, { status: "failed", error: CANCELLED, parameters: undefined, countdown: undefined });
+      return null;
+    }
+    if (args.decision === "shown") {
+      if (card.shownAt !== undefined) return null;
+      await ctx.db.patch(row._id, { countdown: { ...card, shownAt: Date.now() } });
+      return true;
+    }
+    if (card.shownAt === undefined || (args.decision === "elapsed" && Date.now() < card.shownAt + card.seconds * 1000)) return null;
+    return release(ctx, row);
   },
 });
 
@@ -151,6 +190,10 @@ export const fulfil = mutation({
     }
     if (!row.claimed || !args.result || args.result.length > 100_000 || (row.action === "screenshot") !== Boolean(args.path)) throw new Error("Invalid desktop result.");
     if (args.path && (!resolve(args.path).startsWith(resolve(PATHS.uploads) + sep) || !args.path.endsWith(".png"))) throw new Error("Only a screenshot in Perry's uploads folder can be shared.");
+    if (row.action === "read_ui" && row.turnId && row.revision !== undefined) {
+      const pet = (await runningPets(ctx)).find(p => p.device === row.device);
+      if (pet) await ctx.db.patch(pet._id, { desktopUI: desktopUI(args.result, row.turnId, row.revision) });
+    }
     await ctx.db.patch(row._id, { status: "done", path: args.path, result: args.result });
   },
 });
@@ -171,6 +214,26 @@ export const setSetting = mutation({
     const install = await ctx.db.query("installation").first();
     if (!install) throw new Error("Run pnpm run setup first.");
     if (install.screenLook !== args.enabled) await ctx.db.patch(install._id, { screenLook: args.enabled, screenRevision: (install.screenRevision ?? 0) + 1 });
+    return null;
+  },
+});
+
+export const getCountdown = query({
+  args: { key: v.string() },
+  handler: async (ctx, args): Promise<number> => {
+    assertDashboardKey(args.key);
+    return (await ctx.db.query("installation").first())?.desktopCountdown ?? DEFAULT_COUNTDOWN;
+  },
+});
+
+export const setCountdown = mutation({
+  args: { key: v.string(), seconds: v.number() },
+  handler: async (ctx, { key, seconds }) => {
+    assertDashboardKey(key);
+    if (!Number.isInteger(seconds) || seconds < 0 || seconds > 10) throw new Error("Choose 0 to 10 seconds.");
+    const install = await ctx.db.query("installation").first();
+    if (!install) throw new Error("Run pnpm run setup first.");
+    await ctx.db.patch(install._id, { desktopCountdown: seconds });
     return null;
   },
 });

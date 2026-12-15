@@ -27,6 +27,8 @@ def tree(name):
         role = item.getRoleName()
         private = item.getRole() == ax.ROLE_PASSWORD_TEXT
         node = dict(depth=depth, role=role, name="" if private else item.name[:160])
+        if item.getState().contains(ax.STATE_FOCUSED):
+            node["focused"] = True
         if "Component" in item.get_interfaces():
             x, y, w, h = item.queryComponent().getExtents(ax.DESKTOP_COORDS)
             node["bounds"] = dict(x=x, y=y, width=w, height=h)

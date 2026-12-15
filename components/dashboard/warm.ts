@@ -21,7 +21,7 @@ const SCREENS: Record<string, string[]> = {
   "/settings/chats": ["settle:getRetention"],
   "/settings/notifications": ["dashboard:getManners"],
   "/settings/activity": ["dashboard:listActivitySessions", "dashboard:listRuns"],
-  "/settings/access": ["dashboard:getDefaultAccess", "dashboard:getCompute", "approvals:rules", "approvals:recent"],
+  "/settings/access": ["dashboard:getDefaultAccess", "screen:getCountdown", "dashboard:getCompute", "approvals:rules", "approvals:recent"],
   "/settings/desktop-pet": ["screen:getSetting"],
 };
 const DETAILS: Record<string, string> = {
