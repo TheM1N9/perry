@@ -1,5 +1,6 @@
 // Authenticated turn -> MCP -> approvals -> pet queue -> result. No real OS input.
 import assert from "node:assert/strict";
+import { pointing } from "./pointing.mjs";
 import { takeover } from "./takeover.mjs";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -161,6 +162,7 @@ try {
     results.push(reason);
   }
   await takeover({ call, key, other, newTurn, store: rt.store, until, pending, results });
+  await pointing({ call, key, newTurn, store: rt.store, until, pending, results });
   console.log(results);
 } finally {
   sql.close();

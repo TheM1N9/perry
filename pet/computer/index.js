@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { globalShortcut, systemPreferences } from "electron";
 import { desktopRunner } from "./runner.js";
+import { drawHint } from "./overlay.js";
 import { controlPanel } from "./panel.js";
 import { MAC_APP } from "../look.js";
 
@@ -59,17 +60,22 @@ async function native(command, args, request, signal) {
   return { result: JSON.stringify(result), image: image && "data:image/png;base64," + image };
 }
 
-// The child sends only readiness, activity and non-repeating Escape presses.
+// The child sends readiness, activity, Escape or a local target hit/miss.
 // An unexpected exit must close the gate, including between tool calls.
-function observe(program, args, signal, input, lost) {
+function observe(program, args, signal, input, lost, target) {
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
-    const child = spawn(program, [...args, "--watch"], { windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
+    const child = spawn(program, [...args, target ? "--point" : "--watch"], { windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
     let ready = false, closed = false;
     const timer = setTimeout(close, 5000);
     function receive(bytes) {
       for (const byte of bytes) {
+        if (target && byte === "W") {
+          reject(new Error("Bring the requested window to the front and check the target again."));
+          return close();
+        }
         if (byte === "R") { ready = true; clearTimeout(timer); resolve(); }
+        else if (target && (byte === "C" || byte === "X")) input(byte === "C" ? "hit" : "miss");
         else if (byte === "M") input("movement");
         else if (byte === "E" || byte === "I") input(byte === "E" ? "escape" : "input");
         else return close();
@@ -80,6 +86,7 @@ function observe(program, args, signal, input, lost) {
       closed = true;
       clearTimeout(timer);
       signal.removeEventListener("abort", close);
+      child.stdin.off("error", close);
       child.stdout.off("data", receive);
       child.off("close", close);
       child.off("error", close);
@@ -93,6 +100,11 @@ function observe(program, args, signal, input, lost) {
     child.once("error", close);
     child.once("close", close);
     child.stdout.setEncoding("ascii").on("data", receive);
+    // Only send the app and target rectangle. Keep stdin open until abort.
+    if (target) {
+      child.stdin.on("error", close);
+      child.stdin.write(JSON.stringify(target) + "\n");
+    }
   });
 }
 
@@ -100,7 +112,9 @@ export function computer(home, call, shoot, parent) {
   const mac = process.platform === "darwin";
   const control = mac || (["linux", "win32"].includes(process.platform) && process.env.PERRY_EXPERIMENTAL_DESKTOP === "1");
   const namedWindow = mac ? parseInt(process.getSystemVersion(), 10) >= 14 : control;
+  const wayland = process.platform === "linux" && (process.env.WAYLAND_DISPLAY || process.env.XDG_SESSION_TYPE === "wayland");
   const flags = [];
+  if (control && !wayland) flags.push("--perry-point");
   if (control) flags.push("--perry-desktop-control");
   if (namedWindow) flags.push("--perry-named-window");
   async function helper(signal) {
@@ -110,11 +124,12 @@ export function computer(home, call, shoot, parent) {
     return [join(folder, "windows", "publish", "PerryComputer.exe"), []];
   }
 
-  async function watch(signal, input, lost) {
+  async function watch(signal, input, lost, target) {
     if (mac && !systemPreferences.isTrustedAccessibilityClient(false)) {
       throw new Error("Allow " + MAC_APP + " in System Settings → Privacy & Security → Accessibility to control apps.");
     }
-    if (process.platform === "linux" && (process.env.WAYLAND_DISPLAY || process.env.XDG_SESSION_TYPE === "wayland")) {
+    if (wayland) {
+      if (target) throw new Error("Wayland does not expose owner clicks.");
       // Wayland does not expose other apps' input. Some compositors allow a temporary accelerator.
       if (globalShortcut.register("Escape", () => input("escape"))) {
         signal.addEventListener("abort", () => globalShortcut.unregister("Escape"), { once: true });
@@ -122,7 +137,7 @@ export function computer(home, call, shoot, parent) {
       return;
     }
     const [program, args] = await helper(signal);
-    return observe(program, args, signal, input, lost);
+    return observe(program, args, signal, input, lost, target);
   }
 
   async function dispatch(request, signal) {
@@ -149,5 +164,5 @@ export function computer(home, call, shoot, parent) {
     signal.throwIfAborted();
     return native(program, args, request, signal);
   }
-  return { flags, ...desktopRunner({ call, dispatch, watch, panel: (...args) => controlPanel(parent(), ...args) }) };
+  return { flags, ...desktopRunner({ call, dispatch, watch, draw: drawHint, panel: (...args) => controlPanel(parent(), ...args) }) };
 }

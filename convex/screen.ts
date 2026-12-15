@@ -10,8 +10,10 @@ import { PATHS } from "../runner/home";
 
 /** A desktop request is valid only for this turn, device and uninterrupted period of screen access. */
 export const LOOK_WAIT_MS = 30_000;
+export const TEACH_WAIT_MS = 120_000;
+const fresh = (row: Doc<"screenLooks">) => row.createdAt > Date.now() - (row.teach ? TEACH_WAIT_MS : LOOK_WAIT_MS);
 const chatArgs = { conversationId: v.id("conversations"), turnId: v.id("codexTurns") };
-type Chat = { conversationId: Id<"conversations">; turnId: Id<"codexTurns">; revision?: number };
+type Chat = { conversationId: Id<"conversations">; turnId: Id<"codexTurns">; revision?: number; action?: string };
 
 const tookOver = "The owner took over. Do not retry this step. Call read_ui or screenshot to wait for Resume and check the screen before continuing.";
 const reads = (action?: string) => action === "read_ui" || action === "screenshot";
@@ -26,6 +28,9 @@ async function allowed(ctx: QueryCtx, args: Chat) {
   const turn = await ctx.db.get(args.turnId);
   if (!chat || chat.contactId || chat.jobId || chat.taskId || !turn || turn.ownerTasks === undefined || turn.guest || turn.conversationId !== chat._id ||
       turn.status !== "running" || turn.stopRequested || turn.stopped) throw new Error("Desktop actions require a live owner chat.");
+  if (turn.desktopTeaching && args.action && !reads(args.action) && args.action !== "point") {
+    throw new Error("The owner does the clicking in teach mode. Guide them with point.");
+  }
   const takeover = turn.desktopTakeover;
   return { revision, full: chat.access === "full", runId: turn.runId, generation: takeover?.generation ?? 0,
     paused: !!takeover?.paused, needsRead: !!takeover?.needsRead };
@@ -41,6 +46,7 @@ export const check = internalQuery({ args: { ...chatArgs, revision: v.number(), 
 
 function supports(pet: Doc<"petPresence">, action: string, namedWindow: boolean) {
   if (!pet.desktop) return false;
+  if (action === "point") return pet.desktop.point === true;
   return action === "screenshot" ? !namedWindow || pet.desktop.namedWindow : pet.desktop.control;
 }
 
@@ -54,7 +60,8 @@ export const begin = internalMutation({
     const pets = await runningPets(ctx);
     const pet = previous ? pets.find(p => p.device === previous.device) : pets[0];
     if (!pet?.desktop) throw new Error("Start or update the desktop pet on that computer to use desktop tools.");
-    if (!supports(pet, args.action, args.namedWindow)) throw new Error(args.namedWindow
+    if (!supports(pet, args.action, args.namedWindow)) throw new Error(args.action === "point"
+      ? "Pointing needs an updated desktop pet with owner input detection." : args.namedWindow
       ? "This computer can capture the front window only. Ask the owner to bring it to the front."
       : "Desktop control is turned off on that computer. Only screenshots are available.");
     const run = await ctx.db.get(runId);
@@ -85,14 +92,16 @@ export const ask = internalMutation({
     if (!pet || pet.device !== args.device || !supports(pet, args.action, Boolean(params.app))) throw new Error("That desktop action is no longer available.");
     const previous = await ctx.db.query("screenLooks").withIndex("by_turn", q => q.eq("turnId", args.turnId)).first();
     if (previous && previous.device !== pet.device) throw new Error("The active computer changed. Check the screen again.");
-    const pending = await ctx.db.query("screenLooks").withIndex("by_status", q => q.eq("status", "asked").gt("createdAt", Date.now() - LOOK_WAIT_MS)).collect();
-    if (pending.some(row => row.device === pet.device)) throw new Error("Another desktop action is in progress. Wait for it to finish.");
-    return await ctx.db.insert("screenLooks", { ...args, device: pet.device, which: params.app || params.which === "window" ? "window" : "screen", status: "asked", createdAt: Date.now() });
+    const pending = await ctx.db.query("screenLooks").withIndex("by_status", q => q.eq("status", "asked").gt("createdAt", Date.now() - TEACH_WAIT_MS)).collect();
+    if (pending.some(row => row.device === pet.device && fresh(row))) throw new Error("Another desktop action is in progress. Wait for it to finish.");
+    const teach = args.action === "point" && params.teach === true;
+    if (teach) await ctx.db.patch(args.turnId, { desktopTeaching: true });
+    return await ctx.db.insert("screenLooks", { ...args, teach, device: pet.device, which: params.app || params.which === "window" ? "window" : "screen", status: "asked", createdAt: Date.now() });
   },
 });
 
 async function active(ctx: QueryCtx, row: Doc<"screenLooks">) {
-  if (!row.turnId || !row.approvalId || row.createdAt <= Date.now() - LOOK_WAIT_MS) return false;
+  if (!row.turnId || !row.approvalId || !fresh(row)) return false;
   try {
     await authorized(ctx, { ...row, turnId: row.turnId, approvalId: row.approvalId });
     return true;
@@ -143,8 +152,8 @@ export const pending = query({
   args: petArgs,
   handler: async (ctx, args) => {
     assertDashboardKey(args.key);
-    const rows = await ctx.db.query("screenLooks").withIndex("by_status", q => q.eq("status", "asked").gt("createdAt", Date.now() - LOOK_WAIT_MS)).collect();
-    const row = rows.find(r => r.device === args.device);
+    const rows = await ctx.db.query("screenLooks").withIndex("by_status", q => q.eq("status", "asked").gt("createdAt", Date.now() - TEACH_WAIT_MS)).collect();
+    const row = rows.find(r => r.device === args.device && fresh(r));
     return row && await active(ctx, row) ? row._id : null;
   },
 });
@@ -157,7 +166,8 @@ export const claim = mutation({
     const row = await ctx.db.get(args.id);
     if (!row || row.device !== args.device || row.claimed || row.status !== "asked" || !await active(ctx, row)) return null;
     await ctx.db.patch(row._id, { claimed: true, parameters: undefined });
-    return { ...JSON.parse(row.parameters ?? "{}"), action: row.action, which: row.which, turnId: row.turnId };
+    const style = row.action === "point" ? await pointStyle(ctx) : undefined;
+    return { ...JSON.parse(row.parameters ?? "{}"), ...(style && { style }), action: row.action, which: row.which, turnId: row.turnId };
   },
 });
 
@@ -209,6 +219,29 @@ export const fulfil = mutation({
     if (!row.claimed || !args.result || args.result.length > 100_000 || (row.action === "screenshot") !== Boolean(args.path)) throw new Error("Invalid desktop result.");
     if (args.path && (!resolve(args.path).startsWith(resolve(PATHS.uploads) + sep) || !args.path.endsWith(".png"))) throw new Error("Only a screenshot in Perry's uploads folder can be shared.");
     await ctx.db.patch(row._id, { status: "done", path: args.path, result: args.result });
+  },
+});
+
+async function pointStyle(ctx: QueryCtx) {
+  const install = await ctx.db.query("installation").first();
+  return { color: install?.pointColor ?? "#00786f", size: install?.pointSize ?? 18 };
+}
+
+export const getPointStyle = query({
+  args: { key: v.string() },
+  handler: (ctx, args) => { assertDashboardKey(args.key); return pointStyle(ctx); },
+});
+
+export const setPointStyle = mutation({
+  args: { key: v.string(), color: v.optional(v.string()), size: v.optional(v.number()) },
+  handler: async (ctx, { key, color, size }) => {
+    assertDashboardKey(key);
+    if (color !== undefined && !/^#[0-9a-f]{6}$/i.test(color)) throw new Error("Choose a label colour.");
+    if (size !== undefined && ![14, 18, 24, 32].includes(size)) throw new Error("Choose a label size.");
+    const install = await ctx.db.query("installation").first();
+    if (!install) throw new Error("Finish setup first.");
+    await ctx.db.patch(install._id, { ...(color && { pointColor: color }), ...(size && { pointSize: size }) });
+    return null;
   },
 });
 

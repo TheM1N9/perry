@@ -66,7 +66,7 @@ function describe(item: EngineItem): Omit<Span, "callId" | "startedAt" | "endedA
   const kind = KINDS[item.type];
   if (!kind) return null;
   // The step is visible in Activity. Keep typed text, screen contents and image bytes out of its preview.
-  const privateInput = kind === "mcpToolCall" && item.title === "type";
+  const privateInput = kind === "mcpToolCall" && ["type", "point"].includes(item.title);
   const privateOutput = kind === "mcpToolCall" && ["read_ui", "screenshot", "look_at_screen"].includes(item.title);
   return {
     kind,

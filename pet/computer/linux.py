@@ -60,7 +60,7 @@ def check_target(r):
         raise ValueError("Point is outside the requested window.")
 
 
-def watch():
+def watch(hint=None):
     # XI2.1 supplies the physical source id on raw events, including those
     # delivered while another window owns a grab. Ignore the XTest slaves.
     import select
@@ -71,6 +71,23 @@ def watch():
     from Xlib.ext import xinput as xi
     d = display.Display()
     try:
+        if hint:
+            import pyatspi as ax
+            try:
+                _, target = window(hint["app"], active=True)
+                component = target.queryComponent()
+                initial = tuple(component.getExtents(ax.DESKTOP_COORDS))
+                if not component.contains(int(hint["x"] + hint["width"] / 2),
+                                          int(hint["y"] + hint["height"] / 2), ax.DESKTOP_COORDS):
+                    raise ValueError("Wrong window")
+            except Exception:
+                print("W", end="", flush=True)
+                return
+
+            def current():
+                return (target.getState().contains(ax.STATE_ACTIVE)
+                        and tuple(component.getExtents(ax.DESKTOP_COORDS)) == initial)
+
         opcode = d.query_extension(xi.extname).major_opcode
         version = xi.XIQueryVersion(display=d.display, opcode=opcode, major_version=2, minor_version=1)
         if (version.major_version, version.minor_version) < (2, 1):
@@ -83,14 +100,29 @@ def watch():
         d.sync()
         print("R", end="", flush=True)
         while True:
-            if not d.pending_events() and sys.stdin in select.select([d, sys.stdin], [], [])[0]:
-                return
+            if not d.pending_events():
+                ready = select.select([d, sys.stdin], [], [], .25 if hint else None)[0]
+                if sys.stdin in ready or (hint and not current()):
+                    return
+                if not ready:
+                    continue
             event = d.next_event()
             if event.type != ge.GenericEventCode or event.extension != opcode:
                 continue
             # python-xlib leaves the raw event body (after the GE header) as bytes.
             detail, source, flags = struct.unpack_from("=6xIH2xI", event.data)
             if source not in synthetic:
+                if hint:
+                    if event.evtype == xi.RawMotion:
+                        continue
+                    if event.evtype != xi.RawButtonPress or detail != 1 or not current():
+                        return
+                    pos = d.screen().root.query_pointer()
+                    hit = (0 <= pos.root_x - hint["x"] < hint["width"]
+                           and 0 <= pos.root_y - hint["y"] < hint["height"]
+                           and component.contains(pos.root_x, pos.root_y, ax.DESKTOP_COORDS))
+                    print("C" if hit else "X", end="", flush=True)
+                    continue
                 esc = event.evtype == xi.RawKeyPress and detail == escape and not flags & xi.KeyRepeat
                 print("E" if esc else "M" if event.evtype == xi.RawMotion else "I", end="", flush=True)
     finally:
@@ -260,8 +292,8 @@ def perform(r):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--watch"]:
-        watch()
+    if sys.argv[1:] in (["--watch"], ["--point"]):
+        watch(json.loads(sys.stdin.readline()) if sys.argv[1] == "--point" else None)
         sys.exit()
     try:
         print(json.dumps(perform(json.load(sys.stdin))))

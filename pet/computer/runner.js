@@ -1,6 +1,9 @@
+import { guide } from "./guide.js";
+
 // One watcher for the whole controlling turn, including gaps between MCP calls.
 // The action's AbortController is shorter lived: a renderer can withdraw one ID.
-export function desktopRunner({ call, dispatch, watch, panel }) {
+export function desktopRunner({ call, dispatch, watch, panel, draw }) {
+  const hints = guide({ watch, draw, call });
   let current, session, stoppedTurn;
 
   function end(task) {
@@ -13,6 +16,7 @@ export function desktopRunner({ call, dispatch, watch, panel }) {
   }
 
   function stop(id) {
+    if (!id) hints.clear();
     if (current && (!id || current.id === id)) current.controller.abort();
     if (!id && session) {
       // Don't leave a paused tool waiting for a window that no longer exists.
@@ -105,7 +109,7 @@ export function desktopRunner({ call, dispatch, watch, panel }) {
     const controller = new AbortController();
     const step = current = { id, controller };
     const signal = controller.signal;
-    const deadline = setTimeout(() => controller.abort(), 29000);
+    let deadline = setTimeout(() => controller.abort(), 29000);
     let timer;
     try {
       const request = await call("screen:claim", { id }, signal);
@@ -127,7 +131,16 @@ export function desktopRunner({ call, dispatch, watch, panel }) {
       }
       signal.throwIfAborted();
       if (turnId && turnId === stoppedTurn) throw new Error("The owner stopped desktop control.");
+      if (action.action === "point") {
+        if (session) throw new Error("Finish desktop control before starting a walkthrough.");
+        if (action.teach) {
+          clearTimeout(deadline);
+          deadline = setTimeout(() => controller.abort(), 118000);
+        }
+        return await hints.show(action, id, signal);
+      }
       const controls = !["read_ui", "screenshot"].includes(action.action);
+      if (controls) hints.clear();
       if (controls && !turnId) throw new Error("Update Perry to enable desktop takeover.");
       const task = session ?? (controls ? start(id, turnId) : null);
       if (task) {
@@ -138,6 +151,7 @@ export function desktopRunner({ call, dispatch, watch, panel }) {
         if (await call("screen:pending", {}, signal) !== id) return null;
       }
       signal.throwIfAborted();
+      if (action.action === "screenshot") return await hints.capture(() => dispatch(action, signal));
       return await dispatch(action, signal);
     } catch (error) {
       if (session?.paused) throw new Error("The owner took over. Call read_ui or screenshot to wait for Resume.");
@@ -149,5 +163,5 @@ export function desktopRunner({ call, dispatch, watch, panel }) {
       if (current === step) current = null;
     }
   }
-  return { stop, stopTurn, perform };
+  return { stop, stopTurn, perform, capture: hints.capture };
 }

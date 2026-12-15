@@ -81,6 +81,7 @@ contextBridge.exposeInMainWorld("perryPet", {
   // Showing him the screen: a picture of the window you are in and of the screen, from his chat's button (byOwner) or for Perry, or from the Look hotkey; and which keys that is on.
   desktopSupport: {
     control: process.argv.includes("--perry-desktop-control"),
+    ...(process.argv.includes("--perry-point") ? { point: true } : {}),
     namedWindow: process.argv.includes("--perry-named-window"),
   },
   desktop: (id) => ipcRenderer.invoke("pet:desktop", id),

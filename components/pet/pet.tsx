@@ -100,7 +100,7 @@ type Bridge = VoiceBridge & MeetingBridge & {
   /** A note's save, for the window to wait on before it closes (quit, update): registered by note id, the last wins; the returned function takes it back. Absent in a pet window from before. */
   setNotesFlush?: (id: string, flush: () => Promise<unknown>) => () => void;
   /** Showing him the screen (pet/look.js): a picture now, for the owner (`byOwner`) or for Perry; one taken with the Look hotkey; which keys that is on. Absent in a pet window from before. */
-  desktopSupport?: { control: boolean; namedWindow: boolean };
+  desktopSupport?: { control: boolean; namedWindow: boolean; point?: boolean };
   desktop?: (id: string) => Promise<{ result: string; image?: string } | null>;
   cancelDesktop?: (id: string) => void;
   look?: (byOwner?: boolean) => Promise<TakenShot>;

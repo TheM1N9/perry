@@ -265,6 +265,14 @@ Press **Esc** twice within 600 ms, press the Look shortcut again or click
 **Stop** to stop the reply. Activity detection stays local. Perry receives
 only an activity signal or an Escape press, never the text you type.
 
+Ask “Show me how” to have Perry point out one control at a time. Bring
+the app to the front and click through the hint yourself. Only a click
+inside the target advances the lesson. The helper reports a hit or miss,
+without sharing click coordinates. A step waits up to two minutes. Scroll,
+press a key or close the window to dismiss the hint. You can change hint
+colour and text size in **Settings → Desktop pet → On-screen hints**.
+Pointing needs owner input detection and is unavailable on Wayland.
+
 On macOS, grant Perry Screen Recording for screenshots and Accessibility
 to read and operate apps. macOS 13 uses Electron for the screen and front
 window. Capture by app name needs macOS 14 or later. The pet checks for permission

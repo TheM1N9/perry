@@ -709,6 +709,10 @@ function DesktopPet() {
   const [pickedPower, setPickedPower] = useState<PetPower | null>(null);
   const power = pickedPower ?? pet?.power;
   const screenLook = useQuery(api.screen.getSetting, { key: dashboardKey });
+  const guide = useQuery(api.screen.getPointStyle, { key: dashboardKey });
+  const setGuide = useMutation(api.screen.setPointStyle);
+  const changeGuide = (values: { color?: string; size?: number }) =>
+    void setGuide({ key: dashboardKey, ...values }).catch(cause => toast.error(errorText(cause)));
   const setScreenLook = useMutation(api.screen.setSetting);
   // Shown as picked at once; the file is read back when the pet next checks in.
   const [picked, setPicked] = useState<PetTheme | null>(null);
@@ -745,6 +749,15 @@ function DesktopPet() {
               <ToggleGroupItem key={value} value={value} className="min-h-11 rounded-md px-2.5 text-sm text-muted-foreground hover:bg-transparent aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm sm:min-h-8">{name}</ToggleGroupItem>
             ))}
           </ToggleGroup>} />
+        <SettingRow label="On-screen hints" description="Choose the colour and text size Perry uses when you ask him to show you how."
+          control={<div className="flex items-center gap-3">
+            <input type="color" aria-label="Hint colour" className="size-9 cursor-pointer" disabled={!guide}
+              value={guide?.color ?? "#00786f"} onChange={event => changeGuide({ color: event.target.value })} />
+            <ToggleGroup aria-label="Hint text size" value={guide ? [String(guide.size)] : []} disabled={!guide}
+              onValueChange={next => { if (next[0]) changeGuide({ size: Number(next[0]) }); }}>
+              {[14, 18, 24, 32].map(size => <ToggleGroupItem key={size} value={String(size)} aria-label={size + " pixels"}>{size}</ToggleGroupItem>)}
+            </ToggleGroup>
+          </div>} />
         <SettingRow label="Screen access in chats" htmlFor="screen-look" tip="Perry can see your screen and use apps. Ask and Auto request approval for each step. Full acts directly. Stop ends control. Screenshots appear in chat."
           control={<Switch id="screen-look" checked={screenLook ?? true} disabled={screenLook === undefined}
             onCheckedChange={(enabled) => void setScreenLook({ key: dashboardKey, enabled }).then(

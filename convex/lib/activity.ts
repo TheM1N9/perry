@@ -45,6 +45,7 @@ function host(url: unknown): string {
 const DESKTOP: Record<string, () => Step> = {
   screenshot: () => ({ label: "Taking a screenshot", pose: "reading" }),
   look_at_screen: () => ({ label: "Taking a screenshot", pose: "reading" }),
+  point: () => ({ label: "Pointing on screen", pose: "drawing" }),
   read_ui: () => ({ label: "Reading app controls", pose: "reading" }),
   click: () => ({ label: "Clicking in an app", pose: "running" }),
   type: () => ({ label: "Typing in an app", pose: "typing" }),

@@ -23,3 +23,26 @@ any native helper. Check `desktop.json` for the elapsed time to pause and the
 dispatch order. Failures include an extra action while paused, replaying an old
 approval, accepting a failed read as fresh, losing the second Escape between
 steps, stopping a different turn, or leaving a watcher or window after exit.
+
+The MCP replay also checks pointing on old and current pets, target validation,
+owner preferences, wrong and correct clicks, cancellation, cleanup, and that
+teaching cannot dispatch input. The Electron replay below uses two virtual
+display frames and hidden fixture windows. It fails on incorrect scale or
+origin, missing click-through configuration, a label interpreted as HTML,
+a stale target, input reaching the control dispatcher, a hint present at
+capture time, or a window or listener surviving teardown. Only the fixture's
+own renderer pixels are saved. The fake input source uses the same local
+hit/miss protocol as the native watcher. No OS input, Screen Recording or
+Accessibility access is needed. This exercises Electron's configuration and
+synthetic event routing, not the OS compositor or real input hooks.
+
+With the pet dependencies installed, from the repository root on macOS:
+
+```sh
+home="$(mktemp -d)"
+env -u ELECTRON_RUN_AS_NODE PERRY_HOME="$home" pnpm --dir pet exec electron ../artifacts/desktop-control/overlay.mjs "$OUT" --user-data-dir="$home"
+```
+
+Use an absolute disposable output directory. Inspect `overlay.json`, the
+annotation PNGs and the clean fixture capture, then remove the temporary
+directories.
