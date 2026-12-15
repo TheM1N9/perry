@@ -137,9 +137,18 @@ export default function PerryLive({ typing, onTyping, options, onStop, chatId, m
   const [inputError, setInputError] = useState("");
   const message = outgoing[0];
   const audioModel = model?.audio ? modelKey(model.engine, model.id) : undefined;
+  const { dashboardKey: key } = useSession();
+  const voiceControl = useMutation(api.screen.voice);
   const enqueue = useChatEvent((text: string, audio?: File, voice?: VoiceSend) => {
+    if (outgoing.length >= 4) release(voice);
     setOutgoing(items => items.length < 4 ? [...items, { text, audio, voice }] : items);
   });
+  // Only the final message releases its speech hold. One that is never sent must release it here.
+  const release = (voice?: VoiceSend) => {
+    if (voice && "voiceFinal" in voice && chatId) {
+      void voiceControl({ key, chat: chatId as Id<"conversations">, id: voice.voiceFinal, command: "finish" }).catch(() => { /* expires on the server */ });
+    }
+  };
   // With computer use, an utterance holds desktop input until it is final (lib/voice-steer.ts).
   const steer = useRef<ReturnType<typeof voiceSteer> | null>(null);
   const speech = useLiveSpeech(text => steer.current ? steer.current.words(text) : enqueue(text), meter, {
@@ -148,6 +157,7 @@ export default function PerryLive({ typing, onTyping, options, onStop, chatId, m
     onAudio: direct ? pcm => enqueue("", new File([speechWav(pcm)], LIVE_AUDIO_FILE, { type: "audio/wav" })) : undefined,
   });
   const mute = useChatEvent(() => {
+    for (const item of outgoing) release(item.voice);
     setOutgoing([]); speech.abandon(true); setCamera(false);
   });
   // Consent applies only to the selected engine and model. Keep the microphone off if the route changes.
@@ -164,9 +174,7 @@ export default function PerryLive({ typing, onTyping, options, onStop, chatId, m
     setInputError("Sending is slow. The microphone is paused while your messages finish sending.");
   }, [outgoing]);
   const listening = speech.phase === "listening" || speech.phase === "starting";
-  const { dashboardKey: key } = useSession();
   const voiceState = useQuery(api.screen.voiceState, chatId ? { key, chat: chatId as Id<"conversations"> } : "skip");
-  const voiceControl = useMutation(api.screen.voice);
   const steering = listening && !!chatId && !!voiceState?.available && !direct;
   const pausedTurn = useRef<string>(undefined);
   pausedTurn.current = voiceState?.paused;
@@ -184,6 +192,7 @@ export default function PerryLive({ typing, onTyping, options, onStop, chatId, m
       transcribing: () => live.current.transcribing(),
       paused: () => pausedTurn.current,
       acting: () => acting.current,
+      failed: setInputError,
       id: randomUUID,
     });
     // Mute, a changed chat or exit releases the hold at once.

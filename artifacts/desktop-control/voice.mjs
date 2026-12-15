@@ -90,6 +90,7 @@ export async function voice({ call, key, token, rt, sql, store, until, pending, 
     talking: () => talking,
     transcribing: () => false,
     paused: () => pausedTurn,
+    failed: message => assert.fail(message),
     acting: () => store.all("codexTurns").some(row => row.conversationId === chat && row.status === "running"),
     id: randomUUID,
   });

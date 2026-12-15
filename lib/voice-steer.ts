@@ -27,6 +27,8 @@ export function voiceSteer(io: {
   /** A turn is running in this chat, so stop and go on are commands for it. */
   acting(): boolean;
   id(): string;
+  /** A spoken stop could not reach the server. */
+  failed(message: string): void;
 }) {
   let current: { id: string; words: string[]; previewed: number } | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -77,7 +79,9 @@ export function voiceSteer(io: {
         const id = current?.id ?? io.id();
         current = null;
         clearTimeout(timer);
-        void io.command(id, "pause").catch(fail);
+        // Never let a stop fail silently: retry once, then tell the owner.
+        void io.command(id, "pause").catch(() => io.command(id, "pause"))
+          .catch(() => io.failed("Couldn’t pause Perry. Use Stop on the pet or press Esc twice."));
       } else if (io.paused() && RESUME.test(rest)) {
         rest = rest.replace(RESUME, "");
         void io.command(io.paused()!, "resume").catch(fail);
