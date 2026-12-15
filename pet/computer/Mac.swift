@@ -10,7 +10,7 @@ struct Request: Decodable {
     var region: Region?
     let action: String
     var app, which, text, key, button: String?
-    var x, y, lines: Int?
+    var x, y, lines, frames: Int?
 }
 
 struct Failure: LocalizedError {
@@ -346,10 +346,24 @@ struct Computer {
         AXUIElementSetMessagingTimeout(system, 0.3)
         let pid = app.processIdentifier
         if let x = r.x, let y = r.y {
-            var hit: AXUIElement?
-            var owner: pid_t = 0
-            AXUIElementCopyElementAtPosition(system, Float(x), Float(y), &hit)
-            guard let hit, AXUIElementGetPid(hit, &owner) == .success, owner == pid else { throw Failure("The point is outside the requested app. Check the screen again.") }
+            func checkTarget() throws {
+                var hit: AXUIElement?
+                var owner: pid_t = 0
+                AXUIElementCopyElementAtPosition(system, Float(x), Float(y), &hit)
+                guard let hit, AXUIElementGetPid(hit, &owner) == .success, owner == pid else { throw Failure("The point is outside the requested app. Check the screen again.") }
+            }
+            try checkTarget()
+            if let frames = r.frames, frames > 0, let start = CGEvent(source: nil)?.location {
+                for i in 1...frames {
+                    let t = CGFloat(i) / CGFloat(frames)
+                    let point = CGPoint(x: start.x + (CGFloat(x) - start.x) * t, y: start.y + (CGFloat(y) - start.y) * t)
+                    guard getppid() != 1, app.isActive, let move = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left) else { throw Failure("Pointer movement interrupted.") }
+                    move.setIntegerValueField(.eventSourceUserData, value: perryTag)
+                    move.post(tap: .cghidEventTap)
+                    try await Task.sleep(nanoseconds: 16_000_000)
+                }
+                try checkTarget()
+            }
         }
         try input(r) { events in
             // NSRunningApplication caches state until the run loop turns. Query live focus between event pairs.

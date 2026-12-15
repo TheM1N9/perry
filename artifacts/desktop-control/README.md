@@ -105,3 +105,13 @@ The medians cover five tasks per version. These numbers describe this fixture on
 | Frames per task | 8 | 1 |
 
 The fixture finished 3.30× faster with all five tasks correct in each version.
+
+## Perry Live replay
+
+Check for a first step waiting for the final transcript, duplicated or revised
+prefixes, a sensitive suffix leaking into a preview, an unguarded batch or
+countdown release, a stale claim after speech, steering the wrong chat, a
+dropped steer on a busy engine, a stop queued behind a send, a pause taking
+300 ms or longer, missing Resume or fresh read, an orphaned preview after
+mute, and speed settings lost on a batch or after interruption. The scripted
+transcripts, app controls and input adapter run inside the MCP replay above.

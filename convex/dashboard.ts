@@ -33,6 +33,7 @@ import { APPROVAL_TTL_MS, accessChanged } from "./approvals";
 import { QUIET } from "./jobs";
 import type { VaultEntry } from "./vault";
 import { OUTBOX_TTL_MS } from "./conversations";
+import { liveSpeech } from "./screen";
 import { assertQueueRoom, byQueuePosition, MAX_QUEUED_PER_CHAT, queuePosition, steerable } from "./queue";
 import { beingNamed, cancelTitle, requestTitle } from "./titles";
 import { watchProblem } from "./work";
@@ -1325,6 +1326,7 @@ export const sendChat = mutation({
     key: vKey,
     id: v.id("conversations"),
     text: v.string(),
+    voicePreview: v.optional(v.string()),
     requestId: v.optional(v.string()),
     attachmentIds: v.optional(v.array(v.id("chatAttachments"))),
     messageKey: v.optional(v.string()),
@@ -1348,7 +1350,7 @@ export const sendChat = mutation({
     const attachmentIds = args.attachmentIds ?? [];
     if (text.length === 0 && attachmentIds.length === 0) return null;
     const chat = ownerChat(await ctx.db.get(args.id));
-    const payload = JSON.stringify({ text, attachmentIds, messageKey: args.messageKey, mode: args.mode ?? "auto", runnerId: args.runnerId });
+    const payload = JSON.stringify({ voicePreview: args.voicePreview, text, attachmentIds, messageKey: args.messageKey, mode: args.mode ?? "auto", runnerId: args.runnerId });
     if (args.requestId) {
       if (args.requestId.length > 128) throw new Error("Invalid request id.");
       const receipt = await ctx.db.query("chatSends").withIndex("by_request", q => q.eq("conversationId", args.id).eq("requestId", args.requestId!)).first();
@@ -1357,6 +1359,7 @@ export const sendChat = mutation({
         return null;
       }
     }
+    if (args.voicePreview && !liveSpeech(chat).some(item => item.id === args.voicePreview)) throw new Error("That voice preview expired.");
     // What is written here would reach them as Perry's; the owner tells Perry what to say in their own chat.
     if (chat.contactId) throw new Error("This is Perry's chat with someone else. To have Perry tell them something, ask in your own chat.");
     // Paused, the message is not sent; it stays in the box for when he is back (pause.ts).
@@ -1395,6 +1398,7 @@ export const sendChat = mutation({
     });
 
     const preparingId = await ctx.runMutation(internal.codex.prepareTurn, { conversationId: chat._id, prompt, queue: args.mode === "queue" });
+    if (args.voicePreview) await ctx.db.patch(preparingId, { voicePreview: args.voicePreview });
     if (args.requestId) await ctx.db.insert("chatSends", { conversationId: chat._id, requestId: args.requestId, payload, createdAt: Date.now() });
 
     // Sent while a reply is running, this joins that reply (see codex.enqueueTurn).

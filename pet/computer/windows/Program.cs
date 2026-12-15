@@ -14,9 +14,10 @@ using Windows.Graphics.Imaging;
 using Windows.Storage.Streams;
 using WinRT;
 
-record Request(string action, string? app, string? which, string? text, string? key, string? button, int x, int y, int lines);
+record Request(string action, string? app, string? which, string? text, string? key, string? button, int x, int y, int lines, int frames = 0);
 
 static class Computer {
+    [DllImport("user32")] static extern bool GetCursorPos(out Point point);
     [DllImport("user32")] static extern nint GetForegroundWindow();
     [DllImport("user32")] static extern uint GetWindowThreadProcessId(nint window, out int pid);
     [DllImport("user32")] static extern bool SetForegroundWindow(nint window);
@@ -89,6 +90,17 @@ static class Computer {
                 if (Owner(WindowFromPoint(new Point { x = r.x, y = r.y })) != Owner(window)) throw new Exception("Point belongs to another app.");
                 int Absolute(int value, int offset, int size) =>
                     checked((int)Math.Round((value - GetSystemMetrics(offset)) * 65535d / (GetSystemMetrics(size) - 1)));
+                if (r.frames > 0 && GetCursorPos(out var start)) {
+                    for (int i = 1; i <= r.frames; i++) {
+                        M(0xC001, Absolute(start.x + (r.x - start.x) * i / r.frames, 76, 78),
+                            Absolute(start.y + (r.y - start.y) * i / r.frames, 77, 79));
+                        if (GetForegroundWindow() != window || SendInput(1, inputs.ToArray(), Marshal.SizeOf<Input>()) != 1)
+                            throw new Exception("Pointer movement interrupted.");
+                        inputs.Clear();
+                        System.Threading.Thread.Sleep(16);
+                    }
+                    if (Owner(WindowFromPoint(new Point { x = r.x, y = r.y })) != Owner(window)) throw new Exception("Target changed.");
+                }
                 M(0xC001, Absolute(r.x, 76, 78), Absolute(r.y, 77, 79));
                 if (r.action == "scroll") M(0x800, data: -120 * r.lines);
                 else if (r.button == "right") { M(8); M(16); }

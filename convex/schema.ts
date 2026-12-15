@@ -403,6 +403,7 @@ export default defineSchema({
     pointSize: v.optional(v.number()),
     screenLook: v.optional(v.boolean()),
     screenRevision: v.optional(v.number()),
+    mouseSpeed: v.optional(v.union(v.literal("slow"), v.literal("normal"), v.literal("instant"))),
     desktopCountdown: v.optional(v.number()),
     /** False once the owner turned off the pet's heads-up as a calendar meeting starts (meetings.ts). */
     meetingHeadsUp: v.optional(v.boolean()),
@@ -1413,6 +1414,7 @@ export default defineSchema({
   }).index("by_event", ["eventId"]),
 
   conversations: defineTable({
+    liveSpeech: v.optional(v.array(v.object({ id: v.string(), startedAt: v.number() }))),
     followUp: v.optional(v.object({ runId: v.id("runs"), text: v.string(), since: v.number() })),
     createRequestId: v.optional(v.string()),
     /** Idempotency key of the last atomic edit/resend. */
@@ -2231,6 +2233,7 @@ export default defineSchema({
   codexTurns: defineTable({
     desktopTeaching: v.optional(v.boolean()),
     /** Each owner takeover invalidates earlier desktop requests and approvals, even after Resume. */
+    voicePreview: v.optional(v.string()),
     desktopTakeover: v.optional(v.object({ generation: v.number(), paused: v.boolean(), needsRead: v.boolean() })),
     whatsappProgress: v.optional(v.object({ at: v.number(), callId: v.string(), hash: v.string(), count: v.number() })),
     deliverySeenAt: v.optional(v.number()),
