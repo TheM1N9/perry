@@ -101,6 +101,7 @@ export function desktopRunner({ call, dispatch, watch, panel, draw, showCountdow
         controls = panel(signal, resume, stopThis);
         await Promise.all([controls.ready, watch(signal, input, stopThis)]);
         signal.throwIfAborted();
+        return controls;
       } catch (error) {
         end(task);
         throw error;
@@ -177,8 +178,9 @@ export function desktopRunner({ call, dispatch, watch, panel, draw, showCountdow
       if (controls) hints.clear();
       if (controls && !turnId) throw new Error("Update Perry to enable desktop takeover.");
       const task = session ?? (controls ? start(id, turnId) : null);
+      let livePanel;
       if (task) {
-        await task.ready;
+        livePanel = await task.ready;
         await task.changes;
         if (task.paused) throw new Error("The owner took over. Check the screen after Resume.");
         // The claim can predate watcher startup or a quick pause/resume.
@@ -186,7 +188,10 @@ export function desktopRunner({ call, dispatch, watch, panel, draw, showCountdow
       }
       signal.throwIfAborted();
       if (action.action === "screenshot") return await hints.capture(() => dispatch(action, signal));
-      return await runSteps(action, signal, dispatch);
+      return await runSteps(action, signal, (step, abort) => {
+        if (step.action === "click" || step.action === "scroll") livePanel.avoid(step);
+        return dispatch(step, abort);
+      });
     } catch (error) {
       if (session?.paused) throw new Error("The owner took over. Call read_ui or screenshot to wait for Resume.");
       throw error;

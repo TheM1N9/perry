@@ -168,7 +168,7 @@ try {
     return "cancel";
   };
   const session = fast ? (await import("../../pet/computer/runner.js")).desktopRunner({
-    call: backend, showCountdown: countdown, dispatch, watch() {}, panel: () => ({ ready: Promise.resolve() }),
+    call: backend, showCountdown: countdown, dispatch, watch() {}, panel: () => ({ ready: Promise.resolve(), avoid() {} }),
   }) : {
     perform: async id => dispatch(await backend("screen:claim", { id })),
     stop() {},

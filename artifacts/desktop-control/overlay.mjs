@@ -7,6 +7,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { setTimeout as wait } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { desktopRunner } from "../../pet/computer/runner.js";
+import { controlPanel } from "../../pet/computer/panel.js";
 import { drawHint } from "../../pet/computer/overlay.js";
 import { ownerInput } from "./pointing.mjs";
 
@@ -71,6 +72,39 @@ async function run() {
     return pet.perform(pending);
   }
   try {
+    const workArea = displays[1].bounds;
+    const panelLife = new AbortController();
+    let position, panelWindow;
+    class HiddenPanel {
+      constructor(options) {
+        position = { x: options.x, y: options.y, width: options.width, height: options.height };
+        panelWindow = new BrowserWindow({ ...options, x: 0, y: 0, webPreferences: { ...options.webPreferences, offscreen: true } });
+        panelWindow.showInactive = () => {};
+        panelWindow.getBounds = () => position;
+        panelWindow.setPosition = (x, y) => { position = { ...position, x, y }; };
+        return panelWindow;
+      }
+    }
+    const panel = controlPanel(fixture, panelLife.signal, assert.fail, assert.fail, {
+      getCursorScreenPoint: () => ({ x: -450, y: 0 }),
+      getDisplayNearestPoint: () => ({ workArea }), getDisplayMatching: () => ({ workArea }),
+    }, HiddenPanel);
+    await panel.ready;
+    const top = position;
+    panel.avoid({ x: 20, y: top.y });
+    assert.deepEqual(position, top);
+    panel.avoid({ x: -450, y: top.y + 10 });
+    const bottom = position;
+    assert.ok(bottom.y > top.y + top.height && bottom.y + bottom.height <= workArea.y + workArea.height);
+    panel.update(true);
+    panel.avoid({ x: -450, y: bottom.y + 10 });
+    assert.deepEqual(position, bottom);
+    panel.update(false);
+    panel.avoid({ x: -450, y: bottom.y + 10 });
+    assert.deepEqual(position, top);
+    panelLife.abort();
+    assert.ok(panelWindow.isDestroyed());
+    evidence.push({ panelClearsTargets: true, stationaryOnPause: true });
     await page.loadURL("data:text/html," + encodeURIComponent(`<body style="background:white"><button style="position:absolute;left:160px;top:125px;width:80px;height:50px" onclick="this.textContent='Done'">Next</button>`));
     const before = (await page.capturePage()).toPNG();
     for (const { bounds, scaleFactor } of displays) {

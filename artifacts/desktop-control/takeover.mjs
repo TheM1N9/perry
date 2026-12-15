@@ -18,7 +18,7 @@ export async function takeover({ call, key, other, newTurn, store, until, pendin
     panel(signal, resume, stop) {
       controls = { resume, stop, paused: false };
       signal.addEventListener("abort", () => { controls = null; }, { once: true });
-      return { ready: Promise.resolve(), update(paused) {
+      return { ready: Promise.resolve(), avoid() {}, update(paused) {
         controls.paused = paused;
         if (paused) pausedAt = performance.now();
       } };

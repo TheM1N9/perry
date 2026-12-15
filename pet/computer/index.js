@@ -78,6 +78,7 @@ function observe(program, args, signal, input, lost, target) {
     const timer = setTimeout(close, 5000);
     function receive(bytes) {
       for (const byte of bytes) {
+        if (closed) return;
         if (target && byte === "W") {
           reject(new Error("Bring the requested window to the front and check the target again."));
           return close();

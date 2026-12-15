@@ -199,6 +199,7 @@ static class Computer {
             }
             var r = JsonSerializer.Deserialize<Request>(Console.OpenStandardInput())!;
             Console.Write(JsonSerializer.Serialize(await Perform(r)));
-        } catch (Exception e) { Console.Write(JsonSerializer.Serialize(new { error = e.Message })); }
+        } catch (Exception) when (args is ["--point"]) { Console.Write("W"); }
+        catch (Exception e) { Console.Write(JsonSerializer.Serialize(new { error = e.Message })); }
     }
 }

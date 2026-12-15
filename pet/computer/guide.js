@@ -1,5 +1,5 @@
 // The native watcher uses the same desktop coordinates as click/read_ui.
-// Only a screenshot needs conversion. Its PNG may have been downsampled.
+// Only a screenshot needs conversion. Its image may have been downsampled.
 function target({ app, element, screenshot, x, y }) {
   if (element) return { app, ...element };
   if (screenshot) {
@@ -53,7 +53,7 @@ export function guide({ watch, draw, call }) {
 
     try {
       await watch(signal, event => {
-        if (event === "movement" || event === "miss") return;
+        if (signal.aborted || event === "movement" || event === "miss") return;
         clicked = shown && event === "hit";
         close();
       }, close, rect);

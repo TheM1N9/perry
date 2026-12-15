@@ -30,7 +30,8 @@ owner preferences, wrong and correct clicks, cancellation, cleanup, and that
 teaching cannot dispatch input. The Electron replay below uses two virtual
 display frames and hidden fixture windows. It fails on incorrect scale or
 origin, missing click-through configuration, a label interpreted as HTML,
-a stale target, input reaching the control dispatcher, a hint present at
+a Stop panel covering a click or moving while paused, a late input overriding
+a successful teaching click, a stale target, input reaching the control dispatcher, a hint present at
 capture time, or a window or listener surviving teardown. Only the fixture's
 own renderer pixels are saved. The fake input source uses the same local
 hit/miss protocol as the native watcher. No OS input, Screen Recording or
@@ -96,8 +97,8 @@ The medians cover five tasks per version. These numbers describe this fixture on
 
 | Median over five tasks | Before | After |
 | --- | ---: | ---: |
-| Time per action | 962 ms | 293 ms |
-| Time per task | 6,734 ms | 2,052 ms |
+| Time per action | 962 ms | 294 ms |
+| Time per task | 6,734 ms | 2,055 ms |
 | Encoded bytes per frame | 29,531 | 13,659 |
 | Model turns per task | 15 | 3 |
 | Frames per task | 8 | 1 |
