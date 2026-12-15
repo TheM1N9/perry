@@ -22,9 +22,14 @@ type Chat = { conversationId: Id<"conversations">; turnId: Id<"codexTurns">; rev
 const tookOver = "The owner took over. Some input may already have been sent. Do not retry this step. Call read_ui or screenshot to wait for Resume and check the screen before continuing.";
 // Speech holds are short lived even if the browser disappears. A stale close
 // cannot release another tab's utterance or a second phrase still decoding.
+// Each preview refreshes its hold, so a long utterance stays held.
+export const SPEECH_HOLD_MS = 60_000;
 export function liveSpeech(chat: Doc<"conversations">) {
-  return chat.liveSpeech?.filter(item => item.startedAt > Date.now() - 120_000) ?? [];
+  return chat.liveSpeech?.filter(item => item.startedAt > Date.now() - SPEECH_HOLD_MS) ?? [];
 }
+
+/** Marks a Perry Live preview in the prompt. Writing instructions explain it (assistant.ts). */
+export const VOICE_PREVIEW = "Perry Live preview: the owner is still speaking.";
 
 export function previewAction(action?: string) {
   return action === "open_app" || action === "read_ui" || action === "point";
@@ -32,7 +37,7 @@ export function previewAction(action?: string) {
 
 const reads = (action?: string) => action === "read_ui" || action === "screenshot";
 
-async function allowed(ctx: QueryCtx, args: Chat) {
+async function allowed(ctx: QueryCtx, args: Chat, speech = true) {
   const install = await ctx.db.query("installation").first();
   const revision = install?.screenRevision ?? 0;
   if (!install || install.screenLook === false || install.paused || (args.revision !== undefined && revision !== args.revision)) {
@@ -42,7 +47,7 @@ async function allowed(ctx: QueryCtx, args: Chat) {
   const turn = await ctx.db.get(args.turnId);
   if (!chat || chat.contactId || chat.jobId || chat.taskId || !turn || turn.ownerTasks === undefined || turn.guest || turn.conversationId !== chat._id ||
       turn.status !== "running" || turn.stopRequested || turn.stopped) throw new Error("Desktop actions require a live owner chat.");
-  if (args.action && liveSpeech(chat).length && !previewAction(args.action)) {
+  if (speech && args.action && liveSpeech(chat).length && !previewAction(args.action)) {
     throw new Error("The owner is still speaking. Wait for the final transcript before acting.");
   }
   if (turn.desktopTeaching && args.action && !reads(args.action) && args.action !== "point") {
@@ -258,7 +263,8 @@ async function controlling(ctx: QueryCtx, args: { key: string; device?: Id<"petD
   const row = await ctx.db.get(args.id);
   if (!row?.claimed || !row.turnId || row.device !== args.device || reads(row.action)) return null;
   try {
-    const state = await allowed(ctx, { ...row, turnId: row.turnId });
+    // Speech holds new input but keeps the session, its panel and the owner's Pause.
+    const state = await allowed(ctx, { ...row, turnId: row.turnId }, false);
     return { ...state, turnId: row.turnId, conversationId: row.conversationId };
   } catch { return null; }
 }
@@ -425,7 +431,8 @@ export const voice = mutation({
       remaining.push({ id, startedAt: Date.now() });
       // Invalidate even a grant waiting for approval. Finishing speech must
       // never resurrect a withdrawn click, countdown or partially run batch.
-      if (turn && !turn.desktopTakeover?.paused) {
+      // A second phrase keeps an app opening for the first one.
+      if (!current.length && turn && !turn.desktopTakeover?.paused) {
         await ctx.db.patch(turn._id, { desktopTakeover: {
           generation: (turn.desktopTakeover?.generation ?? 0) + 1, paused: false, needsRead: !!turn.desktopTakeover?.needsRead,
         } });

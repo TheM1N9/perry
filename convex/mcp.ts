@@ -240,7 +240,7 @@ async function handleRpc(ctx: ActionCtx, request: Request): Promise<Response> {
         ],
       });
     case "tools/call": {
-      if (access.speaking && !previewAction(message.params?.name)) {
+      if (access.speaking && !previewAction(String(message.params?.name ?? ""))) {
         return toolError(message.id, new Error("The owner is still speaking. Wait for the final transcript before acting."));
       }
       if (!access.guest && !bounded && message.params?.name === SHARE_FILE.name) {

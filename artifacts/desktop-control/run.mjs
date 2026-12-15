@@ -3,6 +3,7 @@ import { countdownReplay } from "./countdown.mjs";
 import assert from "node:assert/strict";
 import { pointing } from "./pointing.mjs";
 import { takeover } from "./takeover.mjs";
+import { voice } from "./voice.mjs";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -165,6 +166,7 @@ try {
   }
   await takeover({ call, key, other, newTurn, store: rt.store, until, pending, results });
   await pointing({ call, key, newTurn, store: rt.store, until, pending, results });
+  await voice({ call, key, token, rt, sql, store: rt.store, until, pending, results });
   console.log(results);
 } finally {
   sql.close();

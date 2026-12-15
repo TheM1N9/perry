@@ -43,19 +43,22 @@ export function desktopRunner({ call, dispatch, watch, panel, draw, showCountdow
     session = task;
     const { signal } = task.controller;
     let lastEscape = -Infinity;
+    // A voice pause or Resume can originate in another renderer. Never
+    // overwrite a local takeover or Resume made while this query was in flight.
+    task.sync = async () => {
+      const changes = task.changes;
+      await changes;
+      const live = await call("screen:controllingTurn", { id }, AbortSignal.any([signal, AbortSignal.timeout(3000)]));
+      if (!live) return end(task);
+      if (!signal.aborted && changes === task.changes && !task.resumeTimer && task.paused !== (live === "paused")) {
+        task.paused = live === "paused";
+        if (task.paused) current?.controller.abort();
+        controls.update(task.paused);
+      }
+    };
     const verify = async () => {
       try {
-        const changes = task.changes;
-        await changes;
-        const live = await call("screen:controllingTurn", { id }, AbortSignal.any([signal, AbortSignal.timeout(3000)]));
-        if (!live) return end(task);
-        // A voice pause can originate in another renderer. Never overwrite a
-        // local takeover or Resume made while this query was in flight.
-        if (!signal.aborted && changes === task.changes && task.paused !== (live === "paused")) {
-          task.paused = live === "paused";
-          if (task.paused) current?.controller.abort();
-          controls.update(task.paused);
-        }
+        await task.sync();
         if (!signal.aborted) task.timer = setTimeout(verify, 1000);
       } catch { stopThis(); }
     };
@@ -191,6 +194,8 @@ export function desktopRunner({ call, dispatch, watch, panel, draw, showCountdow
       if (task) {
         livePanel = await task.ready;
         await task.changes;
+        // Resumed by voice since the last poll: check before refusing the step.
+        if (task.paused) await task.sync().catch(() => { /* stays paused */ });
         if (task.paused) throw new Error("The owner took over. Check the screen after Resume.");
         // The claim can predate watcher startup or a quick pause/resume.
         if (await call("screen:pending", {}, signal) !== id) return null;

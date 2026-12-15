@@ -440,5 +440,8 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
     setError("");
   };
 
-  return { supported, phase, interim: "", writing: writing > 0, error, model, failed, start, stop, abandon, download, retry, discard, clearModel: () => { hidden.current = true; setModel(null); }, clearError: () => setError("") };
+  /** Read at the moment of asking, not from the last render: a voice session steers between frames. */
+  const talking = () => Boolean(session.current?.piece?.speech);
+  const transcribing = () => pending.current > 0;
+  return { supported, phase, interim: "", writing: writing > 0, talking, transcribing, error, model, failed, start, stop, abandon, download, retry, discard, clearModel: () => { hidden.current = true; setModel(null); }, clearError: () => setError("") };
 }

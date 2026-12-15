@@ -108,10 +108,19 @@ The fixture finished 3.30× faster with all five tasks correct in each version.
 
 ## Perry Live replay
 
-Check for a first step waiting for the final transcript, duplicated or revised
-prefixes, a sensitive suffix leaking into a preview, an unguarded batch or
-countdown release, a stale claim after speech, steering the wrong chat, a
-dropped steer on a busy engine, a stop queued behind a send, a pause taking
-300 ms or longer, missing Resume or fresh read, an orphaned preview after
-mute, and speed settings lost on a batch or after interruption. The scripted
-transcripts, app controls and input adapter run inside the MCP replay above.
+`voice.mjs` runs inside the MCP replay above and writes its timings to
+`desktop.json`. A scripted transcript feed drives the dashboard's own voice
+controller (`lib/voice-steer.ts`), `dashboard:sendChat`, steering, the MCP
+endpoint and the production pet runner against a fixture app with two files
+and a Send button. Only the microphone, the engine's choices and OS input are
+scripted. `brain.handleTurn` is replaced by its `codex:enqueueTurn` hand-off,
+because the fixture has no embedding model.
+
+It fails when the first safe step waits for the final transcript; when a click,
+typing, a key, a batch or another tool runs on a preview; when speech ends the
+pet's session; when the final message leaves its hold behind; when "no, the
+other one" lets the first click finish or the next click target the wrong file;
+when a mid-task "stop" takes 300 ms or longer to pause, or misses the panel;
+when "go on" leaves the pet refusing the fresh read; when a sensitive click
+runs before the utterance ends or skips its countdown; when any input reaches
+the fixture during speech; or when muting leaves a hold or sends unsent words.

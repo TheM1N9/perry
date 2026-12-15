@@ -1,17 +1,20 @@
 "use client";
 
-import { CheckIcon, KeyboardIcon, LockKeyholeIcon, Volume2Icon, MicIcon, MicOffIcon, SlidersHorizontalIcon, SquareIcon, VideoIcon, VideoOffIcon, VolumeXIcon, XIcon } from "lucide-react";
+import { CheckIcon, KeyboardIcon, LockKeyholeIcon, Volume2Icon, MicIcon, MicOffIcon, PlayIcon, SlidersHorizontalIcon, SquareIcon, VideoIcon, VideoOffIcon, VolumeXIcon, XIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { useQuery } from "@/client/react";
+import { useMutation, useQuery } from "@/client/react";
 import { useLiveSpeech } from "@/components/notes/live-speech";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Button } from "@/components/ui/button";
 import { api } from "@/convex/_generated/api";
 import type { ChatMessage } from "@/convex/dashboard";
+import type { Id } from "@/convex/_generated/dataModel";
 import { modelKey, type Access, type ModelOption } from "@/convex/lib/commands";
 import type { EngineKind } from "@/convex/lib/engines";
 import { modelFor } from "@/convex/lib/routing";
 import { LIVE_AUDIO_FILE, speechWav } from "@/lib/voice-note";
+import { voiceSteer, type VoiceSend } from "@/lib/voice-steer";
+import { randomUUID } from "@/lib/uuid";
 import { useSession } from "@/lib/session";
 import { DictationNote } from "./dictation";
 import { useChatDeadline, useChatEvent } from "./render-isolation";
@@ -32,7 +35,7 @@ type Props = {
   models?: ModelOption[];
   model?: ModelOption;
   onModel: (key: string) => void;
-  onSend: (text: string, files: File[]) => string | undefined;
+  onSend: (text: string, files: File[], voice?: VoiceSend) => string | undefined;
   onEnd: () => void;
 };
 
@@ -130,15 +133,17 @@ export default function PerryLive({ typing, onTyping, options, onStop, chatId, m
   const [cameraError, setCameraError] = useState("");
   const [started, setStarted] = useState(false);
   const [direct, setDirect] = useState<string>();
-  const [outgoing, setOutgoing] = useState<Array<{ text: string; audio?: File }>>([]);
+  const [outgoing, setOutgoing] = useState<Array<{ text: string; audio?: File; voice?: VoiceSend }>>([]);
   const [inputError, setInputError] = useState("");
   const message = outgoing[0];
   const audioModel = model?.audio ? modelKey(model.engine, model.id) : undefined;
-  const enqueue = (text: string, audio?: File) => {
-    setOutgoing(items => items.length < 4 ? [...items, { text, audio }] : items);
-  };
-  const speech = useLiveSpeech(text => enqueue(text), meter, {
-    onVoice: reply.onVoice,
+  const enqueue = useChatEvent((text: string, audio?: File, voice?: VoiceSend) => {
+    setOutgoing(items => items.length < 4 ? [...items, { text, audio, voice }] : items);
+  });
+  // With computer use, an utterance holds desktop input until it is final (lib/voice-steer.ts).
+  const steer = useRef<ReturnType<typeof voiceSteer> | null>(null);
+  const speech = useLiveSpeech(text => steer.current ? steer.current.words(text) : enqueue(text), meter, {
+    onVoice: () => { reply.onVoice(); steer.current?.voice(); },
     pauseCapture: reply.pauseCapture,
     onAudio: direct ? pcm => enqueue("", new File([speechWav(pcm)], LIVE_AUDIO_FILE, { type: "audio/wav" })) : undefined,
   });
@@ -159,6 +164,31 @@ export default function PerryLive({ typing, onTyping, options, onStop, chatId, m
     setInputError("Sending is slow. The microphone is paused while your messages finish sending.");
   }, [outgoing]);
   const listening = speech.phase === "listening" || speech.phase === "starting";
+  const { dashboardKey: key } = useSession();
+  const voiceState = useQuery(api.screen.voiceState, chatId ? { key, chat: chatId as Id<"conversations"> } : "skip");
+  const voiceControl = useMutation(api.screen.voice);
+  const steering = listening && !!chatId && !!voiceState?.available && !direct;
+  const pausedTurn = useRef<string>(undefined);
+  pausedTurn.current = voiceState?.paused;
+  const live = useRef(speech);
+  live.current = speech;
+  useEffect(() => {
+    if (!steering || !chatId) return;
+    const chat = chatId as Id<"conversations">;
+    const control = steer.current = voiceSteer({
+      command: (id, command) => voiceControl({ key, chat, id, command }),
+      send: (text, voice) => enqueue(text, undefined, voice),
+      talking: () => live.current.talking(),
+      transcribing: () => live.current.transcribing(),
+      paused: () => pausedTurn.current,
+      id: randomUUID,
+    });
+    // Mute, a changed chat or exit releases the hold at once.
+    return () => {
+      if (steer.current === control) steer.current = null;
+      control.close();
+    };
+  }, [steering, chatId, key, voiceControl, enqueue]);
   const available = speech.supported && Boolean(window.speechSynthesis && window.SpeechSynthesisUtterance);
   const start = useChatEvent(() => {
     setStarted(true);
@@ -216,7 +246,7 @@ export default function PerryLive({ typing, onTyping, options, onStop, chatId, m
       const frame = camera && model?.images && preview.current ? await snapshot(preview.current).catch(() => undefined) : undefined;
       if (cancelled || document.hidden) return;
       if (camera && !frame) setCameraError("The camera wasn’t ready. Sent voice only.");
-      const request = onSend(message.text, [...(message.audio ? [message.audio] : []), ...(frame ? [frame] : [])]);
+      const request = onSend(message.text, [...(message.audio ? [message.audio] : []), ...(frame ? [frame] : [])], message.voice);
       if (request) { reply.follow(request); setOutgoing(items => items.slice(1)); }
     };
     void send();
@@ -303,6 +333,10 @@ export default function PerryLive({ typing, onTyping, options, onStop, chatId, m
         <Button size="icon" variant="secondary" aria-label="Exit voice mode" title="Exit voice mode" onClick={end}><XIcon /></Button>
       </div>
     </div>
+    {voiceState?.paused && chatId && <Button size="sm" className="rounded-full" variant="secondary"
+      onClick={() => void voiceControl({ key, chat: chatId as Id<"conversations">, id: voiceState.paused!, command: "resume" }).catch(() => setInputError("Couldn’t resume. Use Resume on the pet."))}>
+      <PlayIcon className="size-3 fill-current" /> Resume
+    </Button>}
     {waiting && onStop && !typing && <Button size="sm" className="rounded-full" variant="secondary" aria-label="Stop the reply" onClick={onStop}>
       <SquareIcon className="size-3 fill-current" /> Stop
     </Button>}

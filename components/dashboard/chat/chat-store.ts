@@ -191,6 +191,8 @@ export type OutboxJob = {
   args?: Record<string, unknown>;
   /** What was picked for a chat not made yet. */
   picks?: Record<string, unknown>;
+  /** Perry Live with computer use: a preview, or the final words that release its speech hold. */
+  voice?: import("@/lib/voice-steer").VoiceSend;
   duringReply: boolean;
   /** Why the last try failed, and whether trying again by itself is safe and may help. */
   error?: string;
