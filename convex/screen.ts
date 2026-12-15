@@ -91,6 +91,9 @@ export const ask = internalMutation({
     }
     const description = sensitiveAction(args.action, params, args.why, ui);
     const countdown = seconds && description ? { seconds, description } : undefined;
+    // A previous segment may have just revealed this target. Tell the pet
+    // the server has already applied its countdown policy to this step.
+    if (description && params.after) args.parameters = JSON.stringify({ ...params, sensitive: true });
     return await ctx.db.insert("screenLooks", { ...args, countdown, device: pet.device, which: params.app || params.which === "window" ? "window" : "screen", status: "asked", createdAt: Date.now() });
   },
 });

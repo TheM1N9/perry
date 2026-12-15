@@ -220,7 +220,7 @@ struct Computer {
         if r.action == "screenshot" {
             guard #available(macOS 14.0, *) else { throw Failure("Desktop screenshots require macOS 14 or later.") }
             if r.which == "screen" && r.app == nil { return try await screenshot(nil, region: r.region) }
-            guard let target else { throw Failure("No matching app window.") }
+            guard let target, target.processIdentifier != getppid() else { throw Failure("Select a visible app window other than Perry.") }
             return try await screenshot(target, region: r.region)
         }
         guard let app = target, app.processIdentifier != getppid() else { throw Failure("Select a running app other than Perry.") }

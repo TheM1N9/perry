@@ -65,10 +65,10 @@ The medians cover five tasks per version. These numbers describe this fixture on
 
 | Median over five tasks | Before | After |
 | --- | ---: | ---: |
-| Time per action | 913 ms | 278 ms |
-| Time per task | 6,389 ms | 1,944 ms |
+| Time per action | 913 ms | 276 ms |
+| Time per task | 6,389 ms | 1,934 ms |
 | Encoded bytes per frame | 29,531 | 13,659 |
 | Model turns per task | 15 | 3 |
 | Frames per task | 8 | 1 |
 
-The fixture finished 3.29× faster with all five tasks correct in each version.
+The fixture finished 3.30× faster with all five tasks correct in each version.

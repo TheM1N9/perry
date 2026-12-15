@@ -267,7 +267,7 @@ When the system does not provide a window position, use `read_ui` for coordinate
 One `act` call can include up to eight known clicks, text entries, key presses
 or scrolls for one app. Ask and Auto still require individual approvals.
 Sensitive steps use the same countdown as individual actions. Perry waits for
-150 ms of stable controls after each step, up to 1.2 seconds. If it cannot
+150 ms of stable controls after each step, up to 3 seconds on slow apps. If it cannot
 verify stability, it stops before the next step. Check the result before retrying.
 
 On macOS, grant Perry Screen Recording for screenshots and Accessibility

@@ -111,9 +111,17 @@ async function perform(ctx: ToolCtx, action: Action, input: Input): Promise<Resu
     for (const steps of groups(input, target)) {
       outcome = "error";
       const first = steps[0];
-      const reply = steps.length === 1
-        ? await send(first.action, { ...first, app: input.app, sensitive: first.sensitive || input.sensitive, after: true })
-        : await send("act", { app: input.app, steps });
+      let reply: Result;
+      try {
+        reply = steps.length === 1
+          ? await send(first.action, { ...first, app: input.app, after: true })
+          : await send("act", { app: input.app, steps });
+      } catch (error) {
+        signal?.throwIfAborted();
+        if (!completed) throw error;
+        const reason = error instanceof Error ? error.message : "Desktop control interrupted.";
+        return { error: `${completed} steps completed before this group. ${reason} Verify the result before continuing.` };
+      }
       if ("error" in reply) return { error: `${completed} steps completed before this group. ${reply.error}` };
       updates.push(reply.result);
       completed += steps.length;

@@ -27,7 +27,7 @@ export function newlySensitive(step, controls) {
     if (step.action === "click" && bounds) {
       return step.x >= bounds.x && step.x < bounds.x + bounds.width && step.y >= bounds.y && step.y < bounds.y + bounds.height;
     }
-    return focused && ((step.action === "key" && /(^|\+)enter$/i.test(step.key)) ||
+    return focused && ((step.action === "key" && /^(?:(?:cmd|ctrl)\+)*enter$/i.test(step.key)) ||
       (step.action === "type" && /[\r\n]/.test(step.text)));
   });
 }

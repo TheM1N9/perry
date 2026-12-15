@@ -92,6 +92,7 @@ try {
     nodes.push({ role: "button", name: "Send", bounds: { x: 350, y: 450, width: 120, height: 40 } });
     if (problem === "reveal" && focus === 0) nodes.push({ role: "button", name: "Pay", bounds: { x: 490, y: 450, width: 120, height: 40 } });
     nodes.push({ role: "status", value: saved ? performance.now() - changedAt < 45 ? "Saving" : "Saved" : "Draft" });
+    if (problem === "newline") nodes.push({ name: "Message", focused: true });
     return { app, nodes };
   }
   // A synthetic 2x window. Use the same scaling, cropping and encoding contract as Electron.
@@ -138,7 +139,7 @@ try {
     }
     assert.equal(r.app, app);
     if (r.action === "read_ui") {
-      await delay(latency.read);
+      await delay(problem === "slow" ? 600 : latency.read);
       if (problem === "missing") throw Error("No controls");
       if (problem === "busy") return { result: JSON.stringify({ nodes: [{ value: performance.now() }] }) };
       return { result: JSON.stringify(tree()) };
@@ -151,6 +152,7 @@ try {
       assert.equal(r.y, 205);
       focus = 0;
     } else if (r.action === "type") fields[focus] += r.text;
+    else if (r.key === "shift+enter") fields[focus] += "\n";
     else if (r.key === "tab") focus++;
     else if (r.key === "enter") { saved = true; changedAt = performance.now(); }
     else throw Error("Unexpected fixture action");
@@ -271,6 +273,13 @@ try {
         assert.match(card.description, /Sending/);
       }
     }
+    problem = "slow";
+    reset();
+    assert.match((await rpc("act", { app, steps: [steps[0]] })).content[0].text, /"settled":true/);
+    problem = "newline";
+    await rpc("read_ui", { app });
+    await rpc("act", { app, steps: [{ action: "key", key: "shift+enter" }] });
+    assert.equal(fields[0], "\n");
     problem = "reveal";
     reset();
     const pay = { action: "click", x: 495, y: 455 };
@@ -303,7 +312,7 @@ try {
     streamDown = true;
     client.resume();
     assert.match((await fallback).content[0].text, /Fruit/);
-    result.checks = ["newly revealed sensitive controls", "fallback", "private trace", "missing tree", "settle cap", "region", "failure", "takeover", "countdown", "approval", "cleanup"];
+    result.checks = ["slow controls", "composer newline", "newly revealed sensitive controls", "fallback", "private trace", "missing tree", "settle cap", "region", "failure", "takeover", "countdown", "approval", "cleanup"];
   }
   console.log(result);
   writeFileSync(join(out, mode + ".json"), JSON.stringify(result, null, 2));

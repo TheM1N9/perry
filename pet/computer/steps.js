@@ -17,13 +17,17 @@ async function observe(app, dispatch, signal, timeout) {
 }
 
 async function settle(app, dispatch, signal) {
-  const deadline = performance.now() + 1200;
+  const start = performance.now();
+  let deadline = start + 3000;
   let tree, since;
   while (performance.now() < deadline) {
     const next = await observe(app, dispatch, signal, deadline - performance.now());
     signal.throwIfAborted();
     if (!next) break;
     const now = performance.now();
+    // Allow slow accessibility bridges time for a second sample. Keep the
+    // shorter cap for a fast but continuously changing tree.
+    if (!tree) deadline = start + Math.min(3000, Math.max(1200, 3 * (now - start) + 150));
     if (!isDeepStrictEqual(next, tree)) {
       tree = next;
       since = now;
@@ -34,11 +38,11 @@ async function settle(app, dispatch, signal) {
 }
 
 function changes(before, after) {
-  if (!after) return { unavailable: true, hint: "Check the result visually before continuing." };
+  if (!before || !after) return { unavailable: true, hint: "Check the result visually before continuing." };
   const changed = [];
   let total = 0;
-  for (let index = 0; index < Math.max(before?.length ?? 0, after.length); index++) {
-    if (isDeepStrictEqual(before?.[index], after[index])) continue;
+  for (let index = 0; index < Math.max(before.length, after.length); index++) {
+    if (isDeepStrictEqual(before[index], after[index])) continue;
     total++;
     if (changed.length < 20) changed.push({ index, node: after[index] ?? null });
   }
@@ -52,11 +56,15 @@ export async function runSteps(request, signal, dispatch) {
   if (action === "read_ui" || action === "screenshot") return dispatch(request, signal);
   if (action !== "act" && !request.after) {
     const reply = await dispatch(request, signal);
-    signal.throwIfAborted();
-    await settle(app, dispatch, signal);
+    try {
+      signal.throwIfAborted();
+      await settle(app, dispatch, signal);
+    } catch {
+      throw new Error("Input was sent but the UI check was interrupted. Verify the result before continuing.");
+    }
     return reply;
   }
-  const before = await observe(app, dispatch, signal, 800);
+  const before = await observe(app, dispatch, signal, 1500);
   const steps = request.steps ?? [request];
   let completed = 0, after;
   let controls = safetyControls(before);
