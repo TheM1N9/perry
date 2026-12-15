@@ -34,6 +34,7 @@ export function controlPanel(parent, signal, resume, stop, desktop = screen, Win
   win.once("closed", close);
   page.once("render-process-gone", close);
   ipc.on("control", command);
+  if (process.platform !== "linux") win.setContentProtection(true);
   win.setAlwaysOnTop(true, "screen-saver");
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
   let paused = false;
@@ -42,7 +43,7 @@ export function controlPanel(parent, signal, resume, stop, desktop = screen, Win
     page.send("paused", paused);
     win.showInactive();
   });
-  // The panel is excluded from captures but can still intercept native input.
+  // The panel may be excluded from captures but can still intercept native input.
   // Only move for Perry's own target, never in response to owner movement.
   function avoid({ x, y }) {
     signal.throwIfAborted();

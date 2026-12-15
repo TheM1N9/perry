@@ -21,7 +21,8 @@ The same replay drives the production desktop runner with a fake input source,
 fake panel and a recording dispatcher. It never imports Electron or invokes
 any native helper. Check `desktop.json` for the elapsed time to pause and the
 dispatch order. Failures include an extra action while paused, replaying an old
-approval, continuing a batch after owner input during settle, treating an internal
+approval, losing confirmed progress or continuing after takeover during settle,
+rejecting a clear request during control, treating an internal
 settle sample as a fresh read after Resume, accepting a failed read as fresh, losing the second Escape between
 steps, stopping a different turn, or leaving a watcher or window after exit.
 
@@ -97,10 +98,10 @@ The medians cover five tasks per version. These numbers describe this fixture on
 
 | Median over five tasks | Before | After |
 | --- | ---: | ---: |
-| Time per action | 962 ms | 294 ms |
-| Time per task | 6,734 ms | 2,055 ms |
+| Time per action | 962 ms | 292 ms |
+| Time per task | 6,734 ms | 2,041 ms |
 | Encoded bytes per frame | 29,531 | 13,659 |
 | Model turns per task | 15 | 3 |
 | Frames per task | 8 | 1 |
 
-The fixture finished 3.28× faster with all five tasks correct in each version.
+The fixture finished 3.30× faster with all five tasks correct in each version.

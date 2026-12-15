@@ -163,7 +163,7 @@ export function desktopRunner({ call, dispatch, watch, panel, draw, showCountdow
       if (turnId && turnId === stoppedTurn) throw new Error("The owner stopped desktop control.");
       if (action.action === "point") {
         if (session?.paused) throw new Error("The owner took over. Wait for Resume.");
-        if (session && !action.teach) throw new Error("Use teach mode or start a new turn to point after controlling an app.");
+        if (session && !action.teach && action.kind !== "clear") throw new Error("Use teach mode or start a new turn to point after controlling an app.");
         if (action.teach) {
           // The server has locked this turn against further input. Hand off
           // its watcher before attaching this step to the turn.
@@ -193,7 +193,9 @@ export function desktopRunner({ call, dispatch, watch, panel, draw, showCountdow
         return dispatch(step, abort);
       });
     } catch (error) {
-      if (session?.paused) throw new Error("The owner took over. Call read_ui or screenshot to wait for Resume.");
+      if (session?.paused && step.turnId === session.turnId && signal.aborted) {
+        throw new Error(`${error.message} The owner took over. Call read_ui or screenshot to wait for Resume.`);
+      }
       throw error;
     } finally {
       clearTimeout(deadline);

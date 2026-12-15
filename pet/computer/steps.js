@@ -84,7 +84,7 @@ export async function runSteps(request, signal, dispatch) {
     }
   } catch (error) {
     const reason = signal.aborted ? "Desktop control interrupted." : error.message;
-    throw new Error(`Stopped after ${completed} confirmed steps. ${reason} Verify the result before continuing.`);
+    throw new Error(`Stopped after ${completed} confirmed step${completed === 1 ? "" : "s"}. ${reason} Verify the result before continuing.`);
   }
   return { result: JSON.stringify({ completed, settled: after.settled, controls,
     ...changes(before?.nodes, after.tree?.nodes) }) };

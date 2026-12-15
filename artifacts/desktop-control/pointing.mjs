@@ -6,8 +6,11 @@ import { desktopRunner } from "../../pet/computer/runner.js";
 // the OS boundary. Keep synthetic click coordinates inside this fixture.
 export function ownerInput(owner) {
   return (signal, input, lost, rect) => {
-    const click = (x, y) => input(x >= rect.x && x < rect.x + rect.width &&
-      y >= rect.y && y < rect.y + rect.height ? "hit" : "miss");
+    const click = (x, y) => {
+      const hit = x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height;
+      input(hit ? "hit" : "miss");
+      if (hit) input("input"); // A second byte already buffered in the same watcher message.
+    };
     owner.on("click", click).on("input", input).on("closed", lost);
     signal.addEventListener("abort", () => owner.off("click", click).off("input", input).off("closed", lost), { once: true });
   };

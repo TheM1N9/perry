@@ -19,7 +19,7 @@ const fresh = (row: Doc<"screenLooks">) => row.createdAt > Date.now() - (row.tea
 const chatArgs = { conversationId: v.id("conversations"), turnId: v.id("codexTurns") };
 type Chat = { conversationId: Id<"conversations">; turnId: Id<"codexTurns">; revision?: number; action?: string };
 
-const tookOver = "The owner took over. Do not retry this step. Call read_ui or screenshot to wait for Resume and check the screen before continuing.";
+const tookOver = "The owner took over. Some input may already have been sent. Do not retry this step. Call read_ui or screenshot to wait for Resume and check the screen before continuing.";
 const reads = (action?: string) => action === "read_ui" || action === "screenshot";
 
 async function allowed(ctx: QueryCtx, args: Chat) {

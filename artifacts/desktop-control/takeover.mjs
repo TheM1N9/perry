@@ -50,6 +50,7 @@ export async function takeover({ call, key, other, newTurn, store, until, pendin
   async function answer() {
     const id = await until(pending);
     const reply = await pet.perform(id).catch(error => ({ error: error.message }));
+    if (interruptBatch) assert.match(reply.error, /1 confirmed step.*owner took over/);
     if (reply) await call("screen:fulfil", { key, id, ...reply });
     pet.stop(id); // renderer effect cleanup between actions
     return id;
@@ -96,7 +97,7 @@ export async function takeover({ call, key, other, newTurn, store, until, pendin
     assert.deepEqual(dispatched, ["type", "read_ui", "read_ui", "click"]);
     results.push({ afterResume: [...dispatched], failedReadBlockedInput: true });
 
-    await call("todos:presence", { key, desktop: { control: true, namedWindow: true, batch: true }, idleSeconds: 0 });
+    await call("todos:presence", { key, desktop: { control: true, namedWindow: true, batch: true, point: true }, idleSeconds: 0 });
     interruptBatch = true;
     const batch = { app: "Fixture", steps: [{ action: "scroll", x: 1, y: 1, lines: 1 }, { action: "click", x: 2, y: 2 }] };
     const beforeBatch = dispatched.length;
@@ -118,6 +119,13 @@ export async function takeover({ call, key, other, newTurn, store, until, pendin
     assert.match((await resumed).content[0].text, /"completed":2/);
     assert.deepEqual(dispatched.slice(beforeBatch), ["scroll", "read_ui", "scroll", "click"]);
     results.push("batch stopped at first owner input, Resume required fresh read");
+
+    const cleared = rpc("point", { kind: "clear" });
+    await answer();
+    assert.match((await cleared).content[0].text, /"cleared":true/);
+    assert.equal(owner.listenerCount("input"), 1);
+    await call("todos:presence", { key, desktop: { control: true, namedWindow: true }, idleSeconds: 0 });
+    results.push("clear leaves owner watcher active");
 
     for (countdown of ["now", "cancel", "elapsed", "escape"]) {
       const before = dispatched.length;
