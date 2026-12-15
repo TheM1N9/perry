@@ -8,6 +8,7 @@ export async function takeover({ call, key, other, newTurn, store, until, pendin
   const owner = new EventEmitter();
   const dispatched = [];
   let controls, pausedAt, interrupted, failRead = false;
+  let countdown;
   const pet = desktopRunner({
     call: (name, args) => call(name, { key, ...args }),
     watch(signal, input) {
@@ -21,6 +22,14 @@ export async function takeover({ call, key, other, newTurn, store, until, pendin
         controls.paused = paused;
         if (paused) pausedAt = performance.now();
       } };
+    },
+    async showCountdown(_card, shown, signal) {
+      assert.equal(await shown(), true);
+      owner.emit("input", "movement");
+      if (countdown === "escape") owner.emit("input", "escape");
+      else if (countdown !== "elapsed") owner.emit("input", "click");
+      assert.equal(signal.aborted, countdown === "escape");
+      return countdown === "escape" ? "cancel" : countdown;
     },
     async dispatch({ action }, signal) {
       assert.ok(controls && !controls.paused);
@@ -81,6 +90,16 @@ export async function takeover({ call, key, other, newTurn, store, until, pendin
     assert.match((await click).content[0].text, /"ok":true/);
     assert.deepEqual(dispatched, ["type", "read_ui", "read_ui", "click"]);
     results.push({ afterResume: [...dispatched], failedReadBlockedInput: true });
+
+    for (countdown of ["now", "cancel", "elapsed", "escape"]) {
+      const before = dispatched.length;
+      const result = rpc("click", { app: "Fixture", x: 10, y: 20, sensitive: true });
+      await answer();
+      assert.match((await result).content[0].text, countdown === "now" ? /"ok":true/ : /owner cancelled/);
+      assert.equal(dispatched.length, before + Number(countdown === "now"));
+      assert.equal(controls.paused, false);
+      results.push("active countdown " + countdown);
+    }
 
     // A prompt already on screen before takeover must not become executable later.
     store.patch(chat, { access: "supervised" });

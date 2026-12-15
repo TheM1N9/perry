@@ -772,7 +772,14 @@ function DesktopPet() {
         <SettingRow label="On-screen hints" description="Choose the colour and text size Perry uses when you ask him to show you how."
           control={<div className="flex items-center gap-3">
             <input type="color" aria-label="Hint colour" className="size-9 cursor-pointer" disabled={!guide}
-              value={guide?.color ?? "#00786f"} onChange={event => changeGuide({ color: event.target.value })} />
+              key={guide?.color} defaultValue={guide?.color ?? "#00786f"}
+              ref={node => {
+                if (!node) return;
+                // The native change event commits a choice once the picker closes.
+                const save = () => changeGuide({ color: node.value });
+                node.addEventListener("change", save);
+                return () => node.removeEventListener("change", save);
+              }} />
             <ToggleGroup aria-label="Hint text size" value={guide ? [String(guide.size)] : []} disabled={!guide}
               onValueChange={next => { if (next[0]) changeGuide({ size: Number(next[0]) }); }}>
               {[14, 18, 24, 32].map(size => <ToggleGroupItem key={size} value={String(size)} aria-label={size + " pixels"}>{size}</ToggleGroupItem>)}

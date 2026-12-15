@@ -12,17 +12,14 @@ export function desktopRunner({ call, dispatch, watch, panel, draw, showCountdow
     clearTimeout(task.timer);
     clearTimeout(task.resumeTimer);
     task.controller.abort();
-    if (current?.turnId === task.turnId) current.controller.abort();
+    if (current?.card || current?.turnId === task.turnId) current.controller.abort();
   }
 
   function stop(id) {
     if (!id) hints.clear();
     if (current && (!id || current.id === id)) current.controller.abort();
-    if (!id && session) {
-      // Don't leave a paused tool waiting for a window that no longer exists.
-      if (session.paused) stopTurn();
-      else end(session);
-    }
+    // Lock, suspend or loss of the pet must not leave an unwatched turn.
+    if (!id && session) stopTurn();
   }
 
   function stopTurn() {
@@ -83,6 +80,13 @@ export function desktopRunner({ call, dispatch, watch, panel, draw, showCountdow
         if (now - lastEscape <= 600) return stopThis();
         lastEscape = now;
       }
+      // The countdown owns its buttons and Escape. Movement must not
+      // dispatch an unattended action if the owner leaves the card alone.
+      if (current?.card) {
+        current.card.touched = true;
+        if (event === "escape") current.card.controller.abort();
+        return;
+      }
       change(true);
     };
     task.timer = setTimeout(verify, 1000);
@@ -129,13 +133,22 @@ export function desktopRunner({ call, dispatch, watch, panel, draw, showCountdow
       if (request.countdown) {
         const { token, ...card } = request.countdown;
         const decide = decision => call("screen:countdown", { id, token, decision }, signal);
-        const decision = await showCountdown(card, () => decide("shown"), signal);
+        const choice = step.card = { controller: new AbortController(), touched: false };
+        let decision;
+        try {
+          decision = await showCountdown(card, () => decide("shown"), AbortSignal.any([signal, choice.controller.signal]));
+        } catch (error) {
+          if (!choice.controller.signal.aborted) throw error;
+          decision = "cancel";
+        } finally {
+          step.card = null;
+        }
         signal.throwIfAborted();
+        if (choice.controller.signal.aborted || (choice.touched && decision === "elapsed")) decision = "cancel";
         request = await decide(decision);
         if (!request || signal.aborted || decision === "cancel") return null;
       }
       const { turnId, ...action } = request;
-      step.turnId = turnId;
       if (session && session.turnId !== turnId) {
         const previous = session;
         if (await call("screen:controllingTurn", { id: previous.id }, signal)) throw new Error("Another chat is controlling this computer.");
@@ -144,13 +157,18 @@ export function desktopRunner({ call, dispatch, watch, panel, draw, showCountdow
       signal.throwIfAborted();
       if (turnId && turnId === stoppedTurn) throw new Error("The owner stopped desktop control.");
       if (action.action === "point") {
-        if (session) throw new Error("Finish desktop control before starting a walkthrough.");
+        if (session?.paused) throw new Error("The owner took over. Wait for Resume.");
+        if (session && !action.teach) throw new Error("Use teach mode or start a new turn to point after controlling an app.");
         if (action.teach) {
+          // The server has locked this turn against further input. Hand off
+          // its watcher before attaching this step to the turn.
+          if (session) end(session);
           clearTimeout(deadline);
           deadline = setTimeout(() => controller.abort(), 118000);
         }
         return await hints.show(action, id, signal);
       }
+      step.turnId = turnId;
       const controls = !["read_ui", "screenshot"].includes(action.action);
       if (controls) hints.clear();
       if (controls && !turnId) throw new Error("Update Perry to enable desktop takeover.");

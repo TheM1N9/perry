@@ -97,14 +97,16 @@ def watch(hint=None):
         synthetic = {dev.deviceid for dev in d.xinput_query_device(xi.AllDevices).devices
                      if "XTEST" in dev.name.upper()}
         escape = d.keysym_to_keycode(0xff1b)
-        mask = xi.RawMotionMask | xi.RawButtonPressMask | xi.RawKeyPressMask
+        mask = xi.RawButtonPressMask | xi.RawKeyPressMask
+        if not hint:
+            mask |= xi.RawMotionMask
         d.screen().root.xinput_select_events([(xi.AllMasterDevices, mask)])
         d.sync()
         print("R", end="", flush=True)
         while True:
             if not d.pending_events():
                 ready = select.select([d, sys.stdin], [], [], .25 if hint else None)[0]
-                if sys.stdin in ready or (hint and not current()):
+                if sys.stdin in ready or (not ready and hint and not current()):
                     return
                 if not ready:
                     continue

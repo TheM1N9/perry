@@ -104,13 +104,11 @@ async function run() {
     const step = perform({ kind: "circle", teach: true, element });
     for (let i = 0; i < 250 && (!shown || overlay.isDestroyed()); i++) await wait(20);
     assert.ok(shown && !overlay.isDestroyed());
-    async function click(x, y) {
-      owner.emit("click", x, y);
-      if (through) await page.executeJavaScript("document.elementFromPoint(" + x + "," + y + ").click()");
-    }
-    await click(135, 150);
+    owner.emit("click", 135, 150);
+    if (through) await page.executeJavaScript("document.elementFromPoint(135, 150).click()");
     assert.ok(!overlay.isDestroyed());
-    await click(200, 150);
+    owner.emit("click", 200, 150);
+    if (through) await page.executeJavaScript("document.elementFromPoint(200, 150).click()");
     assert.equal(JSON.parse((await step).result).clicked, true);
     assert.equal(await page.executeJavaScript("document.querySelector('button').textContent"), "Done");
     assert.ok(overlay.isDestroyed());

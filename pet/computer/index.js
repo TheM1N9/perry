@@ -92,7 +92,8 @@ function observe(program, args, signal, input, lost, target) {
       child.off("close", close);
       child.off("error", close);
       child.kill();
-      if (!ready) reject(new Error(process.platform === "darwin"
+      if (!ready && signal.aborted) reject(signal.reason);
+      else if (!ready) reject(new Error(process.platform === "darwin"
         ? "Check Accessibility and Input Monitoring for " + MAC_APP + " in System Settings → Privacy & Security. Add the app with + if missing, then restart Perry."
         : "Could not watch for owner input. Check the desktop helper and input permissions."));
       else if (!signal.aborted) lost();
