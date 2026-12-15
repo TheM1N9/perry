@@ -9,6 +9,7 @@ import { desktopRunner } from "./runner.js";
 import { drawHint } from "./overlay.js";
 import { controlPanel } from "./panel.js";
 import { MAC_APP } from "../look.js";
+import { showCountdown } from "./countdown.js";
 
 const run = promisify(execFile);
 const folder = dirname(fileURLToPath(import.meta.url)).replace(/app\.asar([/\\])/, "app.asar.unpacked$1");
@@ -164,5 +165,5 @@ export function computer(home, call, shoot, parent) {
     signal.throwIfAborted();
     return native(program, args, request, signal);
   }
-  return { flags, ...desktopRunner({ call, dispatch, watch, draw: drawHint, panel: (...args) => controlPanel(parent(), ...args) }) };
+  return { flags, ...desktopRunner({ call, showCountdown, dispatch, watch, draw: drawHint, panel: (...args) => controlPanel(parent(), ...args) }) };
 }

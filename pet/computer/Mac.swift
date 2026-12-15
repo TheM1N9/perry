@@ -36,6 +36,7 @@ func attr(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
 func readUI(_ app: NSRunningApplication) -> Object {
     let root = AXUIElementCreateApplication(app.processIdentifier)
     AXUIElementSetMessagingTimeout(root, 0.3)
+    let focused = attr(root, kAXFocusedUIElementAttribute)
     var nodes: [Object] = []
     var budget = 24000
     let end = ProcessInfo.processInfo.systemUptime + 5
@@ -43,6 +44,7 @@ func readUI(_ app: NSRunningApplication) -> Object {
         if nodes.count >= 250 || depth > 12 || budget <= 0 || ProcessInfo.processInfo.systemUptime >= end { return }
         guard let role = attr(node, kAXRoleAttribute) as? String else { return }
         var item: Object = ["depth": depth, "role": role]
+        if let focused, CFEqual(node, focused) { item["focused"] = true }
         let secure = attr(node, kAXSubroleAttribute) as? String == kAXSecureTextFieldSubrole
         if !secure {
             for (key, attribute) in [("title", kAXTitleAttribute), ("label", kAXDescriptionAttribute), ("value", kAXValueAttribute)] {
@@ -70,7 +72,7 @@ func readUI(_ app: NSRunningApplication) -> Object {
        CFGetTypeID(window) == AXUIElementGetTypeID() {
         visit(window as! AXUIElement, 0)
     } else { visit(root, 0) }
-    return ["app": describe(app), "nodes": nodes]
+    return ["app": describe(app), "appName": app.localizedName ?? describe(app), "nodes": nodes]
 }
 
 @available(macOS 14.0, *)

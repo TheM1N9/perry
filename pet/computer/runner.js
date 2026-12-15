@@ -2,7 +2,7 @@ import { guide } from "./guide.js";
 
 // One watcher for the whole controlling turn, including gaps between MCP calls.
 // The action's AbortController is shorter lived: a renderer can withdraw one ID.
-export function desktopRunner({ call, dispatch, watch, panel, draw }) {
+export function desktopRunner({ call, dispatch, watch, panel, draw, showCountdown }) {
   const hints = guide({ watch, draw, call });
   let current, session, stoppedTurn;
 
@@ -109,13 +109,15 @@ export function desktopRunner({ call, dispatch, watch, panel, draw }) {
     const controller = new AbortController();
     const step = current = { id, controller };
     const signal = controller.signal;
-    let deadline = setTimeout(() => controller.abort(), 29000);
+    let deadline = setTimeout(() => controller.abort(), 39000);
     let timer;
     try {
-      const request = await call("screen:claim", { id }, signal);
+      let request = await call("screen:claim", { id, canCountDown: true }, signal).catch(error => {
+        // Only an older server's argument validator can reject this before running the claim.
+        if (error.message !== "Unexpected argument canCountDown.") throw error;
+        return call("screen:claim", { id }, signal);
+      });
       if (!request || signal.aborted) return null;
-      const { turnId, ...action } = request;
-      step.turnId = turnId;
       // The live subscription normally cancels immediately. Fail closed if the pet loses its server mid-action.
       const verify = async () => {
         try {
@@ -124,6 +126,16 @@ export function desktopRunner({ call, dispatch, watch, panel, draw }) {
         } catch { controller.abort(); }
       };
       timer = setTimeout(verify, 300);
+      if (request.countdown) {
+        const { token, ...card } = request.countdown;
+        const decide = decision => call("screen:countdown", { id, token, decision }, signal);
+        const decision = await showCountdown(card, () => decide("shown"), signal);
+        signal.throwIfAborted();
+        request = await decide(decision);
+        if (!request || signal.aborted || decision === "cancel") return null;
+      }
+      const { turnId, ...action } = request;
+      step.turnId = turnId;
       if (session && session.turnId !== turnId) {
         const previous = session;
         if (await call("screen:controllingTurn", { id: previous.id }, signal)) throw new Error("Another chat is controlling this computer.");

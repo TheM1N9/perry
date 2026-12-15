@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self'">
+<title>Perry · Desktop action</title>
+<style>
+  :root { color-scheme: light dark; font: 14px system-ui; background: Canvas; color: CanvasText }
+  body { margin: 16px 20px; user-select: none }
+  header, footer { display: flex; align-items: center; gap: 8px }
+  header { font-weight: 600 }
+  output { margin-left: auto; font-variant-numeric: tabular-nums; color: light-dark(#92400e, #fbbf24) }
+  p { margin: 9px 0 13px; height: 50px; overflow: auto; overflow-wrap: anywhere; font-size: 16px; line-height: 24px }
+  footer { justify-content: flex-end }
+  button { font: inherit; padding: 7px 14px; border: 0; border-radius: 9px; cursor: pointer; color: inherit; background: color-mix(in srgb, CanvasText 8%, Canvas) }
+  #cancel { background: CanvasText; color: Canvas; font-weight: 600 }
+  kbd { margin-left: 5px; font: 12px system-ui; opacity: .75 }
+  button:hover { opacity: .8 }
+</style>
+<header><img src="../icon@2x.png" width="22" height="22" alt="">Perry<output aria-label="Time remaining"></output></header>
+<p></p>
+<footer><button id="now">Do it now</button><button id="cancel">Cancel <kbd>Esc</kbd></button></footer>
+</html>

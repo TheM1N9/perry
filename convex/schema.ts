@@ -403,6 +403,7 @@ export default defineSchema({
     pointSize: v.optional(v.number()),
     screenLook: v.optional(v.boolean()),
     screenRevision: v.optional(v.number()),
+    desktopCountdown: v.optional(v.number()),
     /** False once the owner turned off the pet's heads-up as a calendar meeting starts (meetings.ts). */
     meetingHeadsUp: v.optional(v.boolean()),
     /** False once the owner turned off the pet asking when an app starts using the microphone (pet/listen.js). */
@@ -648,6 +649,9 @@ export default defineSchema({
     action: v.optional(v.string()),
     parameters: v.optional(v.string()),
     claimed: v.optional(v.boolean()),
+    countdown: v.optional(v.object({
+      description: v.string(), seconds: v.number(), token: v.optional(v.string()), shownAt: v.optional(v.number()),
+    })),
     result: v.optional(v.string()),
     conversationId: v.id("conversations"),
     which: v.union(v.literal("window"), v.literal("screen")),
@@ -670,6 +674,10 @@ export default defineSchema({
   petPresence: defineTable({
     /** A live pet renderer with the native desktop bridge. */
     desktop: v.optional(vDesktop),
+    desktopUI: v.optional(v.object({
+      turnId: v.id("codexTurns"), revision: v.number(), apps: v.array(v.string()), composer: v.boolean(),
+      targets: v.array(v.object({ x: v.number(), y: v.number(), width: v.number(), height: v.number(), verb: v.string() })),
+    })),
     device: v.optional(v.id("petDevices")),
     /** The owner is talking to it, until about then: an update waits. */
     talkingUntil: v.optional(v.number()),

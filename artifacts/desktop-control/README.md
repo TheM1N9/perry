@@ -46,3 +46,7 @@ env -u ELECTRON_RUN_AS_NODE PERRY_HOME="$home" pnpm --dir pet exec electron ../a
 Use an absolute disposable output directory. Inspect `overlay.json`, the
 annotation PNGs and the clean fixture capture, then remove the temporary
 directories.
+
+The same replay exercises the pet's desktop session with a scripted countdown and a recording native adapter. The countdown entries in `desktop.json` give the access mode, seconds shown, decision, elapsed milliseconds and number of dispatches. No Electron window or system shortcuts are needed.
+
+Check for a Send click missing its countdown in Full access, Cancel reaching native input or failing to inform the model, Do it now waiting or dispatching twice, early expiry, a countdown on an ordinary click or at zero seconds, an out-of-range duration, a lost model flag, a missed composer or deletion shortcut, a countdown before approval, a replayed claim, an old pet getting input, a different device releasing input, a stale reply after revocation, retained UI contents, and a session still running after cancellation.

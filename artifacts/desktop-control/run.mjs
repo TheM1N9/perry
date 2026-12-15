@@ -1,4 +1,5 @@
 // Authenticated turn -> MCP -> approvals -> pet queue -> result. No real OS input.
+import { countdownReplay } from "./countdown.mjs";
 import assert from "node:assert/strict";
 import { pointing } from "./pointing.mjs";
 import { takeover } from "./takeover.mjs";
@@ -135,6 +136,7 @@ try {
   assert.equal(await pending(), null);
   results.push("revoked during approval");
   rt.store.patch(chat, { access: "full" });
+  await countdownReplay({ call, rpc, key, chat, other, store: rt.store, until, pending, results });
   for (const reason of ["disconnect", "downgrade", "switch", "stop"]) {
     const controller = new AbortController();
     const reply = rpc("type", { app: "Fixture", text: "do not type" }, controller.signal);
