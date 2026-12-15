@@ -84,6 +84,8 @@ contextBridge.exposeInMainWorld("perryPet", {
     control: process.argv.includes("--perry-desktop-control"),
     namedWindow: process.argv.includes("--perry-named-window"),
   },
+  // Older pet pages forward desktopSupport verbatim to a strict validator.
+  desktopPoint: process.argv.includes("--perry-point"),
   desktop: (id) => ipcRenderer.invoke("pet:desktop", id),
   cancelDesktop: (id) => ipcRenderer.send("pet:cancel-desktop", id),
   look: (byOwner) => ipcRenderer.invoke("pet:look", byOwner === true),

@@ -624,7 +624,9 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
    * it has asked is kept in pet.json: macOS tells an app only yes or no.
    */
   const shoot = async (byOwner, primary = false, request) => {
-    const shot = await capture([win, dismiss], primary ? null : bodyPoint(), request).catch((error) => ({ error: String(error) }));
+    // Electron capture (including macOS 13) has no application exclusion
+    // filter. Remove the hint before enumerating sources.
+    const shot = await desktopActions.capture(() => capture([win, dismiss], primary ? null : bodyPoint(), request)).catch((error) => ({ error: String(error) }));
     if (shot.needs === "screen-recording") {
       if (!readState().screenRecordingAsked) saveState({ screenRecordingAsked: true });
       else if (byOwner) openExternal(SCREEN_RECORDING_SETTINGS);
@@ -632,7 +634,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     return shot;
   };
 
-  const desktopActions = computer(HOME, callBackend, shoot);
+  const desktopActions = computer(HOME, callBackend, shoot, liveWindow);
 
   /** A picture of the window the owner is in and of the screen, into his chat to ask about; he comes up, ready for the question. */
   const lookNow = async () => {
@@ -1434,7 +1436,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       if (!fromPet(event) || !await callBackend("screen:getSetting", {}).catch(() => false)) return { error: "Screen access is off." };
       return await shoot(byOwner === true);
     });
-    look = lookKey(() => void lookNow());
+    look = lookKey(() => { if (!desktopActions.stopTurn()) void lookNow(); });
     ipcMain.handle("pet:set-look-hotkey", (_event, accelerator) => {
       if (typeof accelerator === "string") {
         const result = look.change(accelerator);

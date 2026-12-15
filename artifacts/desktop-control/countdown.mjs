@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { setTimeout as wait } from "node:timers/promises";
-import { desktopSession } from "../../pet/computer/session.js";
+import { desktopRunner } from "../../pet/computer/runner.js";
 
 export async function countdownReplay({ call, rpc, key, chat, other, store, until, pending, results }) {
   const app = "Slack";
@@ -14,6 +14,12 @@ export async function countdownReplay({ call, rpc, key, chat, other, store, unti
   assert.equal(await call("screen:getCountdown", { key }), 3);
   for (const invalid of [-1, 11, 1.5]) await assert.rejects(set(invalid), /0 to 10/);
 
+  let backend, show, dispatch;
+  const session = desktopRunner({
+    call: (...args) => backend(...args), showCountdown: (...args) => show(...args),
+    panel: () => ({ ready: Promise.resolve() }), watch() {},
+    dispatch: request => dispatch(request),
+  });
   async function replay(action, input, decision, description, access = "full") {
     store.patch(chat, { access });
     const response = rpc(action, input);
@@ -26,7 +32,7 @@ export async function countdownReplay({ call, rpc, key, chat, other, store, unti
     const seconds = await call("screen:getCountdown", { key });
     const dispatched = [];
     let card, token, signal;
-    const backend = async (path, args, abort) => {
+    backend = async (path, args, abort) => {
       abort.throwIfAborted();
       const result = await call(path, { ...args, key });
       if (result?.countdown) {
@@ -35,7 +41,7 @@ export async function countdownReplay({ call, rpc, key, chat, other, store, unti
       }
       return result;
     };
-    const show = async (info, shown, abort) => {
+    show = async (info, shown, abort) => {
       card = info;
       signal = abort;
       assert.deepEqual(card, { description, seconds });
@@ -54,10 +60,11 @@ export async function countdownReplay({ call, rpc, key, chat, other, store, unti
       }
       return decision;
     };
-    const session = desktopSession(backend, show, async request => {
+    dispatch = async request => {
+      if (request.action === "read_ui" && action !== "read_ui") return { result: JSON.stringify(ui) };
       dispatched.push(request);
       return { result: JSON.stringify(action === "read_ui" ? ui : { ok: true }) };
-    });
+    };
     if (decision) await assert.rejects(call("screen:claim", { key, id }), /Update the desktop pet/);
     const start = performance.now();
     const reply = await session.perform(id);
@@ -72,7 +79,7 @@ export async function countdownReplay({ call, rpc, key, chat, other, store, unti
     }
     if (decision === "cancel" || decision === "revoke") {
       assert.equal(dispatched.length, 0);
-      assert.match(outcome, decision === "cancel" ? /owner cancelled/ : /stopped/);
+      assert.match(outcome, decision === "cancel" ? /owner cancelled/ : /interrupted/);
     } else {
       assert.equal(dispatched.length, 1);
       assert.equal(dispatched[0].action, action);
@@ -83,27 +90,29 @@ export async function countdownReplay({ call, rpc, key, chat, other, store, unti
     if (decision === "elapsed") assert.ok(ms >= seconds * 1000);
     results.push({ action, access, seconds, description: card?.description, decision: decision ?? "no countdown", ms, dispatches: dispatched.length });
   }
-  await replay("read_ui", { app });
-  assert.ok(!JSON.stringify(store.all("petPresence")).includes("private contents"));
-  const message = "Sending the message in Slack";
-  await replay("click", send, "cancel", message);
-  await replay("click", send, "now", message);
-  await replay("click", { ...send, x: 90 });
-  await set(0);
-  await replay("click", send);
-  await set(1);
-  await replay("click", send, "elapsed", message);
-  await replay("key", { app, key: "cmd+enter" }, "cancel", message, "supervised");
-  await replay("key", { app: "Finder", key: "cmd+backspace" }, "cancel", "Deleting the selection in Finder", "auto");
-  await replay("key", { app: "Finder", key: "shift+cmd+backspace" }, "cancel", "Emptying the trash in Finder");
-  await replay("key", { app: "Finder", key: "alt+cmd+backspace" }, "cancel", "Deleting the selection in Finder");
-  await replay("type", { app, text: "Draft\n" }, "cancel", message);
-  await replay("key", { app: "net.whatsapp.WhatsApp", key: "enter" }, "cancel", "Sending the message in WhatsApp");
-  await replay("key", { app: ui.app, key: "enter" }, "cancel", message);
-  await replay("type", { app: "com.apple.mail", text: "Dear team,\n" });
-  await set(10);
-  const why = "Changing the account address";
-  await replay("click", { app: "Fixture", x: 90, y: 90, sensitive: true, why }, "cancel", why);
-  await replay("click", send, "revoke", message);
-  await set(3);
+  try {
+    await replay("read_ui", { app });
+    assert.ok(!JSON.stringify(store.all("petPresence")).includes("private contents"));
+    const message = "Sending the message in Slack";
+    await replay("click", send, "cancel", message);
+    await replay("click", send, "now", message);
+    await replay("click", { ...send, x: 90 });
+    await set(0);
+    await replay("click", send);
+    await set(1);
+    await replay("click", send, "elapsed", message);
+    await replay("key", { app, key: "cmd+enter" }, "cancel", message, "supervised");
+    await replay("key", { app: "Finder", key: "cmd+backspace" }, "cancel", "Deleting the selection in Finder", "auto");
+    await replay("key", { app: "Finder", key: "shift+cmd+backspace" }, "cancel", "Emptying the trash in Finder");
+    await replay("key", { app: "Finder", key: "alt+cmd+backspace" }, "cancel", "Deleting the selection in Finder");
+    await replay("type", { app, text: "Draft\n" }, "cancel", message);
+    await replay("key", { app: "net.whatsapp.WhatsApp", key: "enter" }, "cancel", "Sending the message in WhatsApp");
+    await replay("key", { app: ui.app, key: "enter" }, "cancel", message);
+    await replay("type", { app: "com.apple.mail", text: "Dear team,\n" });
+    await set(10);
+    const why = "Changing the account address";
+    await replay("click", { app: "Fixture", x: 90, y: 90, sensitive: true, why }, "cancel", why);
+    await replay("click", send, "revoke", message);
+    await set(3);
+  } finally { session.stop(); }
 }

@@ -270,9 +270,28 @@ Sensitive steps use the same countdown as individual actions. Perry waits for
 150 ms of stable controls after each step, up to 3 seconds on slow apps. If it cannot
 verify stability, it stops before the next step. Check the result before retrying.
 
+From the first action that operates an app until the turn ends, the pet shows
+a floating **Stop** button. Move the mouse, click, scroll or press a key to
+pause. Choose **Resume** and let the pointer settle. Perry must check the screen
+again before acting.
+Press **Esc** twice within 600 ms, press the Look shortcut again or click
+**Stop** to stop the reply. Activity detection stays local. Perry receives
+only an activity signal or an Escape press, never the text you type.
+
+Ask “Show me how” to have Perry point out one control at a time. Bring
+the app to the front and click through the hint yourself. Only a click
+inside the target advances the lesson. The helper reports a hit or miss,
+without sharing click coordinates. A step waits up to two minutes. Scroll,
+press a key or close the window to dismiss the hint. You can change hint
+colour and text size in **Settings → Desktop pet → On-screen hints**.
+Pointing needs owner input detection and is unavailable on Wayland.
+
 On macOS, grant Perry Screen Recording for screenshots and Accessibility
 to read and operate apps. macOS 13 uses Electron for the screen and front
-window. Capture by app name needs macOS 14 or later. Launching an app needs neither.
+window. Capture by app name needs macOS 14 or later. The pet checks for permission
+to monitor input before operating apps, including launching one. If it reports
+missing permissions, enable them in System Settings → Privacy & Security.
+Use **+** to add the app if it is missing, then restart Perry.
 The pet runs a short-lived Swift child under the existing desktop app's
 permission identity. The installer builds it before signing. A source checkout
 uses Xcode Command Line Tools on first use and runs under Electron's permissions.
@@ -287,7 +306,11 @@ actions are experimental and off by default. For a development checkout set
   `dotnet publish pet/computer/windows -o pet/computer/windows/publish`.
   New launches are limited to system apps and existing windows can be activated.
 - Linux needs system Python 3 with PyGObject, GTK 3 and pyatspi. X11 needs
-  python-xlib and Pillow. Wayland needs dbus-python, xdg-desktop-portal,
+  python-xlib, Pillow and XInput 2.1. Owner detection on X11 is best effort.
+  Wayland blocks global input monitoring, so moving or typing does not pause
+  control. Esc Esc works only if the compositor allows the global shortcut.
+  Use the floating Stop button or stop the reply from chat on other systems.
+  Wayland needs dbus-python, xdg-desktop-portal,
   PipeWire and GStreamer with pipewire, png and appsink. The compositor
   prompts per action and the owner chooses the shared source. Persistent
   portal grants and reliable targeting across compositors remain unverified.

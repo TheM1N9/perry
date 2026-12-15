@@ -102,6 +102,7 @@ type Bridge = VoiceBridge & MeetingBridge & {
   /** Showing him the screen (pet/look.js): a picture now, for the owner (`byOwner`) or for Perry; one taken with the Look hotkey; which keys that is on. Absent in a pet window from before. */
   desktopBatch?: boolean;
   desktopSupport?: { control: boolean; namedWindow: boolean };
+  desktopPoint?: boolean;
   desktop?: (id: string) => Promise<{ result: string; image?: string } | null>;
   cancelDesktop?: (id: string) => void;
   look?: (byOwner?: boolean) => Promise<TakenShot>;
@@ -1300,7 +1301,11 @@ const standing = (state: HotkeyState) => ({ ...(state.hotkey ? { hotkey: state.h
 const reported = (talk: HotkeyState, look: HotkeyState, listen: HotkeyState, paste: HotkeyState) => {
   const { hotkey, error } = standing(talk);
   const support = window.perryPet?.desktopSupport;
-  const desktop = support && window.perryPet?.desktopBatch ? { ...support, batch: true } : support;
+  const desktop = support && {
+    ...support,
+    ...(window.perryPet?.desktopBatch && { batch: true }),
+    ...(window.perryPet?.desktopPoint && { point: true }),
+  };
   return { desktop, ...(hotkey ? { hotkey } : {}), ...(error ? { hotkeyError: error } : {}), ...(talk.hold ? { hotkeyHold: talk.hold } : {}), keys: { look: standing(look), listen: standing(listen), paste: standing(paste) } };
 };
 

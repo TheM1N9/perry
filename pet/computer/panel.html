@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>Perry desktop control</title>
+<style>
+  body { margin: 0; padding: 8px 10px 8px 14px; display: flex; align-items: center; gap: 8px;
+         color: #fff; font: 600 13px system-ui; user-select: none }
+  span { flex: 1 }
+  button { cursor: pointer; height: 30px; padding: 0 12px; border-radius: 15px; border: none;
+           font: inherit; background: #def6cd; color: #18261d }
+  #stop { background: #ffb5ad; color: #421110 }
+  button:hover { filter: brightness(1.1) }
+  button:active { filter: brightness(.9) }
+</style>
+<span role="status">Perry is using your computer</span>
+<button id="resume" hidden>Resume</button>
+<button id="stop">Stop</button>
+</html>

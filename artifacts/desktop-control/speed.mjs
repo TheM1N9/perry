@@ -63,7 +63,6 @@ try {
   const { GET } = await import("../../app/api/backend/events/route.ts");
   const { BackendClient } = await import("../../client/backend.ts");
   const { frame } = fast ? await import("../../pet/computer/frame.js") : {};
-  const { runSteps } = fast ? await import("../../pet/computer/steps.js") : {};
   globalThis.__perry = { runtime: rt };
   await call("todos:presence", { key, desktop: { control: true, namedWindow: true, ...(fast ? { batch: true } : {}) }, idleSeconds: 0 });
   rt.store.patch(chat, { access: "full" });
@@ -168,8 +167,9 @@ try {
     assert.equal(await shown(), true);
     return "cancel";
   };
-  const session = fast ? (await import("../../pet/computer/session.js")).desktopSession(backend, countdown,
-    (request, signal) => runSteps(request, signal, dispatch)) : {
+  const session = fast ? (await import("../../pet/computer/runner.js")).desktopRunner({
+    call: backend, showCountdown: countdown, dispatch, watch() {}, panel: () => ({ ready: Promise.resolve() }),
+  }) : {
     perform: async id => dispatch(await backend("screen:claim", { id })),
     stop() {},
   };

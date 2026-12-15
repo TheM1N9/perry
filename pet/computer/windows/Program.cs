@@ -21,6 +21,7 @@ static class Computer {
     [DllImport("user32")] static extern uint GetWindowThreadProcessId(nint window, out int pid);
     [DllImport("user32")] static extern bool SetForegroundWindow(nint window);
     [DllImport("user32")] static extern nint WindowFromPoint(Point point);
+    [DllImport("user32")] static extern nint GetAncestor(nint window, uint flags);
     [DllImport("user32")] static extern nint MonitorFromPoint(Point point, uint flags);
     [DllImport("user32")] static extern bool GetWindowRect(nint window, out Rect bounds);
     [DllImport("user32")] static extern int GetSystemMetrics(int metric);
@@ -176,9 +177,26 @@ static class Computer {
         return new { ok = true };
     }
 
-    static async Task Main() {
+    static async Task Main(string[] args) {
+        if (args is ["--watch"]) { OwnerInput.Watch(); return; }
         try {
             SetProcessDpiAwarenessContext(-4);
+            if (args is ["--point"]) {
+                var hint = JsonSerializer.Deserialize<Hint>(Console.ReadLine()!)!;
+                var window = GetForegroundWindow();
+                using var process = Process.GetProcessById(Owner(window));
+                bool valid = GetWindowRect(window, out var initial);
+                bool Current(int x, int y) => GetForegroundWindow() == window &&
+                    GetWindowRect(window, out var frame) && frame.Equals(initial) &&
+                    GetAncestor(WindowFromPoint(new Point { x = x, y = y }), 2) == window;
+                if (!valid || !process.ProcessName.Equals(hint.app, StringComparison.OrdinalIgnoreCase) ||
+                    !Current((int)(hint.x + hint.width / 2), (int)(hint.y + hint.height / 2))) {
+                    Console.Write("W");
+                    return;
+                }
+                OwnerInput.Watch(hint, Current);
+                return;
+            }
             var r = JsonSerializer.Deserialize<Request>(Console.OpenStandardInput())!;
             Console.Write(JsonSerializer.Serialize(await Perform(r)));
         } catch (Exception e) { Console.Write(JsonSerializer.Serialize(new { error = e.Message })); }
