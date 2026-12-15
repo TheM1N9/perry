@@ -411,7 +411,7 @@ export const voiceState = query({
     return {
       available: !!install && !install.paused && install.screenLook !== false && !!(await runningPets(ctx))[0]?.desktop?.control,
       /** Stop, wait and go on are commands only while a turn runs in this chat. */
-      running: !!turn,
+      running: !!turn || !!(chat && await ctx.db.query("codexTurns").withIndex("by_conversation_status", q => q.eq("conversationId", chat).eq("status", "queued")).first()),
       paused: turn?.desktopTakeover?.paused ? turn._id : undefined,
     };
   },

@@ -144,11 +144,14 @@ export default function PerryLive({ typing, onTyping, options, onStop, chatId, m
     setOutgoing(items => items.length < 4 ? [...items, { text, audio, voice }] : items);
   });
   // Only the final message releases its speech hold. One that is never sent must release it here.
-  const release = (voice?: VoiceSend) => {
+  const release = useChatEvent((voice?: VoiceSend) => {
     if (voice && "voiceFinal" in voice && chatId) {
       void voiceControl({ key, chat: chatId as Id<"conversations">, id: voice.voiceFinal, command: "finish" }).catch(() => { /* expires on the server */ });
     }
-  };
+  });
+  // Exit or a hidden tab drops what is still queued. Release those holds too.
+  const releaseQueued = useChatEvent(() => { for (const item of outgoing) release(item.voice); });
+  useEffect(() => releaseQueued, [releaseQueued]);
   // With computer use, an utterance holds desktop input until it is final (lib/voice-steer.ts).
   const steer = useRef<ReturnType<typeof voiceSteer> | null>(null);
   const speech = useLiveSpeech(text => steer.current ? steer.current.words(text) : enqueue(text), meter, {
@@ -157,7 +160,7 @@ export default function PerryLive({ typing, onTyping, options, onStop, chatId, m
     onAudio: direct ? pcm => enqueue("", new File([speechWav(pcm)], LIVE_AUDIO_FILE, { type: "audio/wav" })) : undefined,
   });
   const mute = useChatEvent(() => {
-    for (const item of outgoing) release(item.voice);
+    releaseQueued();
     setOutgoing([]); speech.abandon(true); setCamera(false);
   });
   // Consent applies only to the selected engine and model. Keep the microphone off if the route changes.
