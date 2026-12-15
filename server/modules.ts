@@ -55,6 +55,7 @@ import * as lib_connected_error from "../convex/lib/connected-error";
 import * as lib_connection_health from "../convex/lib/connection-health";
 import * as lib_credential_encryption from "../convex/lib/credential-encryption";
 import * as lib_desktop from "../convex/lib/desktop";
+import * as lib_desktopSensitivity from "../convex/lib/desktopSensitivity";
 import * as lib_devices from "../convex/lib/devices";
 import * as lib_embed from "../convex/lib/embed";
 import * as lib_engines from "../convex/lib/engines";
@@ -224,6 +225,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "lib/connection-health": lib_connection_health,
   "lib/credential-encryption": lib_credential_encryption,
   "lib/desktop": lib_desktop,
+  "lib/desktopSensitivity": lib_desktopSensitivity,
   "lib/devices": lib_devices,
   "lib/embed": lib_embed,
   "lib/engines": lib_engines,

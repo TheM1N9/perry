@@ -67,7 +67,7 @@ const SECTIONS: Record<Exclude<SettingsSection, "people">, () => ReactNode> = {
   knowledge: Knowledge,
   engines: () => <EnginesSection />,
   devices: () => <DevicesSection />,
-  access: () => <><NewChatAccess /><ApprovalRules /><RecentRequests /></>,
+  access: () => <><NewChatAccess /><DesktopCountdown /><ApprovalRules /><RecentRequests /></>,
   chats: () => <><FollowUpSettings /><ChatRetention /></>,
   meetings: () => <MeetingSettings groqKey={<KeyRow name="GROQ_API_KEY" className="mt-3 border-t" />} />,
   writing: () => <Writing />,
@@ -555,6 +555,26 @@ function NewChatAccess() {
   );
 }
 
+const COUNTDOWN_OPTIONS = Array.from({ length: 11 }, (_, seconds) => ({
+  value: String(seconds), label: seconds === 0 ? "Off" : seconds === 1 ? "1 second" : `${seconds} seconds`,
+}));
+
+function DesktopCountdown() {
+  const { dashboardKey: key } = useSession();
+  const seconds = useQuery(api.screen.getCountdown, { key });
+  const save = useMutation(api.screen.setCountdown).withOptimisticUpdate((store, args) => {
+    store.setQuery(api.screen.getCountdown, { key: args.key }, args.seconds);
+  });
+  return <Section title="Desktop countdown">
+    <SettingRow label="Time to cancel" tip="Before sensitive actions like sending a message or deleting files, the pet gives you time to cancel. This applies after any required approval, even in Full access."
+      control={<Select modal={false} items={COUNTDOWN_OPTIONS} value={seconds === undefined ? null : String(seconds)} disabled={seconds === undefined}
+        onValueChange={value => { if (value !== null) void save({ key, seconds: Number(value) }).catch(cause => toast.error(errorText(cause))); }}>
+        <SelectTrigger aria-label="Time to cancel" className="w-36"><SelectValue placeholder="Loading…" /></SelectTrigger>
+        <SelectContent>{COUNTDOWN_OPTIONS.map(({ value, label }) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent>
+      </Select>} />
+  </Section>;
+}
+
 const ARCHIVE_AFTER = [
   { value: "30", label: "1 month" }, { value: "90", label: "3 months" }, { value: "180", label: "6 months" },
   { value: "365", label: "1 year" }, { value: "0", label: "Never" },
@@ -745,7 +765,7 @@ function DesktopPet() {
               <ToggleGroupItem key={value} value={value} className="min-h-11 rounded-md px-2.5 text-sm text-muted-foreground hover:bg-transparent aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm sm:min-h-8">{name}</ToggleGroupItem>
             ))}
           </ToggleGroup>} />
-        <SettingRow label="Screen access in chats" htmlFor="screen-look" tip="Perry can see your screen and use apps. Ask and Auto request approval for each step. Full acts directly. Stop ends control. Screenshots appear in chat."
+        <SettingRow label="Screen access in chats" htmlFor="screen-look" tip="Perry can see your screen and use apps. Ask and Auto request approval for each step. Full skips approval. Sensitive actions can still show a countdown. Stop ends control. Screenshots appear in chat."
           control={<Switch id="screen-look" checked={screenLook ?? true} disabled={screenLook === undefined}
             onCheckedChange={(enabled) => void setScreenLook({ key: dashboardKey, enabled }).then(
               () => toast.success(enabled ? "Perry can see your screen and use apps in chats." : "Perry sees the screen only when you show him."),
