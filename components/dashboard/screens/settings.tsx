@@ -731,8 +731,11 @@ function DesktopPet() {
   const screenLook = useQuery(api.screen.getSetting, { key: dashboardKey });
   const guide = useQuery(api.screen.getPointStyle, { key: dashboardKey });
   const setGuide = useMutation(api.screen.setPointStyle);
-  const changeGuide = (values: { color?: string; size?: number }) =>
-    void setGuide({ key: dashboardKey, ...values }).catch(cause => toast.error(errorText(cause)));
+  const changeGuide = (values: { color?: string; size?: number }, picker?: HTMLInputElement) =>
+    void setGuide({ key: dashboardKey, ...values }).catch(cause => {
+      if (picker?.isConnected && picker.value === values.color) picker.value = picker.defaultValue;
+      toast.error(errorText(cause));
+    });
   const setScreenLook = useMutation(api.screen.setSetting);
   // Shown as picked at once; the file is read back when the pet next checks in.
   const [picked, setPicked] = useState<PetTheme | null>(null);
@@ -776,7 +779,7 @@ function DesktopPet() {
               ref={node => {
                 if (!node) return;
                 // The native change event commits a choice once the picker closes.
-                const save = () => changeGuide({ color: node.value });
+                const save = () => changeGuide({ color: node.value }, node);
                 node.addEventListener("change", save);
                 return () => node.removeEventListener("change", save);
               }} />

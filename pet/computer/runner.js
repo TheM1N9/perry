@@ -12,7 +12,7 @@ export function desktopRunner({ call, dispatch, watch, panel, draw, showCountdow
     clearTimeout(task.timer);
     clearTimeout(task.resumeTimer);
     task.controller.abort();
-    if (current?.card || current?.turnId === task.turnId) current.controller.abort();
+    if (current?.turnId === task.turnId) current.controller.abort();
   }
 
   function stop(id) {
@@ -28,6 +28,9 @@ export function desktopRunner({ call, dispatch, watch, panel, draw, showCountdow
     // Tear down now, even if the server is unreachable. Remember the stopped
     // turn locally so a reconnect cannot dispatch a late step for it.
     stoppedTurn = task.turnId;
+    // A card is released without a turn ID. Explicit Stop cancels it too,
+    // but retiring a stale session must leave a successor's card alone.
+    if (current?.card) current.controller.abort();
     end(task);
     void call("screen:takeover", { id: task.id, command: "stop" }, AbortSignal.timeout(4000))
       .catch(() => { /* Local stop still holds if the connection was lost. */ });
