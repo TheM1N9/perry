@@ -19,6 +19,7 @@ import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } fro
 import { Kbd } from "@/components/ui/kbd";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { AttachmentList } from "@/components/dashboard/chat/attachments";
 import { Markdown } from "@/components/dashboard/chat/markdown";
 import { ReactionBadges } from "@/components/dashboard/chat/reactions";
 import { StatusIndicator } from "@/components/dashboard/status-indicator";
@@ -48,10 +49,10 @@ export type TakenShot = { window?: Picture; screen?: Picture; error?: string; ne
 export type Shot = TakenShot & { use: "window" | "screen" };
 
 /** Keep a picture of the screen on this computer, as the dashboard keeps a file you attach: where it is, and what it is called. */
-export async function keepPicture(image: string, signal?: AbortSignal): Promise<{ path: string; fileName: string; size: number }> {
+export async function keepPicture(image: string, signal?: AbortSignal, uploadId?: string): Promise<{ path: string; fileName: string; size: number }> {
   const file = await (await fetch(image, { signal })).blob();
   const fileName = `screen-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.${file.type === "image/jpeg" ? "jpg" : "png"}`;
-  const saved = await fetch("/api/media", { method: "POST", headers: { "x-file-name": fileName }, body: file, signal });
+  const saved = await fetch("/api/media", { method: "POST", headers: { "x-file-name": fileName, ...(uploadId ? { "x-upload-id": uploadId } : {}) }, body: file, signal });
   const body = await saved.json().catch(() => null) as { path?: string; error?: string } | null;
   if (!saved.ok || !body?.path) throw new Error(body?.error ?? "Could not keep the picture of the screen.");
   return { path: body.path, fileName, size: file.size };
@@ -271,6 +272,7 @@ export function PetChat({ chatId, choosing = null, onChatId, draft, onDraft, ope
         ) : (
           <div key={message.id} className="group/reply">
             <Markdown text={message.text} openNote={open} />
+            <AttachmentList attachments={message.attachments.filter(file => file.screenshot)} />
             <ReactionBadges {...message.reactions} assistant="Perry" />
             {!message.pending && chatId && (
               <PetTip label="Save as note">
@@ -282,6 +284,7 @@ export function PetChat({ chatId, choosing = null, onChatId, draft, onDraft, ope
             )}
           </div>
         ))}
+        {chat?.screenshot && <AttachmentList attachments={[chat.screenshot]} />}
         {running && (stream != null
           ? <div className="opacity-90"><Markdown text={streaming} streaming /></div>
           : <p className="flex items-center gap-1.5 text-sm text-muted-foreground"><span className="size-1.5 animate-pulse rounded-full bg-primary" />Working…</p>)}

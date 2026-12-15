@@ -6,6 +6,7 @@
 export const SETTINGS_GROUPS = [
   { label: "General", sections: [
     { slug: "general", label: "General" },
+    { slug: "privacy", label: "Privacy" },
     { slug: "engines", label: "Engines" },
     { slug: "devices", label: "Devices" },
   ] },
@@ -55,7 +56,8 @@ export const SETTINGS_ITEMS: ReadonlyArray<{ section: SettingsSection; find: str
   { section: "knowledge", find: "Memories", words: "personalization profile forget people rhythm preferences vocabulary style rules" },
   { section: "general", find: "Assistant", words: "name persona personality voice who perry is" },
   { section: "general", find: "Theme", words: "appearance theme dark light mode colours font text size" },
-  { section: "general", find: "Share usage diagnostics", words: "privacy analytics usage data tracking" },
+  { section: "privacy", find: "Keep computer-use screenshots", words: "desktop privacy screen capture retention pin images 24 hours" },
+  { section: "privacy", find: "Share usage diagnostics", words: "privacy analytics usage data tracking" },
   { section: "general", find: "Archive unused memories", words: "memory archive forget old memories brain" },
   { section: "general", find: "Updates", words: "update version upgrade reload" },
   { section: "engines", find: "Default engine", words: "model claude codex grok gemini antigravity default" },

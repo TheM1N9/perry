@@ -4,6 +4,9 @@ import { v } from "convex/values";
 import { vLearnable } from "./lib/approvalLearning";
 import { vNotices, vNoticeActions, vNoticeClass, vRecap } from "./lib/notices";
 
+export const vScreenshotRetention = v.union(v.literal("off"), v.literal("day"), v.literal("keep"));
+export const vScreenshot = v.object({ id: v.id("screenLooks"), summary: v.string(), kept: v.boolean() });
+
 export const vRoutineOffer = v.union(
   v.object({ kind: v.literal("job"), prompt: v.string(), schedule: v.optional(v.string()) }),
   v.object({ kind: v.literal("skill"), name: v.string(), inputs: v.string(), steps: v.array(v.string()) }),
@@ -403,6 +406,8 @@ export default defineSchema({
     pointSize: v.optional(v.number()),
     screenLook: v.optional(v.boolean()),
     screenRevision: v.optional(v.number()),
+    /** For new desktop tool captures only. Unset means Off. */
+    screenshotRetention: v.optional(vScreenshotRetention),
     desktopCountdown: v.optional(v.number()),
     /** False once the owner turned off the pet's heads-up as a calendar meeting starts (meetings.ts). */
     meetingHeadsUp: v.optional(v.boolean()),
@@ -641,6 +646,9 @@ export default defineSchema({
    * With pets on several computers, the one the owner was last at is asked.
    */
   screenLooks: defineTable({
+    kept: v.optional(v.boolean()),
+    expiresAt: v.optional(v.number()),
+    attachmentId: v.optional(v.id("chatAttachments")),
     teach: v.optional(v.boolean()),
     generation: v.optional(v.number()),
     turnId: v.optional(v.id("codexTurns")),
@@ -663,7 +671,8 @@ export default defineSchema({
     createdAt: v.number(),
     /** The pet asked: one on another computer, or none for the one on Perry's own. */
     device: v.optional(v.id("petDevices")),
-  }).index("by_status", ["status", "createdAt"]).index("by_turn", ["turnId"]),
+  }).index("by_status", ["status", "createdAt"]).index("by_turn", ["turnId"])
+    .index("by_capture", ["action", "kept", "path"]),
 
   /**
    * A row per desktop pet: when it last checked in, and when the owner last
@@ -1538,6 +1547,7 @@ export default defineSchema({
    * there. See app/api/media.
    */
   chatAttachments: defineTable({
+    screenshot: v.optional(vScreenshot),
     /** Logical file shared by these immutable message copies. */
     libraryId: v.optional(v.id("library")),
     /** Inert path identity retained across removal, so a late upload cannot restore it. */
@@ -1863,6 +1873,7 @@ export default defineSchema({
    * and result, cut to about 2 KB.
    */
   runSpans: defineTable({
+    desktop: v.optional(v.object({ app: v.optional(v.string()), target: v.string() })),
     /** Completed provider commentary eligible for a bounded owner progress update. */
     progress: v.optional(v.boolean()),
     runId: v.id("runs"),

@@ -62,6 +62,7 @@ export const spans = internalQuery({
       id: span._id as string,
       kind: span.kind,
       name: span.name,
+      desktop: span.desktop,
       status: span.status,
       startedAt: span.startedAt,
       durationMs: span.durationMs,

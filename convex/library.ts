@@ -98,11 +98,13 @@ function ownFile(id: Id<"library">): boolean {
   return !writer || writer === handle.device();
 }
 
-export async function isLocalAttachment(ctx: QueryCtx, row: Pick<Doc<"chatAttachments">, "messageKey" | "libraryId" | "conversationId" | "originRunnerId"> & { _id?: Id<"chatAttachments">; localPath?: string }): Promise<boolean> {
+export async function isLocalAttachment(ctx: QueryCtx, row: Pick<Doc<"chatAttachments">, "messageKey" | "libraryId" | "conversationId" | "originRunnerId"> & { _id?: Id<"chatAttachments">; localPath?: string; screenshot?: Doc<"chatAttachments">["screenshot"] }): Promise<boolean> {
   // Synced, a path another computer wrote is never read here (lib/sync.ts, fileHere): the same path could be another file.
   if (row._id && row.localPath && !fileHere(row._id, row.localPath)) return false;
   // One in Perry's own folders is copied to every synced computer (or fetched when opened), whichever computer made it.
   if (row.localPath && syncHandle()?.mirrored(row.localPath)) return true;
+  // The pet always uploads here, even for a turn whose engine runs elsewhere.
+  if (row.screenshot && row.localPath && within(row.localPath, PATHS.uploads)) return true;
   if (row.libraryId) {
     const item = await ctx.db.get(row.libraryId);
     if (!item) return false;
@@ -137,6 +139,8 @@ const PET_PICTURE = /^screen-\d{4}-\d\d-\d\d/;
 export async function index(ctx: MutationCtx, id: Id<"chatAttachments">, hint: Hint = {}, looks?: Set<string>): Promise<void> {
   const row = await ctx.db.get(id);
   if (!row || row.removedAt || (!row.localPath && !row.storageId)) return;
+  // A temporary desktop frame belongs only to the live chat, including during a Library rebuild.
+  if (row.screenshot && !row.screenshot.kept) return;
   if (row.messageKey === "steps") return;
   const chat = await ctx.db.get(row.conversationId);
   if (!chat || chat.contactId) return;
@@ -146,7 +150,7 @@ export async function index(ctx: MutationCtx, id: Id<"chatAttachments">, hint: H
   const localRunner = row.localPath ? await localRunnerId(ctx) : undefined;
   const linked = row.libraryId ? await ctx.db.get(row.libraryId) : null;
   if (row.libraryId && !linked) return;
-  const sourceRunner = linked ? linked.originRunnerId ?? (linked.localPath ? localRunner : undefined) : await producerRunner(ctx, row);
+  const sourceRunner = row.screenshot ? localRunner : linked ? linked.originRunnerId ?? (linked.localPath ? localRunner : undefined) : await producerRunner(ctx, row);
   const localSource = await isLocalAttachment(ctx, row);
   if (!workspaceSafe(row.localPath, row.fileName, localSource)) return;
   const originPath = linked?.originPath ?? linked?.localPath ?? row.localPath;
