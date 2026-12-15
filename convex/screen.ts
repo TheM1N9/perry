@@ -441,7 +441,8 @@ export const voice = mutation({
           generation: (turn.desktopTakeover?.generation ?? 0) + 1, paused: false, needsRead: !!turn.desktopTakeover?.needsRead,
         } });
       }
-    } else if (remaining.length === current.length) return;
+    } else if (command === "finish" && remaining.length === current.length) return;
+    // A spoken stop pauses even after its hold expired or was released.
     if (command === "pause") {
       if (turn) await setTakeover(ctx, turn._id, true);
       // An early app request may still be in preparation when “stop” arrives.

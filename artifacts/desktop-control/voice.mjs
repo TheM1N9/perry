@@ -222,6 +222,16 @@ export async function voice({ call, key, token, rt, sql, store, until, pending, 
     await until(() => holds() === 0);
     results.push("wordless speech released its hold");
 
+    // A lone "Wait." with no hold open still pauses, and "go on" resumes.
+    await steer.words("Wait.");
+    await until(() => store.get(turn).desktopTakeover.paused);
+    pausedTurn = turn;
+    steer.words("Go on.");
+    await until(() => !store.get(turn).desktopTakeover.paused);
+    pausedTurn = undefined;
+    await until(() => holds() === 0);
+    results.push("stop without a hold still paused");
+
     // 5. Muting mid-utterance releases the hold and drops unsent words.
     await say("and then", { more: true });
     await until(() => holds() === 1);
