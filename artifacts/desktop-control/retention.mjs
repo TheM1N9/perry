@@ -1,8 +1,8 @@
 // Authenticated desktop requests, a simulated pet, real chat, disk, export and restart.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import { inflateRawSync } from "node:zlib";
 import { exportStream } from "../../server/export.ts";
 
 export async function retention({ out, home, key, token, database, restart, call, pending, capture, pixel, until, runtime }) {
@@ -105,8 +105,9 @@ export async function retention({ out, home, key, token, database, restart, call
     assert.ok(log.some(step => step.startedAt && step.name === "screenshot" && step.desktop.app === "Fixture" && step.desktop.target === "Message composer"));
     checks.push("live MCP and chat", "default summaries", "pin during and after", "Look preserved", "action log", "unlink retry", "copy and session cleanup");
     const archive = join(home, "export.zip");
-    writeFileSync(archive, Buffer.from(await new Response(exportStream(database, new AbortController().signal, () => {})).arrayBuffer()));
-    const contents = execFileSync("unzip", ["-p", archive], { encoding: "utf8" });
+    const zipped = Buffer.from(await new Response(exportStream(database, new AbortController().signal, () => {})).arrayBuffer());
+    writeFileSync(archive, zipped);
+    const contents = unzipText(zipped);
     for (const value of [basename(a.path), a.attachment, pixel.toString("base64")]) {
       assert.ok(!contents.includes(value));
       for (const table of ["memories", "notes", "agentMessages"]) assert.ok(!JSON.stringify(runtime().store.all(table)).includes(value));
@@ -163,4 +164,21 @@ export async function retention({ out, home, key, token, database, restart, call
     writeFileSync(join(out, "retention.json"), JSON.stringify({ checks, summaries }, null, 2));
     console.log(checks);
   } finally { Date.now = now; }
+}
+
+/** Every entry's text, read from the central directory with zlib (Windows has no unzip tool). */
+function unzipText(zip) {
+  let end = zip.length - 22;
+  while (end >= 0 && zip.readUInt32LE(end) !== 0x06054b50) end--;
+  assert.ok(end >= 0, "export is not a zip");
+  const texts = [];
+  for (let at = zip.readUInt32LE(end + 16), left = zip.readUInt16LE(end + 10); left > 0; left--) {
+    assert.equal(zip.readUInt32LE(at), 0x02014b50);
+    const method = zip.readUInt16LE(at + 10), size = zip.readUInt32LE(at + 20), local = zip.readUInt32LE(at + 42);
+    const start = local + 30 + zip.readUInt16LE(local + 26) + zip.readUInt16LE(local + 28);
+    const data = zip.subarray(start, start + size);
+    texts.push((method === 8 ? inflateRawSync(data) : data).toString("utf8"));
+    at += 46 + zip.readUInt16LE(at + 28) + zip.readUInt16LE(at + 30) + zip.readUInt16LE(at + 32);
+  }
+  return texts.join("\n");
 }
