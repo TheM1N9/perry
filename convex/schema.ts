@@ -95,7 +95,7 @@ export const vTrigger = v.union(
   v.object({ kind: v.literal("folder"), path: v.string(), label: v.string() }),
 );
 /** What the desktop pet can do beyond screen and front-window captures. */
-export const vDesktop = v.object({ control: v.boolean(), namedWindow: v.boolean() });
+export const vDesktop = v.object({ control: v.boolean(), namedWindow: v.boolean(), batch: v.optional(v.boolean()) });
 /** How a runner decides what needs the owner. See approvals.ts. */
 export const vPolicy = v.union(v.literal("ask"), v.literal("review"), v.literal("trust"));
 /**

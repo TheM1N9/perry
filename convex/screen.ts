@@ -40,11 +40,12 @@ function supports(pet: Doc<"petPresence">, action: string, namedWindow: boolean)
 export const begin = internalMutation({
   args: { ...chatArgs, action: v.string(), namedWindow: v.boolean() },
   handler: async (ctx, args) => {
-    const { revision, runId } = await allowed(ctx, args);
+    const { revision, runId, full } = await allowed(ctx, args);
     const previous = await ctx.db.query("screenLooks").withIndex("by_turn", q => q.eq("turnId", args.turnId)).first();
     const pets = await runningPets(ctx);
     const pet = previous ? pets.find(p => p.device === previous.device) : pets[0];
     if (!pet?.desktop) throw new Error("Start or update the desktop pet on that computer to use desktop tools.");
+    if (args.action === "act" && !pet.desktop.batch) throw new Error("Update the desktop pet to use batched actions.");
     if (!supports(pet, args.action, args.namedWindow)) throw new Error(args.namedWindow
       ? "This computer can capture the front window only. Ask the owner to bring it to the front."
       : "Desktop control is turned off on that computer. Only screenshots are available.");
@@ -55,7 +56,9 @@ export const begin = internalMutation({
     });
     await ctx.db.patch(runId, { toolCalls: [...(run.toolCalls ?? []), args.action] });
     const name = pet.device ? (await ctx.db.get(pet.device))?.name : "this computer";
-    return { span, device: pet.device, presence: pet._id, name: name ?? "the paired computer", revision };
+    const reading = pet.desktopUI;
+    const ui = reading?.turnId === args.turnId && reading.revision === revision ? reading : undefined;
+    return { span, full, ui, device: pet.device, presence: pet._id, name: name ?? "the paired computer", revision };
   },
 });
 
@@ -64,6 +67,7 @@ async function authorized(ctx: QueryCtx, args: Chat & { approvalId: Id<"approval
   const grant = await ctx.db.get(args.approvalId);
   if (!grant?.desktop || grant.turnId !== args.turnId || grant.conversationId !== args.conversationId || grant.kind !== "tool" ||
       !(grant.status === "approved" || (full && grant.status === "auto"))) throw new Error("Desktop permission expired.");
+  if ("action" in args && args.action === "act" && !full) throw new Error("Approve desktop steps individually after an access change.");
   return seconds;
 }
 
@@ -74,13 +78,18 @@ export const ask = internalMutation({
     const pet = (await runningPets(ctx)).find(p => p._id === presence);
     const params = JSON.parse(args.parameters);
     if (!pet || pet.device !== args.device || !supports(pet, args.action, Boolean(params.app))) throw new Error("That desktop action is no longer available.");
+    if ((args.action === "act" || params.after || params.region) && !pet.desktop?.batch) throw new Error("Update the desktop pet for batches and full-resolution regions.");
     const previous = await ctx.db.query("screenLooks").withIndex("by_turn", q => q.eq("turnId", args.turnId)).first();
     if (previous && previous.device !== pet.device) throw new Error("The active computer changed. Check the screen again.");
     const pending = await ctx.db.query("screenLooks").withIndex("by_status", q => q.eq("status", "asked").gt("createdAt", Date.now() - LOOK_WAIT_MS)).collect();
     if (pending.some(row => row.device === pet.device)) throw new Error("Another desktop action is in progress. Wait for it to finish.");
     const reading = pet.desktopUI;
-    const description = sensitiveAction(args.action, params, args.why,
-      reading?.turnId === args.turnId && reading.revision === args.revision ? reading : undefined);
+    const ui = reading?.turnId === args.turnId && reading.revision === args.revision ? reading : undefined;
+    if (args.action === "act" && params.steps.some((step: { action: string }) =>
+      sensitiveAction(step.action, { ...step, app: params.app }, args.why, ui))) {
+      throw new Error("The controls changed. Check the target with read_ui before continuing.");
+    }
+    const description = sensitiveAction(args.action, params, args.why, ui);
     const countdown = seconds && description ? { seconds, description } : undefined;
     return await ctx.db.insert("screenLooks", { ...args, countdown, device: pet.device, which: params.app || params.which === "window" ? "window" : "screen", status: "asked", createdAt: Date.now() });
   },
@@ -105,6 +114,12 @@ export const get = internalQuery({
   },
 });
 
+/** A completed segment is discarded before the next approval can wait. */
+export const clearResult = internalMutation({
+  args: { id },
+  handler: async (ctx, { id }) => { await ctx.db.patch(id, { result: undefined }); },
+});
+
 /** The tool has consumed the response or stopped waiting. Retain no UI tree or typed text in the queue. */
 export const finish = internalMutation({
   args: { id: v.optional(id), span: v.id("runSpans"), status: v.union(v.literal("ok"), v.literal("declined"), v.literal("error")) },
@@ -125,14 +140,23 @@ export const asked = query({
   handler: (_ctx, args) => { assertDashboardKey(args.key); return []; },
 });
 
-/** A live subscription. Stop, pause, revocation or completion removes the ID and cancels the local child. */
+async function pendingId(ctx: QueryCtx, args: { device?: Id<"petDevices"> }) {
+  const rows = await ctx.db.query("screenLooks").withIndex("by_status", q => q.eq("status", "asked").gt("createdAt", Date.now() - LOOK_WAIT_MS)).collect();
+  const row = rows.find(r => r.device === args.device);
+  return row && await active(ctx, row) ? row._id : null;
+}
+
+export const pendingForPet = internalQuery({
+  args: { device: petArgs.device },
+  handler: pendingId,
+});
+
+/** Stop, pause, revocation or completion withdraw the ID and cancel the local child. */
 export const pending = query({
   args: petArgs,
-  handler: async (ctx, args) => {
+  handler: (ctx, args) => {
     assertDashboardKey(args.key);
-    const rows = await ctx.db.query("screenLooks").withIndex("by_status", q => q.eq("status", "asked").gt("createdAt", Date.now() - LOOK_WAIT_MS)).collect();
-    const row = rows.find(r => r.device === args.device);
-    return row && await active(ctx, row) ? row._id : null;
+    return pendingId(ctx, args);
   },
 });
 
@@ -189,7 +213,7 @@ export const fulfil = mutation({
       return;
     }
     if (!row.claimed || !args.result || args.result.length > 100_000 || (row.action === "screenshot") !== Boolean(args.path)) throw new Error("Invalid desktop result.");
-    if (args.path && (!resolve(args.path).startsWith(resolve(PATHS.uploads) + sep) || !args.path.endsWith(".png"))) throw new Error("Only a screenshot in Perry's uploads folder can be shared.");
+    if (args.path && (!resolve(args.path).startsWith(resolve(PATHS.uploads) + sep) || !/\.(png|jpg)$/.test(args.path))) throw new Error("Only a screenshot in Perry's uploads folder can be shared.");
     if (row.action === "read_ui" && row.turnId && row.revision !== undefined) {
       const pet = (await runningPets(ctx)).find(p => p.device === row.device);
       if (pet) await ctx.db.patch(pet._id, { desktopUI: desktopUI(args.result, row.turnId, row.revision) });

@@ -4,7 +4,9 @@ import { access, mkdir, readFile, rename, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { systemPreferences } from "electron";
+import { frame } from "./frame.js";
+import { runSteps } from "./steps.js";
+import { nativeImage, systemPreferences } from "electron";
 import { MAC_APP } from "../look.js";
 import { showCountdown } from "./countdown.js";
 import { desktopSession } from "./session.js";
@@ -54,9 +56,10 @@ async function native(command, args, request, signal) {
   } finally {
     pipe?.off("error", closed);
   }
-  const { image, error, ...result } = reply;
+  const { image, jpeg, error, ...result } = reply;
   if (error) throw new Error(error);
-  return { result: JSON.stringify(result), image: image && "data:image/png;base64," + image };
+  if (image && !jpeg) return frame(result, request.region, nativeImage.createFromBuffer(Buffer.from(image, "base64")));
+  return { result: JSON.stringify(result), image: image && "data:image/jpeg;base64," + image };
 }
 
 /** Only a live ID from this pet's own server can become native input. Losing that ID aborts the child. */
@@ -71,15 +74,15 @@ export function computer(home, call, shoot) {
     // macOS 13 predates SCScreenshotManager. Keep Electron capture there and on non-opted-in PCs.
     if (request.action === "screenshot" && !namedWindow) {
       if (request.app) throw new Error("Named window capture is unavailable on this computer.");
-      const shot = await shoot(false, true);
+      const shot = await shoot(false, true, request);
       signal.throwIfAborted();
       const picture = shot[request.which];
       if (!picture) throw new Error(shot.error ?? "No matching picture.");
-      const { image, name, bounds, width, height, scaleFactor } = picture;
+      const { image, name, bounds } = picture;
       if (control && (!bounds || !Number.isFinite(bounds.x) || !Number.isFinite(bounds.y) || !(bounds.width > 0 && bounds.height > 0))) {
         throw new Error("Could not locate the picture on the desktop. Use read_ui to check positions before clicking.");
       }
-      return { image, result: JSON.stringify({ name, bounds, width, height, scaleFactor }) };
+      return frame({ name, bounds }, request.region, nativeImage.createFromDataURL(image));
     }
     if (!control) throw new Error("Desktop control on this platform is experimental and turned off.");
     if (mac) {
@@ -97,5 +100,5 @@ export function computer(home, call, shoot) {
     if (process.platform === "win32") return await native(join(folder, "windows", "publish", "PerryComputer.exe"), [], request, signal);
     throw new Error("Unsupported desktop.");
   }
-  return { flags, ...desktopSession(call, showCountdown, dispatch) };
+  return { flags, ...desktopSession(call, showCountdown, (request, signal) => runSteps(request, signal, dispatch)) };
 }

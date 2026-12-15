@@ -50,7 +50,7 @@ export type Shot = TakenShot & { use: "window" | "screen" };
 /** Keep a picture of the screen on this computer, as the dashboard keeps a file you attach: where it is, and what it is called. */
 export async function keepPicture(image: string, signal?: AbortSignal): Promise<{ path: string; fileName: string; size: number }> {
   const file = await (await fetch(image, { signal })).blob();
-  const fileName = `screen-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.png`;
+  const fileName = `screen-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.${file.type === "image/jpeg" ? "jpg" : "png"}`;
   const saved = await fetch("/api/media", { method: "POST", headers: { "x-file-name": fileName }, body: file, signal });
   const body = await saved.json().catch(() => null) as { path?: string; error?: string } | null;
   if (!saved.ok || !body?.path) throw new Error(body?.error ?? "Could not keep the picture of the screen.");

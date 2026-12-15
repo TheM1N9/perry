@@ -80,6 +80,7 @@ contextBridge.exposeInMainWorld("perryPet", {
   voiceDone: () => ipcRenderer.send("pet:voice-done"),
   // Showing him the screen: a picture of the window you are in and of the screen, from his chat's button (byOwner) or for Perry, or from the Look hotkey; and which keys that is on.
   desktopSupport: {
+    batch: true,
     control: process.argv.includes("--perry-desktop-control"),
     namedWindow: process.argv.includes("--perry-named-window"),
   },

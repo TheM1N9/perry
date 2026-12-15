@@ -2,7 +2,12 @@ import AppKit
 import ApplicationServices
 import ScreenCaptureKit
 
+struct Region: Decodable {
+    let x, y, width, height: Int
+}
+
 struct Request: Decodable {
+    var region: Region?
     let action: String
     var app, which, text, key, button: String?
     var x, y, lines: Int?
@@ -76,24 +81,36 @@ func readUI(_ app: NSRunningApplication) -> Object {
 }
 
 @available(macOS 14.0, *)
-func picture(_ filter: SCContentFilter, frame: CGRect, app: String?) async throws -> Object {
+func picture(_ filter: SCContentFilter, frame: CGRect, app: String?, region: Region?) async throws -> Object {
     let config = SCStreamConfiguration()
-    let scale = min(1, 2560 / max(frame.width, frame.height))
+    let scale = region == nil ? min(1, 1280 / max(frame.width, frame.height)) : CGFloat(filter.pointPixelScale)
     config.width = max(1, Int(frame.width * scale))
     config.height = max(1, Int(frame.height * scale))
     config.showsCursor = false
     config.ignoreShadowsSingleWindow = true
-    let cg = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
-    guard let png = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) else {
+    var cg = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+    let dx = frame.width / CGFloat(cg.width), dy = frame.height / CGFloat(cg.height)
+    var area = frame
+    if let region {
+        let rect = CGRect(x: region.x, y: region.y, width: region.width, height: region.height)
+        let pixels = CGRect(x: (rect.minX - frame.minX) / dx, y: (rect.minY - frame.minY) / dy,
+                            width: rect.width / dx, height: rect.height / dy).integral
+        guard frame.contains(rect), let crop = cg.cropping(to: pixels) else { throw Failure("Region outside the captured window.") }
+        cg = crop
+        area = CGRect(x: frame.minX + pixels.minX * dx, y: frame.minY + pixels.minY * dy,
+                      width: CGFloat(cg.width) * dx, height: CGFloat(cg.height) * dy)
+    }
+    guard let jpeg = NSBitmapImageRep(cgImage: cg).representation(using: .jpeg, properties: [.compressionFactor: 0.7]) else {
         throw Failure("Could not encode the screenshot.")
     }
-    var result: Object = ["bounds": bounds(frame), "width": cg.width, "height": cg.height, "image": png.base64EncodedString()]
+    var result: Object = ["bounds": bounds(area), "width": cg.width, "height": cg.height,
+                          "pointsPerPixel": ["x": dx, "y": dy], "image": jpeg.base64EncodedString(), "jpeg": true]
     result["app"] = app
     return result
 }
 
 @available(macOS 14.0, *)
-func screenshot(_ target: NSRunningApplication?) async throws -> Object {
+func screenshot(_ target: NSRunningApplication?, region: Region? = nil) async throws -> Object {
     let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
     if let app = target {
         // SCShareableContent does not promise front-to-back order. Match the app's frontmost visible window.
@@ -103,12 +120,12 @@ func screenshot(_ target: NSRunningApplication?) async throws -> Object {
         guard let window = ids.lazy.compactMap({ id in windows.first { $0.windowID == id } }).first else {
             throw Failure("This app has no visible window.")
         }
-        return try await picture(SCContentFilter(desktopIndependentWindow: window), frame: window.frame, app: describe(app))
+        return try await picture(SCContentFilter(desktopIndependentWindow: window), frame: window.frame, app: describe(app), region: region)
     }
     guard let display = content.displays.first(where: { $0.displayID == CGMainDisplayID() }) else { throw Failure("No main display.") }
     let pet = content.applications.filter { $0.processID == getppid() }
     let filter = SCContentFilter(display: display, excludingApplications: pet, exceptingWindows: [])
-    return try await picture(filter, frame: display.frame, app: NSWorkspace.shared.frontmostApplication.map(describe))
+    return try await picture(filter, frame: display.frame, app: NSWorkspace.shared.frontmostApplication.map(describe), region: region)
 }
 
 // US physical key codes for shortcuts. Literal text uses Unicode, independent of keyboard layout.
@@ -202,9 +219,9 @@ struct Computer {
         let target = r.app == nil ? workspace.frontmostApplication : named
         if r.action == "screenshot" {
             guard #available(macOS 14.0, *) else { throw Failure("Desktop screenshots require macOS 14 or later.") }
-            if r.which == "screen" && r.app == nil { return try await screenshot(nil) }
+            if r.which == "screen" && r.app == nil { return try await screenshot(nil, region: r.region) }
             guard let target else { throw Failure("No matching app window.") }
-            return try await screenshot(target)
+            return try await screenshot(target, region: r.region)
         }
         guard let app = target, app.processIdentifier != getppid() else { throw Failure("Select a running app other than Perry.") }
         if r.action == "read_ui" {

@@ -125,7 +125,7 @@ const handleOf = (source) => Number(source.id.split(":")[1]);
  * On a Mac that has not allowed it, only { error, needs: "screen-recording" }:
  * the first time, macOS has asked the owner by then.
  */
-export async function capture(own, near) {
+export async function capture(own, near, request) {
   if (process.platform === "darwin" && systemPreferences.getMediaAccessStatus("screen") !== "granted") {
     // Asking for the pictures is what has macOS ask, the first time; after that it only fails, at once.
     await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: 0, height: 0 } }).catch(() => {});
@@ -135,7 +135,7 @@ export async function capture(own, near) {
   const display = near ? screen.getDisplayNearestPoint(near) : screen.getPrimaryDisplay();
   const width = display.size.width * display.scaleFactor;
   const height = display.size.height * display.scaleFactor;
-  const scale = Math.min(1, LONGEST / Math.max(width, height));
+  const scale = request?.region ? 1 : Math.min(1, (request ? 1280 : LONGEST) / Math.max(width, height));
   const mine = new Set(own.filter((win) => win && !win.isDestroyed()).map((win) => win.getMediaSourceId()));
   const hidden = own.filter((win) => win && !win.isDestroyed() && win.isVisible());
   // See-through rather than hidden: hiding would take the focus, and his panel closes when it loses it.
@@ -143,7 +143,7 @@ export async function capture(own, near) {
   let sources;
   try {
     await new Promise((resolve) => setTimeout(resolve, 150));
-    sources = await desktopCapturer.getSources({ types: ["window", "screen"], thumbnailSize: { width: Math.round(width * scale), height: Math.round(height * scale) } });
+    sources = await desktopCapturer.getSources({ types: request ? [request.which] : ["window", "screen"], thumbnailSize: { width: Math.round(width * scale), height: Math.round(height * scale) } });
   } catch (error) {
     return { error: `Perry couldn't take a picture of the screen (${error instanceof Error ? error.message : String(error)})` };
   } finally {

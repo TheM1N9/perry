@@ -100,7 +100,7 @@ type Bridge = VoiceBridge & MeetingBridge & {
   /** A note's save, for the window to wait on before it closes (quit, update): registered by note id, the last wins; the returned function takes it back. Absent in a pet window from before. */
   setNotesFlush?: (id: string, flush: () => Promise<unknown>) => () => void;
   /** Showing him the screen (pet/look.js): a picture now, for the owner (`byOwner`) or for Perry; one taken with the Look hotkey; which keys that is on. Absent in a pet window from before. */
-  desktopSupport?: { control: boolean; namedWindow: boolean };
+  desktopSupport?: { control: boolean; namedWindow: boolean; batch?: boolean };
   desktop?: (id: string) => Promise<{ result: string; image?: string } | null>;
   cancelDesktop?: (id: string) => void;
   look?: (byOwner?: boolean) => Promise<TakenShot>;
@@ -914,6 +914,12 @@ function Pet() {
 
   // Stop, pause, a lost turn and the desktop switch all withdraw this ID.
   const desktopId = useQuery(api.screen.pending, window.perryPet ? { key } : "skip");
+  // A proxy may allow ordinary calls while the live stream is reconnecting.
+  useEffect(() => {
+    if (!window.perryPet || connection === "connected") return;
+    const timer = window.setInterval(() => void client.refresh(["screenLooks"]), 1000);
+    return () => window.clearInterval(timer);
+  }, [client, connection]);
   const fulfilLook = useMutation(api.screen.fulfil);
   useEffect(() => {
     const pet = window.perryPet;
