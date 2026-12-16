@@ -671,7 +671,7 @@ export function runWhatsApp(runtime: Runtime): () => Promise<void> {
               for (const group of Object.values(groups)) if (group.subject) rememberGroup(group.id, group.subject);
               learn(Object.values(groups).map((group) => ({ externalId: group.id, kind: "group" as const, name: group.subject })));
             }).catch(() => {});
-            void report("connected", { me: current.user?.id ?? "" }).then(() => { if (isCurrent()) return flush(); });
+            void report("connected", { me: current.user?.id ?? "", ...(runtime.sync.enabled ? { device: runtime.sync.device } : {}) }).then(() => { if (isCurrent()) return flush(); });
             refreshPhotos(current, isCurrent);
           }
           if (update.connection === "close") {

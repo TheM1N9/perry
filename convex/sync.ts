@@ -257,16 +257,6 @@ export const forgetLinks = internalMutation({
   },
 });
 
-/** The computer holding WhatsApp's session, once it connected it there. */
-export const holdWhatsApp = internalMutation({
-  args: { device: v.string() },
-  handler: async (ctx, args) => {
-    const link = await ctx.db.query("whatsappLink").first();
-    if (link && link.device !== args.device) await ctx.db.patch(link._id, { device: args.device });
-    return null;
-  },
-});
-
 /** Whether any document still names this file, before a copy of it from another computer is let go. */
 export const pathReferenced = internalQuery({
   args: { path: v.string() },
