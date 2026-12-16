@@ -7,58 +7,14 @@ import type { Runtime } from "./runtime";
 const PREFIX = "whatsapp:auth:";
 export const clearWhatsAppAuth = (runtime: Runtime) => runtime.kv.deletePrefix(PREFIX);
 
-type LinkRow = { device?: string; wanted?: boolean; session?: string; status?: string; me?: string } | undefined;
-
-/** The linked device this computer's saved session belongs to (its full JID), or null when it has none. Inside runtime.exclusive. */
-function savedSession(runtime: Runtime): string | null {
-  const row = runtime.sql.prepare("SELECT value FROM _kv WHERE key = ?").get(PREFIX + "creds") as { value: string } | undefined;
-  if (!row) return null;
-  try {
-    const { key, value } = JSON.parse(decryptCredential("whatsappAuth", row.value)) as { key?: string; value?: { me?: { id?: unknown } } };
-    return key === "creds" && typeof value?.me?.id === "string" ? value.me.id : null;
-  } catch { return null; }
-}
-
 /**
- * Whether this computer holds a copy of the session another computer is linked with: the same linked device, still
- * wanted. Such a copy lets this computer take WhatsApp over while the holder is off (docs/multi-device-sync.md).
- */
-export function hasWhatsAppCopy(runtime: Runtime): Promise<boolean> {
-  return runtime.exclusive(() => {
-    const link = runtime.store.all("whatsappLink")[0] as LinkRow;
-    return Boolean(link?.wanted && link.session && savedSession(runtime) === link.session);
-  });
-}
-
-/**
- * This computer's WhatsApp session let go when another computer holds the link and the session here is not a copy
- * of that link (unlinked, or linked again as another device): checked and deleted in one turn of the connection, so
- * a link that came back here meanwhile keeps its session. Whether it was.
+ * This computer's WhatsApp session let go, only if another computer holds the link now: checked and deleted in
+ * one turn of the connection, so a link that came back here meanwhile keeps its session. Whether it was.
  */
 export function releaseWhatsAppAuth(runtime: Runtime, device: string): Promise<boolean> {
   return runtime.exclusive(() => {
-    const link = runtime.store.all("whatsappLink")[0] as LinkRow;
-    const holder = link?.device;
+    const holder = runtime.store.all("whatsappLink")[0]?.device;
     if (typeof holder !== "string" || !holder || holder === device) return false;
-    // Still the link the holder uses: kept, for taking over while it is off.
-    if (link?.wanted && link.session && savedSession(runtime) === link.session) return false;
-    runtime.sql.prepare("DELETE FROM _kv WHERE substr(key, 1, ?) = ?").run(PREFIX.length, PREFIX);
-    return true;
-  });
-}
-
-/**
- * A link being made afresh (asked for on the dashboard, no computer holding it yet): a session saved from an older link
- * is deleted, so linking shows a new QR instead of reopening the old device. Whether it was.
- */
-export function dropOldWhatsAppAuth(runtime: Runtime): Promise<boolean> {
-  return runtime.exclusive(() => {
-    const link = runtime.store.all("whatsappLink")[0] as LinkRow;
-    // Being linked: asked for and not yet connected anywhere (a failed try shows disconnected, still with no account).
-    const linking = ["starting", "qr", "code"].includes(link?.status ?? "") || (link?.status === "disconnected" && !link.me);
-    if (!link?.wanted || link.device || !linking) return false;
-    const saved = savedSession(runtime);
-    if (!saved || saved === link.session) return false;
     runtime.sql.prepare("DELETE FROM _kv WHERE substr(key, 1, ?) = ?").run(PREFIX.length, PREFIX);
     return true;
   });

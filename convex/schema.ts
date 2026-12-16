@@ -2028,8 +2028,6 @@ export default defineSchema({
     code: v.optional(v.string()),
     /** The linked account's own JID once connected. */
     me: v.optional(v.string()),
-    /** The linked device's full JID (with its device number): a copy of the session on another computer is this link's only if it matches. */
-    session: v.optional(v.string()),
     error: v.optional(v.string()),
     updatedAt: v.number(),
   }),
