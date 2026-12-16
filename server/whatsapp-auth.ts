@@ -7,7 +7,7 @@ import type { Runtime } from "./runtime";
 const PREFIX = "whatsapp:auth:";
 export const clearWhatsAppAuth = (runtime: Runtime) => runtime.kv.deletePrefix(PREFIX);
 
-type LinkRow = { device?: string; wanted?: boolean; session?: string; status?: string; me?: string } | undefined;
+type LinkRow = { device?: string; wanted?: boolean; session?: string } | undefined;
 
 /** The linked device this computer's saved session belongs to (its full JID), or null when it has none. Inside runtime.exclusive. */
 function savedSession(runtime: Runtime): string | null {
@@ -42,23 +42,6 @@ export function releaseWhatsAppAuth(runtime: Runtime, device: string): Promise<b
     if (typeof holder !== "string" || !holder || holder === device) return false;
     // Still the link the holder uses: kept, for taking over while it is off.
     if (link?.wanted && link.session && savedSession(runtime) === link.session) return false;
-    runtime.sql.prepare("DELETE FROM _kv WHERE substr(key, 1, ?) = ?").run(PREFIX.length, PREFIX);
-    return true;
-  });
-}
-
-/**
- * A link being made afresh (asked for on the dashboard, no computer holding it yet): a session saved from an older link
- * is deleted, so linking shows a new QR instead of reopening the old device. Whether it was.
- */
-export function dropOldWhatsAppAuth(runtime: Runtime): Promise<boolean> {
-  return runtime.exclusive(() => {
-    const link = runtime.store.all("whatsappLink")[0] as LinkRow;
-    // Being linked: asked for and not yet connected anywhere (a failed try shows disconnected, still with no account).
-    const linking = ["starting", "qr", "code"].includes(link?.status ?? "") || (link?.status === "disconnected" && !link.me);
-    if (!link?.wanted || link.device || !linking) return false;
-    const saved = savedSession(runtime);
-    if (!saved || saved === link.session) return false;
     runtime.sql.prepare("DELETE FROM _kv WHERE substr(key, 1, ?) = ?").run(PREFIX.length, PREFIX);
     return true;
   });

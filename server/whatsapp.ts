@@ -671,7 +671,7 @@ export function runWhatsApp(runtime: Runtime): () => Promise<void> {
               for (const group of Object.values(groups)) if (group.subject) rememberGroup(group.id, group.subject);
               learn(Object.values(groups).map((group) => ({ externalId: group.id, kind: "group" as const, name: group.subject })));
             }).catch(() => {});
-            void report("connected", { me: current.user?.id ?? "", ...(runtime.sync.enabled ? { device: runtime.sync.device } : {}) }).then(() => { if (isCurrent()) return flush(); });
+            void report("connected", { me: current.user?.id ?? "" }).then(() => { if (isCurrent()) return flush(); });
             refreshPhotos(current, isCurrent);
           }
           if (update.connection === "close") {
@@ -789,9 +789,8 @@ export function runWhatsApp(runtime: Runtime): () => Promise<void> {
         }
         if (reason === "unlinked") continue;
         if (reason === "restart") {
-          // Just linked: finish on a new connection, as WhatsApp asks. The new device is named now, so its session is
-          // this link's from the start (whatsapp-auth.ts, dropOldWhatsAppAuth) even if Perry restarts before it opens.
-          await report("starting", current.user?.id ? { me: current.user.id } : {});
+          // Just linked: finish on a new connection, as WhatsApp asks.
+          await report("starting");
           await sleep(300, stop.signal);
           continue;
         }
