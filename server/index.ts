@@ -13,11 +13,11 @@ import { backupBeforeModelChange, moveVectorsOut } from "./brainIndex";
 import { runningCommit } from "../convex/lib/checkout";
 import { EMBED_MODEL } from "../convex/lib/embed";
 import { modules } from "./modules";
-import { Runtime, TAKEOVER_GRACE_MS } from "./runtime";
+import { Runtime } from "./runtime";
 import { finishCredentialKeySwap, initializeCredentialEncryption } from "./credential-encryption";
 import { runAnywhere } from "./anywhere";
 import { SyncEngine } from "./sync/engine";
-import { hasWhatsAppCopy, releaseWhatsAppAuth } from "./whatsapp-auth";
+import { releaseWhatsAppAuth } from "./whatsapp-auth";
 import { pollTelegram } from "./telegram";
 import { runTriggers } from "./triggers";
 import { runWake } from "./wake";
@@ -235,18 +235,14 @@ function superviseDuties(runtime: Runtime, engine: SyncEngine) {
         catch (error) { upkeepAfter = Date.now() + 5 * 60_000; console.error(`[perry] upkeep failed; trying again in five minutes: ${String(error)}`); }
       }
       const link = runtime.sync.enabled ? (await runtime.runQuery("whatsapp:link", {}, { internal: true })).value as { device?: string; status?: string } | null : null;
-      // The holder silent past the takeover grace, and a copy of its session here: main takes WhatsApp over until the holder is back.
-      const takeover = Boolean(link?.device && link.device !== engine.device && runtime.roles.primary()
-        && runtime.roles.silentPeers(TAKEOVER_GRACE_MS).includes(link.device) && await hasWhatsAppCopy(runtime));
       // Main read again: it may have changed while upkeep and the link query ran.
-      const here = !runtime.sync.enabled || link?.device === engine.device || (!link?.device && runtime.roles.primary()) || (takeover && runtime.roles.primary());
+      const here = !runtime.sync.enabled || link?.device === engine.device || (!link?.device && runtime.roles.primary());
       // Shut down while the link was read: nothing would stop a worker started now.
       if (closed) return;
       if (here && !whatsapp) whatsapp = runWhatsApp(runtime);
       else if (!here && whatsapp) { const stop = whatsapp; whatsapp = null; await stop(); console.log("[perry] WhatsApp: left to the computer holding it"); }
       // Held here once connected here; a session from a link another computer now holds is let go (failure-cases.md, 29).
-      // A takeover is held at once: the holder, back on, then finds the link here and stays off it.
-      if (here && runtime.sync.enabled && (link?.status === "connected" || takeover) && link?.device !== engine.device) await runtime.runMutation("sync:holdWhatsApp", { device: engine.device }, { internal: true });
+      if (here && runtime.sync.enabled && link?.status === "connected" && link.device !== engine.device) await runtime.runMutation("sync:holdWhatsApp", { device: engine.device }, { internal: true });
       if (!here && link?.device && link.device !== engine.device && await runtime.kv.get("whatsapp:auth:creds") !== null) await releaseWhatsAppAuth(runtime, engine.device);
     } catch (error) {
       console.error(`[perry] could not decide what runs on this computer: ${String(error)}`);
