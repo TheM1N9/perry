@@ -17,7 +17,7 @@ import { Runtime, TAKEOVER_GRACE_MS } from "./runtime";
 import { finishCredentialKeySwap, initializeCredentialEncryption } from "./credential-encryption";
 import { runAnywhere } from "./anywhere";
 import { SyncEngine } from "./sync/engine";
-import { hasWhatsAppCopy, releaseWhatsAppAuth } from "./whatsapp-auth";
+import { dropOldWhatsAppAuth, hasWhatsAppCopy, releaseWhatsAppAuth } from "./whatsapp-auth";
 import { pollTelegram } from "./telegram";
 import { runTriggers } from "./triggers";
 import { runWake } from "./wake";
@@ -242,11 +242,16 @@ function superviseDuties(runtime: Runtime, engine: SyncEngine) {
       const here = !runtime.sync.enabled || link?.device === engine.device || (!link?.device && runtime.roles.primary()) || (takeover && runtime.roles.primary());
       // Shut down while the link was read: nothing would stop a worker started now.
       if (closed) return;
-      if (here && !whatsapp) whatsapp = runWhatsApp(runtime);
+      if (here && !whatsapp) {
+        // A new link made here: a session kept from an older one (a copy, or this computer's own) is dropped first, so it pairs afresh.
+        if (runtime.sync.enabled && !takeover) await dropOldWhatsAppAuth(runtime);
+        if (closed) return;
+        whatsapp = runWhatsApp(runtime);
+      }
       else if (!here && whatsapp) { const stop = whatsapp; whatsapp = null; await stop(); console.log("[perry] WhatsApp: left to the computer holding it"); }
-      // Held here once connected here; a session from a link another computer now holds is let go (failure-cases.md, 29).
-      // A takeover is held at once: the holder, back on, then finds the link here and stays off it.
-      if (here && runtime.sync.enabled && (link?.status === "connected" || takeover) && link?.device !== engine.device) await runtime.runMutation("sync:holdWhatsApp", { device: engine.device }, { internal: true });
+      // Held by the computer whose connection opened (whatsapp:report). A link connected here before sync was on has no holder yet: held here.
+      // A session from a link another computer now holds is let go (failure-cases.md, 29).
+      if (here && runtime.sync.enabled && link?.status === "connected" && !link.device) await runtime.runMutation("sync:holdWhatsApp", { device: engine.device }, { internal: true });
       if (!here && link?.device && link.device !== engine.device && await runtime.kv.get("whatsapp:auth:creds") !== null) await releaseWhatsAppAuth(runtime, engine.device);
     } catch (error) {
       console.error(`[perry] could not decide what runs on this computer: ${String(error)}`);

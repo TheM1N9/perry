@@ -168,12 +168,15 @@ export const link = internalQuery({
 
 /** What the connection is doing, from server/whatsapp.ts. Linking your own number is the proof it is you. */
 export const report = internalMutation({
-  args: { status: vStatus, qr: v.optional(v.string()), code: v.optional(v.string()), me: v.optional(v.string()), error: v.optional(v.string()) },
+  args: { status: vStatus, qr: v.optional(v.string()), code: v.optional(v.string()), me: v.optional(v.string()), error: v.optional(v.string()), device: v.optional(v.string()) },
   returns: v.null(),
   handler: async (ctx, args) => {
     const link = await linkRow(ctx);
     if (!link) return null;
     await ctx.db.patch(link._id, {
+      // Synced: the computer that connected holds the link from now on (server/index.ts), and only once it connected,
+      // so a takeover that never connects leaves the link with the computer that had it.
+      ...(args.status === "connected" && args.device ? { device: args.device } : {}),
       status: args.status,
       qr: args.status === "qr" ? args.qr : undefined,
       code: args.status === "code" ? args.code : undefined,
