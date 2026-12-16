@@ -112,7 +112,7 @@ export const startLinking = mutation({
     const link = await linkRow(ctx);
     // A new link starts clean: the number shown is the one this link turns out to be.
     // Synced, no computer holds a new link until one connects it (server/index.ts, WhatsApp's holder).
-    const next = { mode: args.mode, wanted: true, phone, status: "starting" as const, qr: undefined, code: undefined, me: undefined, session: undefined, error: undefined, device: undefined, updatedAt: Date.now() };
+    const next = { mode: args.mode, wanted: true, phone, status: "starting" as const, qr: undefined, code: undefined, me: undefined, error: undefined, device: undefined, updatedAt: Date.now() };
     if (link) await ctx.db.patch(link._id, next);
     else await ctx.db.insert("whatsappLink", next);
     // A separate number is claimed with a code sent from the owner's phone, as on Telegram.
@@ -128,7 +128,7 @@ export const unlink = mutation({
   handler: async (ctx, args) => {
     assertDashboardKey(args.key);
     const link = await linkRow(ctx);
-    if (link) await ctx.db.patch(link._id, { wanted: false, status: "off", qr: undefined, code: undefined, me: undefined, session: undefined, error: undefined, updatedAt: Date.now() });
+    if (link) await ctx.db.patch(link._id, { wanted: false, status: "off", qr: undefined, code: undefined, me: undefined, error: undefined, updatedAt: Date.now() });
     const owner = await install(ctx);
     if (owner) await ctx.db.patch(owner._id, { whatsappOwner: undefined, ...(owner.homeChannel === "whatsapp" ? { homeChannel: undefined } : {}) });
     await revokeOwnerOutgoing(ctx, owner?.whatsappOwner);
@@ -168,20 +168,17 @@ export const link = internalQuery({
 
 /** What the connection is doing, from server/whatsapp.ts. Linking your own number is the proof it is you. */
 export const report = internalMutation({
-  args: { status: vStatus, qr: v.optional(v.string()), code: v.optional(v.string()), me: v.optional(v.string()), error: v.optional(v.string()), device: v.optional(v.string()) },
+  args: { status: vStatus, qr: v.optional(v.string()), code: v.optional(v.string()), me: v.optional(v.string()), error: v.optional(v.string()) },
   returns: v.null(),
   handler: async (ctx, args) => {
     const link = await linkRow(ctx);
     if (!link) return null;
     await ctx.db.patch(link._id, {
-      // Synced: the computer that connected holds the link from now on (server/index.ts), and only once it connected,
-      // so a takeover that never connects leaves the link with the computer that had it.
-      ...(args.status === "connected" && args.device ? { device: args.device } : {}),
       status: args.status,
       qr: args.status === "qr" ? args.qr : undefined,
       code: args.status === "code" ? args.code : undefined,
       error: args.error,
-      ...(args.me ? { me: bareJid(args.me), session: args.me } : {}),
+      ...(args.me ? { me: bareJid(args.me) } : {}),
       updatedAt: Date.now(),
     });
     if (args.status === "connected" && args.me && link.mode === "self") {

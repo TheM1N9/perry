@@ -257,12 +257,12 @@ export const forgetLinks = internalMutation({
   },
 });
 
-/** The computer holding WhatsApp's session: a link connected before sync was on, held by the computer running it. */
+/** The computer holding WhatsApp's session, once it connected it there. */
 export const holdWhatsApp = internalMutation({
   args: { device: v.string() },
   handler: async (ctx, args) => {
     const link = await ctx.db.query("whatsappLink").first();
-    if (link && !link.device) await ctx.db.patch(link._id, { device: args.device });
+    if (link && link.device !== args.device) await ctx.db.patch(link._id, { device: args.device });
     return null;
   },
 });
