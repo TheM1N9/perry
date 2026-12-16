@@ -63,9 +63,17 @@ laptop away from home without Tailscale), both do main's work until they reconne
 and a reminder or a job can then happen twice. Turn takeover off if that matters
 more than having schedules run while the main computer is off.
 
-WhatsApp stays on the computer it was linked on (its session cannot be in two
-places). Replies written on another computer are sent from that one. To move it,
-unlink and link again; the main computer does the linking.
+WhatsApp stays on the computer it was linked on. Replies written on another computer
+are sent from that one. To move it, unlink and link again; the main computer does the
+linking. A copy of the session can be placed on another computer of the group (its
+`whatsapp:auth:` rows copied as they are; every computer in a group shares the
+credential key that seals them): while the computer holding WhatsApp
+is silent for two minutes and the one with the copy acts as main, that one connects with
+its copy and holds WhatsApp until it in turn goes quiet. A session copy is not kept in
+step: each computer's copy goes stale while the other one uses WhatsApp, so after a
+switch some chats may fail to decrypt a message until WhatsApp re-sends it, and if both
+computers are on but cannot reach each other, they take turns disconnecting each other.
+A copy is deleted once WhatsApp is unlinked or linked again.
 
 ## Working on another computer
 
