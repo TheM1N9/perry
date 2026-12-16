@@ -245,6 +245,7 @@ function superviseDuties(runtime: Runtime, engine: SyncEngine) {
       if (here && !whatsapp) {
         // A new link made here: a session kept from an older one (a copy, or this computer's own) is dropped first, so it pairs afresh.
         if (runtime.sync.enabled && !takeover) await dropOldWhatsAppAuth(runtime);
+        if (closed) return;
         whatsapp = runWhatsApp(runtime);
       }
       else if (!here && whatsapp) { const stop = whatsapp; whatsapp = null; await stop(); console.log("[perry] WhatsApp: left to the computer holding it"); }
