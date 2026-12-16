@@ -248,7 +248,9 @@ function superviseDuties(runtime: Runtime, engine: SyncEngine) {
         whatsapp = runWhatsApp(runtime);
       }
       else if (!here && whatsapp) { const stop = whatsapp; whatsapp = null; await stop(); console.log("[perry] WhatsApp: left to the computer holding it"); }
-      // Held here once connected here (whatsapp:report); a session from a link another computer now holds is let go (failure-cases.md, 29).
+      // Held by the computer whose connection opened (whatsapp:report). A link connected here before sync was on has no holder yet: held here.
+      // A session from a link another computer now holds is let go (failure-cases.md, 29).
+      if (here && runtime.sync.enabled && link?.status === "connected" && !link.device) await runtime.runMutation("sync:holdWhatsApp", { device: engine.device }, { internal: true });
       if (!here && link?.device && link.device !== engine.device && await runtime.kv.get("whatsapp:auth:creds") !== null) await releaseWhatsAppAuth(runtime, engine.device);
     } catch (error) {
       console.error(`[perry] could not decide what runs on this computer: ${String(error)}`);

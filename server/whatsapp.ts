@@ -789,8 +789,9 @@ export function runWhatsApp(runtime: Runtime): () => Promise<void> {
         }
         if (reason === "unlinked") continue;
         if (reason === "restart") {
-          // Just linked: finish on a new connection, as WhatsApp asks.
-          await report("starting");
+          // Just linked: finish on a new connection, as WhatsApp asks. The new device is named now, so its session is
+          // this link's from the start (whatsapp-auth.ts, dropOldWhatsAppAuth) even if Perry restarts before it opens.
+          await report("starting", current.user?.id ? { me: current.user.id } : {});
           await sleep(300, stop.signal);
           continue;
         }
