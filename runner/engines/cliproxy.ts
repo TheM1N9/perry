@@ -44,13 +44,16 @@ export function parseConfig(text: string): Route | null {
     const pair = line.trim().match(/^([\w-]+):\s*(.*)$/);
     if (!pair) continue;
     const [, name, value] = pair;
-    if (indent === 0) { section = name; sub = ""; inKeys = false; continue; }
-    if (indent <= 2) sub = name;
-    inKeys = section === "access" && name === "api-keys";
-    if (section !== "server") continue;
-    if (indent <= 2 && name === "host" && unquote(value)) host = unquote(value);
-    if (indent <= 2 && name === "port") port = Number(unquote(value)) || 0;
-    if (sub === "tls" && name === "enable") tls = unquote(value) === "true";
+    // Configs before version 8 keep host, port, tls and api-keys at the root.
+    const root = indent === 0;
+    if (root) { section = name; sub = ""; }
+    else if (indent <= 2) sub = name;
+    inKeys = (root || section === "access") && name === "api-keys";
+    if (inKeys && !key) key = unquote(value.replace(/^\[\s*([^,\]]+).*$/, "$1"));
+    const server = root ? name === "host" || name === "port" : section === "server" && indent <= 2;
+    if (server && name === "host" && unquote(value)) host = unquote(value);
+    if (server && name === "port") port = Number(unquote(value)) || 0;
+    if ((section === "tls" || sub === "tls") && name === "enable") tls = unquote(value) === "true";
   }
   if (!port || !key) return null;
   const reach = host === "0.0.0.0" || host === "::" || host === "" ? "127.0.0.1" : host.includes(":") ? `[${host}]` : host;
