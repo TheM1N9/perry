@@ -5,11 +5,15 @@ import { join } from "node:path";
 /**
  * CLIProxyAPI (`cliproxyapi`) on this computer: a local server that speaks
  * Anthropic's API and spreads requests over the Claude accounts signed in to
- * it. When its config has a client key and its server answers with it, every
- * `claude` Perry starts talks to Anthropic through it (ANTHROPIC_BASE_URL and
- * ANTHROPIC_AUTH_TOKEN); otherwise Claude Code uses its own sign-in, as before.
- * PERRY_CLAUDE_PROXY=off turns it off; PERRY_CLIPROXY_CONFIG names its config.
+ * it. Off unless the owner asks for it: with PERRY_CLAUDE_PROXY=on (in Perry's
+ * settings file, .env.local or settings.env), when its config has a client key
+ * and its server answers with it, every `claude` Perry starts talks to
+ * Anthropic through it (ANTHROPIC_BASE_URL and ANTHROPIC_AUTH_TOKEN); otherwise
+ * Claude Code uses its own sign-in. PERRY_CLIPROXY_CONFIG names its config.
  */
+
+/** Whether the owner turned routing through CLIProxyAPI on. */
+const wanted = () => /^(on|1|true|yes)$/i.test(process.env.PERRY_CLAUDE_PROXY?.trim() ?? "");
 
 const CONFIGS = [
   "/opt/homebrew/etc/cliproxyapi.conf",
@@ -72,7 +76,7 @@ function configPath(): string | undefined {
 async function probe(): Promise<void> {
   const config = configPath();
   let route: Route | null = null;
-  if (config && process.env.PERRY_CLAUDE_PROXY !== "off") {
+  if (config && wanted()) {
     try {
       const found = parseConfig(readFileSync(config, "utf8"));
       // Up, and taking this key: anything else and Claude Code keeps its own sign-in.
@@ -87,6 +91,7 @@ async function probe(): Promise<void> {
 
 /** Looks again when the last look is stale; the next claudeProxyEnv() reads what it found. */
 export async function refreshClaudeProxy(): Promise<void> {
+  if (!wanted()) return;
   if (cached && Date.now() - cached.at < FRESH_MS) return;
   probing ??= probe().finally(() => { probing = null; });
   await probing;
@@ -95,6 +100,6 @@ export async function refreshClaudeProxy(): Promise<void> {
 /** What a `claude` should be started with to go through the proxy, or nothing to go direct. */
 export function claudeProxyEnv(): Record<string, string> | null {
   const route = cached?.route;
-  if (!route || process.env.PERRY_CLAUDE_PROXY === "off") return null;
+  if (!route || !wanted()) return null;
   return { ANTHROPIC_BASE_URL: route.url, ANTHROPIC_AUTH_TOKEN: route.key };
 }
