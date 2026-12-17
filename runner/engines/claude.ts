@@ -742,7 +742,7 @@ export class ClaudeEngine implements Engine {
       },
     } : {};
     // What the process is started with and cannot change: another of any of these starts a new one.
-    const key = JSON.stringify({ path: binary.sdkPath ?? binary.command, instructions, home, model, effort, cwd, tools: chatTools, sandboxed, guest, preparation: input.preparation });
+    const key = JSON.stringify({ path: binary.sdkPath ?? binary.command, instructions, home, model, effort, cwd, tools: chatTools, sandboxed, guest, preparation: input.preparation, proxy: claudeProxyEnv()?.ANTHROPIC_BASE_URL });
 
     /**
      * A chat with someone else (issue #200): none of Claude Code's own tools
