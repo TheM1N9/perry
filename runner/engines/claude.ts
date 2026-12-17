@@ -19,6 +19,7 @@ import { HOME, PATHS } from "../home";
 import { describeMachine } from "../shell";
 import { updateCommand } from "../versions";
 import { cliSignIn } from "./cli-acp";
+import { claudeProxyEnv, refreshClaudeProxy } from "./cliproxy";
 import { killTree } from "./process";
 
 /**
@@ -28,7 +29,9 @@ import { killTree } from "./process";
  * in, never reads or copies its credentials and never stands between the
  * owner and claude.ai: it starts the official binary and reads what
  * `claude auth status` says. So it never starts Claude Code in bare mode,
- * which would ignore that sign-in.
+ * which would ignore that sign-in. The one exception is the owner's own
+ * CLIProxyAPI on this computer: when it is running, Claude Code goes through
+ * it instead (cliproxy.ts).
  *
  * Each chat has one `claude` process in streaming-input mode, kept between
  * its turns: the prompt goes in, the reply streams out, a message the owner
@@ -36,6 +39,15 @@ import { killTree } from "./process";
  * the chat's next message. Sessions resume by their id, which Perry picks
  * when it starts one.
  */
+
+/** `env`, through CLIProxyAPI when it is up (cliproxy.ts): its token, and no API key of the runner's own to outrank it. */
+function viaProxy(env: SpawnOptions["env"]): NodeJS.ProcessEnv {
+  const proxy = claudeProxyEnv();
+  if (!proxy) return env as NodeJS.ProcessEnv;
+  const routed = { ...env, ...proxy } as NodeJS.ProcessEnv;
+  delete routed.ANTHROPIC_API_KEY;
+  return routed;
+}
 
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 const json = (value: unknown) => {
@@ -555,7 +567,8 @@ export class ClaudeEngine implements Engine {
   private spawner(stderr: (text: string) => void) {
     return (options: SpawnOptions): SpawnedProcess => {
       const child = spawn(options.command, options.args, {
-        cwd: options.cwd, env: options.env as NodeJS.ProcessEnv, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, detached: process.platform !== "win32",
+        // Here, not in Options.env: the SDK drops an endpoint from that.
+        cwd: options.cwd, env: viaProxy(options.env), stdio: ["pipe", "pipe", "pipe"], windowsHide: true, detached: process.platform !== "win32",
       });
       this.children.add(child);
       child.once("exit", () => this.children.delete(child));
@@ -679,6 +692,7 @@ export class ClaudeEngine implements Engine {
   }
 
   async runTurn(input: TurnInput, sink: TurnSink): Promise<TurnResult> {
+    await refreshClaudeProxy();
     const { resumeCursor, instructions, history, recalled, prompt, attachments, cwd, model, effort, tools } = input;
     const guest = input.guest === true || input.preparation === true;
     // A chat with someone else asks the owner about nothing: there is nothing in it to ask about.
@@ -1213,6 +1227,7 @@ export class ClaudeEngine implements Engine {
    * running; otherwise in one of its own, ended when done.
    */
   async compact(cursor: string, cwd: string, chat?: { model?: string; access: Access; guest?: boolean }): Promise<void> {
+    await refreshClaudeProxy();
     const running = this.live.get(cursor)?.turn;
     if (running?.background) await this.stopCompacting(this.live.get(cursor)!, running);
     const message = { ...await userMessage(COMPACT, []), uuid: randomUUID() };
@@ -1312,6 +1327,7 @@ export class ClaudeEngine implements Engine {
    * the owner's settings, MCP servers or hooks: it only answers.
    */
   async quickTurn(turn: QuickTurn): Promise<{ text: string; model?: string }> {
+    await refreshClaudeProxy();
     // The owner's pin for its purpose, else the quick tier's (the runner picks it: convex/lib/routing.ts), else Claude Code's own default.
     const pinned = {
       review: process.env.PERRY_CLAUDE_REVIEW_MODEL,
@@ -1369,6 +1385,9 @@ export class ClaudeEngine implements Engine {
    * Signed in with an API key, there are none.
    */
   async limits(): Promise<PlanLimits | null> {
+    // Through CLIProxyAPI the turns are spread over its accounts, so this sign-in's limits say nothing about them.
+    await refreshClaudeProxy();
+    if (claudeProxyEnv()) return null;
     const binary = findClaude();
     if (!binary) return null;
     const abort = new AbortController();
