@@ -925,6 +925,8 @@ export class ClaudeEngine implements Engine {
           sink.onRetry?.({ attempt, waitMs: wait, error: turn.failures.at(-1) ?? "Connection error." });
           await this.pause(retry, wait);
           if (retry.stopped) break;
+          // CLIProxyAPI may have stopped or started meanwhile: the next claude goes the way that works now.
+          await refreshClaudeProxy();
           const debugFile = retryLog(cursor);
           if (drop) {
             forkAt ??= await forkPoint(cursor, cwd, sent);
