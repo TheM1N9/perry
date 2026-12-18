@@ -1,19 +1,20 @@
 /**
  * One file of the Library, as the desktop's item page shows it (components/dashboard/screens/library.tsx,
- * LibraryItemScreen): a picture full width (pinch to zoom on an iPhone), any other file opened in the phone's own
- * viewer (Quick Look on an iPhone, the app that opens it on Android), then its size, when it came, who made it and the
- * chat it came from, which opens. Share sends it through the share sheet; Delete asks first, in the desktop's words.
+ * LibraryItemScreen): a photo or video large, a tap opening it in the full-screen viewer (src/media/viewer.tsx); a sound
+ * playing in place; any other file opened with a tap in the phone's own viewer (Quick Look on an iPhone, the app that
+ * opens it on Android). Then Share and Delete, as icons, and its size, when it came, who made it and the chat it came
+ * from, which opens. Delete asks first, in the desktop's words.
  *
  * A file is downloaded to open or share it (src/library/files.ts), and the download stops if the page closes first.
  * Offline, the page shows what the kept list knows, and a file not yet on the phone says it needs Perry.
  */
 import { router, Stack, useIsFocused, useLocalSearchParams } from "expo-router";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { Image, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, Pressable, ScrollView, View } from "react-native";
 import { useAction, useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { LibraryDetail, LibraryItem } from "@/convex/library";
-import { BY, HOW, KINDS, previewOf } from "@/convex/lib/library";
+import { BY, HOW, KINDS } from "@/convex/lib/library";
 import { bytes, errorText, fullDate } from "@/lib/format";
 import { useAsk } from "~/board/ask";
 import { readKeptFiles } from "~/library/cache";
@@ -22,17 +23,22 @@ import { fromLabel, sourceChat } from "~/library/list";
 import { sayLibrary } from "~/library/notice";
 import { Thumb } from "~/library/rows";
 import { usePerry } from "~/perry/provider";
-import { SymbolView } from "~/t3/components/ui/AppSymbol";
+import { SymbolView, type AppSymbolName } from "~/t3/components/ui/AppSymbol";
 import { AppText as Text } from "~/t3/components/ui/AppText";
-import { Button } from "~/t3/components/ui/Button";
+import { AudioChip } from "~/media/collage";
+import { kindOf, libraryItem, openMedia } from "~/media/media";
+import { Picture as ExpoPicture } from "~/ui/picture";
 import { MOBILE_SHAPE } from "~/t3/lib/designTokens";
 import { ConnectionBanner, Empty } from "~/ui";
 import { useSteady } from "~/ui/steady";
 
 export { ScreenError as ErrorBoundary } from "~/ui";
 
-/** What it is, in one word: "Image", "Document", "Audio or video". */
-const noun = (item: Pick<LibraryItem, "kind">) => KINDS[item.kind].replace(/s$/, "").replace("Audio and video", "Audio or video");
+/** What it is, in one word: "Image", "Document", "Video", "Audio". */
+const noun = (item: Pick<LibraryItem, "kind" | "contentType" | "name">) => {
+  const kind = kindOf(item.contentType, item.name);
+  return kind === "video" ? "Video" : kind === "audio" ? "Audio" : KINDS[item.kind].replace(/s$/, "").replace("Audio and video", "Audio or video");
+};
 
 type Shown = LibraryItem & Partial<Pick<LibraryDetail, "path" | "deletes">>;
 
@@ -76,7 +82,6 @@ export default function FilePage() {
 
 function FileView({ item, live, server, offline, here }: { item: Shown; live: boolean; server: Server; offline: boolean; here: RefObject<boolean> }) {
   const { key } = server;
-  const preview = previewOf(item.contentType, item.name);
   const chat = sourceChat(item);
   const remove = useAction(api.library.remove);
   const [ask, sheet] = useAsk();
@@ -87,9 +92,10 @@ function FileView({ item, live, server, offline, here }: { item: Shown; live: bo
   const flight = useRef<AbortController | null>(null);
   useEffect(() => () => flight.current?.abort(), []);
   const onPhone = keptFile(item.id) !== null;
-  // The page's own width, which the picture fills as the details card does.
-  const [width, setWidth] = useState<number | null>(null);
   const reachable = !offline || onPhone;
+
+  const kind = kindOf(item.contentType, item.name);
+  const media = useMemo(() => libraryItem(server, item), [server, item]);
 
   const run = (what: "open" | "share") => {
     if (busy) return;
@@ -101,7 +107,7 @@ function FileView({ item, live, server, offline, here }: { item: Shown; live: bo
     // Share is done once the share sheet is up: the sheet is the answer, and Open and Delete wait no longer for it.
     const job = what === "share" ? shareFile(server, file, controller.signal, () => { if (!controller.signal.aborted) setBusy(null); })
       : fetchFile(server, file, controller.signal).then((uri) => openFile(uri, file)).then((opened) => {
-        if (!opened) setSaid({ tone: "quiet", text: "No app on this phone opens this kind of file. Share it to save it or send it on." });
+        if (!opened) setSaid({ tone: "quiet", text: "No preview for this file on this phone." });
       });
     void job.catch((cause: unknown) => {
       if (!controller.signal.aborted) setSaid({ tone: "error", text: `Couldn't ${what} it: ${errorText(cause)}` });
@@ -131,25 +137,31 @@ function FileView({ item, live, server, offline, here }: { item: Shown; live: bo
   });
 
   const folder = item.path ? item.path.replace(/[\\/][^\\/]*$/, "") : "";
+  const viewable = kind === "image" || kind === "video";
   return (
     <>
       <Text testID="library-file-name" selectable className="font-t3-bold text-2xl text-foreground">{item.name}</Text>
-      <View testID="library-preview" accessibilityLabel={preview === "image" ? item.name : undefined} onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
-        {preview === "image" ? <Picture item={item} server={server} offline={offline} width={width} />
+      <View testID="library-preview">
+        {kind === "audio" ? <AudioChip item={media} mine={false} />
           : (
-            <View className="h-44 overflow-hidden border-continuous bg-grouped-card" style={{ borderRadius: MOBILE_SHAPE.group.ios }}>
-              <Thumb item={item} server={server} large />
-            </View>
+            <Pressable accessibilityRole="button" accessibilityLabel={viewable ? item.name : `Open ${item.name}`} accessibilityState={{ disabled: !viewable && (!reachable || !OPENS_FILES), busy: busy === "open" }}
+              disabled={!viewable && (!reachable || !OPENS_FILES || busy !== null)}
+              onPress={() => (viewable ? openMedia([media], 0) : run("open"))}
+              className="aspect-[4/3] w-full overflow-hidden border-continuous bg-grouped-card active:opacity-80" style={{ borderRadius: MOBILE_SHAPE.group.ios }}>
+              {kind === "image" ? <Shot key={reachable ? "reachable" : "away"} item={item} source={media.source} /> : <Thumb item={item} server={server} large />}
+              {working && busy === "open" ? <View pointerEvents="none" className="absolute inset-0 items-center justify-center bg-black/20"><ActivityIndicator /></View> : null}
+              {!reachable ? (
+                <View pointerEvents="none" accessible accessibilityLabel="Needs Perry" className="absolute right-2 top-2 size-8 items-center justify-center rounded-full bg-black/45">
+                  <SymbolView name="wifi.slash" size={14} tintColor="#ffffff" type="monochrome" />
+                </View>
+              ) : null}
+            </Pressable>
           )}
       </View>
-      {!reachable ? <Text className="text-sm text-foreground-muted">This file isn't on this phone yet. It needs Perry to open or share it.</Text> : null}
-      <View className="flex-row flex-wrap gap-2">
-        {preview !== "image" && OPENS_FILES ? <Button label="Open" loading={busy === "open"} tone="primary" disabled={!reachable || busy !== null} onPress={() => run("open")} /> : null}
-        <Button label="Share" loading={busy === "share"} tone={preview === "image" || !OPENS_FILES ? "primary" : "outline"} disabled={!reachable || busy !== null} onPress={() => run("share")} />
-        <Button label="Delete" loading={busy === "delete"} tone="danger" disabled={offline || !live || busy !== null} onPress={askDelete} />
+      <View className="flex-row gap-3">
+        <Action testID="library-file-share" icon="square.and.arrow.up" label="Share" busy={busy === "share" && working} disabled={!reachable || busy !== null} onPress={() => run("share")} />
+        <Action testID="library-file-delete" icon="trash" label="Delete" danger busy={busy === "delete"} disabled={offline || !live || busy !== null} onPress={askDelete} />
       </View>
-      {/* Share from the phone's own copy needs no word: the share sheet is the answer. */}
-      {working && (!onPhone || busy === "open") ? <Text accessibilityLiveRegion="polite" className="text-sm text-foreground-muted">{onPhone ? "Opening the file…" : "Getting the file from Perry…"}</Text> : null}
       {said ? <Text accessibilityRole={said.tone === "error" ? "alert" : undefined} accessibilityLiveRegion="polite" className={`text-sm ${said.tone === "error" ? "text-danger-foreground" : "text-foreground-muted"}`}>{said.text}</Text> : null}
       {/* T3's grouped list: a label and its value on each row, a hairline between them. */}
       <View accessibilityLabel="Details" className="overflow-hidden border-continuous bg-grouped-card" style={{ borderRadius: MOBILE_SHAPE.group.ios }}>
@@ -176,6 +188,16 @@ function FileView({ item, live, server, offline, here }: { item: Shown; live: bo
   );
 }
 
+/** A round icon button, its name for a screen reader only. */
+function Action({ icon, label, onPress, disabled, busy, danger = false, testID }: { icon: AppSymbolName; label: string; onPress: () => void; disabled: boolean; busy: boolean; danger?: boolean; testID: string }) {
+  return (
+    <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled, busy }} disabled={disabled} onPress={onPress}
+      className={`size-12 items-center justify-center rounded-full active:opacity-70 ${danger ? "bg-danger/10" : "bg-grouped-card"}`} style={{ opacity: disabled && !busy ? 0.45 : 1 }}>
+      {busy ? <ActivityIndicator /> : <SymbolView name={icon} size={20} tintColorClassName={danger ? "accent-danger-foreground" : "accent-icon"} type="monochrome" weight="medium" style={icon === "square.and.arrow.up" ? { marginTop: -2 } : undefined} />}
+    </Pressable>
+  );
+}
+
 function Fact({ label, value, first = false, mono = false, testID }: { label: string; value: string; first?: boolean; mono?: boolean; testID?: string }) {
   return (
     <>
@@ -188,44 +210,18 @@ function Fact({ label, value, first = false, mono = false, testID }: { label: st
   );
 }
 
-/**
- * The picture, full width; on an iPhone the scroll view pinches to zoom, on Android it shows as it is. It is
- * downloaded as Open and Share do (src/library/files.ts), so a picture viewed once shows offline later, within the
- * download cache's cap; one already on the phone shows at once. In a browser it is fetched with the phone's key,
- * which React Native Web's Image can't send.
- */
-function Picture({ item, server, offline, width }: { item: Shown; server: Server; offline: boolean; width: number | null }) {
-  const { width: screen } = useWindowDimensions();
-  // Until the page is measured, the screen less the page's sides (px-4, at Perry's 14-point rem).
-  const side = width ?? Math.min(screen, 640) - 28;
-  const [shown, setShown] = useState<string | null>(() => keptFile(item.id));
+/** The picture, filling its frame; the phone's copy when it has one (it shows offline), else from Perry. */
+function Shot({ item, source }: { item: Shown; source: { uri: string; headers?: Record<string, string> } }) {
   const [failed, setFailed] = useState(false);
-  // A copy that won't load (the system cleared it) is fetched once more, which downloads it again.
-  const refetched = useRef(false);
-  // Perry back: a picture that failed is tried again.
-  useEffect(() => { if (!offline) setFailed(false); }, [offline]);
-  useEffect(() => {
-    if (shown || offline || failed) return;
-    const controller = new AbortController();
-    fetchFile(server, { id: item.id, name: item.name, contentType: item.contentType }, controller.signal)
-      .then(setShown, () => { if (!controller.signal.aborted) setFailed(true); });
-    return () => controller.abort();
-  }, [server, item.id, item.name, item.contentType, offline, shown, failed]);
-  const source = shown ? { uri: shown } : null;
-  if (failed || !source) {
+  if (failed) {
     return (
-      <View className="items-center justify-center gap-2 border-continuous bg-grouped-card px-6" style={{ height: side * 0.75, borderRadius: MOBILE_SHAPE.group.ios }}>
+      <View className="h-full w-full items-center justify-center">
         <SymbolView name="photo" size={32} tintColorClassName="accent-icon-muted" type="monochrome" />
-        {/* While it comes, its place and a picture's mark, with nothing to read. */}
-        {failed || offline ? <Text className="text-center text-sm text-foreground-muted">{failed ? "This picture couldn't load." : "This picture needs Perry to show."}</Text> : null}
       </View>
     );
   }
   return (
-    <ScrollView maximumZoomScale={4} minimumZoomScale={1} bouncesZoom centerContent showsHorizontalScrollIndicator={false} showsVerticalScrollIndicator={false}
-      style={{ width: side, height: side, borderRadius: MOBILE_SHAPE.group.ios }} className="border-continuous bg-grouped-card">
-      <Image testID="library-picture" accessibilityLabel={item.name} accessibilityIgnoresInvertColors resizeMode="contain" onError={() => { if (refetched.current) setFailed(true); else { refetched.current = true; setShown(null); } }}
-        source={source} style={{ width: side, height: side }} />
-    </ScrollView>
+    <ExpoPicture testID="library-picture" accessibilityLabel={item.name} accessibilityIgnoresInvertColors contentFit="cover" recyclingKey={item.id}
+      source={source} onError={() => setFailed(true)} style={{ width: "100%", height: "100%" }} />
   );
 }

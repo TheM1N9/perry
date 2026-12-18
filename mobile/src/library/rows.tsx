@@ -13,6 +13,9 @@ import { AppText as Text } from "~/t3/components/ui/AppText";
 import { usePerry } from "~/perry/provider";
 import { Picture } from "~/ui/picture";
 import { cn } from "~/t3/lib/cn";
+import { clock, kindOf } from "~/media/media";
+import { docSymbol } from "~/media/collage";
+import { usePoster } from "~/media/poster";
 import { imageSource, keptFile, type Server } from "./files";
 import { extension, fileDate, lengthOf, MEETING_STATUS, timeOf } from "./list";
 
@@ -42,6 +45,7 @@ export function Thumb({ item, server, large = false }: { item: Pick<LibraryItem,
     setWasOnline(online);
     if (online) setFailed(false);
   }
+  if (kindOf(item.contentType, item.name) === "video") return <VideoThumb item={item} server={server} large={large} />;
   const picture = item.kind === "image" && item.contentType !== "image/svg+xml" && !failed;
   if (picture) {
     // The copy on the phone when there is one (viewed or shared before), which shows offline too; else from Perry.
@@ -57,13 +61,34 @@ export function Thumb({ item, server, large = false }: { item: Pick<LibraryItem,
   const ext = extension(item.name);
   return (
     <View accessible accessibilityRole="image" accessibilityLabel={ext ? `${ext} ${KIND_WORD[item.kind]}` : KIND_WORD[item.kind]} className="h-full w-full items-center justify-center gap-1">
-      <SymbolView name={KIND_SYMBOL[item.kind]} size={large ? 40 : 24} tintColorClassName="accent-icon-muted" type="monochrome" />
+      <SymbolView name={item.kind === "image" || item.kind === "media" ? KIND_SYMBOL[item.kind] : docSymbol(item.name)} size={large ? 40 : 24} tintColorClassName="accent-icon-muted" type="monochrome" />
       {ext ? <Text className={cn("font-t3-medium tracking-wide text-foreground-muted", large ? "text-sm" : "text-[11px]")}>{ext}</Text> : null}
     </View>
   );
 }
 
-/** One file in the grid: tap opens its page. */
+/** A video's first frame, with a play mark; until it is read (or when it can't be), a play mark alone. */
+function VideoThumb({ item, server, large }: { item: Pick<LibraryItem, "id" | "name" | "contentType">; server: Server; large: boolean }) {
+  const kept = keptFile(item.id);
+  const poster = usePoster({ key: `library-${item.id}`, kind: "video", source: kept ? { uri: kept } : imageSource(server, item.id) });
+  return (
+    <View accessible accessibilityRole="image" accessibilityLabel={poster?.duration ? `video, ${clock(poster.duration)}` : "video"} className="h-full w-full bg-neutral-800">
+      {poster?.image ? <Picture accessibilityIgnoresInvertColors contentFit="cover" source={poster.image} style={{ width: "100%", height: "100%" }} /> : null}
+      <View pointerEvents="none" className="absolute inset-0 items-center justify-center">
+        <View className={cn("items-center justify-center rounded-full bg-black/45", large ? "size-14" : "size-9")}>
+          <SymbolView name="play.fill" size={large ? 24 : 15} tintColor="#ffffff" type="monochrome" style={{ marginLeft: 2 }} />
+        </View>
+      </View>
+      {poster?.duration ? (
+        <View pointerEvents="none" className="absolute bottom-1.5 right-1.5 rounded-full bg-black/55 px-1.5 py-0.5">
+          <Text className="font-t3-medium text-[11px] tabular-nums text-white">{clock(poster.duration)}</Text>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+/** One file in the grid: a tap opens a photo or video in the viewer, anything else on its page. */
 export const FileTile = memo(function FileTile({ item, server, now, width, onOpen }: {
   item: LibraryItem; server: Server; now: number; width: number; onOpen: (item: LibraryItem) => void;
 }) {

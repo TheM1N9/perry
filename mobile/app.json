@@ -12,7 +12,8 @@
       "supportsTablet": false,
       "infoPlist": {
         "NSAppTransportSecurity": { "NSAllowsLocalNetworking": true },
-        "NSLocalNetworkUsageDescription": "Perry connects to Perry on your computer over your local network."
+        "NSLocalNetworkUsageDescription": "Perry connects to Perry on your computer over your local network.",
+        "NSPhotoLibraryAddUsageDescription": "Perry saves the photos and videos you choose to your library."
       }
     },
     "android": {
