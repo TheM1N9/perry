@@ -50,13 +50,17 @@ function chatFile(files: readonly ChatFile[], path: string): ChatFile | undefine
 }
 
 /** The file a link or picture in a reply is, when it is one of Perry's. */
-export function resolveHref(href: string, files: readonly ChatFile[], server: Server): MediaItem | null {
+export function resolveHref(href: string, files: readonly ChatFile[], server: Server, picture = false): MediaItem | null {
   const clean = href.trim().replace(/^<|>$/g, "");
   // Perry's media address itself.
   const own = /^(?:https?:\/\/[^/]+)?(\/api\/media\/[^\s?#]+)/.exec(clean);
   if (own && (!/^https?:/i.test(clean) || clean.startsWith(server.url.replace(/\/+$/, "")))) {
-    const name = decodeURIComponent(own[1]!.split("/").pop() ?? "file");
-    return chatItem(server, { url: own[1]!, name, contentType: typeOf(name) });
+    const last = own[1]!.split("/").pop() ?? "file";
+    let name = last;
+    try { name = decodeURIComponent(last); } catch { /* A malformed escape: as written. */ }
+    // Its address doesn't say what it is: in a picture's place it is a picture, else the phone's preview finds out.
+    const type = typeOf(name);
+    return chatItem(server, { url: own[1]!, name, contentType: type === "application/octet-stream" && picture ? "image/*" : type });
   }
   const path = filePath(clean);
   const file = path ? chatFile(files, path) : undefined;
@@ -80,10 +84,10 @@ export function splitReply(markdown: string, files: readonly ChatFile[], server:
   const media: MediaItem[] = [];
   const byHref = new Map<string, MediaItem>();
   const seen = new Map<string, MediaItem>();
-  const take = (href: string): MediaItem | null => {
+  const take = (href: string, picture = false): MediaItem | null => {
     const known = byHref.get(href);
     if (known) return known;
-    const item = resolveHref(href, files, server);
+    const item = resolveHref(href, files, server, picture);
     if (!item) return null;
     // One file named twice is one page in the viewer.
     const same = seen.get(item.key) ?? item;
@@ -104,6 +108,8 @@ export function splitReply(markdown: string, files: readonly ChatFile[], server:
     text = [];
   };
   const flushRun = () => { if (run.length) { parts.push({ type: "media", items: run }); run = []; } };
+  // One file twice in a run is one tile.
+  const addToRun = (item: MediaItem) => { if (!run.includes(item)) run.push(item); };
   let fenced = false;
   for (const line of markdown.split("\n")) {
     if (FENCE.test(line)) fenced = !fenced;
@@ -111,10 +117,10 @@ export function splitReply(markdown: string, files: readonly ChatFile[], server:
     // Pictures alone on their line, every one of them Perry's.
     const pictures = [...line.matchAll(IMAGE)].map((match) => match[1]!);
     if (pictures.length && !line.replace(IMAGE, "").trim()) {
-      const items = pictures.map(take);
+      const items = pictures.map((href) => take(href, true));
       if (items.every((item): item is MediaItem => item !== null && (item.kind === "image" || item.kind === "video"))) {
         flushText();
-        run.push(...items.filter((item) => !run.includes(item)));
+        items.forEach(addToRun);
         found = true;
         continue;
       }
@@ -124,7 +130,7 @@ export function splitReply(markdown: string, files: readonly ChatFile[], server:
     const item = alone ? take(alone) : null;
     if (item) {
       found = true;
-      if (item.kind === "image" || item.kind === "video") { flushText(); run.push(item); continue; }
+      if (item.kind === "image" || item.kind === "video") { flushText(); addToRun(item); continue; }
       flushText();
       flushRun();
       parts.push(item.kind === "audio" ? { type: "audio", item } : { type: "doc", item });

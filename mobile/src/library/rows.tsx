@@ -61,7 +61,7 @@ export function Thumb({ item, server, large = false }: { item: Pick<LibraryItem,
   const ext = extension(item.name);
   return (
     <View accessible accessibilityRole="image" accessibilityLabel={ext ? `${ext} ${KIND_WORD[item.kind]}` : KIND_WORD[item.kind]} className="h-full w-full items-center justify-center gap-1">
-      <SymbolView name={item.kind === "media" ? KIND_SYMBOL.media : docSymbol(item.name)} size={large ? 40 : 24} tintColorClassName="accent-icon-muted" type="monochrome" />
+      <SymbolView name={item.kind === "image" || item.kind === "media" ? KIND_SYMBOL[item.kind] : docSymbol(item.name)} size={large ? 40 : 24} tintColorClassName="accent-icon-muted" type="monochrome" />
       {ext ? <Text className={cn("font-t3-medium tracking-wide text-foreground-muted", large ? "text-sm" : "text-[11px]")}>{ext}</Text> : null}
     </View>
   );

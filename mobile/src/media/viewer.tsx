@@ -85,6 +85,8 @@ function Viewer({ items, start }: { items: MediaItem[]; start: number }) {
   }, [appear]);
   useEffect(() => { bar.set(withTiming(chrome ? 1 : 0, { duration: 160, easing: EASE_OUT })); }, [chrome, bar]);
   useEffect(() => { video.set(timed); }, [timed, video]);
+  // A video's or sound's taps are its controls', so its page always shows the bar (Close and Share).
+  useEffect(() => { if (timed) setChrome(true); }, [timed]);
   // Turned the phone, or the window changed size: the page stays in view.
   useEffect(() => { pageX.set(-page.get() * width); }, [width, page, pageX]);
 

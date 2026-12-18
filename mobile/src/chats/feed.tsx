@@ -68,10 +68,11 @@ export function feedItemType(entry: Entry): string {
   return bucket < 2 ? `message:${role}:${bucket}` : `message:${entry.key}`;
 }
 
-/** Memoized: the chat screen redraws for its keyboard, composer and docks, and the list needs none of that. */
 /** The files on the computer the open chat can show (dashboard.getChatFiles), for Perry's media in its replies. */
 const ChatFiles = createContext<readonly ChatFile[]>([]);
 const NO_FILES: readonly ChatFile[] = [];
+
+/** Memoized: the chat screen redraws for its keyboard, composer and docks, and the list needs none of that. */
 
 export const ChatFeed = memo(function ChatFeed({ chatKey, entries, server, files = NO_FILES, onRetry, onDiscard, header, onAtEndChange, onStartReached,
   contentInsetEndAdjustment, keyboardOffset, freeze, listRef }: {
@@ -228,7 +229,7 @@ function sortFiles(items: Shown[], server: Server): Sorted {
   items.forEach((item, index) => {
     const key = `${index}:${item.url}`;
     if (item.removed) {
-      sorted.rest.push(item.screenshot ? { key, node: "summary", name: item.fileName, summary: item.screenshot.summary } : { key, node: "removed", name: item.fileName });
+      sorted.rest.push(item.screenshot ? { key, node: "summary", name: item.fileName, summary: item.screenshot.summary } : { key, node: "removed", name: item.fileName, voice: item.voice || VOICE_NOTE.test(item.fileName) });
       return;
     }
     // Perry's own files only: an older Perry also lists those a reply links to, on any site, and the phone's key goes to Perry alone.

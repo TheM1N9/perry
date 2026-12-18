@@ -48,7 +48,7 @@ const pdf = join(files, "itinerary.pdf");
 }
 writeFileSync(join(files, "readme.txt"), "Photos from the trip.\n");
 const zip = join(files, "trip-photos.zip");
-spawnSync("zip", ["-j", "-q", zip, join(files, "readme.txt"), photos[0].path]);
+if (spawnSync("zip", ["-j", "-q", zip, join(files, "readme.txt"), photos[0].path]).status !== 0) throw new Error("zip failed");
 
 // The runner's world: only the fake Grok, a home of its own.
 const world = mkdtempSync(join(tmpdir(), "pmv-world-"));

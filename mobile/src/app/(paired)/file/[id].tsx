@@ -148,7 +148,7 @@ function FileView({ item, live, server, offline, here }: { item: Shown; live: bo
               disabled={!viewable && (!reachable || !OPENS_FILES || busy !== null)}
               onPress={() => (viewable ? openMedia([media], 0) : run("open"))}
               className="aspect-[4/3] w-full overflow-hidden border-continuous bg-grouped-card active:opacity-80" style={{ borderRadius: MOBILE_SHAPE.group.ios }}>
-              {kind === "image" ? <Shot item={item} source={media.source} /> : <Thumb item={item} server={server} large />}
+              {kind === "image" ? <Shot key={reachable ? "reachable" : "away"} item={item} source={media.source} /> : <Thumb item={item} server={server} large />}
               {working && busy === "open" ? <View pointerEvents="none" className="absolute inset-0 items-center justify-center bg-black/20"><ActivityIndicator /></View> : null}
               {!reachable ? (
                 <View pointerEvents="none" accessible accessibilityLabel="Needs Perry" className="absolute right-2 top-2 size-8 items-center justify-center rounded-full bg-black/45">
