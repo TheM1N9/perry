@@ -257,6 +257,9 @@ export default defineSchema({
   writing: defineTable({
     learnAnswers: v.optional(v.boolean()),
     learnWords: v.optional(v.boolean()),
+    /** Off keeps the notes and words for editing but stops using them. */
+    useStyle: v.optional(v.boolean()),
+    useWords: v.optional(v.boolean()),
     consent: v.optional(v.string()),
     sampling: v.optional(v.boolean()),
     sampleFailed: v.optional(v.boolean()),

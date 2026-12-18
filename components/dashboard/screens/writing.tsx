@@ -63,6 +63,10 @@ export function Writing() {
     <SettingRow label={label} description={description} htmlFor={kind}
       control={<Switch id={kind} aria-describedby={kind + "-description"} checked={settings[kind]}
         onCheckedChange={enabled => void attempt(() => learn({ key, kind, enabled }))} />} />;
+  // One switch per section: off keeps the list for editing and stops using it.
+  const master = (kind: "useStyle" | "useWords", label: string) =>
+    <Switch aria-label={label} checked={settings[kind]} onCheckedChange={enabled => void attempt(() => learn({ key, kind, enabled }))} />;
+  const off = (what: string) => <p className="pb-1 text-sm text-muted-foreground">Off. {what} Your list below is kept.</p>;
   const list = (kind: "words" | "style", label: string) => <>
     <div className="divide-y">
       {settings[kind].map(old => <Item key={old} text={old} save={text => change({ key, kind, old, text })} remove={() => change({ key, kind, old })} />)}
@@ -82,14 +86,18 @@ export function Writing() {
           save={text => change({ key, kind: "answer", id, old, text })} remove={() => change({ key, kind: "answer", id, old })} />)}
       </SettingRows>
     </Section>
-    <Section title="Writing style" description="For email drafts, replies and meeting follow-ups. You approve before anything is sent.">
+    <Section title="Writing style" description="For email drafts, replies and meeting follow-ups. You approve before anything is sent."
+      actions={master("useStyle", "Write drafts in my style")}>
+      {!settings.useStyle ? off("Drafts use Perry’s default style.") : <>
       {toggle("consent", "Learn from sent mail", "Read up to eight sent messages once from a connected Gmail or Outlook account. Perry keeps only style notes on this computer. Turning this off removes learned notes and keeps your edits.")}
       {settings.sampling && <output className="block text-sm text-muted-foreground">Looking for patterns in sent mail…</output>}
       {settings.sampleFailed && <output className="block text-sm text-muted-foreground">Perry couldn’t find usable sent mail. Check your connection, then switch learning off and on to retry.</output>}
+      </>}
       {list("style", "Add style note")}
     </Section>
-    <Section title="Vocabulary">
-      {toggle("learnWords", "Learn names and terms", "Use names from People and terms from chats and meetings in local voice notes, dictation and transcripts.")}
+    <Section title="Vocabulary" description="Names and terms local voice notes, dictation and meeting transcripts should get right."
+      actions={master("useWords", "Use my vocabulary in speech")}>
+      {settings.useWords ? toggle("learnWords", "Learn names and terms", "Add names from People and terms from chats and meetings.") : off("Speech is transcribed without your words.")}
       {list("words", "Add word or name")}
     </Section>
   </>;
