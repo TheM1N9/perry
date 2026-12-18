@@ -12,7 +12,8 @@ import { Directory, File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
 
 export type Server = { url: string; key: string };
-export type FileRef = { id: string; name: string; contentType: string };
+/** `url`: where to download it from when it isn't a Library file (a chat's attachment, `chat-<id>`), with the same key. */
+export type FileRef = { id: string; name: string; contentType: string; url?: string };
 
 /** The downloads kept: at most this many files, and this many bytes, the newest first. */
 const MAX_FILES = 30;
@@ -118,7 +119,7 @@ async function download(server: Server, file: FileRef, signal: AbortSignal): Pro
   const folder = new Directory(root(), safeName(file.id));
   try {
     folder.create({ intermediates: true, idempotent: true });
-    const saved = await File.downloadFileAsync(fileUrl(server, file.id, true), new File(folder, safeName(file.name)), {
+    const saved = await File.downloadFileAsync(file.url ?? fileUrl(server, file.id, true), new File(folder, safeName(file.name)), {
       headers: { authorization: `Bearer ${server.key}` }, idempotent: true, signal,
     });
     downloaded().set(safeName(file.id), saved.uri);

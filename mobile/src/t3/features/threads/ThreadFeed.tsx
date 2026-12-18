@@ -269,6 +269,8 @@ export function AssistantMessageRow(props: {
   readonly still?: boolean;
   readonly attachments?: ReactNode;
   readonly markdownStyles: MarkdownStyleSet;
+  /** Perry: the reply drawn by the caller (its words with Perry's media among them); `markdown` is still what Copy and Share give. */
+  readonly body?: ReactNode;
 }) {
   const gt = useGT();
   const iconSubtleColor = useUniwindTheme()["--color-icon-subtle"]!;
@@ -281,12 +283,12 @@ export function AssistantMessageRow(props: {
       className={props.showMeta ? "mb-5 px-1" : "mb-1 px-1"}
       {...(enterAnimated ? { entering: FadeIn.duration(220) } : {})}
     >
-      {props.markdown.trim().length > 0 ? (
+      {props.body ?? (props.markdown.trim().length > 0 ? (
         <MobileEnrichedMarkdownText
           markdown={props.markdown}
           textStyle={props.markdownStyles.nativeTextStyle}
         />
-      ) : null}
+      ) : null)}
       {props.attachments}
       {props.showMeta ? (
         <View className="mt-1 flex-row items-center gap-1">

@@ -23,6 +23,7 @@ import { ChatHeader, ChatOptions, useMoving } from "~/chats/chat-header";
 import { Composer, type ComposerModel } from "~/chats/composer";
 import { ApprovalDock, QuestionDock, useChatRequests, useUserInputMotion } from "~/chats/dock";
 import { ChatFeed, type Entry, type Server } from "~/chats/feed";
+import type { ChatFile } from "~/media/reply";
 import { COMPOSER_OVERLAYS, ComposerDock, useScrollToEnd, type FeedListRef } from "~/chats/feed-list";
 import { heldDraft, keepDraft, readDraft, type Draft } from "~/chats/drafts";
 import { useKeptMessages, useOpenedChat } from "~/chats/kept-messages";
@@ -118,6 +119,9 @@ export default function Thread() {
   // hook has run before anything throws, so catching keeps the hooks' order (as board/count.ts does).
   let runs: Work[] | undefined;
   try { runs = useOptionalQuery(api.dashboard.getChatRuns, id && chat !== null ? { key, id } : "skip").value; } catch { runs = undefined; }
+  // The files on the computer its replies can show (Perry's own media among their words); an older Perry has none to give.
+  let chatFiles: ChatFile[] | undefined;
+  try { chatFiles = useOptionalQuery(api.dashboard.getChatFiles, id && chat ? { key, id } : "skip", { missingOk: true }).value; } catch { chatFiles = undefined; }
   const stopChat = useMutation(api.dashboard.stopChat);
   const readOnly = Boolean(chat?.contact);
   // What this screen answered, so its own answer isn't reported as answered elsewhere (it lives as long as the screen).
@@ -525,7 +529,7 @@ export default function Thread() {
         {id && chat?.settledAt !== undefined ? <SettledLine id={id} title={title} settledAt={chat.settledAt} deletesAt={chat.deletesAt} offline={offline} /> : null}
       </View>
       <View style={{ flex: 1 }}>
-        <ChatFeed listRef={listRef} chatKey={screenKey} entries={stableEntries} server={server} header={header}
+        <ChatFeed listRef={listRef} chatKey={screenKey} entries={stableEntries} server={server} files={chatFiles} header={header}
           onRetry={retrySend} onDiscard={discard}
           onAtEndChange={setAtEnd} onStartReached={older} freeze={freeze}
           {...(COMPOSER_OVERLAYS ? { contentInsetEndAdjustment, keyboardOffset: composerBottomInset } : {})} />

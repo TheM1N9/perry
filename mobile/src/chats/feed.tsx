@@ -4,8 +4,8 @@
  * wrong. The list starts at the newest and follows it while it is in view; older pages load on scrolling up, and
  * what is on screen stays put as they come in.
  */
-import { memo, useEffect, useRef, useState } from "react";
-import { Alert, Keyboard, Platform, Pressable, useWindowDimensions, View, type GestureResponderEvent } from "react-native";
+import { createContext, memo, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { Alert, Keyboard, Linking, Platform, Pressable, useWindowDimensions, View, type GestureResponderEvent } from "react-native";
 import type { SharedValue } from "react-native-reanimated";
 import { useConnection, useMutation, useOptionalQuery, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
@@ -23,7 +23,9 @@ import { ThreadThinkingRow } from "~/t3/features/threads/thread-work-log";
 import { THREAD_FEED_MAINTAIN_SCROLL_AT_END, THREAD_FEED_MAINTAIN_SCROLL_AT_END_THRESHOLD } from "~/t3/features/threads/threadFeedEndFollow";
 import { MobileEnrichedMarkdownText } from "~/t3/native/EnrichedMarkdownText";
 import { useUniwindTheme } from "~/t3/lib/useUniwindTheme";
-import { Picture } from "~/ui/picture";
+import { AudioChip, Collage, DocChip, openDocument, RemovedChip } from "~/media/collage";
+import { chatItem, openMedia, phoneItem, type MediaItem } from "~/media/media";
+import { splitReply, resolveHref, type ChatFile, type Reply } from "~/media/reply";
 import { FeedList, type FeedListRef } from "./feed-list";
 import { deliveryLabel, outgoingLabel, useThrottled, when } from "./labels";
 import { isWaiting, type Outgoing } from "./outbox";
@@ -67,12 +69,17 @@ export function feedItemType(entry: Entry): string {
 }
 
 /** Memoized: the chat screen redraws for its keyboard, composer and docks, and the list needs none of that. */
-export const ChatFeed = memo(function ChatFeed({ chatKey, entries, server, onRetry, onDiscard, header, onAtEndChange, onStartReached,
+/** The files on the computer the open chat can show (dashboard.getChatFiles), for Perry's media in its replies. */
+const ChatFiles = createContext<readonly ChatFile[]>([]);
+const NO_FILES: readonly ChatFile[] = [];
+
+export const ChatFeed = memo(function ChatFeed({ chatKey, entries, server, files = NO_FILES, onRetry, onDiscard, header, onAtEndChange, onStartReached,
   contentInsetEndAdjustment, keyboardOffset, freeze, listRef }: {
   /** The chat: a new one starts a new list. */
   chatKey: string;
   entries: Entry[];
   server: Server;
+  files?: readonly ChatFile[];
   onRetry: (requestId: string) => void;
   onDiscard: (requestId: string) => void;
   /** Above the oldest message: "Loading earlier messages…" or "The start of this chat". */
@@ -140,6 +147,7 @@ export const ChatFeed = memo(function ChatFeed({ chatKey, entries, server, onRet
   );
 
   return (
+    <ChatFiles.Provider value={files}>
     <View style={{ flex: 1 }} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd}>
       <FeedList
         ref={listRef}
@@ -188,6 +196,7 @@ export const ChatFeed = memo(function ChatFeed({ chatKey, entries, server, onRet
         }}
       />
     </View>
+    </ChatFiles.Provider>
   );
 });
 
@@ -205,34 +214,54 @@ const FeedRow = memo(function FeedRow({ entry, server, markdownStyles, userBubbl
 });
 
 const VOICE_NOTE = /^voice-note\.(m4a|ogg|webm)$/i;
+/** How wide a message's collage is, at most. */
+const COLLAGE_WIDTH = 264;
+/** A message still on this phone: its files are on it too. */
+const NO_SERVER: Server = { url: "", key: "" };
 
-/** Photos, as T3 shows media: on their own, above the bubble (or under a reply). */
-function Photos({ items, server, mine }: { items: Shown[]; server: Server; mine: boolean }) {
-  const keep = useMutation(api.media.keepScreenshot);
+/** A message's files sorted for showing: photos and videos for the collage, then sounds, documents and removed ones. */
+type Sorted = { media: MediaItem[]; keep: NonNullable<Shown["screenshot"]>[]; rest: Array<{ key: string; node: "audio" | "doc" | "plain" | "removed" | "summary"; item?: MediaItem; name: string; voice?: boolean; summary?: string }> };
+
+function sortFiles(items: Shown[], server: Server): Sorted {
+  const sorted: Sorted = { media: [], keep: [], rest: [] };
   const uriOf = (item: Shown) => item.local || !item.url.startsWith("/") ? item.url : `${server.url}${item.url}`;
-  // Perry's own photos only: an older Perry also lists those a reply links to, on any site.
-  const photos = items.filter((item) => !item.removed && !item.voice && !VOICE_NOTE.test(item.fileName) && item.contentType.startsWith("image/") && item.url
-    && (item.local || sameOrigin(uriOf(item), server.url)));
-  if (!photos.length) return null;
+  items.forEach((item, index) => {
+    const key = `${index}:${item.url}`;
+    if (item.removed) {
+      sorted.rest.push(item.screenshot ? { key, node: "summary", name: item.fileName, summary: item.screenshot.summary } : { key, node: "removed", name: item.fileName });
+      return;
+    }
+    // Perry's own files only: an older Perry also lists those a reply links to, on any site, and the phone's key goes to Perry alone.
+    if (!item.url || !(item.local || sameOrigin(uriOf(item), server.url))) {
+      sorted.rest.push({ key, node: "plain", name: item.fileName });
+      return;
+    }
+    const media = item.local ? phoneItem({ uri: item.url, name: item.fileName, contentType: item.contentType })
+      : chatItem(server, { url: item.url, name: item.fileName, contentType: item.contentType, transient: Boolean(item.screenshot && !item.screenshot.kept) });
+    const voice = item.voice || VOICE_NOTE.test(item.fileName);
+    if (voice || media.kind === "audio") sorted.rest.push({ key, node: "audio", item: media, name: voice ? "Voice note" : item.fileName, voice });
+    else if (media.kind === "image" || media.kind === "video") {
+      sorted.media.push(media);
+      if (item.screenshot && !item.screenshot.kept) sorted.keep.push(item.screenshot);
+    } else sorted.rest.push({ key, node: "doc", item: media, name: item.fileName });
+  });
+  return sorted;
+}
+
+/** Photos and videos as one collage, on their own above the bubble (or under a reply); a screenshot not kept yet offers to keep it. */
+function Media({ sorted, server, mine, width, onOpen }: { sorted: Sorted; server: Server; mine: boolean; width: number; onOpen?: (item: MediaItem) => void }) {
+  const keep = useMutation(api.media.keepScreenshot);
+  if (!sorted.media.length) return null;
   return (
-    <View className={mine ? "items-end gap-2" : "mt-1 gap-2"}>
-      {photos.map((item, index) => {
-        const uri = uriOf(item);
-        return (
-          <View key={index}>
-            <Picture cachePolicy={item.screenshot && !item.screenshot.kept ? "none" : undefined} accessibilityLabel={item.fileName} accessibilityIgnoresInvertColors contentFit="cover" recyclingKey={uri}
-              className="rounded-[14px] bg-subtle" style={{ width: 220, aspectRatio: 1.3 }}
-              source={!item.local ? { uri, headers: { authorization: `Bearer ${server.key}` } } : { uri }} />
-            {item.screenshot && !item.screenshot.kept && (
-              <Pressable accessibilityRole="button" className="py-2" onPress={() => {
-                if (item.screenshot) void keep({ key: server.key, id: item.screenshot.id }).catch(() => Alert.alert("Couldn't keep this screenshot."));
-              }}>
-                <Text className="text-sm text-foreground">Keep this one</Text>
-              </Pressable>
-            )}
-          </View>
-        );
-      })}
+    <View className={mine ? "items-end gap-1" : "mt-1 gap-1"}>
+      <Collage items={sorted.media} width={width} align={mine ? "end" : "start"} onOpen={onOpen} />
+      {sorted.keep.map((screenshot) => (
+        <Pressable key={screenshot.id} accessibilityRole="button" className="py-2" onPress={() => {
+          void keep({ key: server.key, id: screenshot.id }).catch(() => Alert.alert("Couldn't keep this screenshot."));
+        }}>
+          <Text className="text-sm text-foreground">Keep this one</Text>
+        </Pressable>
+      ))}
     </View>
   );
 }
@@ -243,23 +272,24 @@ function sameOrigin(url: string, base: string): boolean {
   return url === root || url.startsWith(`${root}/`);
 }
 
-/** Files and voice notes, as T3's attachment cards; a removed one says so. */
-function Files({ items, mine }: { items: Shown[]; mine: boolean }) {
-  const files = items.filter((item) => item.removed || item.voice || VOICE_NOTE.test(item.fileName) || !item.contentType.startsWith("image/") || !item.url);
-  if (!files.length) return null;
+/** Sounds as players in place, any other file as a chip that opens it, a removed one struck through. */
+function Files({ sorted, mine }: { sorted: Sorted; mine: boolean }) {
+  if (!sorted.rest.length) return null;
   return (
     <View className={mine ? "gap-2" : "mt-1 gap-2"}>
-      {files.map((item, index) => {
-        if (item.removed && item.screenshot) return <Text key={index} className="text-sm text-foreground-muted">Screenshot removed, summary: {item.screenshot.summary}</Text>;
-        const voice = item.voice || VOICE_NOTE.test(item.fileName);
-        return (
-          <View key={index} accessible className={mine ? "flex-row items-center gap-2 rounded-[14px] bg-user-bubble-foreground/10 px-3 py-2" : "flex-row items-center gap-2 self-start rounded-[14px] bg-subtle px-3 py-2"}>
-            <SymbolView name={voice ? "mic" : "doc"} size={15} tintColorClassName="accent-icon" type="monochrome" />
-            <Text numberOfLines={1} className={item.removed ? "shrink text-sm text-foreground-muted" : "shrink text-sm text-foreground"}>
-              {voice ? "Voice note" : item.fileName}{item.removed ? " (deleted)" : ""}
-            </Text>
-          </View>
-        );
+      {sorted.rest.map((entry) => {
+        switch (entry.node) {
+          case "summary": return <Text key={entry.key} className="text-sm text-foreground-muted">Screenshot removed, summary: {entry.summary}</Text>;
+          case "removed": return <RemovedChip key={entry.key} name={entry.voice ? "Voice note" : entry.name} mine={mine} />;
+          case "audio": return <AudioChip key={entry.key} item={entry.item!} label={entry.name} mine={mine} />;
+          case "doc": return <DocChip key={entry.key} item={entry.item!} mine={mine} />;
+          case "plain": return (
+            <View key={entry.key} accessible accessibilityLabel={entry.name} className={mine ? "flex-row items-center gap-2 self-end rounded-[14px] bg-user-bubble-foreground/10 px-3 py-2" : "flex-row items-center gap-2 self-start rounded-[14px] bg-subtle px-3 py-2"}>
+              <SymbolView name="doc" size={15} tintColorClassName="accent-icon" type="monochrome" />
+              <Text numberOfLines={1} className="shrink text-sm text-foreground">{entry.name}</Text>
+            </View>
+          );
+        }
       })}
     </View>
   );
@@ -277,9 +307,7 @@ const CAME_IN = 50;
 const MessageRow = memo(function MessageRow({ message, terminal, still, server, markdownStyles, userBubbleMaxWidth }: {
   message: ChatMessage; terminal: boolean; still: boolean; server: Server; markdownStyles: MarkdownStyleSets; userBubbleMaxWidth: number;
 }) {
-  const items = shownOf(message.attachments);
-  const hasPhotos = items.some((item) => !item.removed && item.contentType.startsWith("image/") && !VOICE_NOTE.test(item.fileName));
-  const hasFiles = items.some((item) => item.removed || !item.contentType.startsWith("image/") || VOICE_NOTE.test(item.fileName));
+  const sorted = useMemo(() => sortFiles(shownOf(message.attachments), server), [message.attachments, server]);
   if (message.role === "user") {
     // A voice note's transcript is in the message once heard (C9); the words the owner typed come first.
     const status = deliveryLabel(message.delivery, message.queued);
@@ -287,16 +315,60 @@ const MessageRow = memo(function MessageRow({ message, terminal, still, server, 
     return (
       <UserMessageRow testID="message-user" still={Boolean(message.attachmentKey && cameIn.has(message.attachmentKey))} text={message.text} createdAt={message.createdAt} metaLabel={status ? `${status} · ${time}` : time}
         markdownStyles={markdownStyles.user} maxWidth={userBubbleMaxWidth}
-        media={hasPhotos ? <Photos items={items} server={server} mine /> : undefined}
-        attachments={hasFiles ? <Files items={items} mine /> : undefined} />
+        media={sorted.media.length ? <Media sorted={sorted} server={server} mine width={Math.min(COLLAGE_WIDTH, userBubbleMaxWidth)} /> : undefined}
+        attachments={sorted.rest.length ? <Files sorted={sorted} mine /> : undefined} />
     );
   }
+  return <ReplyRow message={message} terminal={terminal} still={still} server={server} markdownStyles={markdownStyles} sorted={sorted} />;
+});
+
+/**
+ * Perry's reply: its words, with the photos, videos, sounds and documents it made among them where it put them (a run
+ * of pictures as one collage), then what it attached. Every photo, video and sound in it is one list in the viewer, in
+ * reading order.
+ */
+function ReplyRow({ message, terminal, still, server, markdownStyles, sorted }: {
+  message: ChatMessage; terminal: boolean; still: boolean; server: Server; markdownStyles: MarkdownStyleSets; sorted: Sorted;
+}) {
+  const files = useContext(ChatFiles);
+  const reply = useMemo(() => splitReply(message.text, files, server), [message.text, files, server]);
+  const all = useMemo(() => {
+    const list = [...(reply?.media ?? [])];
+    for (const item of sorted.media) if (!list.some((had) => had.key === item.key)) list.push(item);
+    return list;
+  }, [reply, sorted]);
+  const open = (item: MediaItem) => openMedia(all, Math.max(0, all.findIndex((had) => had.key === item.key)));
   return (
     <AssistantMessageRow testID={`message-${message.role}`} still={still} markdown={message.text} createdAt={message.createdAt} timeLabel={when(message.createdAt)}
       showMeta={terminal && !message.pending} markdownStyles={markdownStyles.assistant}
-      attachments={items.length ? <><Photos items={items} server={server} mine={false} /><Files items={items} mine={false} /></> : undefined} />
+      body={reply ? <ReplyBody reply={reply} files={files} server={server} markdownStyles={markdownStyles} onOpen={open} /> : undefined}
+      attachments={sorted.media.length || sorted.rest.length ? <><Media sorted={sorted} server={server} mine={false} width={COLLAGE_WIDTH} onOpen={open} /><Files sorted={sorted} mine={false} /></> : undefined} />
   );
-});
+}
+
+function ReplyBody({ reply, files, server, markdownStyles, onOpen }: {
+  reply: Reply; files: readonly ChatFile[]; server: Server; markdownStyles: MarkdownStyleSets; onOpen: (item: MediaItem) => void;
+}) {
+  // A link to one of Perry's files opens it: a photo, video or sound in the viewer, anything else in the phone's preview.
+  const onLinkPress = (href: string) => {
+    const item = reply.byHref.get(href) ?? resolveHref(href, files, server);
+    if (!item) { void Linking.openURL(href).catch(() => undefined); return; }
+    if (item.kind === "document") void openDocument(item, new AbortController().signal);
+    else onOpen(item);
+  };
+  return (
+    <View className="gap-2">
+      {reply.parts.map((part, index) => {
+        switch (part.type) {
+          case "text": return <MobileEnrichedMarkdownText key={index} markdown={part.markdown} textStyle={markdownStyles.assistant.nativeTextStyle} onLinkPress={onLinkPress} />;
+          case "media": return <Collage key={index} items={part.items} width={COLLAGE_WIDTH} onOpen={(item) => onOpen(item)} />;
+          case "audio": return <AudioChip key={index} item={part.item} mine={false} />;
+          case "doc": return <DocChip key={index} item={part.item} mine={false} />;
+        }
+      })}
+    </View>
+  );
+}
 
 /** A message this phone is still sending, shown at once (outbox.ts). */
 function OutgoingRow({ item, markdownStyles, userBubbleMaxWidth, onRetry, onDiscard }: {
@@ -312,15 +384,13 @@ function OutgoingRow({ item, markdownStyles, userBubbleMaxWidth, onRetry, onDisc
     if (cameIn.size > CAME_IN) cameIn.delete(cameIn.values().next().value!);
   }, [requestId]);
   const failed = item.stage === "failed" && !waiting;
-  const items: Shown[] = item.files.map((file) => ({ url: file.uri, fileName: file.name, contentType: file.mime, local: true, voice: file.voice }));
-  const hasPhotos = items.some((file) => !file.voice && file.contentType.startsWith("image/"));
-  const hasFiles = items.some((file) => file.voice || !file.contentType.startsWith("image/"));
+  const sorted = useMemo(() => sortFiles(item.files.map((file) => ({ url: file.uri, fileName: file.name, contentType: file.mime, local: true, voice: file.voice })), NO_SERVER), [item.files]);
   return (
     <UserMessageRow testID="message-outgoing" still={still} text={item.text} createdAt={item.at} dimmed={failed}
       metaLabel={outgoingLabel(item, connected)} metaTone={failed ? "danger" : "default"}
       markdownStyles={markdownStyles.user} maxWidth={userBubbleMaxWidth}
-      media={hasPhotos ? <Photos items={items} server={{ url: "", key: "" }} mine /> : undefined}
-      attachments={hasFiles ? <Files items={items} mine /> : undefined}
+      media={sorted.media.length ? <Media sorted={sorted} server={NO_SERVER} mine width={Math.min(COLLAGE_WIDTH, userBubbleMaxWidth)} /> : undefined}
+      attachments={sorted.rest.length ? <Files sorted={sorted} mine /> : undefined}
       footer={failed || waiting ? (
         <View className="mt-1 flex-row gap-2">
           <Pill label="Remove" onPress={() => onDiscard(item.requestId)} />
@@ -388,7 +458,7 @@ function LiveReply({ server, id, since, after, markdownStyles }: { server: Serve
       <RunFoldRow>
         <WorkingFor since={since ?? mounted} rowSizing={rowSizing} />
       </RunFoldRow>
-      {frame && <Photos items={[frame]} server={server} mine={false} />}
+      {frame ? <LiveFrame frame={frame} server={server} /> : null}
       {step || !text ? <ThreadThinkingRow rowSizing={rowSizing} iconSubtleColor={iconColor} label={step ?? "Thinking"} testID="live-step" /> : null}
       {text ? (
         <View testID="live-text" className="px-1">
@@ -398,6 +468,12 @@ function LiveReply({ server, id, since, after, markdownStyles }: { server: Serve
       {capped ? <Text className="px-1 text-sm text-foreground-muted">This reply is too long to show as it is written. It appears in full when it is done.</Text> : null}
     </View>
   );
+}
+
+/** The screen Perry is looking at as it works: one frame, a tap opening it full screen. */
+function LiveFrame({ frame, server }: { frame: Shown; server: Server }) {
+  const sorted = useMemo(() => sortFiles([frame], server), [frame, server]);
+  return <Media sorted={sorted} server={server} mine={false} width={COLLAGE_WIDTH} />;
 }
 
 /** "Working for 12s": its own second clock, so the reply's words aren't drawn again each second; still while covered. */
