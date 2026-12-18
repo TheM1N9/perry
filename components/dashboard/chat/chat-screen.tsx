@@ -494,9 +494,9 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
   useLayoutEffect(() => {
     if (rowWindow.chat !== selectedId) return;
     if ((rowWindow.rows > MAX_MOUNTED && fitting > MAX_MOUNTED) || (rowWindow.after !== undefined && afterIndex < 0)) {
-      setRowWindow({ chat: selectedId, rows: mountedRows, after: firstOfLast(belowRows) });
+      setRowWindow({ chat: selectedId, rows: mountedRows, after: belowRows > 0 ? conversation[savedRows - belowRows]?.id : undefined });
     }
-  });
+  }, [rowWindow, selectedId, fitting, afterIndex, mountedRows, belowRows, conversation, savedRows]);
   /** Bring the newer rows below the window back, letting as many of its oldest go. */
   const showNewer = () => setRowWindow({ chat: selectedId, rows: mountedRows, after: firstOfLast(Math.max(0, belowRows - NEWER_STEP)) });
   /** A window holding row `index` of the conversation, with room around it. */
