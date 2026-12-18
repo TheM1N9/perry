@@ -87,7 +87,7 @@ try {
   await shot("on-desktop.png");
 
   for (const label of ["Write drafts in my style", "Use my vocabulary in speech"]) {
-    await evaluate(`document.querySelector('[role=switch][aria-label="${label}"]').click(); true`);
+    await evaluate(`document.querySelector('[role=switch][aria-label=' + JSON.stringify(${JSON.stringify(label)}) + ']').click(); true`);
   }
   await until(async () => { const s = await state(); return s.style === "false" && s.words === "false"; }, "both switches off", 15);
   await open();
