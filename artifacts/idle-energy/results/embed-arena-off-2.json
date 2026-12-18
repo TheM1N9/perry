@@ -1,0 +1,122 @@
+{
+  "ranAt": "2026-12-18T10:01:03.693Z",
+  "model": "onnx-community/embeddinggemma-300m-ONNX",
+  "lines": 192,
+  "questions": 6,
+  "before": {
+    "label": "worker at origin/qa",
+    "loadMs": 1186,
+    "batchMs": 1892,
+    "footprintMb": {
+      "afterLoad": 474,
+      "peak": 1582,
+      "afterBatch": 1466,
+      "idle": 1582
+    },
+    "exitsOnDisconnect": true,
+    "exitMs": 58,
+    "ranks": [
+      [
+        0,
+        148,
+        28,
+        180,
+        100
+      ],
+      [
+        2,
+        11,
+        6,
+        62,
+        158
+      ],
+      [
+        3,
+        79,
+        55,
+        175,
+        151
+      ],
+      [
+        1,
+        6,
+        7,
+        9,
+        2
+      ],
+      [
+        9,
+        6,
+        4,
+        11,
+        117
+      ],
+      [
+        7,
+        3,
+        0,
+        10,
+        2
+      ]
+    ]
+  },
+  "after": {
+    "label": "this checkout's worker",
+    "loadMs": 831,
+    "batchMs": 2618,
+    "footprintMb": {
+      "afterLoad": 471,
+      "peak": 1555,
+      "afterBatch": 1499,
+      "idle": 1555
+    },
+    "exitsOnDisconnect": true,
+    "exitMs": 75,
+    "ranks": [
+      [
+        0,
+        148,
+        28,
+        180,
+        100
+      ],
+      [
+        2,
+        11,
+        6,
+        62,
+        158
+      ],
+      [
+        3,
+        79,
+        55,
+        175,
+        151
+      ],
+      [
+        1,
+        6,
+        7,
+        9,
+        2
+      ],
+      [
+        9,
+        6,
+        4,
+        11,
+        117
+      ],
+      [
+        7,
+        3,
+        0,
+        10,
+        2
+      ]
+    ]
+  },
+  "sameTop5": true,
+  "maxVectorDiff": 0
+}
