@@ -37,7 +37,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { dim, green, red } from "./lib";
+import { DASHBOARD_ENV, DASHBOARD_NODE_FLAGS, dim, green, red } from "./lib";
 
 const register = process.argv.includes("--register");
 const memory = process.argv.includes("--memory");
@@ -227,8 +227,8 @@ if (memory) await check("idle memory", async () => {
   const key = `smoke-${process.pid}`;
   const base = `http://127.0.0.1:${port}`;
   // As perry run starts it (scripts/perry.ts), on the scratch home, without a heap cap inherited from this shell.
-  const server = spawn("node", ["--max-http-header-size=65536", resolve("node_modules", "next", "dist", "bin", "next"), "start", "-p", String(port)],
-    { env: { ...process.env, NODE_ENV: "production", PERRY_PORT: String(port), DASHBOARD_KEY: key, NODE_OPTIONS: "" }, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+  const server = spawn("node", [...DASHBOARD_NODE_FLAGS, resolve("node_modules", "next", "dist", "bin", "next"), "start", "-p", String(port)],
+    { env: { ...DASHBOARD_ENV, ...process.env, NODE_ENV: "production", PERRY_PORT: String(port), DASHBOARD_KEY: key, NODE_OPTIONS: "" }, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
   let log = "";
   server.stdout!.on("data", (chunk) => (log += chunk));
   server.stderr!.on("data", (chunk) => (log += chunk));

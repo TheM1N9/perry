@@ -47,7 +47,7 @@ import { compileCacheDir, trimCompileCache } from "../pet/compile-cache.js";
 import { downloadRelease, releaseInUse, releaseProgram, releasesDir, releaseVersion, useRelease } from "../pet/desktop/release.js";
 import { listensOnNetwork, networkAccessHint, reachableAddresses } from "../convex/lib/devices";
 import { HOME, isPrebuilt, noteStopped, PATHS, perryFile, readRunnerConfig, runtimeBins, steady, writeRunnerConfig } from "../runner/home";
-import { bold, dim, done, green, isEntry, red, run, spinner, tail, yellow } from "./lib";
+import { bold, DASHBOARD_ENV, DASHBOARD_NODE_FLAGS, dim, done, green, isEntry, red, run, spinner, tail, yellow } from "./lib";
 
 export const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 /** Perry from the prebuilt artifact rather than a checkout: nothing to install or build, and no git. */
@@ -541,13 +541,14 @@ async function runForeground(background = false) {
   process.stdout.write(`${stamp()} [perry] version ${version() ?? "unknown"}; ${process.versions.bun ? `Bun ${process.versions.bun}` : "prebuilt"}; Node ${nodeVersion.code === 0 ? nodeVersion.output : "unavailable"}\n`);
   // PERRY_BUN: the dashboard can start `perry pet` itself (Settings → Desktop pet), and what runs this script runs it.
   // PERRY_SUPERVISOR: this process, which does the updates the dashboard asks for (convex/updates.ts).
-  // Next's router headers and browser cookies share Node's request-header budget.
+  // Node's flags and the environment under the owner's own: DASHBOARD_NODE_FLAGS and DASHBOARD_ENV (scripts/lib.ts).
   // PERRY_HOST_SOURCE: whether Settings may change where it listens (.env.local), or the environment decides.
   // Prebuilt, the standalone server.js listens on PORT and HOSTNAME, and loads no .env file: the settings are
   // handed to it, read afresh at each start, with the environment's own values first as Next would have them.
-  const dashboardArgv = (host: string) => PREBUILT ? [node, "--max-http-header-size=65536", join(REPO, "server.js")]
-    : [node, "--max-http-header-size=65536", NEXT_CLI, "start", "-p", String(PORT), "-H", host];
+  const dashboardArgv = (host: string) => PREBUILT ? [node, ...DASHBOARD_NODE_FLAGS, join(REPO, "server.js")]
+    : [node, ...DASHBOARD_NODE_FLAGS, NEXT_CLI, "start", "-p", String(PORT), "-H", host];
   const dashboardEnv = (host: string): NodeJS.ProcessEnv => ({
+    ...DASHBOARD_ENV,
     ...(PREBUILT ? readEnvFile() : {}),
     ...childEnv, ...(PREBUILT ? { PORT: String(PORT), HOSTNAME: host } : {}), NODE_ENV: "production", PERRY_HOST: host, PERRY_HOST_SOURCE: process.env.PERRY_HOST?.trim() ? "environment" : "file", PERRY_PORT: String(PORT), PERRY_BUN: process.execPath, PERRY_SUPERVISOR: String(process.pid),
   });
