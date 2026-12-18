@@ -256,7 +256,8 @@ try {
 
     await step("severalTabsEachOnce", async () => {
       const said = await text(row(hotels));
-      expect(said.includes("Three hotels within your budget. Casa Amarela is the best fit") && !/[|*]/.test(said), `the row's line is not plain words: ${said}`);
+      // The row is its title and state only (T3 Code's subagent row); what it said is in the panel.
+      expect(said.includes("Compare three hotels") && said.includes("Completed") && !said.includes("Casa Amarela"), `the row is not its title and state: ${said}`);
       await click(row(hotels), { scroll: true });
       await shown(ids.hotels, "Casa Amarela");
       expect((await text(view(ids.hotels))).split("Three hotels within").length === 2, "the result is said once");

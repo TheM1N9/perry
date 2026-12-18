@@ -17,7 +17,7 @@ import { useConvex, useMutation, useOptionalQuery, usePaginatedQuery, useQuery }
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { errorText } from "@/lib/format";
-import type { Work } from "@/convex/dashboard";
+import type { ChatAgent, Work } from "@/convex/dashboard";
 import { cachedChat } from "~/chats/cache";
 import { ChatHeader, ChatOptions, useMoving } from "~/chats/chat-header";
 import { Composer, type ComposerModel } from "~/chats/composer";
@@ -119,6 +119,9 @@ export default function Thread() {
   // hook has run before anything throws, so catching keeps the hooks' order (as board/count.ts does).
   let runs: Work[] | undefined;
   try { runs = useOptionalQuery(api.dashboard.getChatRuns, id && chat !== null ? { key, id } : "skip").value; } catch { runs = undefined; }
+  // The agents it started, each a row of its own where it was started. Missing from an older Perry: none.
+  let agents: ChatAgent[] | undefined;
+  try { agents = useOptionalQuery(api.dashboard.getChatAgents, id && chat !== null ? { key, id } : "skip").value; } catch { agents = undefined; }
   // The files on the computer its replies can show (Perry's own media among their words); an older Perry has none to give.
   let chatFiles: ChatFile[] | undefined;
   try { chatFiles = useOptionalQuery(api.dashboard.getChatFiles, id && chat ? { key, id } : "skip", { missingOk: true }).value; } catch { chatFiles = undefined; }
@@ -201,6 +204,17 @@ export default function Thread() {
     const goesOn = saved !== undefined && (runs ? saved.runId !== undefined && works.get(saved.runId)?.status === "running" : saved.role === "user");
     const asking = goesOn ? [] : messages.filter((message) => message.pending && message.role === "user");
     const answered = asking.find((message) => !message.queued && !message.steer) ?? asking.find((message) => message.queued?.now) ?? asking[0];
+    // Oldest first, each above the first reply saved after it started (the reply of the turn that started it); one
+    // started in the reply going on, above that.
+    // Only those of the messages loaded: one from an earlier page shows once that page is in.
+    const loadedFrom = messages[0]?.createdAt ?? Infinity;
+    const launched = (agents ?? []).filter((agent) => agent.startedAt >= loadedFrom).sort((a, b) => a.startedAt - b.startedAt);
+    const placeAgents = (until: number) => {
+      while (launched.length && launched[0]!.startedAt <= until) {
+        const agent = launched.shift()!;
+        list.push({ kind: "agent", key: `agent:${agent.id}`, agent });
+      }
+    };
     for (const message of messages) {
       const behind = live && message !== answered && message.pending && (message.queued || message.steer?.status === "late");
       const runId = message.role === "assistant" ? message.runId : undefined;
@@ -209,6 +223,7 @@ export default function Thread() {
         folded.add(runId);
         list.push({ kind: "work", key: `work:${runId}`, work });
       }
+      if (message.role === "assistant" && !message.pending) placeAgents(message.createdAt);
       const terminal = !message.runId || lastOfRun.get(message.runId) === message.id;
       // One of this phone's keeps its place as the chat's own copy takes over.
       (behind ? later : list).push({ kind: "message", key: message.role === "user" && message.attachmentKey ? `sent:${message.attachmentKey}` : message.id, message, terminal, still: firstRun !== undefined && message.createdAt >= firstRun });
@@ -218,6 +233,8 @@ export default function Thread() {
     // joined it, two runs ending as one) the same words just above.
     const shown = list.at(-1);
     const repeated = shown?.kind === "failure" && shown.failure.error === chat?.lastError;
+    // Those its reply going on (or a turn that failed before replying) started, above it.
+    placeAgents(Infinity);
     if (chat?.lastError && !chat.isRunning && !repeated && !messages.some((message) => message.failure && message.runId === chat.lastErrorRunId)) {
       list.push({ kind: "failure", key: `failure:${chat.lastErrorRunId ?? "last"}`, failure: { error: chat.lastError, errorCode: chat.lastErrorCode } });
     }
@@ -225,7 +242,7 @@ export default function Thread() {
     // Once what is saved is here: what is being written comes after the last of it.
     if (live && id && status !== "LoadingFirstPage") list.push({ kind: "live", key: `live:${id}`, id, ...(lastReplyId ? { after: lastReplyId } : {}), ...(since !== undefined ? { since } : {}) });
     return [...list, ...later];
-  }, [messages, sending, live, chat, id, runs, works, since, firstRun, lastReplyId, status]);
+  }, [messages, sending, live, chat, id, runs, works, since, firstRun, lastReplyId, status, agents]);
   // An entry that says what it said last time is last time's object, so its memoized row isn't drawn again (T3 Code
   // #9688): the chat's own answer changes far more often than most of its rows. Holds only the entries now shown.
   // When every entry is last time's, in the same order, the list is last time's too.

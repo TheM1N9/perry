@@ -10,7 +10,7 @@ import type { SharedValue } from "react-native-reanimated";
 import { useConnection, useMutation, useOptionalQuery, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import type { ChatMessage, Work } from "@/convex/dashboard";
+import type { ChatAgent, ChatMessage, Work } from "@/convex/dashboard";
 import { turnErrorCopy } from "@/lib/turn-errors";
 import { serverNow } from "~/perry/clock";
 import { SymbolView } from "~/t3/components/ui/AppSymbol";
@@ -31,6 +31,7 @@ import { deliveryLabel, outgoingLabel, useThrottled, when } from "./labels";
 import { isWaiting, type Outgoing } from "./outbox";
 import { useVisibleSecondClock } from "~/t3/features/threads/use-visible-second-clock";
 import { took, useWorkRowSizing, WorkFold } from "./work";
+import { AgentRow } from "./agent-row";
 
 /** The server's live text stops growing here (convex/lib/turn-stream.ts, STREAM_LIMIT). */
 const STREAM_LIMIT = 100_000;
@@ -52,6 +53,8 @@ export type Entry =
   | { kind: "message"; key: string; message: ChatMessage; terminal?: boolean; still?: boolean }
   | { kind: "outgoing"; key: string; outgoing: Outgoing }
   | { kind: "work"; key: string; work: Work }
+  /** An agent the chat started, where it was started: after its turn's fold, above the reply. */
+  | { kind: "agent"; key: string; agent: ChatAgent }
   /** `after`: the last reply saved since the first run seen here. */
   | { kind: "live"; key: string; id: Id<"conversations">; since?: number; after?: string }
   | { kind: "failure"; key: string; failure: { error?: string; errorCode?: string } };
@@ -209,6 +212,7 @@ const FeedRow = memo(function FeedRow({ entry, server, markdownStyles, userBubbl
     case "message": return <MessageRow message={entry.message} terminal={entry.terminal ?? true} still={entry.still ?? false} server={server} markdownStyles={markdownStyles} userBubbleMaxWidth={userBubbleMaxWidth} />;
     case "outgoing": return <OutgoingRow item={entry.outgoing} markdownStyles={markdownStyles} userBubbleMaxWidth={userBubbleMaxWidth} onRetry={onRetry} onDiscard={onDiscard} />;
     case "work": return <WorkFold work={entry.work} serverKey={server.key} />;
+    case "agent": return <AgentRow agent={entry.agent} />;
     case "live": return <LiveReply server={server} id={entry.id} since={entry.since} after={entry.after} markdownStyles={markdownStyles} />;
     case "failure": return <TurnErrorRow {...entry.failure} />;
   }
