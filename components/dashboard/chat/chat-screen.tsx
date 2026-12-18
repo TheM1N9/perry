@@ -468,26 +468,31 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
   const conversation = useMemo(() => messages.filter((message) => !message.queued || message.queued.now), [messages]);
   // Only a window of rows is mounted: the newest, while the reader is at the end. Earlier ones that are loaded wait out
   // of the page (no DOM, no render) until the reader asks for them; past MAX_MOUNTED the newest wait below the window
-  // (`below` of them) until the reader scrolls back down; reading the end again lets the earlier ones go. Keyed on the
-  // chat, so another chat starts at the default and nothing is kept per revision.
+  // (from `after`, the first of them, on) until the reader scrolls back down; reading the end again lets the earlier ones
+  // go. Keyed on the chat, so another chat starts at the default and nothing is kept per revision. `after` is a message
+  // id, not a count: a new message joins the rows below without moving the window, and a rewind (edit, regenerate)
+  // that removes it puts the window back at the end.
   // `rows` is what the reader asked for, which can be more than is loaded yet; past MAX_MOUNTED, only rows that are
   // there push the newest below the window, so a short first page of the chat pushes out only as many as it brought.
-  const [rowWindow, setRowWindow] = useState({ chat: selectedId, rows: MOUNTED_ROWS, below: 0 });
+  const [rowWindow, setRowWindow] = useState<{ chat: string | null; rows: number; after?: string }>({ chat: selectedId, rows: MOUNTED_ROWS });
   // Messages still on their way (the newest page carries them beside its own) do not push a saved row out of the window.
   const savedRows = conversation.length - conversation.reduce((count, message) => count + (message.pending ? 1 : 0), 0);
-  const askedBelow = rowWindow.chat === selectedId ? Math.min(rowWindow.below, savedRows) : 0;
+  const afterIndex = rowWindow.chat === selectedId && rowWindow.after !== undefined ? conversation.findIndex((message) => message.id === rowWindow.after && !message.pending) : -1;
+  const askedBelow = afterIndex >= 0 ? savedRows - afterIndex : 0;
   const fitting = Math.min(rowWindow.chat === selectedId ? rowWindow.rows : MOUNTED_ROWS, savedRows - askedBelow);
   const belowRows = askedBelow + Math.max(0, fitting - MAX_MOUNTED);
   const mountedRows = Math.min(fitting, MAX_MOUNTED);
   const hiddenRows = savedRows - belowRows - mountedRows;
   const mounted = useMemo(() => hiddenRows || belowRows ? conversation.slice(hiddenRows, belowRows ? savedRows - belowRows : undefined) : conversation,
     [conversation, hiddenRows, belowRows, savedRows]);
+  /** The first message of the newest `below` saved rows: the window's `after`. */
+  const firstOfLast = (below: number) => below > 0 ? conversation[savedRows - below]?.id : undefined;
   /** Bring the newer rows below the window back, letting as many of its oldest go. */
-  const showNewer = () => setRowWindow({ chat: selectedId, rows: mountedRows, below: Math.max(0, belowRows - NEWER_STEP) });
+  const showNewer = () => setRowWindow({ chat: selectedId, rows: mountedRows, after: firstOfLast(Math.max(0, belowRows - NEWER_STEP)) });
   /** A window holding row `index` of the conversation, with room around it. */
-  const showAround = useCallback((index: number) => setRowWindow({
-    chat: selectedId, rows: MAX_MOUNTED, below: Math.max(0, savedRows - index - Math.floor(MAX_MOUNTED / 2)),
-  }), [selectedId, savedRows]);
+  const showAround = useChatEvent((index: number) => setRowWindow({
+    chat: selectedId, rows: MAX_MOUNTED, after: firstOfLast(Math.max(0, savedRows - index - Math.floor(MAX_MOUNTED / 2))),
+  }));
   // A queued message edited in the composer that started meanwhile: the words stay in the composer, unsaved.
   useEffect(() => {
     if (!queueEdit || queueEdit.conversationId !== selectedId || messageStatus === "LoadingFirstPage" || upNext.some((item) => item.queued?.id === queueEdit.id)) return;
@@ -614,13 +619,13 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
   // Back at the end, the older rows go: unmounted here, and the query drops its older pages.
   useEffect(() => {
     if (!atBottom || !selectedId) return;
-    setRowWindow((now) => now.chat === selectedId && (now.rows > MOUNTED_ROWS || now.below > 0) ? { chat: selectedId, rows: MOUNTED_ROWS, below: 0 } : now);
+    setRowWindow((now) => now.chat === selectedId && (now.rows > MOUNTED_ROWS || now.after !== undefined) ? { chat: selectedId, rows: MOUNTED_ROWS } : now);
     trimTo(MOUNTED_ROWS);
   }, [atBottom, selectedId, trimTo]);
   /** "Load earlier messages": the rows already loaded first, then the next page from the server. */
   const loadEarlier = () => {
     beginPagination();
-    setRowWindow({ chat: selectedId, rows: Math.max(mountedRows + MOUNT_STEP, rowWindow.chat === selectedId ? rowWindow.rows : MOUNTED_ROWS), below: belowRows });
+    setRowWindow({ chat: selectedId, rows: Math.max(mountedRows + MOUNT_STEP, rowWindow.chat === selectedId ? rowWindow.rows : MOUNTED_ROWS), after: firstOfLast(belowRows) });
     if (hiddenRows < MOUNT_STEP && messageStatus === "CanLoadMore") loadMore(MOUNT_STEP);
   };
   /** Scrolled down to the bottom of a window that is not the chat's end: the next newer rows, the row being read kept still. */
@@ -630,7 +635,7 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
   });
   /** "Jump to latest" from anywhere: the window goes back to the end first. */
   const jumpToEnd = () => {
-    if (belowRows) setRowWindow({ chat: selectedId, rows: MOUNTED_ROWS, below: 0 });
+    if (belowRows) setRowWindow({ chat: selectedId, rows: MOUNTED_ROWS });
     jumpToLatest();
   };
   const locatedMessage = useRef("");
