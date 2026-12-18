@@ -160,6 +160,8 @@ function envOf(): NodeJS.ProcessEnv {
 }
 
 let browser: Awaited<ReturnType<typeof app.openBrowser>> | undefined;
+/** While the load runs, next-server is read every 100 ms. */
+let loading = false;
 try {
   // 1. Start, cold: a new home, so nothing is in Node's compile cache yet.
   const cold = await startServer();
@@ -192,8 +194,9 @@ try {
 
   // 3. Load: the dashboard, 20 chats, a search, the Library; next-server read every 100 ms.
   const loadSamples: Array<ReturnType<typeof read>> = [];
-  let loading = true;
-  const sampler = (async () => { while (loading) { loadSamples.push(read(pid)); await sleep(100); } })();
+  loading = true;
+  // Stops with the load, or when the server is gone; a failed step ends it in the finally below.
+  const sampler = (async () => { try { while (loading) { loadSamples.push(read(pid)); await sleep(100); } } catch { loading = false; } })();
   const loadFrom = performance.now();
   const steps: Record<string, number> = {};
   const step = async (name: string, run: () => Promise<unknown>) => { const at = performance.now(); await run(); steps[name] = Math.round(performance.now() - at); console.log(`load    ${name}: ${steps[name]} ms`); };
@@ -306,6 +309,7 @@ try {
   console.error(servers.at(-1)?.log.slice(-3000));
   process.exitCode = 1;
 } finally {
+  loading = false;
   browser?.close();
   for (const started of servers) await stopServer(started);
   await app.finish();

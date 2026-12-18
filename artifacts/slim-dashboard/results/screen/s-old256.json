@@ -2,6 +2,8 @@
   "label": "s-old256",
   "ranAt": "2026-12-18T10:24:03.720Z",
   "commit": "cac08f04",
+  "buildId": "03d25167-d9bc-49d3-82b7-b8a4de86c1aa",
+  "provenance": "pnpm build of qa cac08f04 on Node 22, before DASHBOARD_ENV existed; the variant named in its label (README's attempt log), written before the harness recorded buildId",
   "node": "v22.23.5",
   "cores": 6,
   "loadAverage": "8.84 7.04 5.22",
@@ -432,12 +434,13 @@
     }
   },
   "tree": {
-    "pids": 1,
+    "pids": null,
     "idleRssMB": {
       "p50": 245.4,
       "p99": 281.7,
       "max": 281.7
-    }
+    },
+    "note": "pids was read after the server stopped in this run (fixed since); idleRssMB is right"
   },
   "rollup": {
     "Rss": 193,

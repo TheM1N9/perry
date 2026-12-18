@@ -2,6 +2,8 @@
   "label": "after-node26",
   "ranAt": "2026-12-18T11:06:23.390Z",
   "commit": "cac08f04",
+  "buildId": "c29f2cfc-205e-4919-9a3c-1c1f083c0b22",
+  "provenance": "pnpm build of qa cac08f04 with this branch's chrono-node/en and DASHBOARD_ENV (commit 2c3f8678), written before the harness recorded buildId",
   "node": "v26.13.1",
   "cores": 6,
   "loadAverage": "5.70 5.28 4.02",
@@ -1279,12 +1281,13 @@
     }
   },
   "tree": {
-    "pids": 1,
+    "pids": null,
     "idleRssMB": {
       "p50": 253.1,
       "p99": 269.5,
       "max": 269.5
-    }
+    },
+    "note": "pids was read after the server stopped in this run (fixed since); idleRssMB is right"
   },
   "rollup": {
     "Rss": 195,

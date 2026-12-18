@@ -2,6 +2,8 @@
   "label": "before-node22",
   "ranAt": "2026-12-18T11:39:38.571Z",
   "commit": "2c3f8678",
+  "buildId": "03d25167-d9bc-49d3-82b7-b8a4de86c1aa",
+  "provenance": "pnpm build of qa cac08f04, swapped into .next for this run and run with glibc's default arena count, written before the harness recorded buildId",
   "node": "v22.23.5",
   "cores": 6,
   "loadAverage": "0.09 0.50 1.18",
@@ -1279,12 +1281,13 @@
     }
   },
   "tree": {
-    "pids": 1,
+    "pids": null,
     "idleRssMB": {
       "p50": 264.1,
       "p99": 362.4,
       "max": 362.4
-    }
+    },
+    "note": "pids was read after the server stopped in this run (fixed since); idleRssMB is right"
   },
   "rollup": {
     "Rss": 213,
