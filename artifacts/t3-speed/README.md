@@ -31,7 +31,7 @@ bun artifacts/t3-speed/run.ts --compare before.json after.json     # a Markdown 
 | `SPEED_WHEEL_PX` | 1000 | pixels per wheel event |
 | `SPEED_PROFILE` | (none) | `scrollUp`, `scrollDown` or `stream`: a CPU profile of that phase, functions by self time and the callers of the heaviest (names need `next build --no-mangling`) |
 | `SPEED_SHOTS` | (none) | a folder for screenshots at the top, part way down, and at the end |
-| `PERRY_E2E_BROWSER` | (none) | Chrome's executable |
+| `PERRY_E2E_BROWSER` | the Windows Chrome path | Chrome's executable; set it on Linux and macOS (`/usr/bin/google-chrome`, `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`) |
 
 It also checks what a reader would see go wrong, and exits 1 if any fails: the scroll up reaches message 0 and loads
 every page; the message at the top of the view never moves the wrong way while scrolling (a jump); back at the end
