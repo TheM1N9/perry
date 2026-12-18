@@ -311,8 +311,10 @@ function VolumeIcon({ volume, muted }: { volume: number; muted: boolean }) {
  * A video: its first frame as the poster, a big play button, and controls
  * that fade while it plays. Click to play or pause, double-click for full screen.
  */
-export function VideoPlayer({ src, name, download, className }: { src: string; name: string; download?: string; className?: string }) {
+export function VideoPlayer({ src, name, download, className, autoPlay = false }: { src: string; name: string; download?: string; className?: string; autoPlay?: boolean }) {
   const media = useMedia<HTMLVideoElement>(src);
+  // Opened to watch (the media viewer): it starts at once; a browser that refuses leaves the big play button.
+  useEffect(() => { if (autoPlay) void media.ref.current?.play().catch(() => {}); }, [autoPlay, media.ref, src]);
   const box = useRef<HTMLDivElement>(null);
   const [full, setFull] = useState(false);
   const [pip, setPip] = useState(false);

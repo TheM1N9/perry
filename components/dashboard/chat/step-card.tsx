@@ -1,13 +1,14 @@
 "use client";
 
 import { ExternalLinkIcon, FileIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { StepView } from "@/convex/dashboard";
 import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
+import { downloadUrl, InMediaGroup, mediaKey, useMedia } from "./message-media";
 
 /**
  * A step opened: what it ran and printed, the files it changed and how, the
@@ -62,14 +63,7 @@ function Card({ step }: { step: StepView }) {
               {url && step.title && <span className="text-muted-foreground"> · {host(url)}</span>}
             </p>
           )}
-          {step.picture && (
-            <a href={step.picture} target="_blank" rel="noreferrer" className="block w-fit" aria-label="Open the picture of the page">
-              {/* eslint-disable-next-line @next/next/no-img-element -- a local file served by /api/media, not a static asset */}
-              <img src={step.picture} alt={step.title ? `The page: ${step.title}` : "The page"} loading="lazy" data-step-picture
-                className="max-h-56 w-auto max-w-full rounded-md ring-1 ring-border"
-                onError={(event) => { event.currentTarget.parentElement!.hidden = true; }} />
-            </a>
-          )}
+          {step.picture && <InMediaGroup><PagePicture src={step.picture} title={step.title} /></InMediaGroup>}
           {step.error && <p className="text-destructive">{step.error}</p>}
         </>
       );
@@ -159,6 +153,23 @@ function More({ open, onClick, count, what }: { open: boolean; onClick: () => vo
     <button type="button" onClick={onClick} aria-expanded={open}
       className="mt-0.5 cursor-pointer rounded-sm text-muted-foreground underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring">
       {open ? "Show less" : `Show all ${count} ${what}`}
+    </button>
+  );
+}
+
+/** The page Perry's browser was on, which opens in the message's media viewer with the rest of what it shows. */
+function PagePicture({ src, title }: { src: string; title?: string }) {
+  const name = title ? `The page: ${title}` : "The page";
+  const items = useMemo(() => [{ key: mediaKey(src), name, url: src, download: downloadUrl(src), preview: "image" as const, contentType: "image/png" }], [src, name]);
+  const { ref, open } = useMedia<HTMLButtonElement>(items);
+  const [failed, setFailed] = useState(false);
+  if (failed) return null;
+  return (
+    <button ref={ref} type="button" onClick={() => open(items[0]!.key)} aria-label={`Preview ${name}`}
+      className="block w-fit cursor-zoom-in rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      {/* eslint-disable-next-line @next/next/no-img-element -- a local file served by /api/media, not a static asset */}
+      <img src={src} alt={name} loading="lazy" data-step-picture onError={() => setFailed(true)}
+        className="max-h-56 w-auto max-w-full rounded-md ring-1 ring-border" />
     </button>
   );
 }

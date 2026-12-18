@@ -4,14 +4,14 @@ import Link from "next/link";
 import { WarmLink } from "../warm-link";
 import { useParams, useRouter } from "next/navigation";
 import {
-  DownloadIcon, FileIcon, FileTextIcon, FolderIcon, LayoutGridIcon, ListIcon, MusicIcon, PlayIcon, SearchIcon, SparklesIcon, Trash2Icon, XIcon,
+  DownloadIcon, FileIcon, FileTextIcon, FolderIcon, InfoIcon, LayoutGridIcon, ListIcon, MusicIcon, PlayIcon, SearchIcon, SparklesIcon, Trash2Icon, XIcon,
 } from "lucide-react";
 import { useDeferredValue, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { useAction, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { LibraryDetail, LibraryItem } from "@/convex/library";
-import { BY, FROM, HOW, KINDS, libraryFileUrl, libraryHref, type LibraryKind } from "@/convex/lib/library";
+import { BY, FROM, HOW, KINDS, libraryFileUrl, libraryHref, previewOf, type LibraryKind } from "@/convex/lib/library";
 import { bytes, errorText, fullDate } from "@/lib/format";
 import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
@@ -21,6 +21,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { FilePreview } from "@/components/ui/file-preview";
+import { MediaViewer, ViewerAction, type ViewerItem } from "@/components/ui/media-viewer";
 import { AudioPlayer } from "@/components/ui/media-player";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -98,6 +99,9 @@ export function Library() {
   const fromOptions = [...FROM_OPTIONS, ...(data?.projects ?? []).map((project) => ({ value: project.id, label: project.name }))];
   const filtered = kind !== ALL || by !== ALL || from !== ALL || since !== ALL || Boolean(needle);
   const router = useRouter();
+  const [opened, setOpened] = useState<string | null>(null);
+  const viewing = opened === null ? [] : (data?.items ?? []).map(viewerItem);
+  const at = viewing.findIndex((item) => item.key === opened);
   const clear = () => { setTyped(""); router.replace(view === "list" ? "/library?view=list" : "/library", { scroll: false }); };
 
   if (data && data.total === 0) {
@@ -131,10 +135,20 @@ export function Library() {
       <div className="mt-6" aria-live="polite">
         {data === undefined ? (view === "list" ? <ListSkeleton rows={5} /> : <GallerySkeleton />)
           : data.items.length === 0 ? <EmptyState title="Nothing matches" action={<Button variant="outline" size="sm" onClick={clear}>Clear filters</Button>} />
-          : view === "list" ? <Rows items={data.items} /> : <Gallery items={data.items} />}
+          : view === "list" ? <Rows items={data.items} onOpen={setOpened} /> : <Gallery items={data.items} onOpen={setOpened} />}
       </div>
+      <MediaViewer items={viewing} index={at < 0 ? null : at} onIndex={(index) => setOpened(viewing[index]?.key ?? null)} onClose={() => setOpened(null)} />
     </Page>
   );
+}
+
+/** A Library file in the media viewer, with a way to its own page: where it came from, and delete. */
+function viewerItem(item: LibraryItem): ViewerItem {
+  return {
+    key: item.id, name: item.name, url: item.url, download: libraryFileUrl(item.id, true), preview: previewOf(item.contentType, item.name),
+    size: item.size, contentType: item.contentType,
+    actions: <ViewerAction label="Details" render={<Button size="icon-sm" variant="ghost" render={<WarmLink href={libraryHref(item.id)} />} nativeButton={false} />}><InfoIcon /></ViewerAction>,
+  };
 }
 
 function GallerySkeleton() {
@@ -168,7 +182,7 @@ function Thumb({ item, className }: { item: LibraryItem; className?: string }) {
   );
 }
 
-function Gallery({ items }: { items: LibraryItem[] }) {
+function Gallery({ items, onOpen }: { items: LibraryItem[]; onOpen: (id: string) => void }) {
   return (
     <ul aria-label="Library" className="grid grid-cols-2 gap-x-3 gap-y-4 sm:grid-cols-3 lg:grid-cols-4" data-view="gallery">
       {items.map((item) => (
@@ -180,9 +194,10 @@ function Gallery({ items }: { items: LibraryItem[] }) {
               <AudioPlayer src={item.url} name={item.name} compact className="mx-1.5 mb-1.5 w-[calc(100%-0.75rem)] max-w-none border-transparent" />
             </div>
           ) : (
-            <WarmLink href={libraryHref(item.id)} tabIndex={-1} aria-hidden className="block aspect-square overflow-hidden rounded-xl bg-muted/60">
+            <button type="button" onClick={() => onOpen(item.id)} aria-label={`Preview ${item.name}`}
+              className="block aspect-square w-full cursor-zoom-in overflow-hidden rounded-xl bg-muted/60 outline-none focus-visible:ring-2 focus-visible:ring-ring">
               <Thumb item={item} className="transition-transform duration-300 group-hover/tile:scale-[1.02]" />
-            </WarmLink>
+            </button>
           )}
           <WarmLink href={libraryHref(item.id)} className="mt-1.5 block truncate text-sm font-medium underline-offset-2 hover:underline" title={item.name}>
             {item.name}
@@ -197,12 +212,13 @@ function Gallery({ items }: { items: LibraryItem[] }) {
   );
 }
 
-function Rows({ items }: { items: LibraryItem[] }) {
+function Rows({ items, onOpen }: { items: LibraryItem[]; onOpen: (id: string) => void }) {
   return (
     <List label="Library">
       {items.map((item) => (
         <li key={item.id} className="relative flex items-center gap-3 py-2.5" data-kind={item.kind} data-by={item.by} data-from={item.from}>
-          <span className="size-10 shrink-0 overflow-hidden rounded-lg bg-muted/60"><Thumb item={item} /></span>
+          <button type="button" onClick={() => onOpen(item.id)} aria-label={`Preview ${item.name}`}
+            className="relative z-10 size-10 shrink-0 cursor-zoom-in overflow-hidden rounded-lg bg-muted/60 outline-none focus-visible:ring-2 focus-visible:ring-ring"><Thumb item={item} /></button>
           <div className="min-w-0 flex-1">
             <WarmLink href={libraryHref(item.id)} className="block truncate text-md after:absolute after:inset-0 hover:underline underline-offset-2">{item.name}</WarmLink>
             <p className="truncate text-xs text-muted-foreground">
@@ -260,7 +276,7 @@ function ItemView({ item }: { item: LibraryDetail }) {
   return (
     <>
       <TopBar actions={<>
-        <Button variant="ghost" size="sm" render={<a href={download} download={item.name} />}><DownloadIcon />Download</Button>
+        <ViewerAction label="Download" render={<Button variant="ghost" size="icon-sm" nativeButton={false} render={<a href={download} download={item.name} />} />}><DownloadIcon /></ViewerAction>
         <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive" disabled={removing} aria-busy={removing || undefined} onClick={() => setAsking(true)}>
           {removing ? <Spinner /> : <Trash2Icon />}Delete
         </Button>
@@ -273,7 +289,7 @@ function ItemView({ item }: { item: LibraryDetail }) {
         <div className="mx-auto w-full max-w-4xl px-4 pb-24 pt-4 sm:px-8 sm:pt-8">
           <h1 className="text-2xl font-semibold tracking-[-0.02em] break-words">{item.name}</h1>
           <div className="mt-6" data-preview={item.preview ?? "none"}>
-            <FilePreview item={{ ...item, download: libraryFileUrl(item.id, true) }} />
+            <FilePreview item={{ ...item, download }} />
           </div>
           <dl className="mt-8 grid grid-cols-[max-content_1fr] gap-x-6 gap-y-2 text-sm" aria-label="Details">
             <dt className="text-muted-foreground">Size</dt>

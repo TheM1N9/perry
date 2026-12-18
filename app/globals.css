@@ -477,6 +477,14 @@ html:is([data-desktop="windows"], [data-desktop="linux"]) [data-sonner-toaster] 
   50% { opacity: 0.55; }
 }
 
+/* The media viewer's next file slides in a little from the side it came from (components/ui/media-viewer-dialog.tsx). */
+.viewer-slide {
+  animation: viewer-in 200ms var(--ease-out);
+}
+@keyframes viewer-in {
+  from { opacity: 0; translate: var(--viewer-from, 0) 0; }
+}
+
 /* Toasts arrive and settle in 200 ms instead of sonner's 400. Outside any layer: sonner injects its own styles
    unlayered at runtime, which would beat a layered rule whatever its specificity. Its swipe and removal rules are
    more specific (or come later), so they still apply. */

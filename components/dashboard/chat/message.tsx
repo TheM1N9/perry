@@ -16,6 +16,7 @@ import { useCopy } from "../common";
 import { AgentRows } from "./agents";
 import { AttachmentList, type Attachment } from "./attachments";
 import { Markdown } from "./markdown";
+import { MediaGroup, skipWhileAway } from "./message-media";
 import { QueueRemoveButton } from "./queue-remove-button";
 import { LiveWork, WorkSummary, type Turn } from "./work";
 import { WorkLogBlock, WorkLogRow } from "./work-log";
@@ -44,7 +45,8 @@ function CopyAction({ text }: { text: string }) {
 }
 
 /**
- * A saved reply stops being styled, laid out and painted once it has been scrolled out of view (content-visibility), so
+ * A saved reply stops being styled, laid out and painted once it has been scrolled out of view (content-visibility,
+ * skipWhileAway in message-media.tsx, which does the same for a picture or collage in a bubble of yours), so
  * a chat of hundreds of loaded messages costs a streamed tick or a resize only what is in view
  * (pingdotgg/t3code#42582). It is drawn in full first and given content-visibility only once out of view: Chrome lays
  * out an element that gets it at its placeholder height and leaves it unpainted for a frame, which on screen is a blank
@@ -52,19 +54,6 @@ function CopyAction({ text }: { text: string }) {
  * Only the reply's body, full width: the actions below it sit outside the row's box (-ml-2) and would be clipped, and a
  * bubble of yours is as wide as its words, which a skipped box has none of. The reply being written is never one.
  */
-let awayObserver: IntersectionObserver | undefined;
-function skipWhileAway(element: HTMLDivElement | null) {
-  if (!element || typeof IntersectionObserver === "undefined") return;
-  awayObserver ??= new IntersectionObserver((entries) => {
-    for (const entry of entries) {
-      if (entry.isIntersecting) continue;
-      (entry.target as HTMLElement).style.contentVisibility = "auto";
-      awayObserver!.unobserve(entry.target);
-    }
-  });
-  awayObserver.observe(element);
-  return () => awayObserver?.unobserve(element);
-}
 const REMEMBERED_HEIGHT = "[contain-intrinsic-height:auto_16rem]";
 
 /**
@@ -101,6 +90,7 @@ export const MessageRow = memo(function MessageRow({ message, work, agents, assi
   const saved = !message.pending;
   return (
     <Message id={message.attachmentKey ? `message-${message.attachmentKey}` : undefined} data-message-id={message.id} align={mine ? "end" : "start"} data-role={mine ? "user" : "assistant"}>
+      <MediaGroup>
       <MessageContent className="gap-1">
         <h3 className="sr-only">{mine ? "You said" : `${assistant} said`}</h3>
         {mine ? (
@@ -146,6 +136,7 @@ export const MessageRow = memo(function MessageRow({ message, work, agents, assi
           <ReactionBadges {...message.reactions} assistant={assistant} onChange={saved && onReact ? (emoji) => onReact(message, emoji) : undefined} />
         </MessageFooter>
       </MessageContent>
+      </MediaGroup>
     </Message>
   );
 });
@@ -195,6 +186,7 @@ export function PendingRow({ text, attachments, skills, delivery, replyingTo = f
   const waitingForNetwork = Boolean(failed?.retryable && failed.offline);
   return (
     <Message align="end" data-role="user" data-pending={failed ? "failed" : true}>
+      <MediaGroup>
       <MessageContent className="gap-1">
         <Bubble align="end" variant="muted" className={cn("max-w-[85%]", failed && "opacity-70")}>
           <BubbleContent className="rounded-3xl px-4 py-2.5 text-md [overflow-wrap:anywhere]">
@@ -213,6 +205,7 @@ export function PendingRow({ text, attachments, skills, delivery, replyingTo = f
           </div>
         ) : !replyingTo && <MessageDeliveryStatus delivery={delivery ?? { stage: "sending" }} />}
       </MessageContent>
+      </MediaGroup>
     </Message>
   );
 }
@@ -274,6 +267,7 @@ export function ReplyInProgress({ streaming, fullText = streaming, work, workFro
   }, [work, waitingForSlot, over, fullText, workFrom, agents, unresponsive, approving, since, before, engine, writing, busy, paused]);
   return (
     <div className="min-w-0 space-y-2" data-role="assistant" {...(unresponsive ? { "data-unresponsive": true } : writing ? { "data-streaming": true } : { "data-thinking": true })}>
+      <MediaGroup>
       {activity}
       {writing && (
         <div>
@@ -281,6 +275,7 @@ export function ReplyInProgress({ streaming, fullText = streaming, work, workFro
           {!busy && <span className="mt-1 inline-block h-4 w-1.5 animate-pulse rounded-sm bg-foreground/60 align-middle motion-reduce:animate-none" aria-hidden />}
         </div>
       )}
+      </MediaGroup>
     </div>
   );
 }

@@ -1,0 +1,228 @@
+{
+  "ranAt": "2026-12-18T11:05:10.866Z",
+  "checks": {
+    "sendMessages": true,
+    "perryReplies": true,
+    "desktop-light-collage": true,
+    "desktop-light-viewer-image": true,
+    "desktop-light-viewer-video": true,
+    "desktop-light-document": true,
+    "desktop-light-audio-and-pdf": true,
+    "desktop-light-files-panel": true,
+    "desktop-light-perry-markdown": true,
+    "desktop-light-perry-video-link": true,
+    "desktop-light-perry-attachments": true,
+    "desktop-light-perry-files": true,
+    "desktop-light-library-viewer": true,
+    "desktop-dark-collage": true,
+    "desktop-dark-viewer-image": true,
+    "desktop-dark-viewer-video": true,
+    "desktop-dark-document": true,
+    "desktop-dark-audio-and-pdf": true,
+    "desktop-dark-files-panel": true,
+    "desktop-dark-perry-markdown": true,
+    "desktop-dark-perry-video-link": true,
+    "desktop-dark-perry-attachments": true,
+    "desktop-dark-perry-files": true,
+    "desktop-dark-library-viewer": true,
+    "phone-light-collage": true,
+    "phone-light-viewer-image": true,
+    "phone-light-viewer-video": true,
+    "phone-light-document": true,
+    "phone-light-audio-and-pdf": true,
+    "phone-light-files-panel": true,
+    "phone-light-perry-markdown": true,
+    "phone-light-perry-video-link": true,
+    "phone-light-perry-attachments": true,
+    "phone-light-perry-files": true,
+    "phone-light-library-viewer": true,
+    "phone-dark-collage": true,
+    "phone-dark-viewer-image": true,
+    "phone-dark-viewer-video": true,
+    "phone-dark-document": true,
+    "phone-dark-audio-and-pdf": true,
+    "phone-dark-files-panel": true,
+    "phone-dark-perry-markdown": true,
+    "phone-dark-perry-video-link": true,
+    "phone-dark-perry-attachments": true,
+    "phone-dark-perry-files": true,
+    "phone-dark-library-viewer": true,
+    "noListenerOrDialogLeft": true
+  },
+  "notes": {
+    "desktop-light-collage": {
+      "tiles": 4,
+      "more": "+3"
+    },
+    "desktop-light-viewer-image": "1 / 7",
+    "desktop-light-viewer-video": {
+      "count": "6 / 7",
+      "name": "walkthrough.mp4",
+      "focus": "Preview harbour.jpg"
+    },
+    "desktop-light-files-panel": {
+      "count": "10 / 11",
+      "source": "Sent here · Trip"
+    },
+    "desktop-light-perry-markdown": {
+      "tiles": {
+        "tiles": 4,
+        "more": "+3"
+      },
+      "fetched": [],
+      "last": "7 / 7"
+    },
+    "desktop-light-perry-video-link": {
+      "count": "1 / 2",
+      "script": "2 / 2 script.md"
+    },
+    "desktop-light-perry-attachments": {
+      "first": "1 / 8",
+      "last": "8 / 8"
+    },
+    "desktop-light-perry-files": {
+      "pictures": 7,
+      "posters": 1,
+      "words": []
+    },
+    "desktop-light-library-viewer": "18 / 19",
+    "desktop-dark-collage": {
+      "tiles": 4,
+      "more": "+3"
+    },
+    "desktop-dark-viewer-image": "1 / 7",
+    "desktop-dark-viewer-video": {
+      "count": "6 / 7",
+      "name": "walkthrough.mp4",
+      "focus": "Preview harbour.jpg"
+    },
+    "desktop-dark-files-panel": {
+      "count": "10 / 11",
+      "source": "Sent here · Trip"
+    },
+    "desktop-dark-perry-markdown": {
+      "tiles": {
+        "tiles": 4,
+        "more": "+3"
+      },
+      "fetched": [],
+      "last": "7 / 7"
+    },
+    "desktop-dark-perry-video-link": {
+      "count": "1 / 2",
+      "script": "2 / 2 script.md"
+    },
+    "desktop-dark-perry-attachments": {
+      "first": "1 / 8",
+      "last": "8 / 8"
+    },
+    "desktop-dark-perry-files": {
+      "pictures": 7,
+      "posters": 1,
+      "words": []
+    },
+    "desktop-dark-library-viewer": "18 / 19",
+    "phone-light-collage": {
+      "tiles": 4,
+      "more": "+3"
+    },
+    "phone-light-viewer-image": "1 / 7",
+    "phone-light-viewer-video": {
+      "count": "6 / 7",
+      "name": "walkthrough.mp4",
+      "focus": "Preview harbour.jpg"
+    },
+    "phone-light-files-panel": {
+      "count": "10 / 11",
+      "source": "Sent here · Trip"
+    },
+    "phone-light-perry-markdown": {
+      "tiles": {
+        "tiles": 4,
+        "more": "+3"
+      },
+      "fetched": [],
+      "last": "7 / 7"
+    },
+    "phone-light-perry-video-link": {
+      "count": "1 / 2",
+      "script": "2 / 2 script.md"
+    },
+    "phone-light-perry-attachments": {
+      "first": "1 / 8",
+      "last": "8 / 8"
+    },
+    "phone-light-perry-files": {
+      "pictures": 7,
+      "posters": 1,
+      "words": []
+    },
+    "phone-light-library-viewer": "18 / 19",
+    "phone-dark-collage": {
+      "tiles": 4,
+      "more": "+3"
+    },
+    "phone-dark-viewer-image": "1 / 7",
+    "phone-dark-viewer-video": {
+      "count": "6 / 7",
+      "name": "walkthrough.mp4",
+      "focus": "Preview harbour.jpg"
+    },
+    "phone-dark-files-panel": {
+      "count": "10 / 11",
+      "source": "Sent here · Trip"
+    },
+    "phone-dark-perry-markdown": {
+      "tiles": {
+        "tiles": 4,
+        "more": "+3"
+      },
+      "fetched": [],
+      "last": "7 / 7"
+    },
+    "phone-dark-perry-video-link": {
+      "count": "1 / 2",
+      "script": "2 / 2 script.md"
+    },
+    "phone-dark-perry-attachments": {
+      "first": "1 / 8",
+      "last": "8 / 8"
+    },
+    "phone-dark-perry-files": {
+      "pictures": 7,
+      "posters": 1,
+      "words": []
+    },
+    "phone-dark-library-viewer": "18 / 19",
+    "noListenerOrDialogLeft": {
+      "firstOpenMs": {
+        "complete": 17,
+        "resources": ""
+      },
+      "openMsMedian": 5,
+      "openMsMax": 7,
+      "keydown": {
+        "before": 4,
+        "after": 4
+      },
+      "start": {
+        "heapMB": 13.18,
+        "nodes": 1160,
+        "listeners": 859,
+        "dialogs": 0
+      },
+      "mid": {
+        "heapMB": 14.14,
+        "nodes": 1365,
+        "listeners": 890,
+        "dialogs": 0
+      },
+      "end": {
+        "heapMB": 14.47,
+        "nodes": 1365,
+        "listeners": 890,
+        "dialogs": 0
+      }
+    }
+  }
+}

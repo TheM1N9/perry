@@ -20,6 +20,7 @@ import { Kbd } from "@/components/ui/kbd";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { AttachmentList } from "@/components/dashboard/chat/attachments";
+import { MediaGroup } from "@/components/dashboard/chat/message-media";
 import { Markdown } from "@/components/dashboard/chat/markdown";
 import { ReactionBadges } from "@/components/dashboard/chat/reactions";
 import { StatusIndicator } from "@/components/dashboard/status-indicator";
@@ -271,8 +272,10 @@ export function PetChat({ chatId, choosing = null, onChatId, draft, onDraft, ope
           </div>
         ) : (
           <div key={message.id} className="group/reply">
-            <Markdown text={message.text} openNote={open} />
-            <AttachmentList attachments={message.attachments.filter(file => file.screenshot)} />
+            <MediaGroup>
+              <Markdown text={message.text} openNote={open} />
+              <AttachmentList attachments={message.attachments.filter(file => file.screenshot)} />
+            </MediaGroup>
             <ReactionBadges {...message.reactions} assistant="Perry" />
             {!message.pending && chatId && (
               <PetTip label="Save as note">
