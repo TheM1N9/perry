@@ -220,8 +220,9 @@ export function useChatScroll(scope: string | null, ready = true, endMounted = t
     };
     const touchmove = (event: TouchEvent) => {
       const y = event.touches[0]?.clientY;
-      if (!following.current || touchY === undefined || y === undefined || y <= touchY) return;
-      touchY = undefined;
+      const last = touchY;
+      touchY = y;
+      if (!following.current || last === undefined || y === undefined || y <= last) return;
       readerInput();
     };
     const keydown = (event: KeyboardEvent) => {
