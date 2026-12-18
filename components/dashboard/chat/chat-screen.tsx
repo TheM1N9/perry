@@ -14,6 +14,7 @@ import {
   SquarePenIcon, Trash2Icon,
 } from "lucide-react";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
+import { flushSync } from "react-dom";
 import { toast } from "sonner";
 import { useAction, useConnection, useMutation, useOptionalQuery, usePaginatedQuery, useQuery, useConvex } from "@/client/react";
 import { BackendError, WriteOutcomeUnknownError } from "@/client/backend";
@@ -487,6 +488,15 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
     [conversation, hiddenRows, belowRows, savedRows]);
   /** The first message of the newest `below` saved rows: the window's `after`. */
   const firstOfLast = (below: number) => below > 0 ? conversation[savedRows - below]?.id : undefined;
+  // Rows past MAX_MOUNTED that have loaded go below the window by id once they are there, so a later rewind or new
+  // message does not move them (a count from the end would); a window whose first row below is gone (a rewind removed
+  // it) is back at the end.
+  useLayoutEffect(() => {
+    if (rowWindow.chat !== selectedId) return;
+    if ((rowWindow.rows > MAX_MOUNTED && fitting > MAX_MOUNTED) || (rowWindow.after !== undefined && afterIndex < 0)) {
+      setRowWindow({ chat: selectedId, rows: mountedRows, after: firstOfLast(belowRows) });
+    }
+  });
   /** Bring the newer rows below the window back, letting as many of its oldest go. */
   const showNewer = () => setRowWindow({ chat: selectedId, rows: mountedRows, after: firstOfLast(Math.max(0, belowRows - NEWER_STEP)) });
   /** A window holding row `index` of the conversation, with room around it. */
@@ -1291,7 +1301,7 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
           {selectedId && here.length > 0 && <Alert variant="quiet" className="mt-4" role="status">
             <AlertTitle>{here.length} {here.length === 1 ? "action needs" : "actions need"} your review</AlertTitle>
             <AlertDescription>Check the requested changes before allowing them.</AlertDescription>
-            <AlertAction><Button size="sm" variant="outline" nativeButton={false} render={<a href={`#approval-${here[0].id}`} />}>Review</Button></AlertAction>
+            <AlertAction><Button size="sm" variant="outline" nativeButton={false} render={<a href={`#approval-${here[0].id}`} onClick={() => { if (belowRows) flushSync(jumpToEnd); }} />}>Review</Button></AlertAction>
           </Alert>}
           {!embed && <HealthNotice className="mt-4" />}
           {noEngine && (

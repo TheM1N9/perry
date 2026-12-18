@@ -211,6 +211,19 @@ export function useChatScroll(scope: string | null, ready = true, endMounted = t
     // Down while following is where the chat is going anyway: it keeps following (at the end there is nothing to
     // scroll, so no scroll event would ever win it back).
     const wheel = (event: WheelEvent) => { if (!(following.current && event.deltaY > 0)) readerInput(); };
+    // A touch is reader input once the finger moves the page back up (downwards on the screen); a tap, or a swipe
+    // towards the end while following, leaves following on.
+    let touchY: number | undefined;
+    const touchstart = (event: TouchEvent) => {
+      touchY = event.touches[0]?.clientY;
+      if (!following.current) readerInput();
+    };
+    const touchmove = (event: TouchEvent) => {
+      const y = event.touches[0]?.clientY;
+      if (!following.current || touchY === undefined || y === undefined || y <= touchY) return;
+      touchY = undefined;
+      readerInput();
+    };
     const keydown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
       if (event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable]:not([contenteditable=false])")) return;
@@ -228,7 +241,8 @@ export function useChatScroll(scope: string | null, ready = true, endMounted = t
       if (event.target === element) readerInput(); // Native scrollbar drag/track.
     };
     element.addEventListener("wheel", wheel, { passive: true });
-    element.addEventListener("touchstart", readerInput, { passive: true });
+    element.addEventListener("touchstart", touchstart, { passive: true });
+    element.addEventListener("touchmove", touchmove, { passive: true });
     element.addEventListener("keydown", keydown);
     element.addEventListener("click", click, true);
     element.addEventListener("pointerdown", pointerdown);
@@ -238,7 +252,8 @@ export function useChatScroll(scope: string | null, ready = true, endMounted = t
     return () => {
       observer.disconnect();
       element.removeEventListener("wheel", wheel);
-      element.removeEventListener("touchstart", readerInput);
+      element.removeEventListener("touchstart", touchstart);
+      element.removeEventListener("touchmove", touchmove);
       element.removeEventListener("keydown", keydown);
       element.removeEventListener("click", click, true);
       element.removeEventListener("pointerdown", pointerdown);
