@@ -19,7 +19,9 @@ left out: `embed-stub.mjs` stands in for `server/embed-worker.mjs` with the same
 search by meaning still runs through the server's vector index and nothing is downloaded.
 
 The server is started as `perry run` starts it: `node <dashboard flags> next start`, with the flags and environment
-`perry run` gives it (`scripts/lib.ts`).
+`perry run` gives it (`scripts/lib.ts`), and without the owner's own services and model keys (`CONVEX*`, `TELEGRAM*`,
+`*_API_KEY`, `*_TOKEN` are blanked). Each result names the build it measured (`buildId`) and whether the checkout had
+uncommitted changes.
 
 ## What it measures
 
@@ -32,7 +34,8 @@ The server is started as `perry run` starts it: `node <dashboard flags> next sta
    `dashboard:getChatMessages` calls one after another (their latency p50/p99/max). RSS and RssAnon p50/p99/max, VmHWM
    (peak RSS since start), and the CPU-seconds the server spent.
 4. **Idle**, read once a second for `SLIM_IDLE_SECONDS` (600): the dashboard left open on `/chat`, as it is for days.
-   RSS, RssAnon and CPU % p50/p99/max, total CPU-seconds, each second's RSS (`series`), V8's heap at the end
+   RSS, RssAnon and CPU % p50/p99/max; the same from a minute in (`settledRssMB`; the first minute still holds what the
+   load left, until V8's memory reducer returns it), total CPU-seconds, each second's RSS (`series`), V8's heap at the end
    (`installation:memory`), `smaps_rollup`, the native libraries mapped, and the RSS of the whole process tree.
 5. **Start, warm**: the server stopped and started again on the same home, as after a restart.
 

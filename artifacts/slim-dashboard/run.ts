@@ -16,11 +16,11 @@ const argv = process.argv.slice(2);
 
 type Stats = { p50: number; p99: number; max: number };
 type Run = {
-  label: string; ranAt: string; commit: string; node: string; cores: number; loadAverage: string;
+  label: string; ranAt: string; commit: string; buildId: string; uncommitted: boolean; node: string; cores: number; loadAverage: string;
   config: { idleSeconds: number; chats: number; messagesPerChat: number; brainLines: number; libraryFiles: number };
   start: { firstResponseMs: number; firstDashboardMs: number; backendReadyMs: number | null; warm?: { firstResponseMs: number; firstDashboardMs: number; backendReadyMs: number | null } };
   load: { rssMB: Stats; anonMB: Stats; peakHwmMB: number; seconds: number; steps: Record<string, number>; cpuSeconds: number; apiMs: Stats };
-  idle: { rssMB: Stats; anonMB: Stats; cpuPercent: Stats; cpuSecondsTotal: number; samples: number; endHeapUsedMB: number | null; endHwmMB: number; series: { rssMB: number[]; anonMB: number[] } };
+  idle: { rssMB: Stats; anonMB: Stats; settledRssMB?: Stats; settledAnonMB?: Stats; cpuPercent: Stats; cpuSecondsTotal: number; samples: number; endHeapUsedMB: number | null; endHwmMB: number; series: { rssMB: number[]; anonMB: number[] } };
   tree: { pids: number; idleRssMB: Stats };
   rollup: Record<string, number>;
   natives: string[];
@@ -30,9 +30,12 @@ type Run = {
 
 if (argv[0] === "--compare") {
   const [a, b] = argv.slice(1, 3).map((label) => JSON.parse(readFileSync(join(RESULTS, `${label}.json`), "utf8")) as Run);
+  // From each second's reading, so results written before settledRssMB existed compare too.
+  const settled = (run: Run) => run.idle.settledRssMB ?? stats(run.idle.series.rssMB.slice(60));
   const delta = (x: number, y: number) => `${y - x >= 0 ? "+" : ""}${Math.round(((y - x) / (x || 1)) * 100)}%`;
   const rows: Array<[string, number, number]> = [
     ["Idle RSS p50 (MB)", a.idle.rssMB.p50, b.idle.rssMB.p50], ["Idle RSS p99 (MB)", a.idle.rssMB.p99, b.idle.rssMB.p99], ["Idle RSS max (MB)", a.idle.rssMB.max, b.idle.rssMB.max],
+    ["Idle from 60 s, RSS p99 (MB)", settled(a).p99, settled(b).p99], ["Idle from 60 s, RSS max (MB)", settled(a).max, settled(b).max],
     ["Idle RssAnon p50 (MB)", a.idle.anonMB.p50, b.idle.anonMB.p50], ["Idle RssAnon p99 (MB)", a.idle.anonMB.p99, b.idle.anonMB.p99], ["Idle RssAnon max (MB)", a.idle.anonMB.max, b.idle.anonMB.max],
     ["Idle CPU p50 (%)", a.idle.cpuPercent.p50, b.idle.cpuPercent.p50], ["Idle CPU p99 (%)", a.idle.cpuPercent.p99, b.idle.cpuPercent.p99], ["Idle CPU max (%)", a.idle.cpuPercent.max, b.idle.cpuPercent.max],
     ["Idle CPU-seconds in 10 min", a.idle.cpuSecondsTotal, b.idle.cpuSecondsTotal],
@@ -74,12 +77,12 @@ const descendants = (pid: number): number[] => {
   const kids = spawnSync("pgrep", ["-P", String(pid)], { encoding: "utf8" }).stdout.split("\n").filter(Boolean).map(Number);
   return kids.flatMap((kid) => [kid, ...descendants(kid)]);
 };
-const stats = (values: number[]): Stats => {
+function stats(values: number[]): Stats {
   const sorted = [...values].sort((x, y) => x - y);
   const at = (q: number) => sorted[Math.min(sorted.length - 1, Math.ceil(q * sorted.length) - 1)] ?? NaN;
   const round = (x: number) => Math.round(x * 10) / 10;
   return { p50: round(at(0.5)), p99: round(at(0.99)), max: round(sorted.at(-1) ?? NaN) };
-};
+}
 
 // The runner's world: only the fake Grok agent (as artifacts/render-census), no real engine, a home of its own.
 const world = mkdtempSync(join(tmpdir(), "slim-dashboard-world-"));
@@ -148,7 +151,9 @@ async function stopServer(started: Server) {
 const servers: Server[] = [];
 /** The harness's server environment: its PERRY_HOME, port, key and stand-ins, without starting its own server. */
 function envOf(): NodeJS.ProcessEnv {
-  return { PERRY_HOME: app.home, PERRY_PORT: new URL(BASE).port, DASHBOARD_KEY: KEY, PERRY_ENGINE: "grok", PERRY_WAKE_DISABLED: "1", TELEGRAM_BOT_TOKEN: "", COMPOSIO_API_KEY: "",
+  // The owner's own services and model keys left out, as the harness's own start leaves them (engine-acp/harness.ts).
+  const blank = Object.fromEntries(Object.keys(process.env).filter((name) => name.startsWith("CONVEX") || name.startsWith("TELEGRAM") || name === "ELECTRON_RUN_AS_NODE" || /_API_KEY$|_TOKEN$/.test(name)).map((name) => [name, ""]));
+  return { ...blank, OPENAI_API_KEY: "", ANTHROPIC_API_KEY: "", GEMINI_API_KEY: "", GOOGLE_API_KEY: "", GROQ_API_KEY: "", PERRY_HOME: app.home, PERRY_PORT: new URL(BASE).port, DASHBOARD_KEY: KEY, PERRY_ENGINE: "grok", PERRY_WAKE_DISABLED: "1", TELEGRAM_BOT_TOKEN: "", COMPOSIO_API_KEY: "",
     PERRY_EMBED_WORKER: join(REPO, "artifacts", "slim-dashboard", "embed-stub.mjs"), NODE_OPTIONS: "",
     // SLIM_SERVER_<NAME>=value sets <NAME> for the server alone, for trying a variant (SLIM_SERVER_MALLOC_ARENA_MAX=2).
     ...Object.fromEntries(Object.entries(process.env).filter(([name]) => name.startsWith("SLIM_SERVER_")).map(([name, value]) => [name.slice(12), value])) };
@@ -262,6 +267,7 @@ try {
   const natives = [...new Set(readFileSync(`/proc/${pid}/maps`, "utf8").split("\n").map((line) => line.split(/\s+/)[5] ?? "").filter((path) => /\.node$|node_modules.*\.so/.test(path)).map((path) => path.replace(REPO, ".")))].sort();
 
   const endHwm = read(pid).hwm;
+  const treePids = 1 + descendants(pid).length;
   // 5. Start again on the same home, as after a restart: warm compile cache, the data already there.
   browser?.close();
   browser = undefined;
@@ -272,6 +278,9 @@ try {
 
   const run: Run = {
     label: LABEL, ranAt: new Date().toISOString(), commit: spawnSync("git", ["rev-parse", "--short", "HEAD"], { cwd: REPO, encoding: "utf8" }).stdout.trim(),
+    // The build measured, which need not be HEAD's: a run of an older build swapped into .next, or uncommitted changes.
+    buildId: readFileSync(join(REPO, ".next", "BUILD_ID"), "utf8").trim(),
+    uncommitted: spawnSync("git", ["status", "--porcelain", "--untracked-files=no"], { cwd: REPO, encoding: "utf8" }).stdout.trim() !== "",
     node: spawnSync(NODE, ["--version"], { encoding: "utf8" }).stdout.trim(), cores: Number(spawnSync("nproc", { encoding: "utf8" }).stdout.trim()), loadAverage: readFileSync("/proc/loadavg", "utf8").split(" ").slice(0, 3).join(" "),
     config: { idleSeconds: IDLE_SECONDS, chats: CHATS, messagesPerChat: MESSAGES, brainLines: BRAIN_LINES, libraryFiles: LIBRARY_FILES },
     start: { firstResponseMs, firstDashboardMs, backendReadyMs, warm: { firstResponseMs: warm.firstResponseMs, firstDashboardMs: warm.firstDashboardMs, backendReadyMs: warm.backendReadyMs } },
@@ -279,12 +288,14 @@ try {
       cpuSeconds: Math.round(((loadSamples.at(-1)!.cpuTicks - loadSamples[0]!.cpuTicks) / TICK) * 100) / 100, apiMs: stats(latencies) },
     idle: {
       rssMB: stats(idleSamples.map((s) => s.rss / 1024)), anonMB: stats(idleSamples.map((s) => s.anon / 1024)), cpuPercent: stats(cpu),
+      // The same from a minute in: the whole window holds what the load left until V8's memory reducer returns it.
+      settledRssMB: stats(idleSamples.slice(60).map((s) => s.rss / 1024)), settledAnonMB: stats(idleSamples.slice(60).map((s) => s.anon / 1024)),
       cpuSecondsTotal: Math.round(((idleSamples.at(-1)!.cpuTicks - idleSamples[0]!.cpuTicks) / TICK) * 100) / 100, samples: idleSamples.length,
       endHeapUsedMB: heap?.heapUsed ? MB(heap.heapUsed / 1024) : null, endHwmMB: MB(endHwm),
       // One reading a second, to see when memory comes back (or does not).
       series: { rssMB: idleSamples.map((s) => MB(s.rss)), anonMB: idleSamples.map((s) => MB(s.anon)) },
     },
-    tree: { pids: 1 + descendants(pid).length, idleRssMB: stats(treeSamples.map((kb) => kb / 1024)) },
+    tree: { pids: treePids, idleRssMB: stats(treeSamples.map((kb) => kb / 1024)) },
     rollup, natives,
   };
   writeFileSync(join(RESULTS, `${LABEL}.json`), `${JSON.stringify(run, null, 2)}\n`);
