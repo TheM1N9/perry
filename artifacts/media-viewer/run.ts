@@ -214,7 +214,7 @@ try {
     });
     else { await press("Escape"); await sleep(400); }
     await step(`${label}-document`, async () => {
-      await click('button[aria-label="Preview project-files.zip"]');
+      await click('a[aria-label="Preview project-files.zip"]');
       await until(() => js<boolean>(BEFORE ? `Boolean(document.querySelector('[data-slot="dialog-content"]'))` : `Boolean(document.querySelector('[data-preview-none] a[download]'))`), "the download card", 10);
       await shot(`${label}-4-document`);
       await press("Escape");
@@ -224,7 +224,7 @@ try {
     await step(`${label}-audio-and-pdf`, async () => {
       await reveal(`document.querySelector('[data-media-player="audio"]')`);
       await shot(`${label}-4b-audio-pdf-inline`);
-      await click('button[aria-label="Preview report.pdf"]');
+      await click('a[aria-label="Preview report.pdf"]');
       await until(() => js<boolean>(`Boolean(document.querySelector('[data-media-viewer] iframe'))`), "the PDF", 10);
       await sleep(800);
       await shot(`${label}-4c-viewer-pdf`);

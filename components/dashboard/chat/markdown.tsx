@@ -17,7 +17,7 @@ import { growMarkdownBlocks, type BlockCache } from "./markdown-blocks";
 import { pictureSite, WebPicture } from "./web-picture";
 import { mediaRuns, runPieces, textOf as hastText, type HastNode } from "./media-runs";
 import { chatMedia, Chip, InMediaGroup, isAudio, isPicture, isVideo, mediaKey, Tiles, useMedia, type ChatMedia } from "./message-media";
-import { FileTypeIcon } from "@/components/ui/file-preview";
+import { FileTypeIcon } from "@/components/ui/file-type-icon";
 import { AudioPlayer } from "@/components/ui/media-player";
 
 /** The text of a React node tree, for copying a code block. */

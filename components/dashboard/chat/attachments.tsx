@@ -7,7 +7,7 @@ import { api } from "@/convex/_generated/api";
 import type { ChatMessage } from "@/convex/dashboard";
 import { useMutation } from "@/client/react";
 import { useDashboardKey } from "@/lib/session";
-import { FileTypeIcon } from "@/components/ui/file-preview";
+import { FileTypeIcon } from "@/components/ui/file-type-icon";
 import { bytes, errorText } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";

@@ -4,7 +4,7 @@ import { DownloadIcon, PlayIcon } from "lucide-react";
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { previewOf } from "@/convex/lib/library";
 import { cn } from "@/lib/utils";
-import { FileTypeIcon } from "@/components/ui/file-preview";
+import { FileTypeIcon } from "@/components/ui/file-type-icon";
 import { clock } from "@/components/ui/media-player";
 import { MediaViewer, type ViewerItem } from "@/components/ui/media-viewer";
 
@@ -30,7 +30,7 @@ export const downloadUrl = (url: string) => url.startsWith("/api/media/") ? `${u
 export function chatMedia(file: { url: string; name: string; contentType: string; caption?: ReactNode }): ChatMedia {
   const preview = previewOf(file.contentType, file.name);
   const base = mediaKey(file.url);
-  const inline = preview === "image" || preview === "video" || preview === "audio" || !base.startsWith("/api/media/") ? base : `${base}?preview=1`;
+  const inline = preview === "image" || preview === "video" || preview === "audio" || !base.startsWith("/api/media/") ? base : `${base}?preview`;
   return { key: base, name: file.name, url: base.startsWith("/api/media/") ? inline : file.url, download: downloadUrl(base), preview, contentType: file.contentType, caption: file.caption };
 }
 
@@ -197,11 +197,13 @@ export function Tiles({ items, onOpen }: { items: ChatMedia[]; onOpen: (key: str
 export function Chip({ item, onOpen }: { item: ChatMedia; onOpen: (key: string) => void }) {
   return (
     <div className="group/tile relative max-w-64 min-w-0">
-      <button type="button" onClick={() => onOpen(item.key)} aria-label={`Preview ${item.name}`} title={item.name}
-        className="flex h-10 w-full cursor-pointer items-center gap-2 rounded-lg bg-muted pr-3 pl-2.5 text-sm transition-colors duration-fast outline-none hover:bg-muted/70 focus-visible:ring-2 focus-visible:ring-ring">
+      {/* A link, so it can be copied or opened in a new tab; a plain click opens the viewer. */}
+      <a href={item.url} aria-label={`Preview ${item.name}`} title={item.name}
+        onClick={(event) => { if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); onOpen(item.key); }}
+        className="flex h-10 w-full cursor-pointer items-center gap-2 rounded-lg bg-muted pr-3 pl-2.5 text-sm font-normal text-foreground no-underline transition-colors duration-fast outline-none hover:bg-muted/70 focus-visible:ring-2 focus-visible:ring-ring">
         <FileTypeIcon name={item.name} contentType={item.contentType} className="size-4 shrink-0 text-muted-foreground" />
         <span className="truncate">{item.name}</span>
-      </button>
+      </a>
       <HoverDownload item={item} className="top-1.5 right-1.5 rounded-md bg-muted text-muted-foreground hover:text-foreground" />
     </div>
   );

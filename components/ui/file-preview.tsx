@@ -1,9 +1,6 @@
 "use client";
 
-import {
-  DownloadIcon, FileArchiveIcon, FileAudioIcon, FileCodeIcon, FileIcon, FileImageIcon, FileSpreadsheetIcon, FileTextIcon, FileVideoIcon,
-  FileXIcon, RotateCwIcon,
-} from "lucide-react";
+import { DownloadIcon, FileXIcon, RotateCwIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { pinchZoomImage } from "@/lib/pinch";
 import type { previewOf } from "@/convex/lib/library";
@@ -11,6 +8,7 @@ import { bytes } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { LazyMarkdown, loadMarkdown, MarkdownLoading } from "@/components/dashboard/chat/lazy-markdown";
 import { Button } from "./button";
+import { FileTypeIcon } from "./file-type-icon";
 import { AudioPlayer, VideoPlayer } from "./media-player";
 
 const TEXT_LIMIT = 200_000;
@@ -28,23 +26,6 @@ export type Previewable = {
   /** Registered, but its file is gone or unreadable. */
   unavailable?: boolean;
 };
-
-const ARCHIVE = /\.(zip|tar|gz|tgz|bz2|xz|7z|rar)$/i;
-const SHEET = /\.(csv|tsv|xlsx?|numbers|ods)$/i;
-const CODE = /\.(m?[jt]sx?|py|rb|go|rs|java|c|cpp|h|swift|kt|sh|json|ya?ml|toml|html?|css|sql)$/i;
-
-/** The icon for a kind of file, from its type and name. */
-export function FileTypeIcon({ name, contentType = "", className }: { name: string; contentType?: string; className?: string }) {
-  const Icon = contentType.startsWith("image/") ? FileImageIcon
-    : contentType.startsWith("video/") ? FileVideoIcon
-    : contentType.startsWith("audio/") ? FileAudioIcon
-    : ARCHIVE.test(name) || /zip|compressed|x-tar/.test(contentType) ? FileArchiveIcon
-    : SHEET.test(name) ? FileSpreadsheetIcon
-    : CODE.test(name) ? FileCodeIcon
-    : contentType.startsWith("text/") || contentType === "application/pdf" || /\.(md|txt|pdf|docx?|rtf|pages|odt)$/i.test(name) ? FileTextIcon
-    : FileIcon;
-  return <Icon className={className} aria-hidden />;
-}
 
 /** An image a pinch (or Ctrl and the wheel) enlarges in place; a double click returns it. */
 function ZoomableImage({ src, name, tall }: { src: string; name: string; tall: string }) {

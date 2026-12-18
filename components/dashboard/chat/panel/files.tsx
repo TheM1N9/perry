@@ -19,7 +19,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { clock } from "@/components/ui/media-player";
-import { FileTypeIcon } from "@/components/ui/file-preview";
+import { FileTypeIcon } from "@/components/ui/file-type-icon";
 import { MediaViewer, type ViewerItem } from "@/components/ui/media-viewer";
 import { useFilePrefs } from "./store";
 import { boardLink } from "@/lib/board-links";
