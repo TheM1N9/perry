@@ -26,6 +26,16 @@ The dashboard and the pet stay open for days.
 - Anything kept mounted offscreen must stay small, since it still re-renders on every update.
 - A leak that only shows after an hour is a bug like any other.
 
+## Performance
+
+Perry runs for days on laptops, phones and small servers. Everything built for it is optimized for time, memory, CPU and battery; a feature that works but is slow or heavy isn't done.
+
+- Measure tails, not averages: report p50, p99 and max. Count the cases that never finish.
+- Prefer events to polling. Nothing should wake up or use CPU while Perry is idle.
+- Load lazily: heavy libraries, models and views load on first use and unload when idle.
+- Bound everything: caps on caches, lists, queries, mounted rows, logs and retries.
+- Every PR states its memory, CPU and time impact, measured before and after.
+
 ## Branches: qa, then main
 
 - Open every pull request against `qa` (`gh pr create --base qa`), never against `main`.

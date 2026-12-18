@@ -1,0 +1,686 @@
+{
+  "label": "after-2",
+  "ranAt": "2026-12-18T09:41:21.446Z",
+  "commit": "19c5d000",
+  "settleS": 150,
+  "idleS": 90,
+  "pet": true,
+  "loadAverage": {
+    "start": [
+      3,
+      9.44,
+      36.21
+    ],
+    "end": [
+      4.31,
+      8.08,
+      32.99
+    ]
+  },
+  "cpuByGroup": {
+    "server": {
+      "meanPct": 0.24,
+      "p50": 0,
+      "p95": 1,
+      "p99": 8,
+      "max": 8
+    },
+    "runner": {
+      "meanPct": 0.04,
+      "p50": 0,
+      "p95": 0,
+      "p99": 1,
+      "max": 1
+    },
+    "pet": {
+      "meanPct": 2.01,
+      "p50": 1,
+      "p95": 13,
+      "p99": 15,
+      "max": 15
+    }
+  },
+  "processes": [
+    {
+      "kind": "next-server",
+      "pid": 43207,
+      "cpuPct": 0.24,
+      "idleWakeupsPerS": 0.41,
+      "rssMb": 111.1,
+      "footprintMb": 112
+    },
+    {
+      "kind": "runner",
+      "pid": 43251,
+      "cpuPct": 0.04,
+      "idleWakeupsPerS": 0.06,
+      "rssMb": 57.4,
+      "footprintMb": 50
+    },
+    {
+      "kind": "pet:main",
+      "pid": 43271,
+      "cpuPct": 0,
+      "idleWakeupsPerS": 0,
+      "rssMb": 29.5,
+      "footprintMb": 13
+    },
+    {
+      "kind": "pet:main",
+      "pid": 43299,
+      "cpuPct": 0.74,
+      "idleWakeupsPerS": 0.59,
+      "rssMb": 138,
+      "footprintMb": 45
+    },
+    {
+      "kind": "pet:gpu",
+      "pid": 43304,
+      "cpuPct": 0.04,
+      "idleWakeupsPerS": 0.14,
+      "rssMb": 64.9,
+      "footprintMb": 27
+    },
+    {
+      "kind": "pet:utility(network.mojom.NetworkService)",
+      "pid": 43305,
+      "cpuPct": 0.01,
+      "idleWakeupsPerS": 0.02,
+      "rssMb": 40.4,
+      "footprintMb": 8.6103515625
+    },
+    {
+      "kind": "pet:renderer",
+      "pid": 43318,
+      "cpuPct": 0.04,
+      "idleWakeupsPerS": 0,
+      "rssMb": 106.9,
+      "footprintMb": 44
+    }
+  ],
+  "endedDuringWindow": [],
+  "totals": {
+    "cpuPct": 2.29,
+    "footprintMb": 299.6
+  },
+  "spawnedDuringWindow": {
+    "osascript -l JavaScript": 9
+  },
+  "perSecond": [
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 2
+    },
+    {
+      "server": 1,
+      "runner": 0,
+      "pet": 1
+    },
+    {
+      "server": 8,
+      "runner": 1,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 13
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 1
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 1
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 1
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 1
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 2
+    },
+    {
+      "server": 1,
+      "runner": 0,
+      "pet": 1
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 12
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 1
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 3
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 1
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 1
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 1
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 2
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 1
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 8
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 4
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 1,
+      "runner": 0,
+      "pet": 2
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 1,
+      "pet": 1
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 3,
+      "runner": 0,
+      "pet": 1
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 1
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 10
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 4
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 5
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 1,
+      "runner": 0,
+      "pet": 4
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 2
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 1
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 2
+    },
+    {
+      "server": 1,
+      "runner": 0,
+      "pet": 1
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 1
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 15
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 1
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 1
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 1
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 1
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 1
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 13
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 1
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 1,
+      "runner": 1,
+      "pet": 1
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 1
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 3,
+      "runner": 1,
+      "pet": 2
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 1
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 1
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 13
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 1
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 1
+    },
+    {
+      "server": 1,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 13
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 1
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 3
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 14
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 1,
+      "runner": 0,
+      "pet": 2
+    }
+  ],
+  "changeStream": {
+    "eventsPerMin": 2.7,
+    "byTable": {
+      "runners": 3,
+      "petPresence": 1
+    }
+  },
+  "embedWorker": [
+    {
+      "s": 11,
+      "running": true,
+      "footprintMb": 1451
+    },
+    {
+      "s": 21,
+      "running": true,
+      "footprintMb": 1451
+    },
+    {
+      "s": 31,
+      "running": true,
+      "footprintMb": 1451
+    },
+    {
+      "s": 41,
+      "running": true,
+      "footprintMb": 1451
+    },
+    {
+      "s": 51,
+      "running": true,
+      "footprintMb": 1451
+    },
+    {
+      "s": 61,
+      "running": true,
+      "footprintMb": 1451
+    },
+    {
+      "s": 71,
+      "running": false
+    },
+    {
+      "s": 81,
+      "running": false
+    },
+    {
+      "s": 91,
+      "running": false
+    },
+    {
+      "s": 101,
+      "running": false
+    },
+    {
+      "s": 111,
+      "running": false
+    },
+    {
+      "s": 121,
+      "running": false
+    },
+    {
+      "s": 131,
+      "running": false
+    },
+    {
+      "s": 141,
+      "running": false
+    },
+    {
+      "s": 152,
+      "running": false
+    },
+    {
+      "s": 162,
+      "running": false
+    },
+    {
+      "s": 172,
+      "running": false
+    },
+    {
+      "s": 182,
+      "running": false
+    },
+    {
+      "s": 192,
+      "running": false
+    },
+    {
+      "s": 202,
+      "running": false
+    },
+    {
+      "s": 212,
+      "running": false
+    },
+    {
+      "s": 222,
+      "running": false
+    },
+    {
+      "s": 233,
+      "running": false
+    },
+    {
+      "s": 244,
+      "running": false
+    },
+    {
+      "s": 254,
+      "running": false
+    },
+    {
+      "s": 264,
+      "running": false
+    },
+    {
+      "s": 274,
+      "running": false
+    },
+    {
+      "s": 284,
+      "running": false
+    },
+    {
+      "s": 294,
+      "running": false
+    },
+    {
+      "s": 304,
+      "running": false
+    }
+  ]
+}

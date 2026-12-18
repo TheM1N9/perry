@@ -4,7 +4,7 @@
  * has no viewer to hand a file to.
  */
 export type Server = { url: string; key: string };
-export type FileRef = { id: string; name: string; contentType: string };
+export type FileRef = { id: string; name: string; contentType: string; url?: string };
 
 /** The object URLs kept: the newest this many. */
 const MAX_FILES = 12;
@@ -28,7 +28,7 @@ export function keptFile(id: string): string | null {
 export async function fetchFile(server: Server, file: FileRef, signal: AbortSignal): Promise<string> {
   const have = kept.get(file.id);
   if (have) return have;
-  const response = await fetch(fileUrl(server, file.id, true), { headers: { authorization: `Bearer ${server.key}` }, signal });
+  const response = await fetch(file.url ?? fileUrl(server, file.id, true), { headers: { authorization: `Bearer ${server.key}` }, signal });
   if (!response.ok) throw new Error((await response.text().catch(() => "")) || `Perry answered ${response.status}.`);
   const blob = await response.blob();
   signal.throwIfAborted();

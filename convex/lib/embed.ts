@@ -61,11 +61,12 @@ box.__perryEmbedders ??= new Map();
 box.__perryEmbeddersReady ??= new Set();
 
 /**
- * How long the model's process is kept after it was last asked anything (issue #401). It holds ONNX Runtime and
- * the model, over a GB once it has embedded, which only ending it gives back; it starts again in a few seconds,
- * which the next search waits for (readyWithin).
+ * How long the model's process is kept after it was last asked anything (issues #401, #734). It holds ONNX Runtime and
+ * the model, over a GB once it has embedded, which only ending it gives back; it starts again in a second or two,
+ * which the next search waits for (readyWithin). A chat's turns and a run of embedding ask it again well within a
+ * minute; an idle Perry holds none of it. PERRY_EMBED_IDLE_MS sets another time.
  */
-const IDLE_MS = Number(process.env.PERRY_EMBED_IDLE_MS) || 10 * 60_000;
+const IDLE_MS = Number(process.env.PERRY_EMBED_IDLE_MS) || 60_000;
 
 /** The model's process (server/embed-worker.mjs), started if it is not running. */
 function worker(): Worker {

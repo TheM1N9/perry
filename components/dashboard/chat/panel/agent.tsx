@@ -28,7 +28,7 @@ import { AnswerButton, NeedQuestion, useAnswers, useCarryOut } from "../../scree
 import { TaskDependenciesDialog } from "../../screens/work-forms";
 import { StatusMark, type Tone } from "../../status-indicator";
 import { TaskSteering } from "../../task-steering";
-import { AgentLink, AgentRows, agentsForWork, OpenAgent, taskTab } from "../agents";
+import { AgentLink, agentsForWork, OpenAgent, taskTab } from "../agents";
 import { InteractiveAnswer } from "../interactive-answer";
 import { LiveReply } from "../live-reply";
 import { ChatFiles, Markdown } from "../markdown";
@@ -186,7 +186,7 @@ function TaskChat({ chat, view: { thread, task }, messages: unsorted, approving,
     const work = workOf.get(message.id);
     // Steps from before an update the agent took in stay above it; the rest go on below.
     const before = live && liveWork && message.steer && message.steer.status !== "late" && liveWork.runIds.includes(message.steer.runId)
-      ? <RunSteps runIds={liveWork.runIds} live held={approving} unresponsive={unresponsive} from={from} before={message.createdAt} /> : null;
+      ? <RunSteps runIds={liveWork.runIds} live held={approving} unresponsive={unresponsive} from={from} before={message.createdAt} agents={agentsForWork(agents, liveWork)} /> : null;
     if (before) from = message.createdAt;
     const written = message.role === "assistant" ? artifacts.filter((item) => !shown.has(item.id) && (item.runId === message.runId || work?.runIds.includes(item.runId))) : [];
     for (const item of written) shown.add(item.id);
@@ -205,7 +205,7 @@ function TaskChat({ chat, view: { thread, task }, messages: unsorted, approving,
     {live && <LiveReply conversationId={chat} onContentChange={onContentChange} work={liveWork} workFrom={from} agents={agentsForWork(agents, liveWork)} approving={approving} unresponsive={unresponsive}
       waitingForSlot={waitingForSlot} since={since} />}
     {messages.filter(next).map(row)}
-    {!live && failedWork && (failedWork.stepCount > 0 || agentsForWork(agents, failedWork)) && <WorkSummary work={failedWork} state="failed"><AgentRows agents={agentsForWork(agents, failedWork) ?? []} /></WorkSummary>}
+    {!live && failedWork && (failedWork.stepCount > 0 || agentsForWork(agents, failedWork)) && <WorkSummary work={failedWork} state="failed" agents={agentsForWork(agents, failedWork)} />}
     {artifacts.filter((item) => !shown.has(item.id) && (liveWork?.runIds.includes(item.runId) || failedWork?.runIds.includes(item.runId))).map((item) => <InteractiveAnswer key={item.id} artifact={item} />)}
   </>;
 }

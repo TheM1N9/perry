@@ -1,13 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { createContext, useContext, useId, useMemo, type ComponentProps } from "react";
+import { createContext, memo, useContext, useMemo, type ComponentProps } from "react";
 import { BotIcon, ChevronRightIcon } from "lucide-react";
 import { useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { ChatAgent, ChatSummary } from "@/convex/dashboard";
-import { tickText } from "@/lib/format";
+import { tick, tickText } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import { boardLink } from "@/lib/board-links";
 import { useSession } from "@/lib/session";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -15,8 +16,7 @@ import { ENGINE_LABELS } from "@/convex/lib/engines";
 import { ProviderIcon } from "../provider-icon";
 import { took, type Turn } from "./work";
 import { PlanChecklist } from "./plan";
-import { markdownPlainText } from "./timeline-minimap.logic";
-import { StatusMark, type Tone } from "../status-indicator";
+import type { Tone } from "../status-indicator";
 import { loadAgentSurface } from "./panel/lazy-agent";
 import type { AgentTab } from "./panel/store";
 
@@ -39,7 +39,8 @@ export function AgentLink({ tab, ...props }: { tab: AgentTab } & ComponentProps<
   }} />;
 }
 
-const STATUS = { queued: "Queued", running: "Working", blocked: "Needs you", done: "Completed", failed: "Failed", cancelled: "Stopped" };
+/** Each state's word. "lost": a worker that ended without saying how (shown as failed). */
+const STATUS: Record<string, string> = { queued: "Queued", running: "Working", blocked: "Needs you", done: "Completed", failed: "Failed", cancelled: "Stopped", lost: "Lost" };
 
 const isActive = (agent: ChatAgent) => agent.execution?.active ?? (agent.status === "running" || agent.status === "queued");
 
@@ -60,43 +61,65 @@ export function AgentStatus({ agent }: { agent?: ChatSummary["agent"] }) {
 }
 
 /** The label's look for an agent's state: working while it runs or waits its turn. */
-function agentTone(status: ChatAgent["status"], active: boolean): Tone {
-  return active ? "working" : status === "blocked" ? "needs-you" : status === "failed" ? "failed" : status === "done" ? "done" : status === "cancelled" ? "stopped"
-    : "working";
+function agentTone(status: string, active: boolean): Tone {
+  return active ? "working" : status === "blocked" ? "needs-you" : status === "failed" || status === "lost" ? "failed" : status === "done" ? "done"
+    : status === "cancelled" ? "stopped" : "working";
 }
 
-/** What an agent last said, for its row's one line: plain words, its code blocks and tables left out. The line holds little, so only the start is read. */
-const lastWords = (markdown: string) => markdownPlainText(markdown.slice(0, 2000).replace(/\r\n?/g, "\n")
-  .replace(/^[ \t]*(`{3,}|~{3,})[\s\S]*?(?:^[ \t]*\1.*$|$(?![\s\S]))/gm, "")
-  // A row with a bar, the dashes under it, and the rows that follow.
-  .replace(/^[^\n|]*\|.*\n[ \t]*[|:-][ \t|:-]*$(?:\n[^\n|]*\|.*)*/gm, ""));
+/** The dot on an agent's avatar, in its state's colour; the word beside it says the same, so colour is never alone. */
+const DOT: Record<Tone, string> = {
+  working: "bg-sky-500 motion-safe:animate-pulse", "needs-you": "bg-amber-500", failed: "bg-destructive", done: "bg-success/70", stopped: "bg-muted-foreground/60",
+};
 
-export function AgentRow({ agent }: { agent: ChatAgent }) {
-  const description = useId();
+/** How long, as a screen reader says it: "50 seconds", "1 minute 5 seconds". */
+function spokenTook(ms: number): string {
+  const seconds = Math.round(ms / 1000);
+  const unit = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
+  if (seconds < 60) return unit(seconds, "second");
+  return `${unit(Math.floor(seconds / 60), "minute")}${seconds % 60 ? ` ${unit(seconds % 60, "second")}` : ""}`;
+}
+
+/**
+ * An agent the chat started, as T3 Code shows one: its engine's mark with a dot for its state, its title, its state in a
+ * word, and how long it has run. The whole row opens it (AgentLink); what it said and its steps are there, not here.
+ * The time and the spoken label are written by the shared second (lib/format.ts, tick), so a running row never renders.
+ */
+export const AgentRow = memo(function AgentRow({ agent }: { agent: ChatAgent }) {
   const active = isActive(agent);
-  const label = agent.execution?.label ?? STATUS[agent.status];
-  const said = useMemo(() => agent.text && lastWords(agent.text), [agent.text]);
+  const label = agent.execution?.label ?? STATUS[agent.status] ?? agent.status;
+  const word = label === "Working" ? "Running" : label;
+  const tone = agentTone(agent.status, active);
   const finishedAt = agent.execution ? agent.execution.finishedAt : agent.finishedAt;
+  const timeless = Boolean(agent.execution && !active && finishedAt === undefined);
+  const engine = agent.engine ? ENGINE_LABELS[agent.engine] : undefined;
   const href = agent.conversationId ? `/chat/${agent.conversationId}` : boardLink({ channel: "tasks", thread: `task:${agent.id}` });
-  const content = <>
-    <span className="grid size-8 shrink-0 place-items-center rounded-full border border-border/60">
-      <ProviderIcon engine={agent.engine} aria-label={agent.engine ? ENGINE_LABELS[agent.engine] : "Agent"} role="img" />
-    </span>
-    {/* Its state as an icon and a word, as the sidebar labels chats, then what it last said. */}
-    <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{agent.title}</span>
-      <span id={description} className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-        <StatusMark tone={agentTone(agent.status, active)} data-agent-label>{label}</StatusMark>
-        {said && <span className="min-w-0 truncate">{said}</span>}
-      </span></span>
-    <span className="nums w-14 shrink-0 text-right text-xs text-muted-foreground" aria-hidden
-      ref={tickText((now) => agent.execution && !active && finishedAt === undefined ? "—" : took(Math.max(0, (finishedAt ?? now) - agent.startedAt)), active)} />
-    <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-  </>;
-  const className = "flex min-h-16 min-w-0 touch-manipulation items-center gap-3 rounded-lg px-2 py-2 outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring";
-  const row = <AgentLink tab={agentTab(agent)} href={href} className={className} data-agent={agent.id} data-agent-status={agent.status} data-agent-active={active}
-    aria-label={`Open ${agent.engine ? `${ENGINE_LABELS[agent.engine]} ` : ""}agent: ${agent.title}. ${label}`} aria-describedby={description}>{content}</AgentLink>;
-  return <div>{row}{agent.plan && agent.plan.length > 0 && <PlanChecklist steps={agent.plan} active={active || agent.status === "blocked"} running={active} className="ml-11" />}</div>;
-}
+  const name = `Open ${engine ? `${engine} ` : ""}agent: ${agent.title}, ${word.toLocaleLowerCase()}`;
+  const elapsed = (now: number) => Math.max(0, (finishedAt ?? now) - agent.startedAt);
+  const time = timeless ? undefined : tick<HTMLSpanElement>((node, now) => {
+    const text = took(elapsed(now));
+    if (node.textContent !== text) node.textContent = text;
+    const link = node.closest("a");
+    const spoken = `${name}, ${spokenTook(elapsed(now))}`;
+    if (link && link.getAttribute("aria-label") !== spoken) link.setAttribute("aria-label", spoken);
+  }, active);
+  return <div className="min-w-0" data-agent-row>
+    <AgentLink tab={agentTab(agent)} href={href} aria-label={name} data-agent={agent.id} data-agent-status={agent.status} data-agent-active={active}
+      className="group/agent flex min-h-14 min-w-0 touch-manipulation items-center gap-3 rounded-lg px-2 py-2 outline-none transition-colors duration-150 hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none">
+      <span className="relative grid size-9 shrink-0 place-items-center rounded-full border border-border/60 bg-muted/40">
+        <ProviderIcon engine={agent.engine} aria-hidden />
+        <span className={cn("absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full ring-2 ring-background", DOT[tone])} data-agent-dot={tone} aria-hidden />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm font-medium">{agent.title}</span>
+        <span className="block truncate text-xs text-muted-foreground" data-agent-label>{word}</span>
+      </span>
+      {time && <span className="nums shrink-0 text-xs text-muted-foreground" aria-hidden ref={time} />}
+      <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground transition-transform duration-150 group-hover/agent:translate-x-0.5 motion-reduce:transition-none" aria-hidden />
+    </AgentLink>
+    {/* A plan only while it is being worked through: done, its checklist is in the panel the row opens. */}
+    {agent.plan && agent.plan.length > 0 && (active || agent.status === "blocked") && <PlanChecklist steps={agent.plan} active running={active} className="ml-14" />}
+  </div>;
+});
 
 export function AgentRows({ agents }: { agents: ChatAgent[] }) {
   if (!agents.length) return null;

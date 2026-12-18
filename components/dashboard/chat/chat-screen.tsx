@@ -2,7 +2,7 @@
 
 import { randomUUID } from "@/lib/uuid";
 
-import { AgentRows, AgentStatus, agentsForWork, OpenAgent } from "./agents";
+import { AgentStatus, agentsForWork, OpenAgent } from "./agents";
 import { TurnError } from "./turn-error";
 import { NativeQuestions } from "./questions";
 
@@ -13,7 +13,8 @@ import {
   ActivityIcon, ArrowDownIcon, ArrowUpLeftIcon, BotIcon, CopyIcon, FilePlusIcon, FolderIcon, GitBranchIcon, MoreHorizontalIcon, PencilIcon, PinIcon, PinOffIcon,
   SquarePenIcon, Trash2Icon,
 } from "lucide-react";
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
+import { flushSync } from "react-dom";
 import { toast } from "sonner";
 import { useAction, useConnection, useMutation, useOptionalQuery, usePaginatedQuery, useQuery, useConvex } from "@/client/react";
 import { BackendError, WriteOutcomeUnknownError } from "@/client/backend";
@@ -108,6 +109,16 @@ const NO_FILES: ReadonlyArray<{ path: string; url: string }> = [];
 /** Message rows mounted while the reader is at the end; "Load earlier messages" adds MOUNT_STEP, and the end takes them away again. */
 const MOUNTED_ROWS = 150;
 const MOUNT_STEP = 50;
+/**
+ * Never more rows than this, however far back the reader goes: past it, the newest rows wait below the window (no DOM,
+ * no render) and come back as the reader scrolls down to them. Without it a 2,000-message chat read from the top kept
+ * 2,000 rows (430,000 DOM nodes, 300 MB of heap), and every frame of scrolling paid for them (artifacts/t3-speed).
+ */
+const MAX_MOUNTED = 250;
+/** How far below the window the reader is when the newer rows start mounting, so scrolling down never meets the edge. */
+const NEWER_MARGIN_PX = 1500;
+/** Rows mounted per step on the way down: mounting rows of code and tables is the longest frame there, so a few at a time. */
+const NEWER_STEP = 25;
 /** For a brand-new owner, with nothing of theirs yet to suggest from (convex/suggestions.ts). */
 const STARTERS = [
   "Plan my day tomorrow",
@@ -456,15 +467,44 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
     ...shownPending.flatMap((item) => item.queued && !item.failed ? [{ key: `sending-${item.requestId}`, text: item.text, attachments: item.attachments, delivery: item.delivery }] : []),
   ], [messages, shownPending]);
   const conversation = useMemo(() => messages.filter((message) => !message.queued || message.queued.now), [messages]);
-  // Only the newest rows are mounted. Earlier ones that are loaded wait out of the page (no DOM, no render) until the
-  // reader asks for them; reading the end again lets them go. Keyed on the chat, so another chat
-  // starts at the default and nothing is kept per revision.
-  const [rowWindow, setRowWindow] = useState({ chat: selectedId, rows: MOUNTED_ROWS });
-  const mountedRows = rowWindow.chat === selectedId ? rowWindow.rows : MOUNTED_ROWS;
+  // Only a window of rows is mounted: the newest, while the reader is at the end. Earlier ones that are loaded wait out
+  // of the page (no DOM, no render) until the reader asks for them; past MAX_MOUNTED the newest wait below the window
+  // (from `after`, the first of them, on) until the reader scrolls back down; reading the end again lets the earlier ones
+  // go. Keyed on the chat, so another chat starts at the default and nothing is kept per revision. `after` is a message
+  // id, not a count: a new message joins the rows below without moving the window, and a rewind (edit, regenerate)
+  // that removes it puts the window back at the end.
+  // `rows` is what the reader asked for, which can be more than is loaded yet; past MAX_MOUNTED, only rows that are
+  // there push the newest below the window, so a short first page of the chat pushes out only as many as it brought.
+  const [rowWindow, setRowWindow] = useState<{ chat: string | null; rows: number; after?: string }>({ chat: selectedId, rows: MOUNTED_ROWS });
   // Messages still on their way (the newest page carries them beside its own) do not push a saved row out of the window.
-  const hiddenRows = Math.max(0, conversation.length - conversation.reduce((count, message) => count + (message.pending ? 1 : 0), 0) - mountedRows);
-  const mounted = useMemo(() => hiddenRows ? conversation.slice(hiddenRows) : conversation, [conversation, hiddenRows]);
-  const showRows = useCallback((rows: number) => setRowWindow((now) => ({ chat: selectedId, rows: Math.max(rows, now.chat === selectedId ? now.rows : MOUNTED_ROWS) })), [selectedId]);
+  const savedRows = conversation.length - conversation.reduce((count, message) => count + (message.pending ? 1 : 0), 0);
+  const afterIndex = rowWindow.chat === selectedId && rowWindow.after !== undefined ? conversation.findIndex((message) => message.id === rowWindow.after && !message.pending) : -1;
+  const askedBelow = afterIndex >= 0 ? savedRows - afterIndex : 0;
+  const fitting = Math.min(rowWindow.chat === selectedId ? rowWindow.rows : MOUNTED_ROWS, savedRows - askedBelow);
+  const belowRows = askedBelow + Math.max(0, fitting - MAX_MOUNTED);
+  const mountedRows = Math.min(fitting, MAX_MOUNTED);
+  const hiddenRows = savedRows - belowRows - mountedRows;
+  const mounted = useMemo(() => hiddenRows || belowRows ? conversation.slice(hiddenRows, belowRows ? savedRows - belowRows : undefined) : conversation,
+    [conversation, hiddenRows, belowRows, savedRows]);
+  /** The first message of the newest `below` saved rows: the window's `after`. */
+  const firstOfLast = (below: number) => below > 0 ? conversation[savedRows - below]?.id : undefined;
+  // Rows past MAX_MOUNTED that have loaded go below the window by id once they are there, so a later rewind or new
+  // message does not move them (a count from the end would); a window whose first row below is gone (a rewind removed
+  // it) is back at the end.
+  useLayoutEffect(() => {
+    if (rowWindow.chat !== selectedId) return;
+    // Only once every row asked for is there (or the chat's start is): the page being loaded must still count.
+    if ((rowWindow.rows > MAX_MOUNTED && fitting > MAX_MOUNTED && (fitting >= rowWindow.rows || messageStatus === "Exhausted"))
+      || (rowWindow.after !== undefined && afterIndex < 0)) {
+      setRowWindow({ chat: selectedId, rows: mountedRows, after: belowRows > 0 ? conversation[savedRows - belowRows]?.id : undefined });
+    }
+  }, [rowWindow, selectedId, fitting, afterIndex, mountedRows, belowRows, conversation, savedRows, messageStatus]);
+  /** Bring the newer rows below the window back, letting as many of its oldest go. */
+  const showNewer = () => setRowWindow({ chat: selectedId, rows: mountedRows, after: firstOfLast(Math.max(0, belowRows - NEWER_STEP)) });
+  /** A window holding row `index` of the conversation, with room around it. */
+  const showAround = useChatEvent((index: number) => setRowWindow({
+    chat: selectedId, rows: MAX_MOUNTED, after: firstOfLast(Math.max(0, savedRows - index - Math.floor(MAX_MOUNTED / 2))),
+  }));
   // A queued message edited in the composer that started meanwhile: the words stay in the composer, unsaved.
   useEffect(() => {
     if (!queueEdit || queueEdit.conversationId !== selectedId || messageStatus === "LoadingFirstPage" || upNext.some((item) => item.queued?.id === queueEdit.id)) return;
@@ -572,31 +612,43 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
     for (const artifact of current) entries.push({ key: `interactive:${artifact.id}`, artifact });
     return entries;
   }, [conversation, rowWork, artifacts, shownPending, liveWork, failedWork, replying, selectedId]);
-  // What is mounted: from the first mounted message on (what sits with an earlier message goes with it).
+  // What is mounted: from the first mounted message on (what sits with an earlier message goes with it), up to the first
+  // message below the window (with all that comes after it: the reply on its way, messages still being sent).
   const shownTimeline = useMemo(() => {
-    if (!hiddenRows) return timeline;
-    const first = timeline.findIndex((entry) => entry.key === mounted[0]?.id);
-    return first > 0 ? timeline.slice(first) : timeline;
-  }, [timeline, mounted, hiddenRows]);
+    if (!hiddenRows && !belowRows) return timeline;
+    const first = hiddenRows ? Math.max(0, timeline.findIndex((entry) => entry.key === mounted[0]?.id)) : 0;
+    const next = belowRows ? timeline.findIndex((entry) => entry.key === conversation[savedRows - belowRows]?.id) : -1;
+    return timeline.slice(first, next >= first ? next : undefined);
+  }, [timeline, mounted, hiddenRows, belowRows, conversation, savedRows]);
 
-  const { scroller, atBottom, onScroll, followLiveReply, jumpToLatest, release: releaseScroll, readerRevision, beginPagination, restorePagination } = useChatScroll(selectedId, Boolean(selectedId) && chat !== undefined && messageStatus !== "LoadingFirstPage");
+  const { scroller, atBottom, onScroll, followLiveReply, jumpToLatest, release: releaseScroll, readerRevision, beginPagination, restorePagination } = useChatScroll(selectedId, Boolean(selectedId) && chat !== undefined && messageStatus !== "LoadingFirstPage", belowRows === 0);
   // Text commits stay in the live leaf; structural changes only follow while
   // the reader has opted in. Pagination restores its visible message instead.
   useLayoutEffect(() => {
     if (messageStatus !== "LoadingMore") restorePagination();
     followLiveReply();
-  }, [selectedId, messages.length, hiddenRows, artifacts?.length, shownPending.length, waiting, liveWork?.stepCount, here.length, upNext.length, messageStatus, restorePagination, followLiveReply]);
+  }, [selectedId, messages.length, hiddenRows, belowRows, artifacts?.length, shownPending.length, waiting, liveWork?.stepCount, here.length, upNext.length, messageStatus, restorePagination, followLiveReply]);
   // Back at the end, the older rows go: unmounted here, and the query drops its older pages.
   useEffect(() => {
     if (!atBottom || !selectedId) return;
-    setRowWindow((now) => now.chat === selectedId && now.rows > MOUNTED_ROWS ? { chat: selectedId, rows: MOUNTED_ROWS } : now);
+    setRowWindow((now) => now.chat === selectedId && (now.rows > MOUNTED_ROWS || now.after !== undefined) ? { chat: selectedId, rows: MOUNTED_ROWS } : now);
     trimTo(MOUNTED_ROWS);
   }, [atBottom, selectedId, trimTo]);
   /** "Load earlier messages": the rows already loaded first, then the next page from the server. */
   const loadEarlier = () => {
     beginPagination();
-    showRows(mountedRows + MOUNT_STEP);
+    setRowWindow({ chat: selectedId, rows: Math.max(mountedRows + MOUNT_STEP, rowWindow.chat === selectedId ? rowWindow.rows : MOUNTED_ROWS), after: firstOfLast(belowRows) });
     if (hiddenRows < MOUNT_STEP && messageStatus === "CanLoadMore") loadMore(MOUNT_STEP);
+  };
+  /** Scrolled down to the bottom of a window that is not the chat's end: the next newer rows, the row being read kept still. */
+  const loadNewer = useChatEvent(() => {
+    beginPagination(false);
+    showNewer();
+  });
+  /** "Jump to latest" from anywhere: the window goes back to the end first. */
+  const jumpToEnd = () => {
+    if (belowRows) setRowWindow({ chat: selectedId, rows: MOUNTED_ROWS });
+    jumpToLatest();
   };
   const locatedMessage = useRef("");
   const sourceScrollIntent = useRef<{ source: string; revision: number } | null>(null);
@@ -614,11 +666,11 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
       locatedMessage.current = source;
       return;
     }
-    // Loaded but not mounted: mount rows back to it. Not loaded yet: ask for the next page.
-    const at = hiddenRows ? conversation.findIndex((message) => sourceMessage ? message.attachmentKey === sourceMessage : message.runId === sourceRun || rowWork.get(message.id)?.runIds.some((runId) => runId === sourceRun)) : -1;
-    if (at >= 0 && at < hiddenRows) showRows(conversation.length - at + MOUNT_STEP);
+    // Loaded but not mounted: move the window to it. Not loaded yet: ask for the next page.
+    const at = hiddenRows || belowRows ? conversation.findIndex((message) => sourceMessage ? message.attachmentKey === sourceMessage : message.runId === sourceRun || rowWork.get(message.id)?.runIds.some((runId) => runId === sourceRun)) : -1;
+    if (at >= 0 && (at < hiddenRows || at >= savedRows - belowRows)) showAround(at);
     else if (messageStatus === "CanLoadMore") loadMore(50);
-  }, [selectedId, sourceMessage, sourceRun, messages.length, hiddenRows, conversation, rowWork, showRows, messageStatus, loadMore, releaseScroll, readerRevision]);
+  }, [selectedId, sourceMessage, sourceRun, messages.length, hiddenRows, belowRows, savedRows, conversation, rowWork, showAround, messageStatus, loadMore, releaseScroll, readerRevision]);
 
   const models = modelQuery.value?.models;
   // The chat's engine; a chat not sent yet is on the owner's default, unless a model was picked for it. None while there is neither.
@@ -1164,8 +1216,10 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
   if (rowMotion.current.scope !== selectedId) rowMotion.current = { scope: selectedId, ready: false, live: false, known: new Map() };
   const hadLive = rowMotion.current.live;
   rowMotion.current.live = timeline.some((entry) => "live" in entry);
-  // Rows loaded but not mounted yet are not new when they are mounted: they come in without easing.
-  for (let index = 0; index < hiddenRows; index++) if (!rowMotion.current.known.has(conversation[index]!.id)) rowMotion.current.known.set(conversation[index]!.id, false);
+  // Rows loaded but not mounted yet (above the window or below it) are not new when they are mounted: they come in without easing.
+  const markKnown = (index: number) => { if (!rowMotion.current.known.has(conversation[index]!.id)) rowMotion.current.known.set(conversation[index]!.id, false); };
+  for (let index = 0; index < hiddenRows; index++) markKnown(index);
+  for (let index = savedRows - belowRows; index < savedRows; index++) markKnown(index);
   const enters = (key: string, quiet = false) => {
     const motion = rowMotion.current;
     let value = motion.known.get(key);
@@ -1249,7 +1303,7 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
           {selectedId && here.length > 0 && <Alert variant="quiet" className="mt-4" role="status">
             <AlertTitle>{here.length} {here.length === 1 ? "action needs" : "actions need"} your review</AlertTitle>
             <AlertDescription>Check the requested changes before allowing them.</AlertDescription>
-            <AlertAction><Button size="sm" variant="outline" nativeButton={false} render={<a href={`#approval-${here[0].id}`} />}>Review</Button></AlertAction>
+            <AlertAction><Button size="sm" variant="outline" nativeButton={false} render={<a href={`#approval-${here[0].id}`} onClick={() => { if (belowRows) flushSync(jumpToEnd); }} />}>Review</Button></AlertAction>
           </Alert>}
           {!embed && <HealthNotice className="mt-4" />}
           {noEngine && (
@@ -1297,7 +1351,7 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
                   {here.map((approval) => <LiveApproval key={approval.id} approval={approval} />)}
                 </Enter>;
                 if ("work" in entry) return <RunSteps key={entry.key} runIds={entry.work.runIds} live={entry.work.status === "running"}
-                  held={here.length > 0} unresponsive={Boolean(chat?.unresponsive)} from={entry.from} before={entry.before} />;
+                  held={here.length > 0} unresponsive={Boolean(chat?.unresponsive)} from={entry.from} before={entry.before} agents={agentsForWork(agents, entry.work)} />;
                 if ("artifact" in entry) return <InteractiveAnswer key={entry.key} artifact={entry.artifact} />;
                 if ("pending" in entry) return <Enter key={entry.key} on={enters(entry.key)}><PendingRow text={entry.pending.text} attachments={entry.pending.attachments} skills={skillNames} delivery={entry.pending.delivery} replyingTo={replyHead?.row === entry.key}
                   {...unsentActions(entry.pending)} /></Enter>;
@@ -1336,9 +1390,11 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
                 />}
                 </Fragment>
               })}
+              {/* Newer rows wait below the window: what follows them (the reply on its way, the chat's state now) waits too. */}
+              {belowRows > 0 ? <NewerRows scroller={scroller} waiting={belowRows} onShow={loadNewer} /> : <>
               {!replying && chat?.taskPlan && chat.taskPlan.plan.length > 0 && <PlanChecklist steps={chat.taskPlan.plan} active={["queued", "running", "blocked"].includes(chat.taskPlan.status)} running={chat.isRunning && chat.taskPlan.status === "running"} />}
               {!replying && here.map((approval) => <LiveApproval key={approval.id} approval={approval} />)}
-              {failedWork && (failedWork.stepCount > 0 || !failedWork.stopped) && !waiting && !liveWork && <div data-role="assistant"><WorkSummary work={failedWork} state="failed"><AgentRows agents={agentsForWork(agents, failedWork) ?? []} /></WorkSummary></div>}
+              {failedWork && (failedWork.stepCount > 0 || !failedWork.stopped) && !waiting && !liveWork && <div data-role="assistant"><WorkSummary work={failedWork} state="failed" agents={agentsForWork(agents, failedWork)} /></div>}
               {chat?.lastError === "Stopped before it finished." && !chat.isRunning && !waiting && !messages.some((message) => message.role === "assistant" && message.failure?.error === chat.lastError && message.runId === chat.lastErrorRunId) && <Interrupted detail={failedWork?.stepCount ? undefined : "before any work finished"} busy={busy}
                 onRetry={lastUser && !app ? () => void rewind(lastUser.id) : undefined} />}
               {chat?.lastError && chat.lastError !== "Stopped before it finished." && !chat.isRunning && !waiting && !messages.some((message) => message.failure && message.runId === chat.lastErrorRunId) && (
@@ -1347,6 +1403,7 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
               )}
               {/* Past and now: what the chat is doing. What waits its turn is on the composer (UpNext). */}
               <ThreadNow lines={nowLines} />
+              </>}
             </div>
             </ChatFiles.Provider>
           )}
@@ -1359,7 +1416,7 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
         {selectedId && ownerChatReady && <NativeQuestions conversationId={selectedId} />}
         {!atBottom && selectedId && (
           <div className="pointer-events-none absolute inset-x-0 -top-12 flex justify-center">
-            <Button variant="outline" size="sm" className="pointer-events-auto rounded-full bg-background shadow-md" onClick={jumpToLatest}>
+            <Button variant="outline" size="sm" className="pointer-events-auto rounded-full bg-background shadow-md" onClick={jumpToEnd}>
               {/* It names what goes on below: "Jump to latest · Working". The queue is on the composer, in sight already. */}
               <ArrowDownIcon />{["Jump to latest", replying ? "Working" : ""].filter(Boolean).join(" · ")}
             </Button>
@@ -1574,6 +1631,27 @@ function ChatMenu({ pinned, onPin, onRename, onCopyId, activityHref, onDelete, o
  * A row that eases in as it arrives (ease-out, a short rise and fade), or stays still where motion is reduced. `on`
  * never changes for a row, so the wrapper is there from its first render or never.
  */
+/**
+ * The bottom of a window of rows that is not the chat's end. Coming within NEWER_MARGIN_PX of it mounts the next newer
+ * rows, so scrolling down reads on without a stop; the button is for keyboard and screen-reader readers. Observed again
+ * each time the window moves (`waiting` changes), since a sentinel still in range after a move reports no change.
+ */
+function NewerRows({ scroller, waiting, onShow }: { scroller: RefObject<HTMLDivElement | null>; waiting: number; onShow: () => void }) {
+  const sentinel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const element = sentinel.current, root = scroller.current;
+    if (!element || !root || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver((entries) => { if (entries.some((entry) => entry.isIntersecting)) onShow(); }, { root, rootMargin: `0px 0px ${NEWER_MARGIN_PX}px 0px` });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [scroller, waiting, onShow]);
+  return (
+    <div ref={sentinel} className="flex justify-center">
+      <Button variant="outline" size="sm" onClick={onShow}>Show newer messages</Button>
+    </div>
+  );
+}
+
 function Enter({ on, children }: { on: boolean; children: ReactNode }) {
   if (!on) return <>{children}</>;
   return <div data-enter className="flex min-w-0 flex-col gap-4 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-2 motion-safe:duration-200 motion-safe:ease-out">{children}</div>;

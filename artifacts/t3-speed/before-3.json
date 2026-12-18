@@ -1,0 +1,185 @@
+{
+  "label": "before-3",
+  "config": {
+    "messages": 2000,
+    "replyChars": 40000,
+    "chunk": 40,
+    "wheelPx": 1000
+  },
+  "checks": {
+    "scrolling up reached the first message": true,
+    "the scroll up loaded every page": true,
+    "scrolling up never jumped": true,
+    "scrolling down never jumped": true,
+    "back at the end the chat follows it (no Jump to latest)": false,
+    "back at the end the rows go back to 150 or fewer": false,
+    "the streamed reply was followed to its end": false,
+    "no page errors": true
+  },
+  "notes": {
+    "upJumps": 0,
+    "downJumps": 0,
+    "mostRowsWhileScrollingDown": 2000,
+    "pageErrors": []
+  },
+  "open": {
+    "ms": 884,
+    "longTasks": 2,
+    "longTaskMax": 286,
+    "rows": 50
+  },
+  "scrollUp": {
+    "frames": 1867,
+    "p50": 16.7,
+    "p95": 83.2,
+    "p99": 416.7,
+    "max": 1366.6,
+    "over33": 455,
+    "longTasks": 114,
+    "longTaskMs": 16703,
+    "longTaskMax": 391,
+    "loaf": 207,
+    "loafBlockingMs": 11876,
+    "top": [
+      {
+        "script": "Response.json.then  2era7bhatkrhl.js:23434",
+        "ms": 10036,
+        "count": 39
+      },
+      {
+        "script": "FrameRequestCallback  30d1_a0-ebcle.js:15383",
+        "ms": 1060,
+        "count": 36
+      },
+      {
+        "script": "VoidFunction  0aqlgj7qdyuwe.js:172793",
+        "ms": 206,
+        "count": 22
+      },
+      {
+        "script": "TimerHandler:setTimeout  2ibr0_v_zw1mi.js:167769",
+        "ms": 106,
+        "count": 3
+      },
+      {
+        "script": "#document.onclick fW 0aqlgj7qdyuwe.js:216367",
+        "ms": 63,
+        "count": 10
+      },
+      {
+        "script": "MessagePort.onmessage z 0aqlgj7qdyuwe.js:227581",
+        "ms": 37,
+        "count": 2
+      }
+    ],
+    "seconds": 78.2,
+    "pages": 39
+  },
+  "top": {
+    "heapMB": 305.7,
+    "nodes": 432100,
+    "listeners": 27311,
+    "rows": 2000
+  },
+  "scrollDown": {
+    "frames": 2038,
+    "p50": 50,
+    "p95": 616.6,
+    "p99": 866.6,
+    "max": 1316.5,
+    "over33": 1272,
+    "longTasks": 235,
+    "longTaskMs": 14397,
+    "longTaskMax": 191,
+    "loaf": 710,
+    "loafBlockingMs": 373,
+    "top": [
+      {
+        "script": "MessagePort.onmessage z 0aqlgj7qdyuwe.js:227581",
+        "ms": 185,
+        "count": 16
+      },
+      {
+        "script": "TimerHandler:setTimeout  2ibr0_v_zw1mi.js:167769",
+        "ms": 129,
+        "count": 8
+      },
+      {
+        "script": "FrameRequestCallback  30d1_a0-ebcle.js:15383",
+        "ms": 17,
+        "count": 2
+      },
+      {
+        "script": "DIV#content.onscroll fQ 0aqlgj7qdyuwe.js:216460",
+        "ms": 5,
+        "count": 1
+      }
+    ],
+    "seconds": 411.1
+  },
+  "end": {
+    "heapMB": 304.6,
+    "nodes": 432100,
+    "listeners": 27288,
+    "rows": 2000
+  },
+  "stream": {
+    "frames": 398,
+    "p50": 50,
+    "p95": 116.7,
+    "p99": 333.4,
+    "max": 1583.3,
+    "over33": 231,
+    "longTasks": 163,
+    "longTaskMs": 14474,
+    "longTaskMax": 1418,
+    "loaf": 137,
+    "loafBlockingMs": 3856,
+    "top": [
+      {
+        "script": "MessagePort.onmessage z 0aqlgj7qdyuwe.js:227581",
+        "ms": 1791,
+        "count": 128
+      },
+      {
+        "script": "DIV#composer.onkeydown  066p-u3an3lxb.js:184734",
+        "ms": 1418,
+        "count": 1
+      },
+      {
+        "script": "Response.json.then  2era7bhatkrhl.js:23434",
+        "ms": 229,
+        "count": 13
+      },
+      {
+        "script": "TimerHandler:setInterval  1ptonieb62w3u.js:49514",
+        "ms": 69,
+        "count": 9
+      },
+      {
+        "script": "FrameRequestCallback  30d1_a0-ebcle.js:15383",
+        "ms": 39,
+        "count": 3
+      },
+      {
+        "script": "#document.oninput fW 0aqlgj7qdyuwe.js:216367",
+        "ms": 12,
+        "count": 1
+      }
+    ],
+    "ticks": 209,
+    "chunks": 1000,
+    "seconds": 22.2,
+    "commitsPerTick": 1.35,
+    "rendersPerTick": 526.3,
+    "rowRendersPerTick": 19.17,
+    "rendersPerChunk": 109.99,
+    "scriptMsPerTick": 20.87
+  },
+  "afterStream": {
+    "heapMB": 362.1,
+    "nodes": 442629,
+    "listeners": 27382,
+    "rows": 2000
+  }
+}

@@ -1,0 +1,700 @@
+{
+  "label": "before-5",
+  "ranAt": "2026-12-18T10:19:16.524Z",
+  "commit": "cac08f04",
+  "settleS": 150,
+  "idleS": 90,
+  "pet": true,
+  "loadAverage": {
+    "start": [
+      5.48,
+      9.3,
+      11.05
+    ],
+    "end": [
+      8.03,
+      9.09,
+      10.79
+    ]
+  },
+  "cpuByGroup": {
+    "server": {
+      "meanPct": 0.51,
+      "p50": 0,
+      "p95": 1,
+      "p99": 20,
+      "max": 20
+    },
+    "runner": {
+      "meanPct": 0.6,
+      "p50": 0,
+      "p95": 1,
+      "p99": 28,
+      "max": 28
+    },
+    "pet": {
+      "meanPct": 2.36,
+      "p50": 1,
+      "p95": 16,
+      "p99": 28,
+      "max": 28
+    }
+  },
+  "processes": [
+    {
+      "kind": "next-server",
+      "pid": 71203,
+      "cpuPct": 0.29,
+      "idleWakeupsPerS": 0.1,
+      "rssMb": 88.5,
+      "footprintMb": 113
+    },
+    {
+      "kind": "embed-worker",
+      "pid": 71230,
+      "cpuPct": 0.22,
+      "idleWakeupsPerS": 0,
+      "rssMb": 387.6,
+      "footprintMb": 1116
+    },
+    {
+      "kind": "runner",
+      "pid": 71221,
+      "cpuPct": 0.13,
+      "idleWakeupsPerS": 0.04,
+      "rssMb": 51.5,
+      "footprintMb": 49
+    },
+    {
+      "kind": "pet:main",
+      "pid": 71231,
+      "cpuPct": 0,
+      "idleWakeupsPerS": 0,
+      "rssMb": 27.9,
+      "footprintMb": 13
+    },
+    {
+      "kind": "pet:main",
+      "pid": 71258,
+      "cpuPct": 0.83,
+      "idleWakeupsPerS": 0.08,
+      "rssMb": 85.5,
+      "footprintMb": 47
+    },
+    {
+      "kind": "pet:gpu",
+      "pid": 71279,
+      "cpuPct": 0,
+      "idleWakeupsPerS": 0,
+      "rssMb": 41.7,
+      "footprintMb": 30
+    },
+    {
+      "kind": "pet:utility(network.mojom.NetworkService)",
+      "pid": 71280,
+      "cpuPct": 0.01,
+      "idleWakeupsPerS": 0,
+      "rssMb": 30.3,
+      "footprintMb": 8.7041015625
+    },
+    {
+      "kind": "pet:renderer",
+      "pid": 71294,
+      "cpuPct": 0.03,
+      "idleWakeupsPerS": 0.01,
+      "rssMb": 65.8,
+      "footprintMb": 50
+    }
+  ],
+  "endedDuringWindow": [],
+  "totals": {
+    "cpuPct": 3.47,
+    "footprintMb": 1426.7
+  },
+  "spawnedDuringWindow": {
+    "2.1.345 auth status": 2,
+    "opencode --version": 2,
+    "sh osascript -l": 8,
+    "osascript -l JavaScript": 8
+  },
+  "perSecond": [
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 3
+    },
+    {
+      "server": 10,
+      "runner": 20,
+      "pet": 1
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 1
+    },
+    {
+      "server": 1,
+      "runner": 0,
+      "pet": 1
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 1
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 3
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 17
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 2
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 2
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 2
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 2
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 2
+    },
+    {
+      "server": 1,
+      "runner": 1,
+      "pet": 28
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 3
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 2
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 1
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 1,
+      "runner": 0,
+      "pet": 1
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 15
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 6,
+      "runner": 28,
+      "pet": 2
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 1
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 11
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 1
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 1,
+      "runner": 0,
+      "pet": 1
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 26
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 2
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 3
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 1
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 2
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 1
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 1
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 1
+    },
+    {
+      "server": 1,
+      "runner": 0,
+      "pet": 16
+    },
+    {
+      "server": 0,
+      "runner": 4,
+      "pet": 2
+    },
+    {
+      "server": 3,
+      "runner": 1,
+      "pet": 3
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 2
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 1
+    },
+    {
+      "server": 20,
+      "runner": 0,
+      "pet": 1
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 1
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 14
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 1,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 1
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 1
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 1
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 2
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 16
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 2
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 1
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 2
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 1
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 1
+    },
+    {
+      "server": 1,
+      "runner": 0,
+      "pet": 2
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 3
+    }
+  ],
+  "changeStream": {
+    "eventsPerMin": 3.3,
+    "byTable": {
+      "runners": 5
+    }
+  },
+  "embedWorker": [
+    {
+      "s": 11,
+      "running": true,
+      "footprintMb": 1558
+    },
+    {
+      "s": 21,
+      "running": true,
+      "footprintMb": 1558
+    },
+    {
+      "s": 31,
+      "running": true,
+      "footprintMb": 1558
+    },
+    {
+      "s": 41,
+      "running": true,
+      "footprintMb": 1558
+    },
+    {
+      "s": 51,
+      "running": true,
+      "footprintMb": 1558
+    },
+    {
+      "s": 61,
+      "running": true,
+      "footprintMb": 1558
+    },
+    {
+      "s": 71,
+      "running": true,
+      "footprintMb": 1558
+    },
+    {
+      "s": 81,
+      "running": true,
+      "footprintMb": 1558
+    },
+    {
+      "s": 91,
+      "running": true,
+      "footprintMb": 1558
+    },
+    {
+      "s": 101,
+      "running": true,
+      "footprintMb": 1558
+    },
+    {
+      "s": 111,
+      "running": true,
+      "footprintMb": 1558
+    },
+    {
+      "s": 121,
+      "running": true,
+      "footprintMb": 1440
+    },
+    {
+      "s": 131,
+      "running": true,
+      "footprintMb": 1440
+    },
+    {
+      "s": 141,
+      "running": true,
+      "footprintMb": 1440
+    },
+    {
+      "s": 153,
+      "running": true,
+      "footprintMb": 1440
+    },
+    {
+      "s": 163,
+      "running": true,
+      "footprintMb": 1237
+    },
+    {
+      "s": 173,
+      "running": true,
+      "footprintMb": 1116
+    },
+    {
+      "s": 183,
+      "running": true,
+      "footprintMb": 1116
+    },
+    {
+      "s": 193,
+      "running": true,
+      "footprintMb": 1116
+    },
+    {
+      "s": 203,
+      "running": true,
+      "footprintMb": 1116
+    },
+    {
+      "s": 213,
+      "running": true,
+      "footprintMb": 1116
+    },
+    {
+      "s": 223,
+      "running": true,
+      "footprintMb": 1116
+    },
+    {
+      "s": 233,
+      "running": true,
+      "footprintMb": 1116
+    },
+    {
+      "s": 245,
+      "running": true,
+      "footprintMb": 1116
+    },
+    {
+      "s": 255,
+      "running": true,
+      "footprintMb": 1116
+    },
+    {
+      "s": 265,
+      "running": true,
+      "footprintMb": 1116
+    },
+    {
+      "s": 275,
+      "running": true,
+      "footprintMb": 1116
+    },
+    {
+      "s": 285,
+      "running": true,
+      "footprintMb": 1116
+    },
+    {
+      "s": 295,
+      "running": true,
+      "footprintMb": 1116
+    },
+    {
+      "s": 305,
+      "running": true,
+      "footprintMb": 1116
+    }
+  ]
+}

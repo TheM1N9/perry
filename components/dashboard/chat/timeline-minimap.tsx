@@ -119,8 +119,11 @@ export const TimelineMinimap = memo(function TimelineMinimap({ scroller, message
 
   useLayoutEffect(() => {
     itemsRef.current = items;
+    // Rows that left the page (the chat's window of mounted rows moved) must not stay held here with all their DOM;
+    // rowOf fills the cache again on its next lookup.
+    rows.clear();
     scheduleRefresh();
-  }, [items, railHeight, scheduleRefresh]);
+  }, [items, railHeight, rows, scheduleRefresh]);
 
   useLayoutEffect(() => {
     const viewport = scroller.current;

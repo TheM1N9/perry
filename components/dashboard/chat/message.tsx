@@ -13,7 +13,6 @@ import { Button } from "@/components/ui/button";
 import { Message, MessageContent, MessageFooter } from "@/components/ui/message";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useCopy } from "../common";
-import { AgentRows } from "./agents";
 import { AttachmentList, type Attachment } from "./attachments";
 import { Markdown } from "./markdown";
 import { MediaGroup, skipWhileAway } from "./message-media";
@@ -102,7 +101,7 @@ export const MessageRow = memo(function MessageRow({ message, work, agents, assi
           </Bubble>
         ) : (
           <div ref={skipWhileAway} className={cn("w-full min-w-0", REMEMBERED_HEIGHT)}>
-            {work && <WorkSummary work={work} state={work.status === "ok" ? "done" : "failed"} omitText={message.text}><AgentRows agents={agents ?? []} /></WorkSummary>}
+            {work && <WorkSummary work={work} state={work.status === "ok" ? "done" : "failed"} omitText={message.text} agents={agents} />}
             <div data-cite-text data-message-text><Markdown text={message.text} /></div>
             <AttachmentList attachments={message.attachments} />
             {message.memories && message.memories.length > 0 && <FromMemory memories={message.memories} />}
@@ -255,7 +254,7 @@ export function ReplyInProgress({ streaming, fullText = streaming, work, workFro
   const writing = streaming !== undefined;
   // A typewriter tick changes only the words: the activity above them renders when it changes, not with each tick.
   const activity = useMemo(() => {
-    if (work && over) return <WorkSummary work={work} state={work.status === "ok" ? "done" : "failed"} omitText={fullText} from={workFrom}><AgentRows agents={agents} /></WorkSummary>;
+    if (work && over) return <WorkSummary work={work} state={work.status === "ok" ? "done" : "failed"} omitText={fullText} from={workFrom} agents={agents} />;
     const [label, detail] = waitingForSlot ? FREE_SLOT : before ? deliveryText(before, engine, true) : [STARTING.label, ""];
     // Its stage until the turn begins; "Thinking" when it has begun with nothing to show yet.
     const status = waitingForSlot || before || (!work && !writing)
@@ -263,7 +262,7 @@ export function ReplyInProgress({ streaming, fullText = streaming, work, workFro
         step={waitingForSlot ? "waiting-for-slot" : before ? before.stage : STARTING.label} />
       : undefined;
     return <LiveWork work={waitingForSlot ? undefined : work} state={unresponsive ? "unresponsive" : approving ? "waiting" : paused ? "paused" : "working"}
-      omitText={fullText} from={workFrom} since={since} status={status}><AgentRows agents={agents} /></LiveWork>;
+      omitText={fullText} from={workFrom} since={since} status={status} agents={agents} />;
   }, [work, waitingForSlot, over, fullText, workFrom, agents, unresponsive, approving, since, before, engine, writing, busy, paused]);
   return (
     <div className="min-w-0 space-y-2" data-role="assistant" {...(unresponsive ? { "data-unresponsive": true } : writing ? { "data-streaming": true } : { "data-thinking": true })}>
