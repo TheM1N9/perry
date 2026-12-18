@@ -14,6 +14,8 @@ import { ChatLiveActivity } from "~/chats/live-activity-watch";
 import { endChatActivity } from "~/chats/live-activity";
 import { clearKeptLibrary } from "~/library/cache";
 import { clearFiles } from "~/library/files";
+import { closeMedia } from "~/media/media";
+import { MediaViewerHost } from "~/media/viewer";
 import { clearDrafts } from "~/chats/drafts";
 import { outboxFor } from "~/chats/outbox";
 import { clearPicks } from "~/chats/picks";
@@ -61,6 +63,7 @@ export default function PairedLayout() {
         <TodoNotices key={session.server.key}><Screens /></TodoNotices>
         <Place key={`${session.server.serverId}\n${session.server.key}`} serverId={session.server.serverId} />
         <WentBackNotice />
+        <MediaViewerHost />
         <PerryUpdateWatch key={session.server.serverId} />
       </PushProvider>
     </BackendProvider>
@@ -108,6 +111,7 @@ function Outbox() {
     clearCachedTodos();
     clearKeptLibrary();
     clearFiles();
+    closeMedia();
     clearExports();
     forgetKeptRetention();
     forgetUpdates();

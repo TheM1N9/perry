@@ -24,6 +24,7 @@ import type { Server } from "~/library/files";
 import { byRecency, filesShown, meetingDays, WHO, type Who } from "~/library/list";
 import { LibraryNotice } from "~/library/notice";
 import { FileTile, GroupHeader, MeetingRow } from "~/library/rows";
+import { kindOf, libraryItem, openMedia } from "~/media/media";
 import { HitRow, SEARCH_DELAY_MS, SEARCH_MIN, useMeetingSearch } from "~/library/search";
 import { useKept } from "~/library/use-kept";
 import { serverNow } from "~/perry/clock";
@@ -118,6 +119,8 @@ export default function Library() {
   );
 }
 
+const VIEWABLE = new Set(["image", "video"]);
+
 function Files({ top, items, total, server, now, checking, unavailable }: {
   top: ReactNode; items: LibraryItem[] | null; total: number | undefined; server: Server; now: number; checking: boolean; unavailable: boolean;
 }) {
@@ -136,7 +139,14 @@ function Files({ top, items, total, server, now, checking, unavailable }: {
       data: Array.from({ length: Math.ceil(group.items.length / columns) }, (_, row) => group.items.slice(row * columns, (row + 1) * columns)),
     }));
   }, [items, who, search, now, columns]);
-  const open = useCallback((item: LibraryItem) => router.push({ pathname: "/file/[id]", params: { id: item.id } }), []);
+  // A photo or video opens in the viewer, among the others shown here in the same order; anything else on its page.
+  const viewable = useMemo(() => sections.flatMap((section) => section.data.flat()).filter((item) => VIEWABLE.has(kindOf(item.contentType, item.name))), [sections]);
+  const open = useCallback((item: LibraryItem) => {
+    const page = (id: string) => () => router.push({ pathname: "/file/[id]", params: { id } });
+    const at = viewable.findIndex((shown) => shown.id === item.id);
+    if (at < 0) { page(item.id)(); return; }
+    openMedia(viewable.map((shown) => libraryItem(server, shown, page(shown.id))), at);
+  }, [viewable, server]);
   const filtered = who !== "all" || Boolean(search);
   const none = items !== null && (total === 0 || (items.length === 0 && total === undefined));
   const clear = () => { setWho("all"); setTyped(""); };
