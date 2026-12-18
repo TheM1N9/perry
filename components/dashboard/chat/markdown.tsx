@@ -1,6 +1,6 @@
 "use client";
 
-import { FileIcon, FileTextIcon, PuzzleIcon } from "lucide-react";
+import { FileTextIcon, PuzzleIcon } from "lucide-react";
 import Link from "next/link";
 import { createContext, memo, useContext, useMemo, useRef, type ComponentProps, type ReactElement, type ReactNode } from "react";
 import ReactMarkdown, { defaultUrlTransform, type Components, type ExtraProps, type Options as RenderOptions } from "react-markdown";
@@ -15,6 +15,10 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { streamingMarkdown } from "./streaming-markdown";
 import { growMarkdownBlocks, type BlockCache } from "./markdown-blocks";
 import { pictureSite, WebPicture } from "./web-picture";
+import { mediaRuns, runPieces, textOf as hastText, type HastNode } from "./media-runs";
+import { chatMedia, Chip, InMediaGroup, isAudio, isPicture, isVideo, mediaKey, Tiles, useMedia, type ChatMedia } from "./message-media";
+import { FileTypeIcon } from "@/components/ui/file-type-icon";
+import { AudioPlayer } from "@/components/ui/media-player";
 
 /** The text of a React node tree, for copying a code block. */
 function textOf(node: ReactNode): string {
@@ -31,36 +35,119 @@ function languageOf(node: ReactNode): string | undefined {
   return className?.match(/language-([\w+-]+)/)?.[1];
 }
 
+/** A file of the chat's, as the viewer shows it. */
+function fileMedia(file: ChatFile, path: string): ChatMedia {
+  return chatMedia({ url: file.url, name: file.name ?? path.split(/[\\/]/).pop() ?? path, contentType: file.contentType ?? "application/octet-stream" });
+}
+
+/** A picture of Perry's own (on this origin, or in the page already), as the viewer shows it. */
+const pictureMedia = (src: string, alt?: string): ChatMedia =>
+  ({ key: mediaKey(src), name: alt || "Picture", url: src, download: src, preview: "image", contentType: "image/png" });
+
 /**
- * A reply's link to a file on this computer: opened from the media server when
- * it is one of the chat's files, else the path, shown and not followed (a path
- * is no page of Perry's, so following it would only open Perry again).
+ * A reply's link to a file on this computer: one of the chat's files opens in the message's media viewer (a click
+ * with a modifier still opens it in a tab); any other path is shown and not followed (a path is no page of Perry's,
+ * so following it would only open Perry again).
  */
 function FileLink({ path, children }: { path: string; children: ReactNode }) {
   const file = chatFile(useContext(ChatFiles), path);
-  if (file) return <a href={file.url} target="_blank" rel="noopener noreferrer" title={file.path} data-file-link className="inline-flex items-baseline gap-1">
-    <FileIcon className="size-3.5 self-center" aria-hidden />{children}
-  </a>;
+  if (file) return <InMediaGroup><OpenFile media={fileMedia(file, path)} title={file.path}>{children}</OpenFile></InMediaGroup>;
   return <span title={`${path} (not a file Perry can open from here)`} data-file-path className="inline-flex items-baseline gap-1 font-medium">
-    <FileIcon className="size-3.5 self-center text-muted-foreground" aria-hidden />{children}
+    <FileTypeIcon name={path} className="size-3.5 self-center text-muted-foreground" />{children}
   </span>;
+}
+
+function OpenFile({ media, title, children }: { media: ChatMedia; title: string; children: ReactNode }) {
+  const items = useMemo(() => [media], [media.key, media.url]); // eslint-disable-line react-hooks/exhaustive-deps -- the same file
+  const { ref, open } = useMedia<HTMLAnchorElement>(items);
+  return <a ref={ref} href={media.url} title={title} data-file-link className="inline-flex items-baseline gap-1"
+    onClick={(event) => { if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); open(media.key); }}>
+    <FileTypeIcon name={media.name} contentType={media.contentType} className="size-3.5 self-center" />{children}
+  </a>;
+}
+
+/** A picture among the words, which opens in the message's media viewer. */
+function InlinePicture({ media, onError }: { media: ChatMedia; onError?: () => void }) {
+  const items = useMemo(() => [media], [media.key, media.url]); // eslint-disable-line react-hooks/exhaustive-deps -- the same picture
+  const { ref, open } = useMedia<HTMLButtonElement>(items);
+  // A picture can be a link's words: the tap opens the picture, not the link.
+  return <button ref={ref} type="button" onClick={(event) => { event.preventDefault(); event.stopPropagation(); open(media.key); }} aria-label={`Preview ${media.name}`}
+    className="inline-block max-w-full cursor-zoom-in rounded-lg align-bottom outline-none focus-visible:ring-2 focus-visible:ring-ring">
+    {/* eslint-disable-next-line @next/next/no-img-element -- a file on this computer, served by /api/media */}
+    <img src={media.url} alt={media.name} loading="lazy" decoding="async" onError={onError} className="my-0 rounded-lg" />
+  </button>;
 }
 
 /**
  * A reply's picture. One on this computer (a chart it saved, a screenshot) is shown from the media server when it is
  * one of the chat's files, and named like any other path when it is not; a path in an <img> would only break. One on
- * the web waits for a tap (web-picture.tsx).
+ * the web waits for a tap (web-picture.tsx). Each opens in the message's media viewer.
  */
 function ChatImage({ src, alt }: { src: string; alt?: string }) {
   const files = useContext(ChatFiles);
   const path = filePath(src);
   if (path === null) {
     const site = pictureSite(src);
-    return site ? <WebPicture key={src} src={src} alt={alt ?? ""} site={site} /> : <img src={src} alt={alt ?? ""} loading="lazy" decoding="async" />;
+    if (site) return <WebPicture key={src} src={src} alt={alt ?? ""} site={site}
+      show={(image, onError) => <InMediaGroup><InlinePicture media={{ ...pictureMedia(src, alt || site), url: image, download: image }} onError={onError} /></InMediaGroup>} />;
+    return <InMediaGroup><InlinePicture media={pictureMedia(src, alt)} /></InMediaGroup>;
   }
   const file = chatFile(files, path);
-  if (file) return <img src={file.url} alt={alt ?? ""} title={file.path} loading="lazy" decoding="async" />;
+  if (file) {
+    const media = fileMedia(file, path);
+    if (isPicture(media)) return <InMediaGroup><InlinePicture media={{ ...media, name: alt || media.name }} /></InMediaGroup>;
+  }
   return <FileLink path={path}>{alt || path}</FileLink>;
+}
+
+type Piece = { media: ChatMedia } | { other: HastNode };
+
+/** What one piece of a run is: one of the chat's files or a picture of Perry's, or something that shows as written. */
+function pieceOf(piece: HastNode, files: ReadonlyArray<ChatFile>): Piece {
+  const props = piece.properties ?? {};
+  const target = String((piece.tagName === "img" ? props.src : props.href) ?? "");
+  const words = piece.tagName === "img" ? String(props.alt ?? "") : hastText(piece);
+  if (!target) return { other: piece };
+  const path = filePath(target);
+  if (path === null) return piece.tagName === "img" && !pictureSite(target) ? { media: pictureMedia(target, words) } : { other: piece };
+  const file = chatFile(files, path);
+  if (!file) return { other: piece };
+  const media = fileMedia(file, path);
+  return { media: piece.tagName === "img" && words ? { ...media, name: words } : media };
+}
+
+/**
+ * Pictures and file links on lines of their own (media-runs.ts): pictures and clips side by side as one collage (or one
+ * tile), sound as a player, a document as a chip; anything Perry can't serve shows as it was written.
+ */
+function MediaRun({ node }: { node: HastNode }) {
+  const files = useContext(ChatFiles);
+  // A file shown twice in a run is one tile.
+  const pieces = useMemo(() => {
+    const seen = new Set<string>();
+    return (node.children ?? []).flatMap((paragraph) => runPieces(paragraph) ?? []).map((piece) => pieceOf(piece, files))
+      .filter((piece) => !("media" in piece) || (!seen.has(piece.media.key) && Boolean(seen.add(piece.media.key))));
+  }, [node, files]);
+  const items = useMemo(() => pieces.flatMap((piece) => "media" in piece ? [piece.media] : []), [pieces]);
+  const { ref, open } = useMedia<HTMLDivElement>(items);
+  const blocks: ReactNode[] = [];
+  let tiles: ChatMedia[] = [];
+  const flush = () => { if (tiles.length) blocks.push(<Tiles key={`tiles-${blocks.length}`} items={tiles} onOpen={open} />); tiles = []; };
+  pieces.forEach((piece, index) => {
+    if ("media" in piece && (isPicture(piece.media) || isVideo(piece.media))) { tiles.push(piece.media); return; }
+    flush();
+    if (!("media" in piece)) {
+      const props = piece.other.properties ?? {};
+      // Emptied by urlTransform (data:, javascript:): nothing to show.
+      if (piece.other.tagName === "img" && !props.src) return;
+      blocks.push(<p key={index}>{piece.other.tagName === "img"
+        ? <ChatImage src={String(props.src ?? "")} alt={props.alt === undefined ? undefined : String(props.alt)} />
+        : <MarkdownLink href={props.href === undefined ? undefined : String(props.href)}>{hastText(piece.other)}</MarkdownLink>}</p>);
+    } else if (isAudio(piece.media)) blocks.push(<AudioPlayer key={index} src={piece.media.url} name={piece.media.name} download={piece.media.download} className="w-full sm:w-80" />);
+    else blocks.push(<Chip key={index} item={piece.media} onOpen={open} />);
+  });
+  flush();
+  return <div ref={ref} data-media-run={items.length || undefined} className="flex flex-col items-start gap-2">{blocks}</div>;
 }
 
 /** A fenced block: its language and a copy button above, the code highlighted when Perry knows the language. */
@@ -88,7 +175,8 @@ function Code({ children }: { children: ReactNode }) {
  * (dashboard.getChatFiles): a reply's link to one opens it, and a link to any
  * other path is only shown, since nothing would serve it.
  */
-export const ChatFiles = createContext<ReadonlyArray<{ path: string; url: string }>>([]);
+export type ChatFile = { path: string; url: string; name?: string; contentType?: string };
+export const ChatFiles = createContext<ReadonlyArray<ChatFile>>([]);
 
 /** Perry's own pages (app/(app), and next.config.ts's short ways to them): a link to one stays in the app. */
 const PAGES = new Set(["chat", "todos", "projects", "library", "settings", "work", "brain", "notes", "apps", "inbox", "welcome", "pet",
@@ -112,7 +200,7 @@ function filePath(href: string): string | null {
 const slashes = (path: string) => path.replace(/\\/g, "/");
 
 /** The file of the chat's at that path: the same path, or for a relative one, the newest whose path ends with it. */
-function chatFile(files: ReadonlyArray<{ path: string; url: string }>, path: string) {
+function chatFile(files: ReadonlyArray<ChatFile>, path: string) {
   const want = slashes(path);
   const exact = files.find((file) => slashes(file.path) === want);
   if (exact || /^(?:[a-zA-Z]:)?\//.test(want)) return exact;
@@ -185,6 +273,8 @@ function MarkdownLink({ node: _node, href, children, ...props }: ComponentProps<
 const COMPONENTS: Components = {
   a: MarkdownLink,
   img: ({ node: _node, src, alt }) => typeof src === "string" && src ? <ChatImage src={src} alt={alt} /> : null,
+  // Only media-runs.ts makes a div: Markdown here has no raw HTML.
+  div: ({ node, ...props }) => node?.properties?.dataMediaRun !== undefined ? <InMediaGroup><MediaRun node={node as HastNode} /></InMediaGroup> : <div {...props} />,
   pre: ({ node: _node, children }) => <Code>{children}</Code>,
   table: ({ node: _node, ...props }) => <div className="overflow-hidden rounded-lg border"><Table {...props} /></div>,
   thead: ({ node: _node, ...props }) => <TableHeader className="bg-muted/50" {...props} />,
@@ -199,6 +289,7 @@ const COMPONENTS: Components = {
 
 type Plugins = NonNullable<RenderOptions["remarkPlugins"]>;
 const SAVED: Plugins = [remarkGfm, remarkBreaks];
+const REHYPE: NonNullable<RenderOptions["rehypePlugins"]> = [mediaRuns];
 const STREAMING: Plugins = [remarkGfm, [streamingMarkdown, { streaming: true }], remarkBreaks];
 
 /** The skills a text can mention: none without a "$", so most texts are kept once whatever skills there are. */
@@ -208,7 +299,7 @@ const mentioned = (text: string, skills?: ReadonlySet<string>) => skills?.size &
 function parse(text: string, skills: ReadonlySet<string> | undefined, streaming: boolean): ReactElement {
   const plugins = streaming ? STREAMING : SAVED;
   return ReactMarkdown({
-    children: text, urlTransform, components: COMPONENTS,
+    children: text, urlTransform, components: COMPONENTS, rehypePlugins: REHYPE,
     remarkPlugins: skills ? [...plugins, [skillLinks, { skills }]] : plugins,
   });
 }

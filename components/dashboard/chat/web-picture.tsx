@@ -1,7 +1,7 @@
 "use client";
 
 import { ImageIcon } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useAction } from "@/client/react";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
@@ -35,11 +35,15 @@ function webAddress(src: string): string | null {
  * owner does. Perry then gets it for the page (convex/web.ts, picture), which
  * may load none itself (proxy.ts).
  */
-export function WebPicture({ src, alt, site }: { src: string; alt: string; site: string }) {
+export function WebPicture({ src, alt, site, show }: {
+  src: string; alt: string; site: string;
+  /** How the picture shows once it is here (markdown.tsx: one that opens in the media viewer). */
+  show?: (image: string, onError: () => void) => ReactNode;
+}) {
   const key = useDashboardKey();
   const load = useAction(api.web.picture, { refresh: false });
   const [state, setState] = useState<"waiting" | "loading" | "failed" | { image: string }>("waiting");
-  if (typeof state === "object") return <img src={state.image} alt={alt} title={src} decoding="async" onError={() => setState("failed")} />;
+  if (typeof state === "object") return show ? show(state.image, () => setState("failed")) : <img src={state.image} alt={alt} title={src} decoding="async" onError={() => setState("failed")} />;
   const failed = state === "failed";
   return (
     <Button type="button" variant="outline" disabled={state === "loading"} data-web-picture={state} title={src}

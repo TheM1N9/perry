@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useDeferredValue, useEffect, useRef, useState } from "react";
 import { z } from "zod";
-import { ArrowLeftIcon, ChevronRightIcon, DownloadIcon, EyeOffIcon, FileAudioIcon, FileIcon, FileImageIcon, FileTextIcon, FileVideoIcon, FolderOpenIcon, Grid2X2Icon, ListTreeIcon, MoreHorizontalIcon, PinIcon, PlusIcon, SearchIcon, SlidersHorizontalIcon, XIcon } from "lucide-react";
+import { ChevronRightIcon, EyeOffIcon, FileAudioIcon, FileIcon, FileImageIcon, FileTextIcon, FileVideoIcon, FileXIcon, FolderOpenIcon, Grid2X2Icon, ListTreeIcon, MoreHorizontalIcon, PinIcon, PlayIcon, PlusIcon, SearchIcon, SlidersHorizontalIcon, XIcon } from "lucide-react";
 import { useConvex, useMutation, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -18,8 +18,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { AudioPlayer, VideoPlayer } from "@/components/ui/media-player";
-import { Markdown } from "../markdown";
+import { clock } from "@/components/ui/media-player";
+import { FileTypeIcon } from "@/components/ui/file-type-icon";
+import { MediaViewer, type ViewerItem } from "@/components/ui/media-viewer";
 import { useFilePrefs } from "./store";
 import { boardLink } from "@/lib/board-links";
 import { AgentLink, taskTab } from "../agents";
@@ -87,22 +88,38 @@ function Files({ conversationId, scope, scopeId }: { conversationId: Id<"convers
   const latest = useQuery(api.workspace.latest, needle ? "skip" : args);
   // What a run writes is registered as working; it is listed too, in its own group, since often it is all a chat has.
   const page = useQuery(api.workspace.files, { ...args, working: true, hidden, kind: kind || undefined, query: needle || undefined, paginationOpts: { numItems: 50, cursor } });
-  const chosen = page?.page.find((item) => item.id === prefs.selected);
-  const selected = useQuery(api.workspace.get, prefs.selected ? { ...args, id: prefs.selected } : "skip");
+  // Work names a file to show by leaving it in `selected` (work.tsx); it opens once, and a reload doesn't reopen it.
+  const [opened, setOpened] = useState<string | null>(null);
+  useEffect(() => { if (prefs.selected) { setOpened(prefs.selected); save({ selected: undefined }); } }, [prefs.selected, save]);
+  const client = useConvex();
   const view = useMutation(api.workspace.setView);
   const items = page?.page ?? [];
   const results = items.filter((item) => item.role !== "working");
   const groups = groupFiles(results, (item) => item.group);
   const working = items.filter((item) => item.role === "working");
   if (working.length) groups.set(WORKING, working);
-  const select = (item: WorkspaceFile) => save({ selected: item.id });
+  // The viewer walks the files as they are listed: the gallery's order, or the tree's groups and versions.
+  const listed = prefs.mode === "gallery" ? items : [...groups.values()].flatMap((files) => [...groupFiles(files, (item) => item.versionRoot ?? item.id).values()].flat());
+  const inList = opened !== null && listed.some((item) => item.id === opened);
+  const single = useQuery(api.workspace.get, opened && page && !inList ? { ...args, id: opened } : "skip");
+  const close = () => setOpened(null);
+  // A file Work names that is gone: said, not opened.
+  useEffect(() => {
+    if (single !== null) return;
+    setError("That file is no longer in this workspace.");
+    setOpened(null);
+  }, [single]);
+  const viewing = opened === null ? [] : (inList ? listed : single ? [single] : []).map((item) => viewerItem(item, close));
+  const at = viewing.findIndex((item) => item.key === opened);
+  const select = (item: WorkspaceFile) => { setError(""); setOpened(item.id); };
   const resetPage = () => { setCursor(null); setCursors([]); };
   const changeSearch = (value: string) => { setSearch(value); resetPage(); };
   function metadata(item: WorkspaceFile, patch: { hidden?: boolean; pinned?: boolean }) {
     void view({ ...args, id: item.id, ...patch }).catch((error: unknown) => setError(errorText(error)));
   }
   return <div className="flex min-h-0 flex-1 flex-col">
-    {prefs.selected ? <FilePreview item={chosen ?? selected} onBack={() => save({ selected: undefined })} /> : <>
+    <MediaViewer items={viewing} index={at < 0 ? null : at} onIndex={(index) => setOpened(viewing[index]?.key ?? null)} onClose={close}
+      onRetry={() => void client.refresh(["library", "workspaceFiles"])} />
       <form role="search" aria-label="Search workspace files" className="shrink-0 px-3 pt-3" onSubmit={(event) => event.preventDefault()}>
         <InputGroup>
           <InputGroupAddon><SearchIcon /></InputGroupAddon>
@@ -139,7 +156,7 @@ function Files({ conversationId, scope, scopeId }: { conversationId: Id<"convers
             <Button variant="ghost" className="block h-auto w-full overflow-hidden p-0 text-left hover:bg-transparent" onClick={() => select(item)}>
               <div className="overflow-hidden rounded-lg"><Thumbnail item={item} /></div>
               <p className="mt-2 truncate pr-6 text-xs font-medium">{item.name}</p>
-              <p className="mt-0.5 truncate text-xs font-normal text-muted-foreground">{item.versionLabel ?? roleLabel(item.role)} · {item.status === "ready" ? bytes(item.size) : "Unavailable"}{item.pinned ? " · Pinned" : ""}</p>
+              <p className="mt-0.5 flex items-center gap-1 truncate text-xs font-normal text-muted-foreground">{item.versionLabel ?? roleLabel(item.role)}{item.status === "ready" && ` · ${bytes(item.size)}`}{item.pinned && <PinIcon className="size-3" aria-label="Pinned" />}</p>
             </Button>
             <div className="absolute top-1 right-1 rounded-md bg-background/90"><FileActions item={item} onChange={(patch) => metadata(item, patch)} /></div>
           </div>)}</div>
@@ -161,7 +178,6 @@ function Files({ conversationId, scope, scopeId }: { conversationId: Id<"convers
           {!page.isDone && <Button size="sm" variant="outline" disabled={needle !== search.trim()} onClick={() => { setCursors((was) => [...was, cursor]); setCursor(page.continueCursor); }}>Next files</Button>}
         </div>}
       </div>
-    </>}
     {attaching && <AttachLibrary conversationId={conversationId} onClose={() => setAttaching(false)} />}
   </div>;
 }
@@ -179,52 +195,31 @@ function FileActions({ item, onChange }: { item: WorkspaceFile; onChange: (patch
 function Thumbnail({ item }: { item: WorkspaceFile }) {
   const [unavailable, setUnavailable] = useState(false);
   const [duration, setDuration] = useState("");
-  if (item.status !== "ready" || unavailable) return <div className="grid aspect-video place-items-center bg-muted text-xs text-muted-foreground">Preview unavailable</div>;
+  const box = "grid aspect-video w-full place-items-center bg-muted text-muted-foreground";
+  if (item.status !== "ready" || unavailable) return <div className={box}><FileXIcon className="size-6 stroke-[1.5]" aria-hidden /></div>;
+  // eslint-disable-next-line @next/next/no-img-element -- a file on this computer, served by /api/media
   if (item.preview === "image") return <img src={item.url} alt={item.name} loading="lazy" onError={() => setUnavailable(true)} className="aspect-video w-full bg-muted object-cover" />;
-  if (item.preview === "video") return <div className="relative"><video src={item.url} muted playsInline preload="metadata" onError={() => setUnavailable(true)} onLoadedMetadata={(event) => { const seconds = event.currentTarget.duration; if (Number.isFinite(seconds)) setDuration(`${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`); }} className="aspect-video w-full bg-muted object-cover" aria-label={item.name} />{duration && <span className="absolute right-1 bottom-1 rounded bg-black/70 px-1 text-xs text-white">{duration}</span>}</div>;
-  return <div className="flex aspect-video items-center justify-center gap-2 bg-muted text-xs text-muted-foreground"><FileIcon className="size-6" />{item.preview === "audio" ? "Audio" : "Document"}</div>;
+  if (item.preview === "video") return <div className="relative">
+    <video src={`${item.url}#t=0.1`} muted playsInline preload="metadata" onError={() => setUnavailable(true)} onLoadedMetadata={(event) => { const seconds = event.currentTarget.duration; if (Number.isFinite(seconds)) setDuration(clock(seconds)); }} className="aspect-video w-full bg-black object-cover" aria-label={item.name} />
+    <span className="absolute top-1/2 left-1/2 grid size-8 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-black/50 text-white" aria-hidden><PlayIcon className="size-3.5 translate-x-px fill-current" /></span>
+    {duration && <span className="absolute right-1 bottom-1 rounded bg-black/70 px-1 text-2xs text-white nums">{duration}</span>}
+  </div>;
+  return <div className={box}><FileTypeIcon name={item.name} contentType={item.contentType} className="size-7 stroke-[1.5]" /></div>;
 }
 
-function FilePreview({ item, onBack }: { item: WorkspaceFile | null | undefined; onBack: () => void }) {
-  const client = useConvex();
-  const [text, setText] = useState<string>();
-  const [error, setError] = useState("");
-  const [retry, setRetry] = useState(0);
-  useEffect(() => {
-    setText(undefined); setError("");
-    if (!item || (item.preview !== "text" && item.preview !== "markdown")) return;
-    const controller = new AbortController();
-    void fetch(item.url, { headers: { Range: "bytes=0-196607" }, signal: controller.signal }).then(async (response) => { if (!response.ok) throw new Error("This file is unavailable. Restore it on the host and retry."); const content = await response.text(); setText(content + (item.size > 196608 ? "\n\n[Preview truncated; download to read the full file.]" : "")); }).catch((error: unknown) => { if (!controller.signal.aborted) setError(errorText(error)); });
-    return () => controller.abort();
-  }, [item?.url, item?.preview, retry]);
-  return <div className="flex min-h-0 flex-1 flex-col">
-    <div className="flex shrink-0 items-center gap-1 border-b px-2 py-1.5">
-      <Button size="icon-sm" variant="ghost" aria-label="All files" onClick={onBack}><ArrowLeftIcon /></Button>
-      <h3 className="min-w-0 flex-1 truncate text-sm font-medium" title={item?.name}>{item?.name ?? "File"}</h3>
-      {item && item.status === "ready" && <Button size="icon-sm" variant="ghost" aria-label="Download" nativeButton={false} render={<a href={`${item.url}&download=1`} download />}><DownloadIcon /></Button>}
-    </div>
-    <div className="min-h-0 flex-1 overflow-y-auto p-3">
-    {item === undefined ? <p role="status" className="py-3 text-sm text-muted-foreground">Loading file…</p> : !item ? <p className="py-3 text-sm text-muted-foreground">This file is no longer in this workspace.</p> : <>
-      <p className="text-xs text-muted-foreground">
-        {[item.provenance === "uploaded" ? "Sent here" : item.provenance === "attached" ? "Attached from Library" : "Made by Perry", item.versionLabel ?? roleLabel(item.role), item.status === "ready" ? bytes(item.size) : "Unavailable"].join(" · ")}
-        {" · "}<Link href={`/chat/${item.source.conversationId}${item.source.messageKey ? `?message=${encodeURIComponent(item.source.messageKey)}` : item.source.runId ? `?run=${item.source.runId}` : ""}`} className="link">{item.source.title}</Link>
-        {item.source.taskId && <>{" · "}<AgentLink tab={taskTab(item.source.taskId, item.source.title)} href={boardLink({ channel: "tasks", thread: `task:${item.source.taskId}` })} className="link">Task</AgentLink></>}
-      </p>
-      <div className="my-3">
-        {item.status !== "ready" ? <p className="text-sm text-muted-foreground">The registered file is missing or its storage is unavailable. Restore it on the host, then retry.</p>
-          : item.preview === "image" ? <img key={retry} src={item.url} alt={item.name} className="w-full rounded-lg" onError={() => setError("This image is unavailable. Retry after restoring the file.")} />
-          : item.preview === "video" ? <VideoPlayer key={retry} src={item.url} name={item.name} download={`${item.url}&download=1`} />
-          : item.preview === "audio" ? <AudioPlayer key={retry} src={item.url} name={item.name} download={`${item.url}&download=1`} />
-          : item.preview === "pdf" ? <iframe key={retry} title={item.name} src={item.url} sandbox="" className="h-[60vh] w-full rounded-lg border" />
-          : item.preview === "markdown" && text !== undefined ? <div className="rounded-lg border p-4" data-file-text><Markdown text={text} /></div>
-          : item.preview === "text" || item.preview === "markdown" ? <pre className="overflow-auto rounded-lg border bg-muted/40 p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words" data-file-text>{text ?? "Loading preview…"}</pre>
-          : <p className="text-sm text-muted-foreground">Preview is unavailable for this format. Download it to open it.</p>}
-      </div>
-      {error && <p role="alert" className="mb-3 text-xs text-destructive">{error}</p>}
-      {(error || item.status !== "ready") && <Button size="sm" variant="outline" onClick={() => { void client.refresh(["library", "workspaceFiles"]); setRetry((was) => was + 1); setError(""); }}>Retry preview</Button>}
-    </>}
-    </div>
-  </div>;
+const madeBy = (item: WorkspaceFile) => item.provenance === "uploaded" ? "Sent here" : item.provenance === "attached" ? "From Library" : "Made by Perry";
+
+/** A workspace file in the media viewer, with where it came from as one quiet line. */
+function viewerItem(item: WorkspaceFile, close: () => void): ViewerItem {
+  return {
+    key: item.id, name: item.name, url: item.url, download: `${item.url}&download=1`, preview: item.preview, size: item.size,
+    contentType: item.contentType, unavailable: item.status !== "ready",
+    caption: <p data-file-source>
+      {madeBy(item)}{" · "}
+      <Link href={`/chat/${item.source.conversationId}${item.source.messageKey ? `?message=${encodeURIComponent(item.source.messageKey)}` : item.source.runId ? `?run=${item.source.runId}` : ""}`} onClick={close} className="underline-offset-2 hover:text-foreground hover:underline">{item.source.title}</Link>
+      {item.source.taskId && <>{" · "}<AgentLink tab={taskTab(item.source.taskId, item.source.title)} href={boardLink({ channel: "tasks", thread: `task:${item.source.taskId}` })} className="underline-offset-2 hover:text-foreground hover:underline">Task</AgentLink></>}
+    </p>,
+  };
 }
 
 function AttachLibrary({ conversationId, onClose }: { conversationId: Id<"conversations">; onClose: () => void }) {
