@@ -1,4 +1,5 @@
-import * as chrono from "chrono-node";
+// English only: the package root also loads thirteen other languages, which nothing here reads (issue #401).
+import * as chrono from "chrono-node/en";
 
 /**
  * How Brain ranks what it finds (memories.recall), as pure functions shared

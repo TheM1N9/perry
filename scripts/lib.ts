@@ -12,6 +12,20 @@ export const green = (s: string) => `\x1b[32m${s}\x1b[0m`;
 export const red = (s: string) => `\x1b[31m${s}\x1b[0m`;
 export const yellow = (s: string) => `\x1b[33m${s}\x1b[0m`;
 
+/** Node's flags for the dashboard's server, as `perry run` starts it; `perry smoke --memory` starts it the same way. */
+export const DASHBOARD_NODE_FLAGS = [
+  // Next's router headers and browser cookies share Node's request-header budget.
+  "--max-http-header-size=65536",
+];
+
+/**
+ * The dashboard server's own environment, under whatever the owner's environment sets. MALLOC_ARENA_MAX: glibc gives
+ * each thread that allocates (V8's GC helpers, libuv's pool) a heap of its own, up to eight per core, and each keeps
+ * what it once held; two are enough for one process serving one person. About 20 MB less at idle and at its peak on
+ * Linux (artifacts/slim-dashboard, issue #401); other systems ignore it.
+ */
+export const DASHBOARD_ENV: Record<string, string> = { MALLOC_ARENA_MAX: "2" };
+
 export type Ran = { code: number | null; output: string };
 
 export type Spinner = { succeed(text: string): void; fail(text: string): void; stop(): void };

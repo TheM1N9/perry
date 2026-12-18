@@ -1,4 +1,5 @@
-import * as chrono from "chrono-node";
+// English only: the package root also loads thirteen other languages, which nothing here reads (issue #401).
+import * as chrono from "chrono-node/en";
 
 /**
  * A to-do as it is typed, "call Sam 2pm", read into what to do and when, so
