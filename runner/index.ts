@@ -93,6 +93,13 @@ const CONFIG_DIR = HOME;
 const TURN_RESULTS = PATHS.codexResults;
 
 const CHECKIN_MS = 30_000;
+/**
+ * The heartbeat's look at the engines runs each one's CLI (its version, its sign-in, its models), about a dozen
+ * programs a minute with every engine installed (issue #736). A look that finds what the last one found waits twice as
+ * long for the next, up to this; one that finds a change, a sign-in, an update or Settings' refresh looks again at once
+ * and every check-in after.
+ */
+const ENGINE_LOOK_MAX_MS = 5 * 60_000;
 /** Matches APPROVAL_TTL_MS in convex/approvals.ts: an unanswered request is declined. */
 const APPROVAL_TIMEOUT_MS = 10 * 60_000;
 /** Shared files past this stay on the machine rather than go to Convex for Telegram. */
@@ -350,7 +357,14 @@ async function main() {
       statuses.set(status.kind, status);
     }
     await client.mutation(api.engines.report, { token, engines: found });
+    const said = JSON.stringify(found);
+    engineLookEvery = said === engineLookSaid ? Math.min(engineLookEvery * 2, ENGINE_LOOK_MAX_MS) : CHECKIN_MS;
+    engineLookSaid = said;
   };
+  /** What the last look at the engines found, and how long until the heartbeat looks again (ENGINE_LOOK_MAX_MS). */
+  let engineLookSaid = "";
+  let engineLookEvery = CHECKIN_MS;
+  let engineLookedAt = 0;
   /** An engine older than Perry works with, as its last probe found: it takes no turns until it is updated. */
   const tooOld = (kind: EngineKind) => {
     const status = statuses.get(kind);
@@ -369,8 +383,9 @@ async function main() {
       await running.catch(() => {});
       fresh = false;
     }
+    engineLookedAt = Date.now();
     probing = probeEngines()
-      .catch((error) => console.error(red(`  could not report the engines: ${message(error)}`)))
+      .catch((error) => { engineLookEvery = CHECKIN_MS; console.error(red(`  could not report the engines: ${message(error)}`)); })
       .finally(() => { probing = null; });
     return probing;
   };
@@ -424,7 +439,12 @@ async function main() {
   /** Settings → Engines' refresh: every engine read now. The first answer is where things stand at start, not a request. */
   let refreshSeen: number | null | undefined;
   watch(api.usage.refreshAt, { token }, (at) => {
-    if (refreshSeen !== undefined && at && at !== refreshSeen) for (const engine of engines.values()) void readLimits(engine, true);
+    if (refreshSeen !== undefined && at && at !== refreshSeen) {
+      // Settings asked: the engines as they are now, and from here every check-in until they settle again.
+      engineLookEvery = CHECKIN_MS;
+      void refreshEngines(true);
+      for (const engine of engines.values()) void readLimits(engine, true);
+    }
     refreshSeen = at ?? null;
   });
   /** Which engines' plans have room for side work, as the server reads them (convex/routing.ts, rooms). */
@@ -790,7 +810,9 @@ async function main() {
 
   const heartbeat = setInterval(() => {
     void checkInAndShare();
-    void refreshEngines().then(readAllLimits);
+    // Half a check-in of slack, so a look due at the next tick is not put off a whole interval by timer drift.
+    if (Date.now() - engineLookedAt >= engineLookEvery - CHECKIN_MS / 2) void refreshEngines().then(readAllLimits);
+    else readAllLimits();
     void recoverTurns(false).catch((error) => console.error(red(`  turn delivery retry failed: ${message(error)}`)));
     void keepWarm().catch((error) => console.error(red(`  Could not check the sessions kept between turns: ${message(error)}`)));
   }, CHECKIN_MS);
