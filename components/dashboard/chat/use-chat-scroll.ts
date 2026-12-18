@@ -214,7 +214,7 @@ export function useChatScroll(scope: string | null, ready = true, endMounted = t
     const keydown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
       if (event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable]:not([contenteditable=false])")) return;
-      if (following.current && ["ArrowDown", "PageDown", "End"].includes(event.key)) return;
+      if (following.current && (["ArrowDown", "PageDown", "End"].includes(event.key) || (event.key === " " && !event.shiftKey))) return;
       if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key)) readerInput();
     };
     const click = (event: MouseEvent) => {

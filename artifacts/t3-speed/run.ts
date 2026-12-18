@@ -226,7 +226,7 @@ const type = async (text: string) => {
   await press("Backspace");
   await browser!.send("Input.insertText", { text });
 };
-const opened = (id: string) => js<boolean>(`location.pathname === ${JSON.stringify(`/chat/${id}`)} && Boolean(document.querySelector('#composer')) && !document.querySelector('[data-skeleton]') && document.querySelectorAll('[data-message-id]').length > 0`);
+const opened = async (id: string) => await js<string>(`location.pathname`) === `/chat/${id}` && js<boolean>(`Boolean(document.querySelector('#composer')) && !document.querySelector('[data-skeleton]') && document.querySelectorAll('[data-message-id]').length > 0`);
 
 /** Replies of the kinds a long working chat has: prose, lists, code of a few sizes and languages, tables. */
 const reply = (index: number) => {
