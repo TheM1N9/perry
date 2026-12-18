@@ -1,0 +1,195 @@
+{
+  "label": "before-2",
+  "config": {
+    "messages": 2000,
+    "replyChars": 40000,
+    "chunk": 40,
+    "wheelPx": 1000
+  },
+  "checks": {
+    "scrolling up reached the first message": true,
+    "the scroll up loaded every page": true,
+    "scrolling up never jumped": true,
+    "scrolling down never jumped": true,
+    "back at the end the chat follows it (no Jump to latest)": false,
+    "back at the end the rows go back to 150 or fewer": false,
+    "the streamed reply was followed to its end": false,
+    "no page errors": true
+  },
+  "notes": {
+    "upJumps": 0,
+    "downJumps": 0,
+    "mostRowsWhileScrollingDown": 2000,
+    "pageErrors": []
+  },
+  "open": {
+    "ms": 1245,
+    "longTasks": 3,
+    "longTaskMax": 407,
+    "rows": 50
+  },
+  "scrollUp": {
+    "frames": 2016,
+    "p50": 33.3,
+    "p95": 133.3,
+    "p99": 666.7,
+    "max": 2033.3,
+    "over33": 747,
+    "longTasks": 191,
+    "longTaskMs": 27765,
+    "longTaskMax": 597,
+    "loaf": 383,
+    "loafBlockingMs": 18206,
+    "top": [
+      {
+        "script": "Response.json.then  2era7bhatkrhl.js:23434",
+        "ms": 14780,
+        "count": 39
+      },
+      {
+        "script": "FrameRequestCallback  30d1_a0-ebcle.js:15383",
+        "ms": 1699,
+        "count": 53
+      },
+      {
+        "script": "VoidFunction  0aqlgj7qdyuwe.js:172793",
+        "ms": 353,
+        "count": 30
+      },
+      {
+        "script": "TimerHandler:setTimeout  2ibr0_v_zw1mi.js:167769",
+        "ms": 307,
+        "count": 14
+      },
+      {
+        "script": "#document.onclick fW 0aqlgj7qdyuwe.js:216367",
+        "ms": 136,
+        "count": 19
+      },
+      {
+        "script": "MessagePort.onmessage z 0aqlgj7qdyuwe.js:227581",
+        "ms": 122,
+        "count": 10
+      },
+      {
+        "script": "DIV#content.onscroll fQ 0aqlgj7qdyuwe.js:216460",
+        "ms": 36,
+        "count": 2
+      },
+      {
+        "script": "DOMWindow.onwheel t 0c0p44p_9rh3j.js:16974",
+        "ms": 7,
+        "count": 1
+      }
+    ],
+    "seconds": 122.2,
+    "pages": 39
+  },
+  "top": {
+    "heapMB": 305.8,
+    "nodes": 432100,
+    "listeners": 27288,
+    "rows": 2000
+  },
+  "scrollDown": {
+    "frames": 2037,
+    "p50": 50,
+    "p95": 599.9,
+    "p99": 816.6,
+    "max": 1049.9,
+    "over33": 1236,
+    "longTasks": 199,
+    "longTaskMs": 12294,
+    "longTaskMax": 142,
+    "loaf": 711,
+    "loafBlockingMs": 361,
+    "top": [
+      {
+        "script": "MessagePort.onmessage z 0aqlgj7qdyuwe.js:227581",
+        "ms": 162,
+        "count": 17
+      },
+      {
+        "script": "TimerHandler:setTimeout  2ibr0_v_zw1mi.js:167769",
+        "ms": 91,
+        "count": 6
+      },
+      {
+        "script": "FrameRequestCallback  30d1_a0-ebcle.js:15383",
+        "ms": 33,
+        "count": 4
+      }
+    ],
+    "seconds": 394.1
+  },
+  "end": {
+    "heapMB": 304.6,
+    "nodes": 432100,
+    "listeners": 27288,
+    "rows": 2000
+  },
+  "stream": {
+    "frames": 295,
+    "p50": 66.6,
+    "p95": 183.3,
+    "p99": 433.3,
+    "max": 2099.9,
+    "over33": 192,
+    "longTasks": 150,
+    "longTaskMs": 16731,
+    "longTaskMax": 1856,
+    "loaf": 138,
+    "loafBlockingMs": 5985,
+    "top": [
+      {
+        "script": "MessagePort.onmessage z 0aqlgj7qdyuwe.js:227581",
+        "ms": 2148,
+        "count": 129
+      },
+      {
+        "script": "DIV#composer.onkeydown  066p-u3an3lxb.js:184734",
+        "ms": 1855,
+        "count": 1
+      },
+      {
+        "script": "Response.json.then  2era7bhatkrhl.js:23434",
+        "ms": 419,
+        "count": 23
+      },
+      {
+        "script": "FrameRequestCallback  30d1_a0-ebcle.js:15383",
+        "ms": 146,
+        "count": 4
+      },
+      {
+        "script": "TimerHandler:setInterval  1ptonieb62w3u.js:49514",
+        "ms": 50,
+        "count": 6
+      },
+      {
+        "script": "TimerHandler:setTimeout  2era7bhatkrhl.js:126718",
+        "ms": 37,
+        "count": 1
+      },
+      {
+        "script": "#document.oninput fW 0aqlgj7qdyuwe.js:216367",
+        "ms": 22,
+        "count": 1
+      }
+    ],
+    "ticks": 166,
+    "chunks": 1000,
+    "seconds": 22.9,
+    "commitsPerTick": 1.39,
+    "rendersPerTick": 659.2,
+    "rowRendersPerTick": 24.13,
+    "rendersPerChunk": 109.42,
+    "scriptMsPerTick": 27.71
+  },
+  "afterStream": {
+    "heapMB": 362.1,
+    "nodes": 442629,
+    "listeners": 27382,
+    "rows": 2000
+  }
+}

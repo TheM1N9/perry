@@ -470,22 +470,20 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
   // of the page (no DOM, no render) until the reader asks for them; past MAX_MOUNTED the newest wait below the window
   // (`below` of them) until the reader scrolls back down; reading the end again lets the earlier ones go. Keyed on the
   // chat, so another chat starts at the default and nothing is kept per revision.
+  // `rows` is what the reader asked for, which can be more than is loaded yet; past MAX_MOUNTED, only rows that are
+  // there push the newest below the window, so a short first page of the chat pushes out only as many as it brought.
   const [rowWindow, setRowWindow] = useState({ chat: selectedId, rows: MOUNTED_ROWS, below: 0 });
-  const mountedRows = rowWindow.chat === selectedId ? rowWindow.rows : MOUNTED_ROWS;
   // Messages still on their way (the newest page carries them beside its own) do not push a saved row out of the window.
   const savedRows = conversation.length - conversation.reduce((count, message) => count + (message.pending ? 1 : 0), 0);
-  const belowRows = rowWindow.chat === selectedId ? Math.min(rowWindow.below, savedRows) : 0;
-  const hiddenRows = Math.max(0, savedRows - belowRows - mountedRows);
+  const askedBelow = rowWindow.chat === selectedId ? Math.min(rowWindow.below, savedRows) : 0;
+  const fitting = Math.min(rowWindow.chat === selectedId ? rowWindow.rows : MOUNTED_ROWS, savedRows - askedBelow);
+  const belowRows = askedBelow + Math.max(0, fitting - MAX_MOUNTED);
+  const mountedRows = Math.min(fitting, MAX_MOUNTED);
+  const hiddenRows = savedRows - belowRows - mountedRows;
   const mounted = useMemo(() => hiddenRows || belowRows ? conversation.slice(hiddenRows, belowRows ? savedRows - belowRows : undefined) : conversation,
     [conversation, hiddenRows, belowRows, savedRows]);
-  /** Grow the window upwards to `rows` (more than it has); past MAX_MOUNTED its newest rows go below it. */
-  const showEarlier = useCallback((rows: number) => setRowWindow((now) => {
-    const current = now.chat === selectedId ? now : { rows: MOUNTED_ROWS, below: 0 };
-    return { chat: selectedId, rows: Math.min(Math.max(rows, current.rows), MAX_MOUNTED), below: current.below + Math.max(0, rows - MAX_MOUNTED) };
-  }), [selectedId]);
   /** Bring the newer rows below the window back, letting as many of its oldest go. */
-  const showNewer = useCallback(() => setRowWindow((now) => now.chat === selectedId && now.below > 0
-    ? { chat: selectedId, rows: now.rows, below: Math.max(0, now.below - NEWER_STEP) } : now), [selectedId]);
+  const showNewer = () => setRowWindow({ chat: selectedId, rows: mountedRows, below: Math.max(0, belowRows - NEWER_STEP) });
   /** A window holding row `index` of the conversation, with room around it. */
   const showAround = useCallback((index: number) => setRowWindow({
     chat: selectedId, rows: MAX_MOUNTED, below: Math.max(0, savedRows - index - Math.floor(MAX_MOUNTED / 2)),
@@ -622,8 +620,7 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
   /** "Load earlier messages": the rows already loaded first, then the next page from the server. */
   const loadEarlier = () => {
     beginPagination();
-    // From the saved rows mounted now (the window may be larger than what is loaded yet).
-    showEarlier(mounted.length - mounted.reduce((count, message) => count + (message.pending ? 1 : 0), 0) + MOUNT_STEP);
+    setRowWindow({ chat: selectedId, rows: Math.max(mountedRows + MOUNT_STEP, rowWindow.chat === selectedId ? rowWindow.rows : MOUNTED_ROWS), below: belowRows });
     if (hiddenRows < MOUNT_STEP && messageStatus === "CanLoadMore") loadMore(MOUNT_STEP);
   };
   /** Scrolled down to the bottom of a window that is not the chat's end: the next newer rows, the row being read kept still. */
