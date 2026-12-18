@@ -8,7 +8,7 @@ import { useInView } from "motion/react";
 import { useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import type { Work, WorkStep } from "@/convex/dashboard";
+import type { ChatAgent, Work, WorkStep } from "@/convex/dashboard";
 import { tickText } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { useSession } from "@/lib/session";
@@ -18,6 +18,7 @@ import { WorkLogBlock, WorkLogButton, WorkLogDetails, WorkLogList } from "./work
 import { StepDetail } from "./step-card";
 import { NativePlan } from "./plan";
 import { Markdown } from "./markdown";
+import { AgentRow, AgentRows } from "./agents";
 import { summarize } from "@/convex/lib/activity";
 
 export type { Work };
@@ -91,6 +92,8 @@ export function pairWork(runs: Work[], messages: Array<{ id: string; role: strin
   const compaction = [...runs].reverse().find((run) => run.compact);
   return { workOf, liveWork: together([...running, ...landing]), failedWork: together(failed), compaction, lastReply };
 }
+
+const NO_AGENTS: ChatAgent[] = [];
 
 /** How long something took, the way a step says it: "<1s", "12s", "1m 5s". */
 export function took(ms: number): string {
@@ -187,10 +190,15 @@ function isReplyCopy(step: string | undefined, reply: string) {
 
 /** A run's timeline as the chat shows it: steps grouped, updates as text, the step going on live. Also a Board thread's turns (screens/board.tsx). */
 /** `agent`: one sub-agent's steps of these runs (a Board sub-agent's pane); without it, the turn's own. */
-export function RunSteps({ runIds, live = false, held = false, unresponsive = false, omitText, streamsReply = false, agent, from, before }: {
+export function RunSteps({ runIds, live = false, held = false, unresponsive = false, omitText, streamsReply = false, agent, agents = NO_AGENTS, from, before }: {
   runIds: Id<"runs">[]; live?: boolean; held?: boolean; unresponsive?: boolean; omitText?: string;
   /** The reply's own words stream below these steps (the chat), so a commentary that is that reply is not shown twice. */
   streamsReply?: boolean; agent?: string; from?: number; before?: number;
+  /**
+   * The agents these runs started, each a row of its own among the steps where it was started, outside any group of
+   * steps, so it shows however the steps are folded. Only those started between `from` and `before`.
+   */
+  agents?: ChatAgent[];
 }) {
   const { dashboardKey } = useSession();
   const container = useRef<HTMLDivElement>(null);
@@ -200,10 +208,15 @@ export function RunSteps({ runIds, live = false, held = false, unresponsive = fa
   const cached = useRef<{ identity: string; steps: WorkStep[] } | undefined>(undefined);
   if (fetched !== undefined) cached.current = { identity, steps: fetched };
   const steps = fetched ?? (cached.current?.identity === identity ? cached.current.steps : undefined);
+  const launched = agents.filter((item) => (from === undefined || item.startedAt >= from) && (before === undefined || item.startedAt < before));
+  // Steps not read yet (out of view, or loading) still show the agents: they are what the turn is doing.
   if (steps === undefined) return <div ref={container}>{unavailable
     ? <p className="py-2 text-sm text-muted-foreground" role="status">Activity is temporarily unavailable.</p>
-    : <Skeleton className="my-2 h-4 w-2/3" role="status" aria-label="Loading activity" />}</div>;
-  const groups: Array<{ id: string; text: string } | { id: string; steps: WorkStep[] } | { id: string; plan: WorkStep }> = [];
+    : <Skeleton className="my-2 h-4 w-2/3" role="status" aria-label="Loading activity" />}
+    {launched.length > 0 && <AgentRows agents={launched} />}</div>;
+  const groups: Array<{ id: string; text: string } | { id: string; steps: WorkStep[] } | { id: string; plan: WorkStep } | { id: string; agent: ChatAgent }> = [];
+  // Oldest first, each placed before the first step that began after it.
+  const waiting = [...launched].sort((a, b) => a.startedAt - b.startedAt);
   const latestPlan = [...steps].reverse().find((step) => step.kind === "plan")?.id;
   // In the chat, live with no words streamed yet, a trailing commentary is the reply arriving ahead of its own stream:
   // it shows as the reply a moment later, not as a step first. Followed by another step, it is real commentary and
@@ -214,6 +227,11 @@ export function RunSteps({ runIds, live = false, held = false, unresponsive = fa
   let previous: { id: string; steps: WorkStep[] } | undefined;
   for (const step of steps) {
     if ((from !== undefined && step.startedAt < from) || (before !== undefined && step.startedAt >= before)) continue;
+    while (waiting.length && waiting[0]!.startedAt <= step.startedAt) {
+      const item = waiting.shift()!;
+      groups.push({ id: `agent:${item.id}`, agent: item });
+      previous = undefined;
+    }
     if (step.kind === "plan") {
       previous = undefined;
       if (step.id === latestPlan && step.text?.trim()) groups.push({ id: "native-plan", plan: step });
@@ -229,8 +247,9 @@ export function RunSteps({ runIds, live = false, held = false, unresponsive = fa
       groups.push(previous);
     }
   }
+  for (const item of waiting) groups.push({ id: `agent:${item.id}`, agent: item });
   return <div ref={container} className="min-w-0 pt-2" data-work-timeline>
-    {groups.map((group) => <Fragment key={group.id}>{"plan" in group
+    {groups.map((group) => <Fragment key={group.id}>{"agent" in group ? <AgentRow agent={group.agent} /> : "plan" in group
       ? <NativePlan text={group.plan.text ?? ""} active={live} /> : "text" in group
       ? <div className="py-2" data-commentary data-cite-text><Markdown text={group.text} /></div>
       : <WorkLogBlock><ToolGroup steps={group.steps} live={live} held={held} unresponsive={unresponsive} /></WorkLogBlock>}</Fragment>)}
@@ -242,11 +261,10 @@ export function workLabel(work: Turn, state: "done" | "failed"): string {
   return `Worked for ${time}`;
 }
 
-export function WorkSummary({ work, state = "done", omitText, from, children }: { work: Turn; state?: "done" | "failed"; omitText?: string; from?: number; children?: ReactNode }) {
+export function WorkSummary({ work, state = "done", omitText, from, agents }: { work: Turn; state?: "done" | "failed"; omitText?: string; from?: number; agents?: ChatAgent[] }) {
   return <div className="mb-4" data-work data-work-state={state} data-run={work.runId}>
     <p className="nums border-b border-border/60 px-1 pb-2 pt-1 text-sm leading-relaxed text-muted-foreground">{workLabel(work, state)}</p>
-    <RunSteps runIds={work.runIds} omitText={omitText} from={from} />
-    {children}
+    <RunSteps runIds={work.runIds} omitText={omitText} from={from} agents={agents} />
   </div>;
 }
 
@@ -266,8 +284,8 @@ export function Interrupted({ detail, onRetry, busy = false }: { detail?: string
  * same one throughout, timed from `since` (the send), so it carries on into the steps without a jump. `paused`: it
  * waits for something outside it (a free slot, a usage reset), and says "Waiting for" rather than "Working for".
  */
-export function LiveWork({ work, state, omitText, from, since, status, children }: {
-  work?: Turn; state: "working" | "paused" | "waiting" | "unresponsive"; omitText?: string; from?: number; since?: number; status?: ReactNode; children?: ReactNode;
+export function LiveWork({ work, state, omitText, from, since, status, agents }: {
+  work?: Turn; state: "working" | "paused" | "waiting" | "unresponsive"; omitText?: string; from?: number; since?: number; status?: ReactNode; agents?: ChatAgent[];
 }) {
   const start = since ?? work?.startedAt;
   const time = start === undefined ? null : <> for <Ticking since={start} /></>;
@@ -275,8 +293,7 @@ export function LiveWork({ work, state, omitText, from, since, status, children 
     <p className="nums border-b border-border/60 px-1 pb-2 pt-1 text-sm leading-relaxed text-muted-foreground" data-work-header>
       {state === "unresponsive" ? "Computer unresponsive" : state === "waiting" ? "Waiting for your approval" : <>{state === "paused" ? "Waiting" : "Working"}{time}</>}
     </p>
-    {work && <RunSteps runIds={work.runIds} live held={state === "waiting"} unresponsive={state === "unresponsive"} omitText={omitText} streamsReply from={from} />}
+    {work && <RunSteps runIds={work.runIds} live held={state === "waiting"} unresponsive={state === "unresponsive"} omitText={omitText} streamsReply from={from} agents={agents} />}
     {status}
-    {children}
   </div>;
 }

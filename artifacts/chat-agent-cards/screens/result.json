@@ -1,0 +1,146 @@
+{
+  "ranAt": "2026-12-18T09:28:56.209Z",
+  "checks": {
+    "everyAgentIsARowInTheChat": true,
+    "eachRowReadsLikeT3s": true,
+    "rowsSitWhereTheyWereLaunched": true,
+    "theTimeRunsOnOneClock": true,
+    "runningDotPulsesUnlessReducedMotion": true,
+    "photographedRunning": true,
+    "rowOpensTheAgentInThePanel": true,
+    "oneFinishedOneStopped": true,
+    "theRowsStayAfterTheTurnAndAReload": true,
+    "noPageErrors": true
+  },
+  "notes": {
+    "everyAgentIsARowInTheChat": [
+      {
+        "text": "Check the share sheet Completed 2s",
+        "dot": "done"
+      },
+      {
+        "text": "Publish the TestFlight build Failed 2s",
+        "dot": "failed"
+      },
+      {
+        "text": "Phone app media viewer Running 12s",
+        "dot": "working"
+      },
+      {
+        "text": "Meeting notes speakers Running 12s",
+        "dot": "working"
+      }
+    ],
+    "eachRowReadsLikeT3s": [
+      {
+        "title": "Check the share sheet",
+        "text": "Check the share sheet Completed 2s",
+        "label": "Open Grok Build agent: Check the share sheet, completed, 2 seconds",
+        "dotColor": "oklab(0.510954 -0.111572 0.0639894 / 0.7)",
+        "height": 56
+      },
+      {
+        "title": "Publish the TestFlight build",
+        "text": "Publish the TestFlight build Failed 2s",
+        "label": "Open Grok Build agent: Publish the TestFlight build, failed, 2 seconds",
+        "dotColor": "rgb(196, 34, 26)",
+        "height": 56
+      },
+      {
+        "title": "Phone app media viewer",
+        "text": "Phone app media viewer Running 12s",
+        "label": "Open Grok Build agent: Phone app media viewer, running, 12 seconds",
+        "dotColor": "lab(63.3038 -18.433 -51.0407)",
+        "height": 56
+      },
+      {
+        "title": "Meeting notes speakers",
+        "text": "Meeting notes speakers Running 12s",
+        "label": "Open Grok Build agent: Meeting notes speakers, running, 12 seconds",
+        "dotColor": "lab(63.3038 -18.433 -51.0407)",
+        "height": 56
+      }
+    ],
+    "rowsSitWhereTheyWereLaunched": [
+      "steps",
+      "agent:Phone app media viewer",
+      "agent:Meeting notes speakers",
+      "steps"
+    ],
+    "theTimeRunsOnOneClock": {
+      "before": "Phone app media viewer Running 12s",
+      "after": "Phone app media viewer Running 15s",
+      "label": "Open Grok Build agent: Phone app media viewer, running, 15 seconds",
+      "finishedStill": true
+    },
+    "runningDotPulsesUnlessReducedMotion": {
+      "moving": "pulse",
+      "still": "none"
+    },
+    "photographedRunning": true,
+    "rowOpensTheAgentInThePanel": "/chat/qfrp17hg1qxemj2q6mrq17za2k",
+    "oneFinishedOneStopped": [
+      {
+        "text": "Meeting notes speakers Completed 22s",
+        "dot": "done",
+        "label": "Open Grok Build agent: Meeting notes speakers, completed, 22 seconds"
+      },
+      {
+        "text": "Phone app media viewer Stopped 22s",
+        "dot": "stopped",
+        "label": "Open Grok Build agent: Phone app media viewer, stopped, 22 seconds"
+      }
+    ],
+    "theRowsStayAfterTheTurnAndAReload": [
+      {
+        "text": "Check the share sheet Completed 2s",
+        "dot": "done"
+      },
+      {
+        "text": "Publish the TestFlight build Failed 2s",
+        "dot": "failed"
+      },
+      {
+        "text": "Meeting notes speakers Completed 22s",
+        "dot": "done"
+      },
+      {
+        "text": "Phone app media viewer Stopped 22s",
+        "dot": "stopped"
+      }
+    ],
+    "noPageErrors": [],
+    "chat": "qfrp17hg1qxemj2q6mrq17za2k",
+    "agents": {
+      "done": "tc799jgyst4198aga3xb302r70",
+      "failed": "y3d5zghnj6qcqsx04yh9n1g27s",
+      "media": "0th7n7at82pn5sn4ksbhtnjqsp",
+      "notes": "gwta22zevbbmwhntwwdm7mypa0"
+    },
+    "runnerLog": [
+      "\u001b[2mSkills updated: scroll, workers\u001b[0m",
+      "\u001b[1mAssistant runner\u001b[0m",
+      "\u001b[2m  machine    THIS-PC (darwin)\u001b[0m",
+      "\u001b[2m  directory  /Users/owner/.t3/worktrees/perry/t3-dac1c807-9a82821ca020fe62\u001b[0m",
+      "\u001b[2m  access     set per chat: Ask, Auto or Full access, from the chat or Settings\u001b[0m",
+      "\u001b[2m  connection outbound only, nothing is listening here\u001b[0m",
+      "\u001b[2m",
+      "  `pnpm run service stop` takes Assistant's hands away.",
+      "\u001b[0m",
+      "\u001b[32m  connected.",
+      "\u001b[0m",
+      "\u001b[2m  saved turn t957jma5p43f6pc21yegg39sz4\u001b[0m",
+      "\u001b[2m  saved turn 6za0qxdc3akkvbs65exdbw17bx\u001b[0m",
+      "\u001b[2m  saved turn rjb58zwqr5xh2amzj8tf5sk7k9\u001b[0m",
+      "\u001b[2m  saved turn 6bxgkv23d79a3xaz402e1t94g3\u001b[0m",
+      "\u001b[2m  saved turn 347vpzgc76pjqj0kff5xpjd1qm\u001b[0m",
+      "\u001b[33m  stopping the Grok Build turn, as asked\u001b[0m",
+      "\u001b[2m  saved turn 6gtvvmf0b1r7vb0frah3kjhms8\u001b[0m",
+      "\u001b[2m",
+      "  runner stopped. Assistant has no hands here now.",
+      "\u001b[0m"
+    ],
+    "tempHomeRemoved": true
+  },
+  "passed": true
+}

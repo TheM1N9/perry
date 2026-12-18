@@ -2,7 +2,7 @@
 
 import { randomUUID } from "@/lib/uuid";
 
-import { AgentRows, AgentStatus, agentsForWork, OpenAgent } from "./agents";
+import { AgentStatus, agentsForWork, OpenAgent } from "./agents";
 import { TurnError } from "./turn-error";
 import { NativeQuestions } from "./questions";
 
@@ -1297,7 +1297,7 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
                   {here.map((approval) => <LiveApproval key={approval.id} approval={approval} />)}
                 </Enter>;
                 if ("work" in entry) return <RunSteps key={entry.key} runIds={entry.work.runIds} live={entry.work.status === "running"}
-                  held={here.length > 0} unresponsive={Boolean(chat?.unresponsive)} from={entry.from} before={entry.before} />;
+                  held={here.length > 0} unresponsive={Boolean(chat?.unresponsive)} from={entry.from} before={entry.before} agents={agentsForWork(agents, entry.work)} />;
                 if ("artifact" in entry) return <InteractiveAnswer key={entry.key} artifact={entry.artifact} />;
                 if ("pending" in entry) return <Enter key={entry.key} on={enters(entry.key)}><PendingRow text={entry.pending.text} attachments={entry.pending.attachments} skills={skillNames} delivery={entry.pending.delivery} replyingTo={replyHead?.row === entry.key}
                   {...unsentActions(entry.pending)} /></Enter>;
@@ -1338,7 +1338,7 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
               })}
               {!replying && chat?.taskPlan && chat.taskPlan.plan.length > 0 && <PlanChecklist steps={chat.taskPlan.plan} active={["queued", "running", "blocked"].includes(chat.taskPlan.status)} running={chat.isRunning && chat.taskPlan.status === "running"} />}
               {!replying && here.map((approval) => <LiveApproval key={approval.id} approval={approval} />)}
-              {failedWork && (failedWork.stepCount > 0 || !failedWork.stopped) && !waiting && !liveWork && <div data-role="assistant"><WorkSummary work={failedWork} state="failed"><AgentRows agents={agentsForWork(agents, failedWork) ?? []} /></WorkSummary></div>}
+              {failedWork && (failedWork.stepCount > 0 || !failedWork.stopped) && !waiting && !liveWork && <div data-role="assistant"><WorkSummary work={failedWork} state="failed" agents={agentsForWork(agents, failedWork)} /></div>}
               {chat?.lastError === "Stopped before it finished." && !chat.isRunning && !waiting && !messages.some((message) => message.role === "assistant" && message.failure?.error === chat.lastError && message.runId === chat.lastErrorRunId) && <Interrupted detail={failedWork?.stepCount ? undefined : "before any work finished"} busy={busy}
                 onRetry={lastUser && !app ? () => void rewind(lastUser.id) : undefined} />}
               {chat?.lastError && chat.lastError !== "Stopped before it finished." && !chat.isRunning && !waiting && !messages.some((message) => message.failure && message.runId === chat.lastErrorRunId) && (

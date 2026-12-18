@@ -73,14 +73,19 @@ function onSecond(write: () => void): () => void {
  * last of them.
  */
 export function tickText(format: (now: number) => string, live = true) {
-  return (node: HTMLElement | null) => {
+  return tick((node, now) => {
+    const text = format(now);
+    if (node.textContent !== text) node.textContent = text;
+  }, live);
+}
+
+/** tickText for any write: `write(node, now)` now, and while `live`, each second from the same shared clock. */
+export function tick<T extends HTMLElement>(write: (node: T, now: number) => void, live = true) {
+  return (node: T | null) => {
     if (!node) return;
-    const write = () => {
-      const text = format(Date.now());
-      if (node.textContent !== text) node.textContent = text;
-    };
-    write();
-    return live ? onSecond(write) : undefined;
+    const each = () => write(node, Date.now());
+    each();
+    return live ? onSecond(each) : undefined;
   };
 }
 
