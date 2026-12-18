@@ -29,7 +29,7 @@ The dashboard and the pet stay open for days.
 ## Branches: qa, then main
 
 - Open every pull request against `qa` (`gh pr create --base qa`), never against `main`.
-- `main` is production. It changes only by merging `qa` into it once `qa` passes CI, in one pull request from `qa` to `main`.
+- `main` is production. It changes only by fast-forwarding to a `qa` commit whose `check` jobs passed: `scripts/release.sh` (the CI thread's release watcher does this). Never open or merge a pull request from `qa` to `main`: its merge commit puts `main` ahead of `qa`, and later fast-forwards fail.
 - Start new work from `origin/qa`, which has everything merged so far.
 
 ## Code review
