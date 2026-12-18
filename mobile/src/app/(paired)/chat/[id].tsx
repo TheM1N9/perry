@@ -202,7 +202,9 @@ export default function Thread() {
     const answered = asking.find((message) => !message.queued && !message.steer) ?? asking.find((message) => message.queued?.now) ?? asking[0];
     // Oldest first, each above the first reply saved after it started (the reply of the turn that started it); one
     // started in the reply going on, above that.
-    const launched = [...(agents ?? [])].sort((a, b) => a.startedAt - b.startedAt);
+    // Only those of the messages loaded: one from an earlier page shows once that page is in.
+    const loadedFrom = messages[0]?.createdAt ?? Infinity;
+    const launched = (agents ?? []).filter((agent) => agent.startedAt >= loadedFrom).sort((a, b) => a.startedAt - b.startedAt);
     const placeAgents = (until: number) => {
       while (launched.length && launched[0]!.startedAt <= until) {
         const agent = launched.shift()!;

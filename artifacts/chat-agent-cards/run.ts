@@ -168,9 +168,8 @@ try {
     const before = (await row("Phone app media viewer"))!;
     await sleep(2200);
     const after = (await row("Phone app media viewer"))!;
-    const finished = [(await row("Check the share sheet"))!.text, (await row("Check the share sheet"))!.text];
     expect(before.text !== after.text && before.label !== after.label, `${before.text} → ${after.text}`);
-    return { before: before.text, after: after.text, label: after.label, finishedStill: finished[0] === finished[1] };
+    return { before: before.text, after: after.text, label: after.label };
   });
 
   await step("runningDotPulsesUnlessReducedMotion", async () => {
@@ -201,7 +200,7 @@ try {
     const point = await page((agent) => { const box = document.querySelector(`#content [data-agent="${agent}"]`)!.getBoundingClientRect(); return { x: box.x + box.width / 2, y: box.y + box.height / 2 }; }, media_);
     await browser.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
     for (const type of ["mousePressed", "mouseReleased"]) await browser.send("Input.dispatchMouseEvent", { type, ...point, button: "left", clickCount: 1 });
-    await until(() => js<boolean>(`document.querySelector('[data-panel-tab][aria-selected="true"]')?.dataset.panelTab === "agent:${media_}"`), "the agent's tab in the panel", 20);
+    await until(() => page((id) => document.querySelector<HTMLElement>('[data-panel-tab][aria-selected="true"]')?.dataset.panelTab === `agent:${id}`, media_), "the agent's tab in the panel", 20);
     const path = await js<string>("location.pathname");
     expect(path === `/chat/${chat}`, `the page went to ${path}`);
     await shot("opened-in-panel");
