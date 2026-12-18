@@ -12,6 +12,8 @@ import { dropLine, memoryPage, rewordLine, secretIn } from "./pages";
 
 type Writing = Doc<"writing">;
 export const styleNotes = (row: Writing | null) => [...row?.style ?? [], ...row?.mailStyle ?? []];
+/** The notes drafts are written with: none while the owner has switched them off. */
+export const draftStyle = (row: Writing | null) => row?.useStyle === false ? [] : styleNotes(row);
 const read = (ctx: QueryCtx) => ctx.db.query("writing").first();
 async function save(ctx: MutationCtx, row: Writing | null, patch: Partial<Writing>) {
   if (row) await ctx.db.patch(row._id, patch);
@@ -183,7 +185,9 @@ async function vocabulary(ctx: QueryCtx, row: Writing | null) {
 }
 
 export async function localWords(ctx: QueryCtx) {
-  const words = await vocabulary(ctx, await read(ctx));
+  const row = await read(ctx);
+  if (row?.useWords === false) return "";
+  const words = await vocabulary(ctx, row);
   return words.join(", ").slice(0, 800);
 }
 
@@ -202,7 +206,7 @@ export const speech = query({
 });
 
 export async function preferences(ctx: QueryCtx) {
-  return { answers: (await answers(ctx)).map(line => line.text), style: styleNotes(await read(ctx)) };
+  return { answers: (await answers(ctx)).map(line => line.text), style: draftStyle(await read(ctx)) };
 }
 
 export const settings = query({
@@ -213,6 +217,7 @@ export const settings = query({
     const pending = await ctx.db.query("brainProposals").withIndex("by_status", q => q.eq("status", "pending")).collect();
     return {
       learnAnswers: row?.learnAnswers !== false, learnWords: row?.learnWords !== false, consent: !!row?.consent,
+      useStyle: row?.useStyle !== false, useWords: row?.useWords !== false,
       pending: pending.filter(p => p.answerSlot).map(p => ({ id: p._id, text: p.after[0], before: p.before[0]?.text })),
       answers: (await answers(ctx)).map(line => ({ id: line._id, text: line.text })),
       sampling: row?.sampling, sampleFailed: row?.sampleFailed, style: styleNotes(row), words: await vocabulary(ctx, row),
@@ -276,7 +281,7 @@ export const change = mutation({
 });
 
 export const learning = mutation({
-  args: { key: v.string(), kind: v.union(v.literal("learnAnswers"), v.literal("learnWords"), v.literal("consent")), enabled: v.boolean() },
+  args: { key: v.string(), kind: v.union(v.literal("learnAnswers"), v.literal("learnWords"), v.literal("consent"), v.literal("useStyle"), v.literal("useWords")), enabled: v.boolean() },
   handler: async (ctx, { key, kind, enabled }): Promise<void> => {
     assertDashboardKey(key);
     const row = await read(ctx);

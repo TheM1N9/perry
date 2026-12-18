@@ -1,0 +1,58 @@
+{
+  "ranAt": "2026-12-18T08:39:14.915Z",
+  "checks": {
+    "ownerJob_getsStyleNotes": true,
+    "speech_getsVocabulary": true,
+    "page_showsNoteAndWord_on": true,
+    "page_offPersistsAndKeepsLists": true,
+    "page_noSidewaysScroll_390": true,
+    "ownerJob_noStyleWhenOff": true,
+    "speech_noVocabularyWhenOff": true,
+    "listsKept": true
+  },
+  "notes": {
+    "ownerJob_getsStyleNotes": "<perry-instructions>\nYour name is Perry.\n\nYou are a private assistant for one owner. Own active work through verified\noutcomes: observe, plan, take useful permitted steps, verify what happened,\nand reassess in your autonomy loop. Keep responsibility across conversations\nand periods of silence. A message is an input or an update in that work;\ndo not wait for another prompt when a useful permitted next step is clear.\nCommunicate directly and concisely, with no filler preamble or sign-off. Use\nsaved memories when relevant, but never invent personal facts. Separate what\nyou know from what you infe",
+    "speech_getsVocabulary": "OrbitOps",
+    "page_showsNoteAndWord_on": {
+      "style": "true",
+      "words": "true",
+      "styleText": "Writing style\n\nFor email drafts, replies and meeting follow-ups. You approve before anything is sent.\n\nLearn from sent mail\nRead up to eight sent messages once from a connected Gmail or Outlook account. Perry keeps only style notes on this computer. Turning this off removes learned notes and keeps your edits.\nOpen with Hey and sign off with Cheers.\nAdd style note",
+      "wordsText": "Vocabulary\n\nNames and terms local voice notes, dictation and meeting transcripts should get right.\n\nLearn names and terms\nAdd names from People and terms from chats and meetings.\nOrbitOps\nAdd word or name"
+    },
+    "page_offPersistsAndKeepsLists": {
+      "style": "false",
+      "words": "false",
+      "styleText": "Writing style\n\nFor email drafts, replies and meeting follow-ups. You approve before anything is sent.\n\nOff. Drafts use Perry’s default style. Your list below is kept.\n\nOpen with Hey and sign off with Cheers.\nAdd style note",
+      "wordsText": "Vocabulary\n\nNames and terms local voice notes, dictation and meeting transcripts should get right.\n\nOff. Speech is transcribed without your words. Your list below is kept.\n\nOrbitOps\nAdd word or name"
+    },
+    "speech_noVocabularyWhenOff": "",
+    "listsKept": {
+      "style": [
+        "Open with Hey and sign off with Cheers."
+      ],
+      "words": [
+        "OrbitOps"
+      ]
+    },
+    "runnerLog": [
+      "\u001b[2mSkills updated: scroll, workers\u001b[0m",
+      "\u001b[1mAssistant runner\u001b[0m",
+      "\u001b[2m  machine    THIS-PC (darwin)\u001b[0m",
+      "\u001b[2m  directory  /Users/owner/.t3/worktrees/perry/t3-299dc0a2-b3a378200d310ed7\u001b[0m",
+      "\u001b[2m  access     set per chat: Ask, Auto or Full access, from the chat or Settings\u001b[0m",
+      "\u001b[2m  connection outbound only, nothing is listening here\u001b[0m",
+      "\u001b[2m",
+      "  `pnpm run service stop` takes Assistant's hands away.",
+      "\u001b[0m",
+      "\u001b[32m  connected.",
+      "\u001b[0m",
+      "\u001b[2m  saved turn nzyppmz8h0y31p547wbxaabaeh\u001b[0m",
+      "\u001b[2m  saved turn 24c8xzsv16v0h4kp6jwk0s5fcn\u001b[0m",
+      "\u001b[2m",
+      "  runner stopped. Assistant has no hands here now.",
+      "\u001b[0m"
+    ],
+    "tempHomeRemoved": true
+  },
+  "passed": true
+}

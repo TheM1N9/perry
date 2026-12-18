@@ -5,7 +5,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { action, internalAction, internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { assertDashboardKey } from "./lib/auth";
 import { calendarItems, calendarPage, checkTemplate, chatRequestId, guidanceOf, joinable, meetingsIn, nameSegments, onlyAttendee, snippetAround, speakerName, templateChoices, templateOf, transcriptText, withSpeakers, wordsOf, writtenUp, TEMPLATES_MAX, TYPED_HEADING, type CustomTemplate, type MeetingTemplate, type Speakers, type TemplateChoice, type TypedMark, type Upcoming } from "./lib/meetings";
-import { learnWords, localWords, styleNotes } from "./writing";
+import { draftStyle, learnWords, localWords } from "./writing";
 import { attendeeLines, indexMeeting, learnGuests, ownerEmails, withoutOwner } from "./people";
 import { decisionsIn, sameMeetings } from "./lib/brief";
 import { noteHref } from "./lib/notes";
@@ -1237,7 +1237,7 @@ export const claimFollowUp = mutation({
     await ctx.db.patch(args.id, { followUp: { ...meeting.followUp, claim, claimedAt: Date.now() } });
     const note = meeting.noteId ? await ctx.db.get(meeting.noteId) : null;
     return {
-      style: styleNotes(await ctx.db.query("writing").first()),
+      style: draftStyle(await ctx.db.query("writing").first()),
       claim, title: meeting.title, notes: sectionsOf(meeting, note?.content ?? "").summary.trim(),
       actions: (meeting.actions ?? []).map((action) => ({ text: action.text, ...(action.owner ? { owner: action.owner } : {}) })),
       attendees: meeting.attendees ?? [],
