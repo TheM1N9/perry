@@ -1,0 +1,145 @@
+{
+  "label": "after-9",
+  "config": {
+    "messages": 2000,
+    "replyChars": 40000,
+    "chunk": 40,
+    "wheelPx": 1000
+  },
+  "checks": {
+    "scrolling up reached the first message": true,
+    "the scroll up loaded every page": true,
+    "scrolling up never jumped": true,
+    "scrolling down never jumped": true,
+    "back at the end the chat follows it (no Jump to latest)": true,
+    "back at the end the rows go back to 150 or fewer": true,
+    "the streamed reply was followed to its end": true,
+    "no page errors": true
+  },
+  "notes": {
+    "upJumps": 0,
+    "downJumps": 0,
+    "mostRowsWhileScrollingDown": 250,
+    "pageErrors": []
+  },
+  "open": {
+    "ms": 839,
+    "longTasks": 3,
+    "longTaskMax": 276,
+    "rows": 50
+  },
+  "scrollUp": {
+    "frames": 1094,
+    "p50": 16.7,
+    "p95": 50,
+    "p99": 300,
+    "max": 450,
+    "over33": 74,
+    "longTasks": 58,
+    "longTaskMs": 11224,
+    "longTaskMax": 300,
+    "loaf": 60,
+    "loafBlockingMs": 9393,
+    "top": [
+      {
+        "script": "Response.json.then  2u_ko-n776qum.js:23434",
+        "ms": 8972,
+        "count": 39
+      },
+      {
+        "script": "FrameRequestCallback  2cfpzm4wntp2e.js:15398",
+        "ms": 1596,
+        "count": 19
+      },
+      {
+        "script": "ResizeObserverCallback  2cfpzm4wntp2e.js:15634",
+        "ms": 20,
+        "count": 1
+      }
+    ],
+    "seconds": 30.8,
+    "pages": 39
+  },
+  "top": {
+    "heapMB": 63.6,
+    "nodes": 54269,
+    "listeners": 3869,
+    "rows": 250
+  },
+  "scrollDown": {
+    "frames": 1701,
+    "p50": 16.7,
+    "p95": 33.4,
+    "p99": 150,
+    "max": 233.3,
+    "over33": 88,
+    "longTasks": 70,
+    "longTaskMs": 7723,
+    "longTaskMax": 212,
+    "loaf": 72,
+    "loafBlockingMs": 4802,
+    "top": [
+      {
+        "script": "MessagePort.onmessage z 0aqlgj7qdyuwe.js:227581",
+        "ms": 7750,
+        "count": 70
+      },
+      {
+        "script": "IntersectionObserverCallback  2cfpzm4wntp2e.js:139069",
+        "ms": 177,
+        "count": 24
+      },
+      {
+        "script": "Response.json.then  2u_ko-n776qum.js:23434",
+        "ms": 6,
+        "count": 1
+      }
+    ],
+    "seconds": 36.9
+  },
+  "end": {
+    "heapMB": 47.1,
+    "nodes": 32597,
+    "listeners": 2534,
+    "rows": 150
+  },
+  "stream": {
+    "frames": 1294,
+    "p50": 16.7,
+    "p95": 16.8,
+    "p99": 16.8,
+    "max": 100,
+    "over33": 2,
+    "longTasks": 2,
+    "longTaskMs": 334,
+    "longTaskMax": 249,
+    "loaf": 2,
+    "loafBlockingMs": 47,
+    "top": [
+      {
+        "script": "DIV#composer.onkeydown  066p-u3an3lxb.js:184734",
+        "ms": 86,
+        "count": 1
+      },
+      {
+        "script": "MessagePort.onmessage z 0aqlgj7qdyuwe.js:227581",
+        "ms": 41,
+        "count": 1
+      }
+    ],
+    "ticks": 704,
+    "chunks": 1000,
+    "seconds": 21.5,
+    "commitsPerTick": 1.15,
+    "rendersPerTick": 37.5,
+    "rowRendersPerTick": 0.44,
+    "rendersPerChunk": 26.41,
+    "scriptMsPerTick": 2.83
+  },
+  "afterStream": {
+    "heapMB": 54.3,
+    "nodes": 42750,
+    "listeners": 2664,
+    "rows": 150
+  }
+}

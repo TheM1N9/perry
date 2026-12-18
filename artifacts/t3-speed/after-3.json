@@ -1,0 +1,185 @@
+{
+  "label": "after-3",
+  "config": {
+    "messages": 2000,
+    "replyChars": 40000,
+    "chunk": 40,
+    "wheelPx": 1000
+  },
+  "checks": {
+    "scrolling up reached the first message": true,
+    "the scroll up loaded every page": true,
+    "scrolling up never jumped": true,
+    "scrolling down never jumped": true,
+    "back at the end the chat follows it (no Jump to latest)": true,
+    "back at the end the rows go back to 150 or fewer": true,
+    "the streamed reply was followed to its end": true,
+    "no page errors": true
+  },
+  "notes": {
+    "upJumps": 0,
+    "downJumps": 0,
+    "mostRowsWhileScrollingDown": 250,
+    "pageErrors": []
+  },
+  "open": {
+    "ms": 920,
+    "longTasks": 3,
+    "longTaskMax": 333,
+    "rows": 50
+  },
+  "scrollUp": {
+    "frames": 1366,
+    "p50": 16.7,
+    "p95": 66.7,
+    "p99": 383.3,
+    "max": 950,
+    "over33": 176,
+    "longTasks": 82,
+    "longTaskMs": 16612,
+    "longTaskMax": 807,
+    "loaf": 86,
+    "loafBlockingMs": 13496,
+    "top": [
+      {
+        "script": "Response.json.then  3rxpvidzw6vx6.js:23434",
+        "ms": 12572,
+        "count": 39
+      },
+      {
+        "script": "FrameRequestCallback  0fv3as4lz377c.js:15383",
+        "ms": 1719,
+        "count": 33
+      },
+      {
+        "script": "VoidFunction  0aqlgj7qdyuwe.js:172793",
+        "ms": 464,
+        "count": 14
+      },
+      {
+        "script": "MessagePort.onmessage z 0aqlgj7qdyuwe.js:227581",
+        "ms": 101,
+        "count": 3
+      },
+      {
+        "script": "#document.onclick fW 0aqlgj7qdyuwe.js:216367",
+        "ms": 19,
+        "count": 2
+      },
+      {
+        "script": "FrameRequestCallback  :-1",
+        "ms": 12,
+        "count": 2
+      },
+      {
+        "script": "#document.onwheel fQ 0aqlgj7qdyuwe.js:216460",
+        "ms": 9,
+        "count": 1
+      },
+      {
+        "script": "TimerHandler:setTimeout  02nek87-ky-9s.js:167841",
+        "ms": 8,
+        "count": 1
+      }
+    ],
+    "seconds": 45.2,
+    "pages": 39
+  },
+  "top": {
+    "heapMB": 63.7,
+    "nodes": 54269,
+    "listeners": 3868,
+    "rows": 250
+  },
+  "scrollDown": {
+    "frames": 1750,
+    "p50": 16.7,
+    "p95": 33.4,
+    "p99": 150,
+    "max": 199.9,
+    "over33": 88,
+    "longTasks": 74,
+    "longTaskMs": 7835,
+    "longTaskMax": 167,
+    "loaf": 71,
+    "loafBlockingMs": 4878,
+    "top": [
+      {
+        "script": "MessagePort.onmessage z 0aqlgj7qdyuwe.js:227581",
+        "ms": 7565,
+        "count": 70
+      },
+      {
+        "script": "IntersectionObserverCallback  0fv3as4lz377c.js:139054",
+        "ms": 180,
+        "count": 25
+      },
+      {
+        "script": "FrameRequestCallback  0fv3as4lz377c.js:15383",
+        "ms": 133,
+        "count": 3
+      },
+      {
+        "script": "DIV#content.onscroll fQ 0aqlgj7qdyuwe.js:216460",
+        "ms": 95,
+        "count": 2
+      },
+      {
+        "script": "#document.onwheel fQ 0aqlgj7qdyuwe.js:216460",
+        "ms": 7,
+        "count": 1
+      },
+      {
+        "script": "Response.json.then  3rxpvidzw6vx6.js:23434",
+        "ms": 6,
+        "count": 1
+      }
+    ],
+    "seconds": 38.2
+  },
+  "end": {
+    "heapMB": 47.2,
+    "nodes": 32597,
+    "listeners": 2533,
+    "rows": 150
+  },
+  "stream": {
+    "frames": 1299,
+    "p50": 16.7,
+    "p95": 16.7,
+    "p99": 16.8,
+    "max": 116.6,
+    "over33": 2,
+    "longTasks": 2,
+    "longTaskMs": 348,
+    "longTaskMax": 246,
+    "loaf": 3,
+    "loafBlockingMs": 68,
+    "top": [
+      {
+        "script": "DIV#composer.onkeydown  066p-u3an3lxb.js:184734",
+        "ms": 102,
+        "count": 1
+      },
+      {
+        "script": "MessagePort.onmessage z 0aqlgj7qdyuwe.js:227581",
+        "ms": 78,
+        "count": 2
+      }
+    ],
+    "ticks": 701,
+    "chunks": 1000,
+    "seconds": 21.6,
+    "commitsPerTick": 1.16,
+    "rendersPerTick": 37.6,
+    "rowRendersPerTick": 0.44,
+    "rendersPerChunk": 26.35,
+    "scriptMsPerTick": 2.96
+  },
+  "afterStream": {
+    "heapMB": 54.3,
+    "nodes": 42750,
+    "listeners": 2625,
+    "rows": 150
+  }
+}

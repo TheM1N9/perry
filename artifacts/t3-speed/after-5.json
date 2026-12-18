@@ -1,0 +1,165 @@
+{
+  "label": "after-5",
+  "config": {
+    "messages": 2000,
+    "replyChars": 40000,
+    "chunk": 40,
+    "wheelPx": 1000
+  },
+  "checks": {
+    "scrolling up reached the first message": true,
+    "the scroll up loaded every page": true,
+    "scrolling up never jumped": true,
+    "scrolling down never jumped": true,
+    "back at the end the chat follows it (no Jump to latest)": true,
+    "back at the end the rows go back to 150 or fewer": true,
+    "the streamed reply was followed to its end": true,
+    "no page errors": true
+  },
+  "notes": {
+    "upJumps": 0,
+    "downJumps": 0,
+    "mostRowsWhileScrollingDown": 250,
+    "pageErrors": []
+  },
+  "open": {
+    "ms": 859,
+    "longTasks": 3,
+    "longTaskMax": 309,
+    "rows": 50
+  },
+  "scrollUp": {
+    "frames": 1043,
+    "p50": 16.7,
+    "p95": 33.4,
+    "p99": 283.3,
+    "max": 433.4,
+    "over33": 63,
+    "longTasks": 58,
+    "longTaskMs": 10584,
+    "longTaskMax": 393,
+    "loaf": 57,
+    "loafBlockingMs": 8743,
+    "top": [
+      {
+        "script": "Response.json.then  1j6ow3-_q_sri.js:23434",
+        "ms": 8449,
+        "count": 39
+      },
+      {
+        "script": "FrameRequestCallback  2uepbsvs21lk1.js:15383",
+        "ms": 1525,
+        "count": 19
+      }
+    ],
+    "seconds": 28.9,
+    "pages": 39
+  },
+  "top": {
+    "heapMB": 63.6,
+    "nodes": 54269,
+    "listeners": 3868,
+    "rows": 250
+  },
+  "scrollDown": {
+    "frames": 1756,
+    "p50": 16.7,
+    "p95": 33.4,
+    "p99": 150,
+    "max": 216.6,
+    "over33": 85,
+    "longTasks": 74,
+    "longTaskMs": 8013,
+    "longTaskMax": 195,
+    "loaf": 73,
+    "loafBlockingMs": 5116,
+    "top": [
+      {
+        "script": "MessagePort.onmessage z 0aqlgj7qdyuwe.js:227581",
+        "ms": 7731,
+        "count": 71
+      },
+      {
+        "script": "IntersectionObserverCallback  2uepbsvs21lk1.js:139054",
+        "ms": 181,
+        "count": 26
+      },
+      {
+        "script": "FrameRequestCallback  2uepbsvs21lk1.js:15383",
+        "ms": 165,
+        "count": 3
+      },
+      {
+        "script": "DIV#content.onscroll fQ 0aqlgj7qdyuwe.js:216460",
+        "ms": 83,
+        "count": 2
+      },
+      {
+        "script": "Response.json.then  1j6ow3-_q_sri.js:23434",
+        "ms": 6,
+        "count": 1
+      }
+    ],
+    "seconds": 38.5
+  },
+  "end": {
+    "heapMB": 47.1,
+    "nodes": 32597,
+    "listeners": 2533,
+    "rows": 150
+  },
+  "stream": {
+    "frames": 1241,
+    "p50": 16.7,
+    "p95": 33.3,
+    "p99": 50,
+    "max": 650,
+    "over33": 25,
+    "longTasks": 5,
+    "longTaskMs": 911,
+    "longTaskMax": 611,
+    "loaf": 9,
+    "loafBlockingMs": 153,
+    "top": [
+      {
+        "script": "MessagePort.onmessage z 0aqlgj7qdyuwe.js:227581",
+        "ms": 284,
+        "count": 10
+      },
+      {
+        "script": "DIV#composer.onkeydown  066p-u3an3lxb.js:184734",
+        "ms": 129,
+        "count": 1
+      },
+      {
+        "script": "Response.json.then  1j6ow3-_q_sri.js:23434",
+        "ms": 91,
+        "count": 3
+      },
+      {
+        "script": "TimerHandler:setTimeout  1j6ow3-_q_sri.js:126718",
+        "ms": 13,
+        "count": 1
+      },
+      {
+        "script": "DIV#content.onscroll fQ 0aqlgj7qdyuwe.js:216460",
+        "ms": 9,
+        "count": 1
+      }
+    ],
+    "ticks": 677,
+    "chunks": 1000,
+    "seconds": 22.3,
+    "commitsPerTick": 1.15,
+    "rendersPerTick": 38.2,
+    "rowRendersPerTick": 0.45,
+    "rendersPerChunk": 25.89,
+    "scriptMsPerTick": 3.75
+  },
+  "afterStream": {
+    "heapMB": 54.2,
+    "nodes": 42750,
+    "listeners": 2625,
+    "rows": 150
+  }
+}

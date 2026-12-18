@@ -47,9 +47,10 @@ function writePlace(scope: string, place: Place) {
 /**
  * Native anchoring keeps history steady; this only owns the intent to follow, and where each chat was left: coming
  * back to a chat (or reloading it) finds it where it was read, or at its end if the reader was following it.
- * `ready`: the chat's first page is on screen, so a remembered row can be found.
+ * `ready`: the chat's first page is on screen, so a remembered row can be found. `endMounted`: the bottom of the
+ * scroller is the chat's end; when newer rows wait below a window of them, reaching the bottom does not follow.
  */
-export function useChatScroll(scope: string | null, ready = true) {
+export function useChatScroll(scope: string | null, ready = true, endMounted = true) {
   const scroller = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   const readerScrolling = useRef(false);
@@ -57,6 +58,8 @@ export function useChatScroll(scope: string | null, ready = true) {
   const previousTop = useRef(0);
   const pagination = useRef<{ element: Element; offset: number } | null>(null);
   const [atBottom, setAtBottom] = useState(true);
+  const endIsMounted = useRef(endMounted);
+  useLayoutEffect(() => { endIsMounted.current = endMounted; }, [endMounted]);
 
   const release = useCallback(() => {
     readerRevision.current += 1;
@@ -109,7 +112,7 @@ export function useChatScroll(scope: string | null, ready = true) {
     const bottom = element.scrollHeight - element.clientHeight - element.scrollTop <= 2;
     // Layout/anchoring events never reclaim follow after an explicit release.
     // Scrolling down to the actual end is the reader's opt-in to follow again.
-    if (readerScrolling.current && element.scrollTop > previousTop.current && bottom) {
+    if (readerScrolling.current && element.scrollTop > previousTop.current && bottom && endIsMounted.current) {
       following.current = true;
       readerScrolling.current = false;
     }
@@ -129,8 +132,10 @@ export function useChatScroll(scope: string | null, ready = true) {
     followLiveReply();
   }, [followLiveReply]);
 
-  const beginPagination = useCallback(() => {
-    release();
+  /** Keep the row being read where it is while rows come or go around it. `stop`: the reader asked (a click), so any
+   * scrolling stops; rows mounted as the reader scrolls on leave the scrolling alone (they are reading, not following). */
+  const beginPagination = useCallback((stop = true) => {
+    if (stop) release();
     const element = scroller.current;
     if (!element) return;
     const top = element.getBoundingClientRect().top;
@@ -147,7 +152,9 @@ export function useChatScroll(scope: string | null, ready = true) {
     if (element.contains(anchor.element)) {
       // Correct only what native anchoring did not already preserve. Heights
       // below the anchor (including a growing live reply) do not enter this sum.
-      element.scrollTop += anchor.element.getBoundingClientRect().top - element.getBoundingClientRect().top - anchor.offset;
+      // Nothing to correct writes nothing: a write stops a smooth scroll on its way.
+      const drift = anchor.element.getBoundingClientRect().top - element.getBoundingClientRect().top - anchor.offset;
+      if (Math.abs(drift) >= 1) element.scrollTop += drift;
     }
     previousTop.current = element.scrollTop;
   }, []);
@@ -194,14 +201,34 @@ export function useChatScroll(scope: string | null, ready = true) {
   useLayoutEffect(() => {
     const element = scroller.current;
     if (!element) return;
+    // Not a new baseline for the direction (previousTop): scrolling runs off the main thread, so by the time a passive
+    // wheel or key listener runs its scroll may already be applied, and the scroll event that reaches the end would
+    // compare equal and never follow. The last scroll event is the baseline.
     const readerInput = () => {
       release();
       readerScrolling.current = true;
-      previousTop.current = element.scrollTop;
+    };
+    // Down while following is where the chat is going anyway: it keeps following (at the end there is nothing to
+    // scroll, so no scroll event would ever win it back).
+    const wheel = (event: WheelEvent) => { if (!(following.current && event.deltaY > 0)) readerInput(); };
+    // A touch is reader input once the finger moves the page back up (downwards on the screen); a tap, or a swipe
+    // towards the end while following, leaves following on.
+    let touchY: number | undefined;
+    const touchstart = (event: TouchEvent) => {
+      touchY = event.touches[0]?.clientY;
+      if (!following.current) readerInput();
+    };
+    const touchmove = (event: TouchEvent) => {
+      const y = event.touches[0]?.clientY;
+      const last = touchY;
+      touchY = y;
+      if (!following.current || last === undefined || y === undefined || y <= last) return;
+      readerInput();
     };
     const keydown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
       if (event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable]:not([contenteditable=false])")) return;
+      if (following.current && (["ArrowDown", "PageDown", "End"].includes(event.key) || (event.key === " " && !event.shiftKey))) return;
       if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key)) readerInput();
     };
     const click = (event: MouseEvent) => {
@@ -214,8 +241,9 @@ export function useChatScroll(scope: string | null, ready = true) {
     const pointerdown = (event: PointerEvent) => {
       if (event.target === element) readerInput(); // Native scrollbar drag/track.
     };
-    element.addEventListener("wheel", readerInput, { passive: true });
-    element.addEventListener("touchstart", readerInput, { passive: true });
+    element.addEventListener("wheel", wheel, { passive: true });
+    element.addEventListener("touchstart", touchstart, { passive: true });
+    element.addEventListener("touchmove", touchmove, { passive: true });
     element.addEventListener("keydown", keydown);
     element.addEventListener("click", click, true);
     element.addEventListener("pointerdown", pointerdown);
@@ -224,8 +252,9 @@ export function useChatScroll(scope: string | null, ready = true) {
     if (element.firstElementChild) observer.observe(element.firstElementChild);
     return () => {
       observer.disconnect();
-      element.removeEventListener("wheel", readerInput);
-      element.removeEventListener("touchstart", readerInput);
+      element.removeEventListener("wheel", wheel);
+      element.removeEventListener("touchstart", touchstart);
+      element.removeEventListener("touchmove", touchmove);
       element.removeEventListener("keydown", keydown);
       element.removeEventListener("click", click, true);
       element.removeEventListener("pointerdown", pointerdown);
