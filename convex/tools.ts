@@ -2057,8 +2057,9 @@ export const ALL_TOOLS = {
   ...desktopTools,
   look_at_screen: desktopTools.screenshot,
   register_worker: createTool({
-    description: "Before launching an external CLI worker, register its completion webhook. Returns the exact perry notify command with a scoped token and event id; append it as the worker's final step after writing its result file. Reports return to this chat, or the owner's main channel if it is deleted. Never use a timer or folder-watch reporting job for worker completion. Tokens expire after seven days; treat the command as a credential.",
-    inputSchema: z.object({ name: z.string().min(1).max(200), result: z.string().min(1).max(4096).describe("Absolute result file path, written before notification."), ask: z.string().max(2000).optional() }),
+    description: "Before launching an external CLI worker, register it. Returns `run`, a `perry worker run … --` prefix with a scoped token: launch the worker as `<run> <its command and arguments>` (it returns at once; do not add `&` or nohup). Perry then supervises it, lists it in this chat's Agents panel, and on any exit (done, failed, killed) reports here with its result file or the end of its output, so the worker needs no final notify step. `command` is the older final-step `perry notify`, only for a worker that cannot be started with `run`. Reports return to this chat, or the owner's main channel if it is deleted. Never use a timer, polling loop or folder-watch job for worker completion. Tokens expire after seven days; treat both as credentials.",
+    inputSchema: z.object({ name: z.string().min(1).max(200), result: z.string().min(1).max(4096).describe("Absolute result file path, written by the worker before it exits."), ask: z.string().max(2000).optional(),
+      engine: z.string().max(40).optional().describe("The engine or program doing the work: claude, codex, …") }),
     execute: async (ctx, input): Promise<import("./workers").Registration> => {
       if (ctx.readOnly) throw new Error(HELD_FOR_OWNER("start a worker"));
       if (!ctx.conversationId) throw new Error("Worker registration needs an owner conversation.");

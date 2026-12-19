@@ -105,6 +105,7 @@ async function resume(ctx: MutationCtx): Promise<{ changed: boolean; missed: Mis
   await ctx.db.patch(install._id, { paused: undefined });
   await ctx.scheduler.runAfter(0, internal.tasks.tick, {});
   await ctx.scheduler.runAfter(0, internal.tasks.resumeHandoffs, {});
+  await ctx.scheduler.runAfter(0, internal.workers.resume, {});
   return { changed: true, missed: await missedRuns(ctx) };
 }
 

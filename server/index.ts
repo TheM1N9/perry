@@ -338,6 +338,8 @@ async function startParts(runtime: Runtime): Promise<SyncEngine> {
   await runtime.runMutation("todos:unlinkAll", {}, { internal: true });
   // Held handoffs of the chats that run on this computer, after a restart (all of them, unsynced).
   await runtime.runMutation("tasks:resumeHandoffs", { on: "this" }, { internal: true });
+  // Workers (workers.ts): completions not yet in their chat tried again, and one sweep for supervisors that died meanwhile.
+  await runtime.runMutation("workers:resume", {}, { internal: true }).catch((error) => console.error(`[perry] could not look after workers: ${String(error)}`));
   await runtime.runAction("media:sweepScreenshots", {}, { internal: true })
     .catch(() => console.error("[perry] Screenshot cleanup will retry."));
   runtime.start();

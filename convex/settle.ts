@@ -479,7 +479,12 @@ export async function purgeChat(ctx: MutationCtx, chat: Doc<"conversations">, fi
     await ctx.db.delete(request._id);
   }
   for (const row of await ctx.db.query("terminalSessions").withIndex("by_chat", (q) => q.eq("conversationId", id)).collect()) await ctx.db.delete(row._id);
-  for (const row of await ctx.db.query("taskHandoffs").withIndex("by_conversation_state", (q) => q.eq("conversationId", id)).collect()) await ctx.db.delete(row._id);
+  // A child's report still on its way here is not lost with the chat: handOff sends it to the main chat (tasks.ts).
+  for (const row of await ctx.db.query("taskHandoffs").withIndex("by_conversation_state", (q) => q.eq("conversationId", id)).collect()) {
+    if (row.state !== "pending" && row.state !== "waiting") { await ctx.db.delete(row._id); continue; }
+    await ctx.db.patch(row._id, { state: "pending", runId: undefined, tries: 0 });
+    await ctx.scheduler.runAfter(250, internal.tasks.handOff, { id: row._id });
+  }
   for (const row of await ctx.db.query("phoneInbox").withIndex("by_conversation", (q) => q.eq("conversationId", id)).collect()) {
     if (row.scheduledId) await ctx.scheduler.cancel(row.scheduledId);
     await ctx.db.delete(row._id);

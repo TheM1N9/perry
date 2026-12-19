@@ -1,0 +1,378 @@
+{
+  "at": "2026-12-19T07:38:19.668Z",
+  "port": 36011,
+  "passed": true,
+  "checks": [
+    {
+      "name": "a supervised worker reports pid, child pid, host and start",
+      "passed": true,
+      "detail": {
+        "name": "Killed with its supervisor",
+        "result": "/tmp/perry-children-6kvmkt/work/Killed-with-its-supervisor.md",
+        "engine": "sh",
+        "eventId": "be078a2c-25ee-4425-87e6-b71bad12c5dc",
+        "expiresAt": 1798270706958,
+        "origin": "xrxb21wygzj7feezhpmmpnabhn",
+        "state": "running",
+        "createdAt": 1797665906959,
+        "pid": 2899781,
+        "childPid": 2899784,
+        "host": "hallpc",
+        "startedAt": 1797665906969,
+        "heartbeatAt": 1797665906977,
+        "_id": "6y3179r7hj2q2etpnw97askp02"
+      }
+    },
+    {
+      "name": "panel: a running worker is an agent row with a working dot, not a link",
+      "passed": true,
+      "detail": [
+        {
+          "id": "6y3179r7hj2q2etpnw97askp02",
+          "status": "running",
+          "kind": "worker",
+          "link": false,
+          "dot": "working",
+          "label": "Worker: Killed with its supervisor, running, 1 second",
+          "text": "Killed with its supervisorRunning1s"
+        }
+      ]
+    },
+    {
+      "name": "success: done, exit 0, one event, one parent turn, the result file in it",
+      "passed": true,
+      "detail": {
+        "state": "done",
+        "exitCode": 0,
+        "events": 1,
+        "turns": 1,
+        "outcome": "done",
+        "latencyMs": 9,
+        "text": "\nFound 12 sources; verified dates.\n\n----- end of worker result -----"
+      }
+    },
+    {
+      "name": "panel: a done worker is an agent row with a done dot, not a link",
+      "passed": true,
+      "detail": [
+        {
+          "id": "459y58fkdgzqxgpxcqye455pdq",
+          "status": "done",
+          "kind": "worker",
+          "link": false,
+          "dot": "done",
+          "label": "Worker: Research worker, completed, 5 seconds",
+          "text": "Research workerCompleted5s"
+        }
+      ]
+    },
+    {
+      "name": "non-zero exit: failed, exit code 3, the output's tail delivered, once",
+      "passed": true,
+      "detail": {
+        "state": "failed",
+        "exitCode": 3,
+        "events": 1,
+        "turns": 1,
+        "outcome": "failed",
+        "latencyMs": 3,
+        "text": "\n(No result file at /tmp/perry-children-6kvmkt/work/Exits-3.md. The end of its output:)\ncompile error: missing semicolon\n\n----- end of worker result -----"
+      }
+    },
+    {
+      "name": "panel: a failed worker is an agent row with a failed dot, not a link",
+      "passed": true,
+      "detail": [
+        {
+          "id": "6haftkr7j7j7bfhkcafygaksjj",
+          "status": "failed",
+          "kind": "worker",
+          "link": false,
+          "dot": "failed",
+          "label": "Worker: Exits 3, failed, 2 seconds",
+          "text": "Exits 3Failed2s"
+        }
+      ]
+    },
+    {
+      "name": "kill -9 of the worker: failed by SIGKILL, once",
+      "passed": true,
+      "detail": {
+        "state": "failed",
+        "signal": "SIGKILL",
+        "events": 1,
+        "turns": 1,
+        "outcome": "failed",
+        "latencyMs": 3,
+        "text": "\n(No result file at /tmp/perry-children-6kvmkt/work/kill-9-of-the-worker.md. The end of its output:)\nstarted\n\n----- end of worker result -----"
+      }
+    },
+    {
+      "name": "never notifies: done with its output's tail, once",
+      "passed": true,
+      "detail": {
+        "state": "done",
+        "exitCode": 0,
+        "events": 1,
+        "turns": 1,
+        "outcome": "done",
+        "latencyMs": 2,
+        "text": "\n(No result file at /tmp/perry-children-6kvmkt/work/Forgets-to-notify.md. The end of its output:)\ndid the work, forgot the result file\n\n----- end of worker result -----"
+      }
+    },
+    {
+      "name": "duplicate notify: the worker's two reports and its exit are one event and one parent turn",
+      "passed": true,
+      "detail": {
+        "state": "done",
+        "exitCode": 0,
+        "events": 1,
+        "turns": 1,
+        "text": "\nself report\n\n----- end of worker result -----"
+      }
+    },
+    {
+      "name": "busy parent: the report is admitted as a turn behind the owner's still-queued message, once",
+      "passed": true,
+      "detail": {
+        "state": "done",
+        "exitCode": 0,
+        "events": 1,
+        "turns": 1,
+        "outcome": "done",
+        "latencyMs": 2,
+        "text": "\nbusy-parent result\n\n----- end of worker result -----",
+        "ownStatus": "queued",
+        "reportStatus": "error"
+      }
+    },
+    {
+      "name": "Perry restart mid-run: delivered after Perry is back, once",
+      "passed": true,
+      "detail": {
+        "state": "done",
+        "exitCode": 0,
+        "events": 1,
+        "turns": 1,
+        "outcome": "done",
+        "latencyMs": 15526,
+        "text": "\nwritten while Perry was down\n\n----- end of worker result -----",
+        "downForMs": 3564,
+        "deliveredAfterUpMs": 6462
+      }
+    },
+    {
+      "name": "kill -9 of supervisor and worker: lost, within heartbeat + stale window (and the restart), once",
+      "passed": true,
+      "detail": {
+        "state": "lost",
+        "events": 1,
+        "turns": 1,
+        "outcome": "lost",
+        "latencyMs": 0,
+        "text": "\n(No result file. The end of its output:)\n\n----- end of worker result -----",
+        "foundAfterMs": 148339
+      }
+    },
+    {
+      "name": "panel: a lost worker is an agent row with a failed dot, not a link",
+      "passed": true,
+      "detail": [
+        {
+          "id": "6y3179r7hj2q2etpnw97askp02",
+          "status": "lost",
+          "kind": "worker",
+          "link": false,
+          "dot": "failed",
+          "label": "Worker: Killed with its supervisor, lost, 2 minutes 30 seconds",
+          "text": "Killed with its supervisorLost2m 30s"
+        }
+      ]
+    },
+    {
+      "name": "kill -9 of the supervisor alone: kept while the worker runs, then its result delivered, once",
+      "passed": true,
+      "detail": {
+        "state": "lost",
+        "events": 1,
+        "turns": 1,
+        "outcome": "lost",
+        "latencyMs": 0,
+        "text": "\npartial result, written after the supervisor died\n\n----- end of worker result -----"
+      }
+    },
+    {
+      "name": "50 concurrent workers: each delivered once",
+      "passed": true,
+      "detail": {
+        "workers": 50,
+        "launchAllMs": 1452,
+        "deliveryLatencyMs": {
+          "p50": 104,
+          "p99": 247,
+          "max": 247
+        },
+        "oneEventEach": true,
+        "oneTurnEach": true,
+        "supervisorRssMb": {
+          "mean": 33.5,
+          "max": 33.8,
+          "n": 50
+        },
+        "workerShRssMb": 2,
+        "idleBefore": {
+          "cpuPercent": 0.1,
+          "rssMb": 168.2,
+          "seconds": 30
+        },
+        "idleAfter": {
+          "cpuPercent": 0.47,
+          "rssMb": 210.1,
+          "seconds": 30
+        }
+      }
+    },
+    {
+      "name": "idle with 0 workers: no sweep scheduled, and no more CPU than before",
+      "passed": true,
+      "detail": {
+        "workers": 50,
+        "launchAllMs": 1452,
+        "deliveryLatencyMs": {
+          "p50": 104,
+          "p99": 247,
+          "max": 247
+        },
+        "oneEventEach": true,
+        "oneTurnEach": true,
+        "supervisorRssMb": {
+          "mean": 33.5,
+          "max": 33.8,
+          "n": 50
+        },
+        "workerShRssMb": 2,
+        "idleBefore": {
+          "cpuPercent": 0.1,
+          "rssMb": 168.2,
+          "seconds": 30
+        },
+        "idleAfter": {
+          "cpuPercent": 0.47,
+          "rssMb": 210.1,
+          "seconds": 30
+        }
+      }
+    }
+  ],
+  "cases": {
+    "success": {
+      "state": "done",
+      "exitCode": 0,
+      "events": 1,
+      "turns": 1,
+      "outcome": "done",
+      "latencyMs": 9,
+      "text": "\nFound 12 sources; verified dates.\n\n----- end of worker result -----"
+    },
+    "nonZero": {
+      "state": "failed",
+      "exitCode": 3,
+      "events": 1,
+      "turns": 1,
+      "outcome": "failed",
+      "latencyMs": 3,
+      "text": "\n(No result file at /tmp/perry-children-6kvmkt/work/Exits-3.md. The end of its output:)\ncompile error: missing semicolon\n\n----- end of worker result -----"
+    },
+    "kill9Worker": {
+      "state": "failed",
+      "signal": "SIGKILL",
+      "events": 1,
+      "turns": 1,
+      "outcome": "failed",
+      "latencyMs": 3,
+      "text": "\n(No result file at /tmp/perry-children-6kvmkt/work/kill-9-of-the-worker.md. The end of its output:)\nstarted\n\n----- end of worker result -----"
+    },
+    "neverNotifies": {
+      "state": "done",
+      "exitCode": 0,
+      "events": 1,
+      "turns": 1,
+      "outcome": "done",
+      "latencyMs": 2,
+      "text": "\n(No result file at /tmp/perry-children-6kvmkt/work/Forgets-to-notify.md. The end of its output:)\ndid the work, forgot the result file\n\n----- end of worker result -----"
+    },
+    "duplicateNotify": {
+      "state": "done",
+      "exitCode": 0,
+      "events": 1,
+      "turns": 1,
+      "text": "\nself report\n\n----- end of worker result -----"
+    },
+    "busyParent": {
+      "state": "done",
+      "exitCode": 0,
+      "events": 1,
+      "turns": 1,
+      "outcome": "done",
+      "latencyMs": 2,
+      "text": "\nbusy-parent result\n\n----- end of worker result -----",
+      "ownStatus": "queued",
+      "reportStatus": "error"
+    },
+    "restart": {
+      "state": "done",
+      "exitCode": 0,
+      "events": 1,
+      "turns": 1,
+      "outcome": "done",
+      "latencyMs": 15526,
+      "text": "\nwritten while Perry was down\n\n----- end of worker result -----",
+      "downForMs": 3564,
+      "deliveredAfterUpMs": 6462
+    },
+    "lost": {
+      "state": "lost",
+      "events": 1,
+      "turns": 1,
+      "outcome": "lost",
+      "latencyMs": 0,
+      "text": "\n(No result file. The end of its output:)\n\n----- end of worker result -----",
+      "foundAfterMs": 148339
+    },
+    "supervisorOnly": {
+      "state": "lost",
+      "events": 1,
+      "turns": 1,
+      "outcome": "lost",
+      "latencyMs": 0,
+      "text": "\npartial result, written after the supervisor died\n\n----- end of worker result -----"
+    }
+  },
+  "load": {
+    "workers": 50,
+    "launchAllMs": 1452,
+    "deliveryLatencyMs": {
+      "p50": 104,
+      "p99": 247,
+      "max": 247
+    },
+    "oneEventEach": true,
+    "oneTurnEach": true,
+    "supervisorRssMb": {
+      "mean": 33.5,
+      "max": 33.8,
+      "n": 50
+    },
+    "workerShRssMb": 2,
+    "idleBefore": {
+      "cpuPercent": 0.1,
+      "rssMb": 168.2,
+      "seconds": 30
+    },
+    "idleAfter": {
+      "cpuPercent": 0.47,
+      "rssMb": 210.1,
+      "seconds": 30
+    }
+  }
+}

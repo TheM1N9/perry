@@ -2,18 +2,89 @@
 
 External workers report completion directly to Perry. No job id or reporting
 timer is needed. In a Perry chat, call `register_worker` before launching a worker.
-Give it the worker name, absolute result path and optional `ask`.
-Append its returned `command` to the worker's
-instructions as the final step, after closing the result file.
+Give it the worker name, absolute result path, optional `ask` and `engine`. It
+returns `run`, a supervised launch prefix, and `command`, the older final-step
+notification.
 
-From a terminal, the same helper is available as:
+## Supervised workers (`perry worker run`)
+
+Start the worker with the returned prefix, its own command after `--`:
+
+```sh
+perry worker run --completion <encoded-registration> --port 7377 -- claude -p "Read BRIEF.md and write RESULT.md"
+```
+
+From a terminal on Perry's computer, the same with the dashboard key, registering
+on the way:
+
+```sh
+perry worker run --name 'Build checks' --result /work/RESULT.md --chat '<conversationId>' -- ./check.sh
+```
+
+It returns at once and prints the event id, the supervisor's pid and where the
+worker's output goes (`~/.perry/workers/<event>/log`). A detached supervisor
+starts the command in its own process group and waits on its exit event; it
+costs nothing while the worker works but a heartbeat of about 120 bytes a
+minute. On any exit it posts the completion itself:
+
+| How it ended | Reported as |
+| --- | --- |
+| exit 0 | done |
+| non-zero exit, a signal (including `kill -9` of the worker), could not start | failed, with the exit code or signal |
+| the supervisor got SIGTERM, SIGINT or SIGHUP | stopped (the worker's process group is sent SIGTERM) |
+| the supervisor itself is gone (killed, out of memory, a reboot) | lost, found by Perry's sweep |
+
+The report carries the result file (first 128 KiB) or, when there is none, the
+last 16 KiB of the worker's output. Before posting, the supervisor writes
+`exit.json` beside the output; it retries until Perry has the report (through a
+Perry restart or a sleeping computer) or the token expires.
+
+### Liveness
+
+The sweep runs once at Perry's start and then only while a worker runs, as one
+scheduled call at the next deadline: nothing runs when no worker does. A worker
+is lost when its heartbeat is older than 150 s (2.5 beats) **and** neither its
+supervisor's pid nor the worker's is alive on this computer (or they started
+before this boot). A killed supervisor whose worker still runs is reported when
+the worker ends, with what it left. A stale
+heartbeat alone is never death: a sleeping computer stops Perry and the
+supervisor together. A worker on another synced computer is judged by the
+computer acting as main, once its heartbeat has not synced for 30 minutes. When
+the supervisor left `exit.json`, the sweep delivers that outcome instead of
+"lost", with the result file or the end of the output.
+
+The windows come from the owner's history (artifacts/children-lifecycle/study.txt):
+workers ran 14.9 min at p50, 8.3 h at p99 and 14.5 h at most, so there is no
+limit on how long one runs; the parent's follow-up turn started at most 7.5 min
+after a worker's event, so a dead supervisor is reported within 3.5 min.
+
+The chat's Agents panel lists every worker whose origin is that chat: queued
+(registered, not started), working, completed, failed, lost, stopped, or Needs
+you while its report has not reached the chat.
+
+## Delivery
+
+Perry saves each completion first, idempotent by event id, then admits it to the
+parent chat as a hidden turn (queued behind a busy parent, or joining its running
+turn). A paused Perry holds it until resume; a full queue or an unavailable chat
+is retried with backoff (4 s doubling to 60 s), and one not admitted after 15
+minutes is also listed in Needs you. A deleted parent gets it in the owner's main
+chat, also listed in Needs you. The worker's own `perry notify` and its
+supervisor's exit report for the same event are one report, not two.
+
+## Final-step notification (unsupervised)
+
+For a worker that cannot be started with `run` (a session already running),
+append `command` as its last step, after closing the result file. Such a worker
+is not supervised: Perry does not know its pid, and if it never runs the command
+it is reported lost only when its token expires.
 
 ```powershell
 perry worker register --name 'Build checks' --result 'W:\work\RESULT.md' --chat '<conversationId>'
 ```
 
-It prints JSON with `command`, `eventId`, `token` and `expiresAt`. Run the returned
-command exactly. It has this form:
+It prints JSON with `run`, `command`, `eventId`, `token` and `expiresAt`. Run the
+returned command exactly. It has this form:
 
 ```powershell
 perry notify --completion <encoded-registration> --port 7377
@@ -46,12 +117,12 @@ uses the owner's main messaging channel, or the dashboard when none is paired.
 Scoped commands capture the chat at registration and cannot change it. A deleted
 origin uses the same fallback. Task/job origins resolve to the owner's chat.
 
-Perry atomically records the event, reserves a turn, and schedules immediate
-preparation through its persistent SQLite scheduler. A busy chat queues this
-report separately. A paused Perry or full chat queue refuses admission with 503;
-no partial event is saved. The CLI retries transient HTTP/network failures up to
-five times with the same payload. If it exits nonzero, retry the identical
-command later. There is no background polling or reporting job.
+Perry records the event, then reserves a turn and schedules immediate preparation
+through its persistent SQLite scheduler (see Delivery above). A busy chat queues
+this report separately; a paused Perry or full chat queue holds it, saved, until
+it can be admitted. The CLI retries transient HTTP/network failures up to five
+times with the same payload. If it exits nonzero, retry the identical command
+later. There is no background polling or reporting job.
 
 Explicit `--event <id>` values remain idempotent across server/CLI restarts.
 Dashboard-key calls without `--event` derive a stable id from the worker name,
@@ -66,9 +137,11 @@ perform new external actions. An HTTP success confirms durable admission, not
 that an engine has already finished its reply.
 
 Both HTTP routes reject cross-site browser requests and bound request bodies.
-`POST /api/workers/register` accepts `name`, `result`, optional `ask` and `chat`,
-authenticated by `x-perry-key`. `POST /api/workers/notify` accepts `name`,
-`result`, `text`, `eventId`, optional `ask`, `chat`, authenticated by `x-perry-key`
+`POST /api/workers/register` accepts `name`, `result`, optional `ask`, `chat` and `engine`,
+authenticated by `x-perry-key`. `POST /api/workers/beat` accepts `eventId`, `pid`,
+`host`, `startedAt`, optional `childPid` and `engine`, with the scoped token only. `POST /api/workers/notify` accepts `name`,
+`result`, `text`, `eventId`, optional `ask`, `chat`, and from a supervisor `outcome`,
+`exitCode` and `signal`, authenticated by `x-perry-key`
 or `Authorization: Bearer <scoped token>`. CLI traffic uses loopback HTTP;
 `--port` selects a nondefault local port.
 

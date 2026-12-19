@@ -767,7 +767,7 @@ function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () => void
 
 // --- Updates and activity -----------------------------------------------------------------------------------------
 
-const SOURCE: Partial<Record<Notice["kind"], string>> = { delivery: "Message", "task-failed": "Task", "job-error": "Schedule", "job-result": "Schedule", watch: "Page watch" };
+const SOURCE: Partial<Record<Notice["kind"], string>> = { delivery: "Message", "child-report": "Agent", "task-failed": "Task", "job-error": "Schedule", "job-result": "Schedule", watch: "Page watch" };
 const LINE = "relative grid min-h-9.5 items-center gap-x-2.5 rounded-lg px-2.5";
 const COVER = "truncate font-medium outline-none after:absolute after:inset-0 after:rounded-lg";
 const Ago = ({ at }: { at: number }) => <time dateTime={new Date(at).toISOString()} title={new Date(at).toLocaleString()} className="text-right text-xs text-muted-foreground tabular-nums" ref={tickText((now) => short(now - at))} />;

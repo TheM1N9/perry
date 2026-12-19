@@ -23,6 +23,7 @@ const LABEL: Record<InboxItem["kind"], string> = {
   "job-error": "A schedule failed",
   "job-result": "New from a schedule",
   watch: "A watch fired",
+  "child-report": "An agent's report",
 };
 
 /** Decisions waiting on the owner, followed by unread updates that need no answer. */
@@ -79,7 +80,8 @@ export function PetNeedsYou({ now, onChat, open, before, extra = 0 }: {
         </div>
         <List label="Updates" className="*:px-1.5">
           {updates.map((item) => {
-            const act = item.kind === "delivery" ? { label: item.chatId ? "Open chat" : "Notification settings", run: () => item.chatId ? onChat(item.chatId) : open("/settings/notifications") }
+            const act = item.kind === "child-report" ? { label: item.chatId ? "Open chat" : "Open Updates", run: () => item.chatId ? onChat(item.chatId) : open(boardLink({ tab: "updates" })) }
+              : item.kind === "delivery" ? { label: item.chatId ? "Open chat" : "Notification settings", run: () => item.chatId ? onChat(item.chatId) : open("/settings/notifications") }
               : item.kind === "job-result" || (item.kind === "job-error" && item.chatId) ? { label: "Open", run: () => onChat(item.chatId!) }
                 : item.kind === "watch" ? { label: "Open page", run: () => window.open(item.url, "_blank") }
                   : item.kind === "job-error" ? { label: "See schedule", run: () => open(boardLink({ thread: `job:${item.id}`, tab: "all" })) }

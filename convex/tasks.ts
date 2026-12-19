@@ -584,13 +584,15 @@ async function report(ctx: MutationCtx, task: Doc<"tasks">, outcome: Outcome, no
   await ctx.db.patch(task._id, { reported: said });
   const origin = task.origin ? await ctx.db.get(task.origin) : null;
   const parent = origin && !origin.contactId ? origin : await reportingChat(ctx, task.origin);
+  // The chat that queued it is gone: its report goes to the main chat, and Needs you says so.
+  const orphaned = task.origin !== undefined && !origin;
   const id = await ctx.db.insert("taskHandoffs", {
     taskId: task._id, conversationId: parent._id, outcome, notice,
     report: outcome === "done" || outcome === "result-ready" ? task.result : outcome === "blocked" ? task.question : outcome === "waiting" ? notice : task.error,
     ...(outcome === "blocked" && task.decision ? { decisionVersion: task.decision.version } : {}),
     ...(outcome === "result-ready" && task.completion ? { completionVersion: task.completion.version } : {}),
     label: `🧩 ${task.title.slice(0, 120)}: ${outcome === "done" ? "done" : outcome === "blocked" ? "has a question" : outcome === "waiting" ? "waiting" : outcome === "result-ready" ? "result ready" : "could not be finished"}`,
-    state: "pending", tries: 0, createdAt: Date.now(),
+    state: "pending", tries: 0, createdAt: Date.now(), ...(orphaned ? { escalatedAt: Date.now() } : {}),
   });
   await ctx.scheduler.runAfter(250, internal.tasks.handOff, { id });
 }
@@ -627,7 +629,8 @@ export const handOff = internalMutation({
     const parent = await ctx.db.get(first.conversationId);
     if (!parent || parent.contactId) {
       const destination = await reportingChat(ctx);
-      for (const item of siblings) await ctx.db.patch(item._id, { conversationId: destination._id });
+      // Its parent is gone: the main chat gets it, and Needs you says so.
+      for (const item of siblings) await ctx.db.patch(item._id, { conversationId: destination._id, escalatedAt: Date.now(), seenAt: undefined });
       await ctx.scheduler.runAfter(250, internal.tasks.handOff, { id: first._id });
       return null;
     }
@@ -666,8 +669,9 @@ export const handOff = internalMutation({
   },
 });
 
+/** Held until the parent chat is next used or Perry restarts (resumeHandoffs), and listed in Needs you meanwhile. */
 async function deferReport(ctx: MutationCtx, handoff: Doc<"taskHandoffs">) {
-  await ctx.db.patch(handoff._id, { state: "waiting", runId: undefined });
+  await ctx.db.patch(handoff._id, { state: "waiting", runId: undefined, escalatedAt: handoff.escalatedAt ?? Date.now(), seenAt: undefined });
 }
 
 /** Finalization settles the exact delivery run, including results applied as steers. */
@@ -675,7 +679,12 @@ export async function settleHandoffs(ctx: MutationCtx, runId: Id<"runs">, answer
   const handoffs = await ctx.db.query("taskHandoffs").withIndex("by_run", q => q.eq("runId", runId)).collect();
   for (const item of handoffs) {
     if (item.state !== "pending") continue;
-    if (answered) await ctx.db.patch(item._id, { state: "answered", settledAt: Date.now() });
+    if (answered) {
+      // Answered where it was meant to be: off Needs you. Answered in the main chat for a deleted parent: it stays.
+      const task = item.escalatedAt === undefined ? null : await ctx.db.get(item.taskId);
+      const redirected = task?.origin !== undefined && task.origin !== item.conversationId;
+      await ctx.db.patch(item._id, { state: "answered", settledAt: Date.now(), ...(item.escalatedAt !== undefined && !redirected ? { escalatedAt: undefined } : {}) });
+    }
     else if (item.tries >= HANDOFF_TRIES) await deferReport(ctx, item);
     else {
       await ctx.db.patch(item._id, { runId: undefined });
