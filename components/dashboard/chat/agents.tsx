@@ -23,7 +23,7 @@ import type { AgentTab } from "./panel/store";
 /** Opens an agent in the panel beside the chat it is in (chat-screen.tsx); none where there is no such panel. `from`: the link clicked, which gets focus back. */
 export const OpenAgent = createContext<((tab: AgentTab, from: HTMLElement) => void) | null>(null);
 
-const agentTab = (agent: ChatAgent): AgentTab => ({ id: agent.execution ? `task:${agent.id}` : `agent:${agent.id}`, title: agent.title, engine: agent.engine });
+const agentTab = (agent: ChatAgent): AgentTab => ({ id: agent.kind === "task" ? `task:${agent.id}` : `agent:${agent.id}`, title: agent.title, engine: agent.engine });
 export const taskTab = (id: string, title: string): AgentTab => ({ id: `task:${id}`, title });
 
 /**
@@ -81,7 +81,7 @@ function spokenTook(ms: number): string {
 
 /**
  * An agent the chat started, as T3 Code shows one: its engine's mark with a dot for its state, its title, its state in a
- * word, and how long it has run. The whole row opens it (AgentLink); what it said and its steps are there, not here.
+ * word, and how long it has run. The whole row opens it (AgentLink), except a worker's, which has no chat to open; what it said and its steps are there, not here.
  * The time and the spoken label are written by the shared second (lib/format.ts, tick), so a running row never renders.
  */
 export const AgentRow = memo(function AgentRow({ agent }: { agent: ChatAgent }) {
@@ -93,29 +93,34 @@ export const AgentRow = memo(function AgentRow({ agent }: { agent: ChatAgent }) 
   const timeless = Boolean(agent.execution && !active && finishedAt === undefined);
   const engine = agent.engine ? ENGINE_LABELS[agent.engine] : undefined;
   const href = agent.conversationId ? `/chat/${agent.conversationId}` : boardLink({ channel: "tasks", thread: `task:${agent.id}` });
-  const name = `Open ${engine ? `${engine} ` : ""}agent: ${agent.title}, ${word.toLocaleLowerCase()}`;
+  const worker = agent.kind === "worker";
+  const name = worker ? `Worker: ${agent.title}, ${word.toLocaleLowerCase()}` : `Open ${engine ? `${engine} ` : ""}agent: ${agent.title}, ${word.toLocaleLowerCase()}`;
   const elapsed = (now: number) => Math.max(0, (finishedAt ?? now) - agent.startedAt);
   const time = timeless ? undefined : tick<HTMLSpanElement>((node, now) => {
     const text = took(elapsed(now));
     if (node.textContent !== text) node.textContent = text;
-    const link = node.closest("a");
+    const link = node.closest("[data-agent]");
     const spoken = `${name}, ${spokenTook(elapsed(now))}`;
     if (link && link.getAttribute("aria-label") !== spoken) link.setAttribute("aria-label", spoken);
   }, active);
+  const content = <>
+    <span className="relative grid size-9 shrink-0 place-items-center rounded-full border border-border/60 bg-muted/40">
+      <ProviderIcon engine={agent.engine} aria-hidden />
+      <span className={cn("absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full ring-2 ring-background", DOT[tone])} data-agent-dot={tone} aria-hidden />
+    </span>
+    <span className="min-w-0 flex-1">
+      <span className="block truncate text-sm font-medium">{agent.title}</span>
+      <span className="block truncate text-xs text-muted-foreground" data-agent-label>{word}</span>
+    </span>
+    {time && <span className="nums shrink-0 text-xs text-muted-foreground" aria-hidden ref={time} />}
+    {!worker && <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground transition-transform duration-150 group-hover/agent:translate-x-0.5 motion-reduce:transition-none" aria-hidden />}
+  </>;
   return <div className="min-w-0" data-agent-row>
-    <AgentLink tab={agentTab(agent)} href={href} aria-label={name} data-agent={agent.id} data-agent-status={agent.status} data-agent-active={active}
-      className="group/agent flex min-h-14 min-w-0 touch-manipulation items-center gap-3 rounded-lg px-2 py-2 outline-none transition-colors duration-150 hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none">
-      <span className="relative grid size-9 shrink-0 place-items-center rounded-full border border-border/60 bg-muted/40">
-        <ProviderIcon engine={agent.engine} aria-hidden />
-        <span className={cn("absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full ring-2 ring-background", DOT[tone])} data-agent-dot={tone} aria-hidden />
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm font-medium">{agent.title}</span>
-        <span className="block truncate text-xs text-muted-foreground" data-agent-label>{word}</span>
-      </span>
-      {time && <span className="nums shrink-0 text-xs text-muted-foreground" aria-hidden ref={time} />}
-      <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground transition-transform duration-150 group-hover/agent:translate-x-0.5 motion-reduce:transition-none" aria-hidden />
-    </AgentLink>
+    {/* A worker has no chat of its own: its row is not a link, its result path is its tooltip, and its report comes into this chat. */}
+    {worker ? <div role="group" aria-label={name} title={agent.result} data-agent={agent.id} data-agent-kind="worker" data-agent-status={agent.status} data-agent-active={active}
+      className="flex min-h-14 min-w-0 items-center gap-3 rounded-lg px-2 py-2">{content}</div>
+    : <AgentLink tab={agentTab(agent)} href={href} aria-label={name} data-agent={agent.id} data-agent-status={agent.status} data-agent-active={active}
+      className="group/agent flex min-h-14 min-w-0 touch-manipulation items-center gap-3 rounded-lg px-2 py-2 outline-none transition-colors duration-150 hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none">{content}</AgentLink>}
     {/* A plan only while it is being worked through: done, its checklist is in the panel the row opens. */}
     {agent.plan && agent.plan.length > 0 && (active || agent.status === "blocked") && <PlanChecklist steps={agent.plan} active running={active} className="ml-14" />}
   </div>;

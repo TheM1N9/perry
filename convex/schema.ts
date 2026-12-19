@@ -229,6 +229,10 @@ export const vEngineAuth = v.object({
   error: v.optional(v.string()),
 });
 
+/** How a worker ended (lib/worker-webhook.ts WORKER_OUTCOMES), and with running, its state. */
+export const vWorkerOutcome = v.union(v.literal("done"), v.literal("failed"), v.literal("lost"), v.literal("stopped"));
+const vWorkerState = v.union(v.literal("running"), v.literal("done"), v.literal("failed"), v.literal("lost"), v.literal("stopped"));
+
 /**
  * Assistant is single-owner, so there is no users table. The owner is identified by
  * channel plus external id, checked against an env allowlist on every inbound
@@ -270,15 +274,42 @@ export default defineSchema({
     excluded: v.optional(v.array(v.string())),
     reactions: v.optional(v.array(v.object({ id: v.string(), at: v.number(), signal: v.string() }))),
   }),
+  /**
+   * An external worker a chat started (workers.ts): registered, then supervised by `perry worker run`, or trusted to run
+   * `perry notify` itself. Rows from before supervision have no state: running until their event, lost at expiry.
+   */
   workers: defineTable({
     eventId: v.string(), tokenHash: v.string(), name: v.string(), result: v.string(),
     ask: v.optional(v.string()), origin: v.optional(v.id("conversations")),
     expiresAt: v.number(), createdAt: v.number(),
-  }).index("by_token", ["tokenHash"]),
+    engine: v.optional(v.string()),
+    state: v.optional(vWorkerState),
+    /**
+     * The computer it runs on (os.hostname(), and the sync device id of the Perry its supervisor reports to, unset
+     * unsynced), the supervisor's pid there and the worker's own. Only the computer it runs on checks the pid.
+     */
+    host: v.optional(v.string()), device: v.optional(v.string()), pid: v.optional(v.number()), childPid: v.optional(v.number()),
+    startedAt: v.optional(v.number()), heartbeatAt: v.optional(v.number()),
+    finishedAt: v.optional(v.number()), exitCode: v.optional(v.number()), signal: v.optional(v.string()),
+  }).index("by_token", ["tokenHash"]).index("by_event", ["eventId"]).index("by_origin", ["origin", "createdAt"]).index("by_state", ["state"]),
+  /**
+   * A child's completion on its way to its parent chat: saved first, idempotent by eventId, then admitted there as a turn,
+   * retried until it is (pending, then queued). Rows from before that were admitted with their turn and have no state.
+   */
   workerEvents: defineTable({
     eventId: v.string(), fingerprint: v.string(), name: v.string(), result: v.string(),
-    conversationId: v.id("conversations"), turnId: v.id("codexTurns"), receivedAt: v.number(),
-  }).index("by_event", ["eventId"]),
+    conversationId: v.optional(v.id("conversations")), turnId: v.optional(v.id("codexTurns")), receivedAt: v.number(),
+    state: v.optional(v.union(v.literal("pending"), v.literal("queued"))),
+    outcome: v.optional(vWorkerOutcome),
+    origin: v.optional(v.id("conversations")),
+    /** The parent's prompt and its Activity label, kept until the turn is admitted. */
+    prompt: v.optional(v.string()), label: v.optional(v.string()),
+    tries: v.optional(v.number()), queuedAt: v.optional(v.number()),
+    /** When its scheduled retry runs (a full queue, an unavailable chat); unset while paused, which resume retries. */
+    retryAt: v.optional(v.number()),
+    /** In Needs you since then: not admitted within WORKER_ESCALATE_MS, or its chat was deleted. Dismissed at seenAt. */
+    escalatedAt: v.optional(v.number()), escalation: v.optional(v.string()), seenAt: v.optional(v.number()),
+  }).index("by_event", ["eventId"]).index("by_state", ["state", "receivedAt"]).index("by_escalated", ["escalatedAt"]),
   interactiveAnswers: defineTable({
     conversationId: v.id("conversations"), requestId: v.string(), creationHash: v.string(), schemaVersion: v.literal(1), revision: v.number(),
     definition: v.string(), values: v.string(), previous: v.optional(v.string()), lastRequest: v.optional(v.string()), lastHash: v.optional(v.string()),
@@ -616,11 +647,15 @@ export default defineSchema({
     runId: v.optional(v.id("runs")),
     createdAt: v.number(),
     settledAt: v.optional(v.number()),
+    /** In Needs you since then: its delivery failed HANDOFF_TRIES times, or went to the main chat for a deleted parent. */
+    escalatedAt: v.optional(v.number()),
+    seenAt: v.optional(v.number()),
   })
     .index("by_task", ["taskId"])
     .index("by_run", ["runId"])
     .index("by_conversation_state", ["conversationId", "state"])
-    .index("by_state", ["state"]),
+    .index("by_state", ["state"])
+    .index("by_escalated", ["escalatedAt"]),
 
   /**
    * The owner's own to-do list: things they mean to do, where tasks are work

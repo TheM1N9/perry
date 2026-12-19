@@ -1,6 +1,6 @@
 /**
  * An agent the chat started, as T3 Code shows a subagent: its engine's mark in a round avatar with a dot for its state,
- * its title, its state in a word, how long it has run, and a chevron. The dashboard's row (components/dashboard/chat/
+ * its title, its state in a word, how long it has run, and a chevron (none for a worker, which has nothing to open). The dashboard's row (components/dashboard/chat/
  * agents.tsx) in the phone's kit. A tap opens the agent's own chat, or its task on the Board when it has none.
  */
 import { memo, useEffect } from "react";
@@ -72,19 +72,24 @@ export const AgentRow = memo(function AgentRow({ agent }: { agent: ChatAgent }) 
     if (agent.conversationId) router.push({ pathname: "/chat/[id]", params: { id: agent.conversationId } });
     else router.push({ pathname: "/work/[id]", params: { id: `task:${agent.id}` } });
   };
+  const said = `${agent.title}, ${word.toLocaleLowerCase()}${timeless ? "" : `, ${spoken(elapsed)}`}`;
+  const content = <>
+    <View className="size-9 items-center justify-center rounded-full border border-border bg-subtle">
+      <EngineIcon engine={agent.engine} size={18} />
+      <Dot tone={tone} ring={theme["--color-screen"] ?? "#000"} />
+    </View>
+    <View className="min-w-0 flex-1">
+      <Text numberOfLines={1} className="font-t3-medium text-sm text-foreground">{agent.title}</Text>
+      <Text numberOfLines={1} className="text-xs text-foreground-muted">{word}</Text>
+    </View>
+    {timeless ? null : <Text className="text-xs tabular-nums text-foreground-muted">{took(elapsed)}</Text>}
+  </>;
+  // A worker has no chat of its own: nothing to open, and its report comes into this chat.
+  if (agent.kind === "worker") return <View testID="chat-agent" accessible accessibilityLabel={`Worker: ${said}`} className="min-h-14 flex-row items-center gap-3 rounded-xl px-1 py-2">{content}</View>;
   return (
-    <Pressable testID="chat-agent" accessibilityRole="button" onPress={open}
-      accessibilityLabel={`Open ${engine ? `${engine} ` : ""}agent: ${agent.title}, ${word.toLocaleLowerCase()}${timeless ? "" : `, ${spoken(elapsed)}`}`}
+    <Pressable testID="chat-agent" accessibilityRole="button" onPress={open} accessibilityLabel={`Open ${engine ? `${engine} ` : ""}agent: ${said}`}
       className="min-h-14 flex-row items-center gap-3 rounded-xl px-1 py-2 active:bg-subtle">
-      <View className="size-9 items-center justify-center rounded-full border border-border bg-subtle">
-        <EngineIcon engine={agent.engine} size={18} />
-        <Dot tone={tone} ring={theme["--color-screen"] ?? "#000"} />
-      </View>
-      <View className="min-w-0 flex-1">
-        <Text numberOfLines={1} className="font-t3-medium text-sm text-foreground">{agent.title}</Text>
-        <Text numberOfLines={1} className="text-xs text-foreground-muted">{word}</Text>
-      </View>
-      {timeless ? null : <Text className="text-xs tabular-nums text-foreground-muted">{took(elapsed)}</Text>}
+      {content}
       <SymbolView name="chevron.right" size={12} weight="semibold" tintColor={theme["--color-icon-subtle"]} type="monochrome" />
     </Pressable>
   );

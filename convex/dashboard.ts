@@ -20,7 +20,7 @@ import { defaultAccess, defaultEngine, engineFor, guestEngine, type Onboarding }
 import { callName, DEFAULT_NAME, readPersona, type Persona, type PersonaVersion } from "./persona";
 import { PAUSED_ERROR, type Access } from "./lib/commands";
 import { assertRunning } from "./pause";
-import { ENGINE_LABELS, type EngineKind } from "./lib/engines";
+import { ENGINE_LABELS, ENGINES, type EngineKind } from "./lib/engines";
 import type { CatalogApp, ConnectedAccount, TokenAuthOption } from "./composio";
 import { policyOf, type Policy } from "./runner";
 import { turnHealth } from "./lib/turn-health";
@@ -505,7 +505,15 @@ async function matching(searchThreads: (args: { text: string; threadIds: string[
 
 export type ChatAgent = {
   id: string; runId?: Id<"runs">; conversationId?: Id<"conversations">; parentId: Id<"conversations">; title: string;
-  status: Doc<"tasks">["status"]; engine?: EngineKind; text?: string; startedAt: number; finishedAt?: number;
+  /**
+   * What it is: a background task (its own chat, or tracked in this one), an engine's own subagent (Claude's Agent tool,
+   * Codex's spawn_agent), or an external worker this chat started (workers.ts).
+   */
+  kind: "task" | "agent" | "worker";
+  /** lost: its process is gone and it never said how it ended (a worker's dead supervisor, a subagent whose run ended). */
+  status: Doc<"tasks">["status"] | "lost"; engine?: EngineKind; text?: string; startedAt: number; finishedAt?: number;
+  /** A worker's: the program it runs when it is not an engine Perry knows, its result file, and how its process ended. */
+  program?: string; result?: string; exitCode?: number; signal?: string;
   /** When it last did anything: its chat's last message, or the task's last change. The Agents panel lists the latest first. */
   lastActiveAt: number;
   plan?: Doc<"tasks">["plan"];
@@ -559,15 +567,24 @@ export const getChatAgents = query({
   handler: async (ctx, args): Promise<ChatAgent[]> => {
     assertDashboardKey(args.key);
     ownerChat(await ctx.db.get(args.id));
-    const tasks = await ctx.db.query("tasks").withIndex("by_origin", (q) => q.eq("origin", args.id)).collect();
-    const native = (await ctx.db.query("conversations").withIndex("by_parent", (q) => q.eq("parentConversationId", args.id)).collect())
-      .filter((chat) => chat.providerAgent).map((chat): ChatAgent => ({
-        id: chat._id, runId: chat.providerAgent!.runId, conversationId: chat._id, parentId: args.id, title: chat.title ?? "Agent", status: chat.providerAgent!.status,
-        engine: chat.engine, text: chat.providerAgent!.text, startedAt: chat.providerAgent!.startedAt, finishedAt: chat.providerAgent!.finishedAt,
-        lastActiveAt: Math.max(chat.lastMessageAt, chat.providerAgent!.finishedAt ?? 0, chat.providerAgent!.startedAt),
+    // Bounded: the newest of each kind (a chat with more has long since moved on from the oldest), then oldest first
+    // again, the order they were launched in, which the rows inline in the chat keep.
+    const tasks = (await ctx.db.query("tasks").withIndex("by_origin", (q) => q.eq("origin", args.id)).order("desc").take(CHAT_AGENTS)).reverse();
+    const native = await Promise.all((await ctx.db.query("conversations").withIndex("by_parent", (q) => q.eq("parentConversationId", args.id)).order("desc")
+      .filter((q) => q.neq(q.field("providerAgent"), undefined)).take(CHAT_AGENTS)).reverse().map(async (chat): Promise<ChatAgent> => {
+        const agent = chat.providerAgent!;
+        // Still "running" after the turn that ran it ended (a crash, a stop): it will never report, so it is lost.
+        const lost = agent.status === "running" && (await ctx.db.get(agent.runId))?.status !== "running";
+        return {
+          id: chat._id, kind: "agent", runId: agent.runId, conversationId: chat._id, parentId: args.id, title: chat.title ?? "Agent", status: lost ? "lost" : agent.status,
+          engine: chat.engine, text: agent.text, startedAt: agent.startedAt, finishedAt: agent.finishedAt,
+          lastActiveAt: Math.max(chat.lastMessageAt, agent.finishedAt ?? 0, agent.startedAt),
+        };
       }));
-    return [...native, ...await Promise.all(tasks.map(async (task): Promise<ChatAgent> => ({
-      id: task._id, runId: task.originRunId, conversationId: task.conversationId, parentId: args.id, title: task.title,
+    const workers = await Promise.all((await ctx.db.query("workers").withIndex("by_origin", (q) => q.eq("origin", args.id)).order("desc").take(CHAT_AGENTS)).reverse()
+      .map((worker) => workerAgent(ctx, args.id, worker)));
+    return [...native, ...workers, ...await Promise.all(tasks.map(async (task): Promise<ChatAgent> => ({
+      id: task._id, kind: "task", runId: task.originRunId, conversationId: task.conversationId, parentId: args.id, title: task.title,
       status: task.status, engine: task.route?.engine ?? task.pick?.engine, text: task.result ?? task.question ?? task.error,
       plan: task.plan,
       execution: await taskExecution(ctx, task),
@@ -577,6 +594,32 @@ export const getChatAgents = query({
     })))].sort((a, b) => a.startedAt - b.startedAt);
   },
 });
+
+/** The newest agents of each kind a chat lists. */
+const CHAT_AGENTS = 100;
+
+/**
+ * A worker as its chat's Agents panel lists it. Registered and not started yet, it is queued; supervised, running until
+ * its supervisor reports its end or the sweep finds it gone. A report that could not reach this chat makes it Needs you.
+ */
+async function workerAgent(ctx: QueryCtx, parentId: Id<"conversations">, worker: Doc<"workers">): Promise<ChatAgent> {
+  const state = worker.state ?? "running";
+  const event = state === "running" ? null
+    : await ctx.db.query("workerEvents").withIndex("by_event", (q) => q.eq("eventId", state === "lost" ? `${worker.eventId}:lost` : worker.eventId)).unique();
+  const needsYou = event?.escalatedAt !== undefined && event.seenAt === undefined;
+  const engine = (ENGINES as readonly string[]).includes(worker.engine ?? "") ? worker.engine as EngineKind : undefined;
+  const ended = worker.signal ? `Killed by ${worker.signal}` : worker.exitCode ? `Exit code ${worker.exitCode}` : undefined;
+  const startedAt = worker.startedAt ?? worker.createdAt;
+  return {
+    id: worker._id, kind: "worker", parentId, title: worker.name,
+    status: needsYou ? "blocked" : state === "running" ? worker.pid === undefined ? "queued" : "running" : state === "stopped" ? "cancelled" : state,
+    ...(engine ? { engine } : worker.engine ? { program: worker.engine } : {}),
+    text: needsYou ? event!.escalation : [ended, worker.result].filter(Boolean).join(" · "),
+    result: worker.result, startedAt, ...(worker.finishedAt !== undefined ? { finishedAt: worker.finishedAt } : {}),
+    ...(worker.exitCode !== undefined ? { exitCode: worker.exitCode } : {}), ...(worker.signal ? { signal: worker.signal } : {}),
+    lastActiveAt: Math.max(startedAt, worker.finishedAt ?? 0),
+  };
+}
 
 export const setChatPinned = mutation({
   args: { key: vKey, id: v.id("conversations"), pinned: v.boolean() },
@@ -2462,11 +2505,19 @@ const deliveryRevision = (...content: unknown[]) => createHash("sha256").update(
 /** `system`: about Perry's own upkeep (its schedules, its own ideas, the server's scheduler), not the owner's work: shown under health, never counted as news for them. */
 export type InboxItem = { revision?: string; system?: true } & (
   | { kind: "delivery"; id: Id<"sent"> | Id<"codexTurns"> | Id<"scheduledFailures"> | Id<"whatsappInbox"> | Id<"whatsappOutbox">; title: string; text: string; at: number; chatId?: Id<"conversations"> }
+  /** A worker's or task's report that has not reached the chat that started it, or reached the main chat instead. */
+  | { kind: "child-report"; id: Id<"workerEvents"> | Id<"taskHandoffs">; title: string; text: string; at: number; chatId?: Id<"conversations"> }
   | { kind: "question"; id: Id<"tasks">; title: string; text: string; at: number }
   | { kind: "task-failed"; id: Id<"tasks">; title: string; text: string; at: number }
   | { kind: "job-error"; id: Id<"jobs">; title: string; text: string; at: number; chatId?: Id<"conversations"> }
   | { kind: "job-result"; id: Id<"jobs">; title: string; text: string; at: number; chatId: Id<"conversations"> }
   | { kind: "watch"; id: Id<"monitors">; title: string; text: string; at: number; url: string });
+
+/** Redirected: its parent was deleted, so the main chat got it. Otherwise it is held after three failed tries, or being tried again. */
+const handoffEscalation = (handoff: Doc<"taskHandoffs">, redirected: boolean) => redirected
+  ? handoff.state === "answered" ? "The chat that queued it was deleted, so its report went to your main chat." : "The chat that queued it was deleted; its report is on its way to your main chat."
+  : handoff.state === "waiting" ? "Its report could not reach the chat that queued it after three tries. Perry tries again when that chat is next used, or when Perry restarts."
+    : "Its report could not reach the chat that queued it after three tries; Perry is trying again.";
 
 export const getInbox = query({
   args: { key: vKey },
@@ -2491,6 +2542,18 @@ export const getInbox = query({
     }
     for (const state of ["failed", "uncertain"] as const) for (const row of await ctx.db.query("whatsappOutbox").withIndex("by_state", q => q.eq("state", state)).order("desc").filter(q => q.and(q.or(q.eq(q.field("kind"), "text"), q.eq(q.field("kind"), "file")), q.eq(q.field("turnId"), undefined), q.eq(q.field("progressTurnId"), undefined), q.eq(q.field("notificationId"), undefined), q.eq(q.field("seenAt"), undefined))).take(100)) {
       if ((row.kind === "text" || row.kind === "file") && !row.turnId && !row.notificationId && !row.seenAt) items.push({ kind: "delivery", id: row._id, title: `WhatsApp send ${state}`, text: row.error ?? "Check WhatsApp before sending again.", at: row.createdAt, revision: deliveryRevision(row.state, row.error, row.text, row.file) });
+    }
+    // A child's report that has not reached the chat that started it, or reached the main chat because that one is gone.
+    for (const event of await ctx.db.query("workerEvents").withIndex("by_escalated", q => q.gt("escalatedAt", 0)).order("desc").filter(q => q.eq(q.field("seenAt"), undefined)).take(50)) {
+      if (event.escalatedAt && !event.seenAt) items.push({ kind: "child-report", id: event._id, title: event.label ?? `Worker: ${event.name}`, text: event.escalation ?? "Its report has not reached its chat yet.",
+        at: event.escalatedAt, revision: deliveryRevision(event.escalatedAt, event.escalation), ...(event.conversationId ?? event.origin ? { chatId: (event.conversationId ?? event.origin)! } : {}) });
+    }
+    for (const handoff of await ctx.db.query("taskHandoffs").withIndex("by_escalated", q => q.gt("escalatedAt", 0)).order("desc")
+      .filter(q => q.and(q.eq(q.field("seenAt"), undefined), q.neq(q.field("state"), "superseded"))).take(50)) {
+      const task = await ctx.db.get(handoff.taskId);
+      const redirected = task?.origin !== undefined && task.origin !== handoff.conversationId;
+      if (handoff.escalatedAt && !handoff.seenAt) items.push({ kind: "child-report", id: handoff._id, title: handoff.label, text: handoffEscalation(handoff, redirected),
+        at: handoff.escalatedAt, revision: deliveryRevision(handoff.escalatedAt, handoff.state), chatId: handoff.conversationId });
     }
     for (const task of await ctx.db.query("tasks").withIndex("by_status", (q) => q.eq("status", "blocked")).collect()) {
       if (task.question && (task.decision?.snoozedUntil ?? 0) <= Date.now()) items.push({ kind: "question", id: task._id, title: task.title, text: task.question, at: task.updatedAt });
@@ -2523,7 +2586,7 @@ export const dismissInbox = mutation({
   args: {
     key: vKey,
     items: v.array(v.object({
-      kind: v.union(v.literal("task-failed"), v.literal("job-error"), v.literal("job-result"), v.literal("watch"), v.literal("delivery")),
+      kind: v.union(v.literal("task-failed"), v.literal("job-error"), v.literal("job-result"), v.literal("watch"), v.literal("delivery"), v.literal("child-report")),
       id: v.string(),
       /** The event actually displayed, so an old acknowledgment cannot clear newer news. */
       at: v.optional(v.number()),
@@ -2550,6 +2613,17 @@ export const dismissInbox = mutation({
               : deliveryRevision(source.state, source.error, source.text, source.file);
           if ((item.at === undefined || item.at === source.createdAt) && (item.revision === undefined || item.revision === revision)) await ctx.db.patch(source._id, { seenAt: item.at ?? now });
         }
+      } else if (item.kind === "child-report") {
+        const eventId = ctx.db.normalizeId("workerEvents", item.id);
+        const event = eventId ? await ctx.db.get(eventId) : null;
+        if (event?.escalatedAt && (item.at === undefined || item.at === event.escalatedAt)
+          && (item.revision === undefined || item.revision === deliveryRevision(event.escalatedAt, event.escalation))) await ctx.db.patch(event._id, { seenAt: now });
+        const handoffId = ctx.db.normalizeId("taskHandoffs", item.id);
+        const handoff = handoffId ? await ctx.db.get(handoffId) : null;
+        if (handoff?.escalatedAt && (item.at === undefined || item.at === handoff.escalatedAt)
+          && (item.revision === undefined || item.revision === deliveryRevision(handoff.escalatedAt, handoff.state))) await ctx.db.patch(handoff._id, { seenAt: now });
+      }
+      if (item.kind === "delivery") {
         const turnId = ctx.db.normalizeId("codexTurns", item.id);
         const turn = turnId ? await ctx.db.get(turnId) : null;
         if (turn && (item.at === undefined || item.at === (turn.outgoingQueuedAt ?? turn.createdAt))

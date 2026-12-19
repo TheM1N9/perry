@@ -1724,7 +1724,8 @@ const HELP = `
   ${bold("remote")}     an https address for your phone and other computers, over Tailscale; ${bold("remote off")} takes it away
   ${bold("update")}     the latest Perry: a release gets the newest on its channel; a checkout pulls, installs, rebuilds; then restarts
   ${bold("notify")}     --name <worker> --result <file> [--ask <text>] [--chat <id>] [--event <id>] [--token <token>]
-  ${bold("worker")}     register --name <worker> --result <file> [--chat <id>] [--ask <text>]; returns a final-step notify command
+  ${bold("worker")}     run --name <worker> --result <file> [--chat <id>] [--ask <text>] -- <command…>; supervised, reports any exit
+               register --name <worker> --result <file> [--chat <id>] [--ask <text>]; returns run and final-step notify commands
   ${bold("doctor")}     check this machine and Perry's server
   ${bold("pair")}       a new code to claim Perry on Telegram
   ${bold("pet")}        Perry on your desktop, with your to-dos; ${bold("pet off")} to stop him
@@ -1754,7 +1755,8 @@ async function main() {
     case "update": return rest[0] === "--finish" ? finishAsked(rest) : update();
     case "notify": return process.exit((await (await import("./notify")).notify(rest, readEnvFile())) ? 0 : 1);
     case "worker": {
-      if (rest[0] !== "register") { say("Use perry worker register --name <worker> --result <file> [--chat <id>]"); process.exit(1); }
+      if (rest[0] === "run") return process.exit((await (await import("./worker")).run(rest.slice(1), readEnvFile())) ? 0 : 1);
+      if (rest[0] !== "register") { say("Use perry worker run --name <worker> --result <file> [--chat <id>] -- <command…>"); process.exit(1); }
       return process.exit((await (await import("./notify")).notify(rest, readEnvFile())) ? 0 : 1);
     }
     case "doctor": return process.exit(exec(perryScript("doctor", rest), { env: withSettings() }).code);

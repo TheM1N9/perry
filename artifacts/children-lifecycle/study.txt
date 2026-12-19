@@ -1,0 +1,121 @@
+=== Mac (owner's main computer), slim copy mac-perry-2026-12-18.sqlite ===
+Perry children lifecycle study — database copy as of 2026-12-18 09:13 UTC
+
+WORKERS (perry worker register → perry notify): 211 registered, 200 events, 187 matched
+registration → completion event                            n= 187  p50=14.9 min  p95=   2.5 h  p99=   8.3 h  max=  14.5 h
+event → parent's follow-up turn started (queue wait)       n=  82  p50=  347 ms  p95=   1.4 s  p99= 7.5 min  max= 7.5 min
+  events whose turn is pruned (not measurable): 118
+  remote (result under /home/…): 27, of which never delivered: 7
+  workers with no origin chat: 6
+
+NEVER DELIVERED: 24 of 211 (11.4%)
+  age of never-delivered workers                           n=  24  p50=  14.6 d  p95=  22.6 d  p99=  23.6 d  max=  23.6 d
+  older than 1 h: 23, older than 24 h: 19, past their 7-day token expiry: 19
+  - 2026-12-18 09:13  age    1 ms  local
+  - 2026-12-17 12:14  age  21.0 h  local
+  - 2026-12-17 12:06  age  21.1 h  local
+  - 2026-12-17 12:02  age  21.2 h  local
+  - 2026-12-17 11:39  age  21.6 h  local
+  - 2026-12-04 11:15  age  13.9 d  remote
+  - 2026-12-03 21:55  age  14.5 d  remote
+  - 2026-12-03 21:18  age  14.5 d  local
+  - 2026-12-03 20:29  age  14.5 d  remote
+  - 2026-12-03 19:16  age  14.6 d  remote
+  - 2026-12-03 18:04  age  14.6 d  remote
+  - 2026-12-03 17:46  age  14.6 d  remote
+  - 2026-12-03 10:58  age  14.9 d  remote
+  - 2026-11-30 18:13  age  17.6 d  local
+  - 2026-11-30 18:00  age  17.6 d  local
+  - 2026-11-29 19:30  age  18.6 d  local
+  - 2026-11-29 18:10  age  18.6 d  local
+  - 2026-11-28 14:18  age  19.8 d  local
+  - 2026-11-27 10:51  age  20.9 d  local
+  - 2026-11-26 15:59  age  21.7 d  local
+  - 2026-11-26 11:16  age  21.9 d  local
+  - 2026-11-25 19:03  age  22.6 d  local
+  - 2026-11-25 19:01  age  22.6 d  local
+  - 2026-11-24 19:14  age  23.6 d  local
+
+TASKS (queue_task → task chat → taskHandoffs → parent turn): 665 tasks, 239 handoffs
+  handoff states: answered=236, fallback=3
+  tries: 1=227, 2=8, 3=4, 0=0
+task finished → handoff saved                              n= 118  p50=   4.9 s  p95=  14.5 s  p99=  19.6 s  max=  47.8 s
+handoff's last delivery try → parent turn started (queue wait) n=  30  p50=   5.4 s  p95= 3.3 min  p99=11.1 min  max=11.1 min
+handoff saved → settled (parent answered)                  n= 236  p50=  60.1 s  p95=   2.8 h  p99=  30.7 h  max=   2.8 d
+  handoffs whose run is pruned (not measurable): 209
+  pending/waiting now (not delivered): 0
+  fallback (delivered to the main chat instead): 3
+  background tasks finished since handoffs began (2026-10-11 19:17) with an origin chat: 145; with no handoff at all: 2
+  - 2026-10-29 17:30  failed  reported=yes chat=yes
+  - 2026-12-06 16:17  done    reported=yes chat=yes
+  queued/running now: 2 ages 13.7 d, 2.2 min
+
+CHILD CHATS: 169 task chats (102 with parentConversationId); their completion is the task's handoff above.
+
+ENGINE SUBAGENTS (Claude Agent / Codex spawn_agent, recorded from the runner's trace): 18
+subagent started → finished (as recorded)                  n=  18  p50= 3.7 min  p95=53.1 min  p99=53.1 min  max=53.1 min
+  still "running": 0, of which the parent run has ended: 0
+
+CONCURRENCY: at most 9 delivered workers ran at once; 17 registered in the last 24 h.
+AGENT THREADS: 422 rows; each is one chat's message history (agentStore.ts), not a child of its own.
+
+=== hallpc (this PC), copy of ~/.perry/perry.sqlite ===
+Perry children lifecycle study — database copy as of 2026-12-18 09:15 UTC
+
+WORKERS (perry worker register → perry notify): 211 registered, 200 events, 187 matched
+registration → completion event                            n= 187  p50=14.9 min  p95=   2.5 h  p99=   8.3 h  max=  14.5 h
+event → parent's follow-up turn started (queue wait)       n=  82  p50=  347 ms  p95=   1.4 s  p99= 7.5 min  max= 7.5 min
+  events whose turn is pruned (not measurable): 118
+  remote (result under /home/…): 27, of which never delivered: 7
+  workers with no origin chat: 6
+
+NEVER DELIVERED: 24 of 211 (11.4%)
+  age of never-delivered workers                           n=  24  p50=  14.6 d  p95=  22.6 d  p99=  23.6 d  max=  23.6 d
+  older than 1 h: 23, older than 24 h: 19, past their 7-day token expiry: 19
+  - 2026-12-18 09:13  age 2.3 min  local
+  - 2026-12-17 12:14  age  21.0 h  local
+  - 2026-12-17 12:06  age  21.2 h  local
+  - 2026-12-17 12:02  age  21.2 h  local
+  - 2026-12-17 11:39  age  21.6 h  local
+  - 2026-12-04 11:15  age  13.9 d  remote
+  - 2026-12-03 21:55  age  14.5 d  remote
+  - 2026-12-03 21:18  age  14.5 d  local
+  - 2026-12-03 20:29  age  14.5 d  remote
+  - 2026-12-03 19:16  age  14.6 d  remote
+  - 2026-12-03 18:04  age  14.6 d  remote
+  - 2026-12-03 17:46  age  14.6 d  remote
+  - 2026-12-03 10:58  age  14.9 d  remote
+  - 2026-11-30 18:13  age  17.6 d  local
+  - 2026-11-30 18:00  age  17.6 d  local
+  - 2026-11-29 19:30  age  18.6 d  local
+  - 2026-11-29 18:10  age  18.6 d  local
+  - 2026-11-28 14:18  age  19.8 d  local
+  - 2026-11-27 10:51  age  20.9 d  local
+  - 2026-11-26 15:59  age  21.7 d  local
+  - 2026-11-26 11:16  age  21.9 d  local
+  - 2026-11-25 19:03  age  22.6 d  local
+  - 2026-11-25 19:01  age  22.6 d  local
+  - 2026-11-24 19:14  age  23.6 d  local
+
+TASKS (queue_task → task chat → taskHandoffs → parent turn): 665 tasks, 239 handoffs
+  handoff states: answered=236, fallback=3
+  tries: 1=227, 2=8, 3=4, 0=0
+task finished → handoff saved                              n= 118  p50=   4.9 s  p95=  14.5 s  p99=  19.6 s  max=  47.8 s
+handoff's last delivery try → parent turn started (queue wait) n=  30  p50=   5.4 s  p95= 3.3 min  p99=11.1 min  max=11.1 min
+handoff saved → settled (parent answered)                  n= 236  p50=  60.1 s  p95=   2.8 h  p99=  30.7 h  max=   2.8 d
+  handoffs whose run is pruned (not measurable): 209
+  pending/waiting now (not delivered): 0
+  fallback (delivered to the main chat instead): 3
+  background tasks finished since handoffs began (2026-10-11 19:17) with an origin chat: 145; with no handoff at all: 2
+  - 2026-10-29 17:30  failed  reported=yes chat=yes
+  - 2026-12-06 16:17  done    reported=yes chat=yes
+  queued/running now: 2 ages 13.7 d, 4.5 min
+
+CHILD CHATS: 169 task chats (102 with parentConversationId); their completion is the task's handoff above.
+
+ENGINE SUBAGENTS (Claude Agent / Codex spawn_agent, recorded from the runner's trace): 18
+subagent started → finished (as recorded)                  n=  18  p50= 3.7 min  p95=53.1 min  p99=53.1 min  max=53.1 min
+  still "running": 0, of which the parent run has ended: 0
+
+CONCURRENCY: at most 9 delivered workers ran at once; 17 registered in the last 24 h.
+AGENT THREADS: 422 rows; each is one chat's message history (agentStore.ts), not a child of its own.

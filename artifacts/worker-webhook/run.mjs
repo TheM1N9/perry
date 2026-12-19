@@ -105,6 +105,7 @@ try {
   await check("register helper returns a scoped executable command", async () => {
     registration = await call("workers:register", { name: body.name, result, conversationId: chat });
     assert.ok(registration.command.includes("perry notify"));
+    assert.ok(registration.run.startsWith("perry worker run --completion ") && registration.run.endsWith(" --"));
     assert.ok(registration.command.includes("--completion"));
     assert.ok(!registration.command.includes(process.env.DASHBOARD_KEY));
     const saved = (await rows("workers"))[0];
@@ -250,13 +251,18 @@ try {
     const target = (await rows("conversations")).find(row => row._id === reply.body.conversationId);
     assert.equal(target.channel, "web"); assert.equal(target.externalId, "dashboard");
   });
-  await check("paused admission rolls back and same event retries", async () => {
+  await check("paused admission saves the event and admits it on resume, once", async () => {
     await patch(installation, { paused: { at: Date.now(), by: "web" } });
     const request = { ...body, eventId: "paused" };
-    assert.equal((await post(request, null, { "x-perry-key": process.env.DASHBOARD_KEY })).status, 503);
-    assert.ok(!(await rows("workerEvents")).some(row => row.eventId === "paused"));
+    const held = await post(request, null, { "x-perry-key": process.env.DASHBOARD_KEY });
+    assert.equal(held.status, 200); assert.equal(held.body.state, "pending"); assert.equal(held.body.turnId, undefined);
+    assert.equal((await rows("workerEvents")).find(row => row.eventId === "paused").state, "pending");
     await patch(installation, { paused: undefined });
-    assert.equal((await post(request, null, { "x-perry-key": process.env.DASHBOARD_KEY })).status, 200);
+    await call("workers:resume", {});
+    const event = (await rows("workerEvents")).find(row => row.eventId === "paused");
+    assert.equal(event.state, "queued"); assert.ok(event.turnId); assert.equal(event.prompt, undefined);
+    const again = await post(request, null, { "x-perry-key": process.env.DASHBOARD_KEY });
+    assert.equal(again.status, 200); assert.equal(again.body.duplicate, true); assert.equal(again.body.turnId, event.turnId);
   });
   await check("expired token and guest registrations are refused", async () => {
     const saved = (await rows("workers"))[0]; await patch(saved._id, { expiresAt: 0 });
@@ -284,10 +290,15 @@ try {
     const queued = [];
     for (let i = 0; i < 10; i++) queued.push(await call("codex:prepareTurn", { conversationId: full, prompt: `Queued ${i}`, queue: true }));
     const request = { ...body, eventId: "full", chat: full };
-    assert.equal((await post(request, null, { "x-perry-key": process.env.DASHBOARD_KEY })).status, 503);
-    assert.ok(!(await rows("workerEvents")).some(row => row.eventId === "full"));
+    const held = await post(request, null, { "x-perry-key": process.env.DASHBOARD_KEY });
+    assert.equal(held.status, 200); assert.equal(held.body.state, "pending");
+    const pending = (await rows("workerEvents")).find(row => row.eventId === "full");
+    assert.ok(pending.retryAt > Date.now() && pending.tries === 1, "a retry is scheduled");
+    assert.equal(sql.prepare("SELECT count(*) AS n FROM _scheduled WHERE name = 'workers:deliver' AND state = 'pending'").get().n, 1);
     await patch(queued[0], { status: "done", preparing: undefined });
-    assert.equal((await post(request, null, { "x-perry-key": process.env.DASHBOARD_KEY })).status, 200);
+    await call("workers:deliver", { id: pending._id });
+    const event = (await rows("workerEvents")).find(row => row.eventId === "full");
+    assert.equal(event.state, "queued"); assert.equal(event.conversationId, full);
   });
   await check("scoped token cannot register workers or authenticate generic admin calls", async () => {
     const response = await fetch(`${url}/api/workers/register`, { method: "POST", headers: { authorization: `Bearer ${registration.token}`, "content-type": "application/json" }, body: JSON.stringify({ name: "bad", result }) });
