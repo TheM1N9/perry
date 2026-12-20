@@ -79,6 +79,29 @@ const BUILD_ID = join(REPO, ".next", "BUILD_ID");
 
 const say = (text = "") => console.log(text);
 
+/**
+ * Packages the runner and the dashboard can't start without. A checkout whose node_modules went (a disk cleanup) had both
+ * dying at once, retried forever, while status said "running" (#556). A prebuilt carries its own.
+ */
+const NEEDED_PACKAGES = ["next", "convex"];
+const missingPackages = () => PREBUILT ? [] : NEEDED_PACKAGES.filter((name) => !existsSync(join(REPO, "node_modules", name, "package.json")));
+const PACKAGES_MISSING = "Perry's packages are missing; run perry update";
+
+/** Installs the packages once when they're gone. False, having said what to do, when they're still missing after. */
+function ensurePackages(): boolean {
+  const missing = missingPackages();
+  if (!missing.length) return true;
+  say(`Perry's packages are missing (${missing.join(", ")}); installing them…`);
+  const installed = exec(tool("pnpm", ["install", "--frozen-lockfile"]), { quiet: true });
+  if (installed.code === 0 && !missingPackages().length) {
+    say("Packages installed.");
+    return true;
+  }
+  say(red(`Could not install Perry's packages${installed.code === 0 ? "" : `: ${tail(installed.output, 3)}`}`));
+  say(`Run ${bold("perry update")}, then ${bold("perry start")}.`);
+  return false;
+}
+
 /** Forward only recognized, sanitized diagnostics from a background dashboard. */
 export function forwardApiErrors(input: Readable, write: (line: string) => void): () => void {
   const buffer = Buffer.alloc(256);
@@ -525,6 +548,18 @@ async function runForeground(background = false) {
   if (pidFile && !background) {
     mkdirSync(dirname(pidFile), { recursive: true });
     writeFileSync(pidFile, String(process.pid));
+  }
+  if (!ensurePackages()) {
+    // In a terminal, the owner has read why: done. As the service, it stays up, failed, with nothing to start: exiting
+    // would have the service manager start this again, and again (perry status reads it; perry update and perry start
+    // bring him back).
+    if (process.stdout.isTTY) process.exit(1);
+    mkdirSync(dirname(PATHS.status), { recursive: true, mode: 0o700 });
+    writeFileSync(PATHS.status, JSON.stringify({ pid: process.pid, at: Date.now(), since: Date.now(), state: "failed", detail: PACKAGES_MISSING, failures: 0, children: [] }));
+    process.stdout.write(`${new Date().toISOString()} [perry] failed: ${PACKAGES_MISSING}\n`);
+    for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => process.exit(0));
+    setInterval(() => {}, 2 ** 31 - 1);
+    return;
   }
   if (!existsSync(BUILD_ID) && !(await build())) process.exit(1);
   // A runner.json from before Perry's port moved (3000) names this computer at the old one: the runner
