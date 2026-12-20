@@ -1298,6 +1298,8 @@ async function start({ pet = true, unlessStopped = false } = {}): Promise<boolea
     if (stoppedBy() === "quit") await waitFor(async () => !perryProcessAlive(PATHS.stopped), 30);
     rmSync(PATHS.stopped, { force: true });
   } else if (stoppedBy()) return false;
+  // Before anything waits on a dashboard that can't start without them.
+  if (!ensurePackages()) return false;
   const ctx = serviceContext();
   const state = serviceState(ctx);
   const failed = state.running && await stuck();
