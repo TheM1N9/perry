@@ -79,6 +79,29 @@ const BUILD_ID = join(REPO, ".next", "BUILD_ID");
 
 const say = (text = "") => console.log(text);
 
+/**
+ * Packages the runner and the dashboard can't start without. A checkout whose node_modules went (a disk cleanup) had both
+ * dying at once, retried forever, while status said "running" (#556). A prebuilt carries its own.
+ */
+const NEEDED_PACKAGES = ["next", "convex"];
+const missingPackages = () => PREBUILT ? [] : NEEDED_PACKAGES.filter((name) => !existsSync(join(REPO, "node_modules", name, "package.json")));
+const PACKAGES_MISSING = "Perry's packages are missing; run perry update";
+
+/** Installs the packages once when they're gone. False, having said what to do, when they're still missing after. */
+function ensurePackages(): boolean {
+  const missing = missingPackages();
+  if (!missing.length) return true;
+  say(`Perry's packages are missing (${missing.join(", ")}); installing them…`);
+  const installed = exec(tool("pnpm", ["install", "--frozen-lockfile"]), { quiet: true });
+  if (installed.code === 0 && !missingPackages().length) {
+    say("Packages installed.");
+    return true;
+  }
+  say(red(`Could not install Perry's packages${installed.code === 0 ? "" : `: ${tail(installed.output, 3)}`}`));
+  say(`Run ${bold("perry update")}, then ${bold("perry start")}.`);
+  return false;
+}
+
 /** Forward only recognized, sanitized diagnostics from a background dashboard. */
 export function forwardApiErrors(input: Readable, write: (line: string) => void): () => void {
   const buffer = Buffer.alloc(256);
@@ -340,7 +363,7 @@ async function whileUpdating<T>(work: () => Promise<T>): Promise<T> {
 /** What the `perry run` running now says of itself, or null: none runs, or the file is an earlier one's. */
 function saidStatus() {
   try {
-    const status = z.object({ pid: z.number(), at: z.number().default(0), state: z.string(), since: z.number().optional(), failures: z.number().default(0) }).parse(JSON.parse(readFileSync(PATHS.status, "utf8")));
+    const status = z.object({ pid: z.number(), at: z.number().default(0), state: z.string(), detail: z.string().optional(), since: z.number().optional(), failures: z.number().default(0) }).parse(JSON.parse(readFileSync(PATHS.status, "utf8")));
     return status.pid === parseInt(readFileSync(join(HOME, "perry.pid"), "utf8"), 10) ? status : null;
   } catch {
     // Neither file, or a half-written one: nothing is said.
@@ -525,6 +548,18 @@ async function runForeground(background = false) {
   if (pidFile && !background) {
     mkdirSync(dirname(pidFile), { recursive: true });
     writeFileSync(pidFile, String(process.pid));
+  }
+  if (!ensurePackages()) {
+    // In a terminal, the owner has read why: done. As the service, it stays up, failed, with nothing to start: exiting
+    // would have the service manager start this again, and again (perry status reads it; perry update and perry start
+    // bring him back).
+    if (process.stdout.isTTY) process.exit(1);
+    mkdirSync(dirname(PATHS.status), { recursive: true, mode: 0o700 });
+    writeFileSync(PATHS.status, JSON.stringify({ pid: process.pid, at: Date.now(), since: Date.now(), state: "failed", detail: PACKAGES_MISSING, failures: 0, children: [] }));
+    process.stdout.write(`${new Date().toISOString()} [perry] failed: ${PACKAGES_MISSING}\n`);
+    for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => process.exit(0));
+    setInterval(() => {}, 2 ** 31 - 1);
+    return;
   }
   if (!existsSync(BUILD_ID) && !(await build())) process.exit(1);
   // A runner.json from before Perry's port moved (3000) names this computer at the old one: the runner
@@ -1158,7 +1193,13 @@ async function status() {
   if (state.installed && !state.running && !(await runnerReady())) killPort(PORT);
   const up = await dashboardUp();
   say(`\n${bold("Perry")}  ${dim(REPO)}`);
-  say(`  service    ${state.running ? green("running") : state.installed ? yellow("stopped") : dim("not installed")}${state.installed ? dim(`  ${state.detail}`) : ""}`);
+  // "running" is only the supervisor: one whose children keep dying, or that couldn't start them, says it has failed.
+  const said = state.running ? saidStatus() : null;
+  const service = !state.running ? (state.installed ? yellow("stopped") : dim("not installed"))
+    : said?.state === "failed" ? red(`failed: ${said.detail ?? "see perry logs"}`) : green("running");
+  say(`  service    ${service}${state.installed ? dim(`  ${state.detail}`) : ""}`);
+  const missing = missingPackages();
+  if (missing.length) say(`  packages   ${red(`missing (${missing.join(", ")})`)}; run ${bold("perry update")}`);
   if (up) {
     sayWhere(`dashboard`);
     warnOnNetwork();
@@ -1263,6 +1304,8 @@ async function start({ pet = true, unlessStopped = false } = {}): Promise<boolea
     if (stoppedBy() === "quit") await waitFor(async () => !perryProcessAlive(PATHS.stopped), 30);
     rmSync(PATHS.stopped, { force: true });
   } else if (stoppedBy()) return false;
+  // Before anything waits on a dashboard that can't start without them.
+  if (!ensurePackages()) return false;
   const ctx = serviceContext();
   const state = serviceState(ctx);
   const failed = state.running && await stuck();
@@ -1759,7 +1802,15 @@ async function main() {
       if (rest[0] !== "register") { say("Use perry worker run --name <worker> --result <file> [--chat <id>] -- <command…>"); process.exit(1); }
       return process.exit((await (await import("./notify")).notify(rest, readEnvFile())) ? 0 : 1);
     }
-    case "doctor": return process.exit(exec(perryScript("doctor", rest), { env: withSettings() }).code);
+    // Its checks load the runner's modules, which need the packages: without them it says so, rather than crash.
+    case "doctor": {
+      const missing = missingPackages();
+      if (missing.length) {
+        say(`\n${red("✗")} packages   ${red(`missing (${missing.join(", ")})`)}; run ${bold("perry update")}, then ${bold("perry doctor")} again\n`);
+        return process.exit(1);
+      }
+      return process.exit(exec(perryScript("doctor", rest), { env: withSettings() }).code);
+    }
     case "pair": return process.exit(exec(perryScript("pair"), { env: withSettings() }).code);
     case "pet": return process.exit((await (await import("./pet")).pet(rest)) ? 0 : 1);
     case "desktop": return process.exit((await (await import("../pet/desktop/cli")).desktop(rest)) ? 0 : 1);
