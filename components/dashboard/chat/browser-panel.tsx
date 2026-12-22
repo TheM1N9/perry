@@ -188,7 +188,9 @@ export function BrowserPanel({ conversationId, onClose }: { conversationId: stri
       <DropdownMenu>
         <DropdownMenuTrigger render={<Button size="icon-sm" variant="ghost" aria-label="Browser actions" />}><MoreHorizontalIcon /></DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="min-w-44">
-          {!open && state?.windowAvailable && <DropdownMenuItem onClick={() => void run(() => act({ action: "start", nativeWindow: true }))}>Open in a desktop window</DropdownMenuItem>}
+          {!open && (state?.nativeWindow
+            ? <DropdownMenuItem onClick={() => void run(() => act({ action: "start", nativeWindow: false }))}>Open in panel only</DropdownMenuItem>
+            : state?.windowAvailable && <DropdownMenuItem onClick={() => void run(() => act({ action: "start", nativeWindow: true }))}>Open in a desktop window</DropdownMenuItem>)}
           {open && activeIdentity && <>
             <DropdownMenuItem disabled={!paused} onClick={() => void act({ action: "viewport", identity: activeIdentity, width: Math.max(320, Math.min(2560, sectionRef.current?.clientWidth ?? 1280)), height: Math.max(240, Math.min(1600, (sectionRef.current?.clientHeight ?? 1020) - 120)) })}>Fit page to panel</DropdownMenuItem>
             <DropdownMenuItem disabled={!paused} onClick={() => void act({ action: "viewport", identity: activeIdentity, width: 1280, height: 900 })}>Desktop viewport (1280 × 900)</DropdownMenuItem>

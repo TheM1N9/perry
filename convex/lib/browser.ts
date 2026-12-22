@@ -326,33 +326,33 @@ const HINTS = ["architecture", "bitness", "formFactors", "fullVersionList", "mod
 // Headless builds that name themselves in the brands too are given Chrome's name there as well.
 const brandList = z.array(z.object({ brand: z.string().max(100).transform(brand => brand.replace("HeadlessChrome", "Chrome")), version: z.string().max(50) })).max(10);
 const userAgentMetadata = z.object({ brands: brandList, fullVersionList: brandList.optional(), platform: z.string().max(50), platformVersion: z.string().max(50).default(""), architecture: z.string().max(50).default(""), model: z.string().max(100).default(""), mobile: z.boolean(), bitness: z.string().max(10).optional(), wow64: z.boolean().optional(), formFactors: z.array(z.string().max(50)).max(10).optional() });
-const savedAgent = z.object({ browser: z.string().max(200), userAgent: z.string().regex(/^[\x20-\x7e]{1,300}$/), metadata: userAgentMetadata });
+const savedAgent = z.object({ browser: z.string().max(200), userAgent: z.string().regex(/^[\x20-\x7e]{1,300}$/), metadata: userAgentMetadata.optional() });
 type SavedAgent = z.infer<typeof savedAgent>;
 function savedUserAgent() {
   try { return savedAgent.parse(JSON.parse(readFileSync(USER_AGENT_FILE, "utf8"))); }
   catch { return null; }
 }
 /**
- * Read from a headless browser started without --user-agent; a loopback page is a secure context, which
- * client hints need. Null when this browser does not tell them: it then runs as it is.
+ * The client hints of a headless browser started without --user-agent; a loopback page is a secure
+ * context, which they need. Null when this browser does not tell them: it then has the user agent only.
  */
-async function learnUserAgent(pageUrl: string, port: number, browser: string, headlessAgent: string): Promise<SavedAgent | null> {
-  const page = await connect(pageUrl);
+async function learnClientHints(pageUrl: string, port: number): Promise<SavedAgent["metadata"] | null> {
+  let page: Session | null = null;
   try {
+    page = await connect(pageUrl);
     await send(page, "Page.navigate", { url: `http://127.0.0.1:${port}/json/version` });
+    // The page is ready within a few frames; the hints resolve as soon as it is a secure context.
     for (let attempt = 0; attempt < 30; attempt++) {
       const hints = await evaluate<unknown>(page, `navigator.userAgentData?.getHighEntropyValues(${JSON.stringify(HINTS)}) ?? null`).catch(() => null);
-      if (hints) {
-        const learnt = savedAgent.safeParse({ browser, userAgent: headlessAgent.replace("HeadlessChrome", "Chrome"), metadata: hints });
-        return learnt.success ? learnt.data : null;
-      }
+      if (hints) return userAgentMetadata.safeParse(hints).data ?? null;
       await delay(100);
     }
     return null;
-  } finally { page.ws.close(); }
+  } catch { return null; }
+  finally { page?.ws.close(); }
 }
 /** Tabs, popups, frames and workers start paused until they have the client hints, so their first request has them. */
-function restoreClientHints(root: Session, agent: SavedAgent) {
+function restoreClientHints(root: Session, agent: SavedAgent & { metadata: NonNullable<SavedAgent["metadata"]> }) {
   const command = (sessionId: string | undefined, method: string, params: object = {}) => {
     try { root.ws.send(JSON.stringify({ id: ++root.next, method, params, ...(sessionId ? { sessionId } : {}) })); } catch { /* the browser closed */ }
   };
@@ -388,6 +388,22 @@ function restoreClientHints(root: Session, agent: SavedAgent) {
   });
   watch(root);
   command(undefined, "Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true });
+}
+
+/** Ends a browser started only to be started again, and waits for its exit, killing it after 5 s; false if it is still running after 10. */
+async function stopped(child: ChildProcess): Promise<boolean> {
+  const exited = () => child.exitCode !== null || child.signalCode !== null;
+  if (exited()) return true;
+  const exit = new Promise<void>(resolve => child.once("exit", () => resolve()));
+  const within = async (ms: number) => {
+    const cancel = new AbortController();
+    try { return await Promise.race([exit.then(() => true), delay(ms, false, { signal: cancel.signal })]); }
+    finally { cancel.abort(); }
+  };
+  child.kill();
+  if (await within(5000)) return true;
+  child.kill("SIGKILL");
+  return await within(5000);
 }
 
 async function launch(): Promise<Tab> {
@@ -447,16 +463,17 @@ async function launch(): Promise<Tab> {
       }
       if (!targets.some(target => target.type === "page")) { started.kill(); throw new Error("Perry's browser did not open a tab within 60 seconds. Close it and try again."); }
       if (!headless) break;
-      const running = z.object({ Browser: z.string(), "User-Agent": z.string() }).parse(await (await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.any([AbortSignal.timeout(3000), ...(signal ? [signal] : [])]) })).json());
+      const version = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.any([AbortSignal.timeout(3000), ...(signal ? [signal] : [])]) }).then(answer => answer.json()).catch(() => null);
       ensureCurrent();
-      // Started with the user agent saved for this version, or it does not call itself headless: use it as it is.
-      if (attempt === 2 || agent?.browser === running.Browser || (!agent && !running["User-Agent"].includes("HeadlessChrome"))) break;
+      const running = z.object({ Browser: z.string(), "User-Agent": z.string() }).safeParse(version).data;
+      // Started with what was saved for this version, it does not call itself headless, or it cannot say: use it as it is.
+      if (!running || attempt === 2 || agent?.browser === running.Browser || (!agent && !running["User-Agent"].includes("HeadlessChrome"))) break;
       // A new browser version (an update) starts once without the saved one, to learn its own.
       if (agent) agent = null;
       else {
-        agent = await learnUserAgent(targets.find(target => target.type === "page")!.webSocketDebuggerUrl, port, running.Browser, running["User-Agent"]);
+        const metadata = await learnClientHints(targets.find(target => target.type === "page")!.webSocketDebuggerUrl, port);
         ensureCurrent();
-        if (!agent) break;
+        agent = savedAgent.parse({ browser: running.Browser, userAgent: running["User-Agent"].replace("HeadlessChrome", "Chrome"), ...(metadata ? { metadata } : {}) });
         try {
           const temporary = `${USER_AGENT_FILE}.${process.pid}.tmp`;
           writeFileSync(temporary, JSON.stringify(agent), { mode: 0o600 });
@@ -464,12 +481,7 @@ async function launch(): Promise<Tab> {
         } catch { /* not saved: learnt again at the next start */ }
       }
       // The next start uses the same profile, which this one holds until it has exited.
-      const exited = () => started.exitCode !== null || started.signalCode !== null;
-      started.kill();
-      for (let wait = 0; !exited() && wait < 50; wait++) await delay(100);
-      if (!exited()) started.kill("SIGKILL");
-      for (let wait = 0; !exited() && wait < 50; wait++) await delay(100);
-      if (!exited()) throw new Error("Perry's browser did not restart. Close it and try again.");
+      if (!await stopped(started)) throw new Error("Perry's browser did not restart. Close it and try again.");
       ensureCurrent();
     }
     const page = targets.find((target) => target.type === "page")!;
@@ -497,7 +509,7 @@ async function launch(): Promise<Tab> {
     ensureCurrent();
     state.root = root;
     root.ws.addEventListener("close", gone);
-    if (agent) restoreClientHints(root, agent);
+    if (agent?.metadata) restoreClientHints(root, { ...agent, metadata: agent.metadata });
     const downloadHost = root;
     root.listeners.add((method, params) => {
       if (state.root !== downloadHost) return;
@@ -526,6 +538,7 @@ async function launch(): Promise<Tab> {
     if (state.epoch === epoch) {
       state.current = null; state.root = null; state.connections.clear();
       state.downloads.clear(); state.loading = false; state.dialog = null; state.upload = null;
+      state.nativeWindow = undefined;
     }
     throw error;
   }
@@ -894,12 +907,13 @@ export async function connectChrome(): Promise<void> {
         for (const open of state.connections.values()) { if (open.idle) clearTimeout(open.idle); open.focusHolds = 0; }
         root.children?.clear();
         state.promise = null; state.current = null; state.root = null; state.connections.clear(); state.ownedTargets.clear(); state.epoch++; state.revision++; state.controller = "owner"; state.error = "Chrome disconnected. Connect again.";
+        state.nativeWindow = undefined;
       });
       return tab;
     } catch (error) {
       if (created) await send(root, "Target.closeTarget", { targetId: created }).catch(() => {});
       root.ws.close();
-      if (state.root === root) { state.root = null; state.connections.clear(); state.ownedTargets.clear(); state.source = "perry"; }
+      if (state.root === root) { state.root = null; state.connections.clear(); state.ownedTargets.clear(); state.source = "perry"; state.nativeWindow = undefined; }
       throw error;
     }
   })().catch(error => { if (state.epoch === epoch) state.promise = null; throw error; });
