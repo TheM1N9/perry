@@ -21,6 +21,8 @@ export const browserState = z.object({
   importEnabled: z.boolean(),
   source: z.enum(["perry", "chrome"]).default("perry"),
   nativeWindow: z.boolean().default(false),
+  /** This dashboard may open the browser in a desktop window: local, on a computer with a display. */
+  windowAvailable: z.boolean().default(false),
   state: z.enum(["closed", "live", "paused", "disconnected"]),
   identity: browserIdentity.nullable(),
   viewport: z.object({ width: z.number().positive().max(16384), height: z.number().positive().max(16384) }).default({ width: 1280, height: 900 }),

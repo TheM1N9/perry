@@ -34,17 +34,29 @@ Chrome, Edge or Chromium. Chrome for Testing remains the fallback download when
 no installed engine is found. Only the executable is reused; launch always
 supplies a Perry-managed profile, never the owner's personal browser directory.
 
-Opening the browser from a local owner dashboard defaults to a native desktop
-window on Windows, macOS, or Linux with a display. **Open in panel only** opts
-into the background browser. Remote dashboard requests default to the background
-browser and cannot explicitly request a desktop window. Agent-created interactive
-browsers also default to a desktop window when one is available. Public reading
-uses a separate headless browser.
+Perry's browser runs without a window by default, for the agent and for the
+dashboard alike; the browser panel shows it. A local owner can choose **Open in
+a desktop window** from the panel's menu when opening a closed browser; remote
+dashboard requests cannot. That choice lasts until the browser closes.
+`PERRY_BROWSER_HEADED=1` makes the desktop window the default. Changing modes
+requires closing the current browser first.
 
-`PERRY_BROWSER_HEADED=0` disables the local native default;
-`PERRY_BROWSER_HEADED=1` retains the existing headed-host override. These are
-defaults; the local owner can explicitly choose a window mode when opening a
-closed browser. Changing modes requires closing the current browser first.
+Without a window, Chrome calls itself `HeadlessChrome` in its user agent and
+reports an 800×600 screen, and Google answers a search from it with its
+"unusual traffic" page. Launch therefore passes `--user-agent` with the user
+agent the same Chrome has with a window, and `--screen-info={1920x1080}`. The
+flag covers every request, including new tabs, popups, service worker scripts
+and requests the browser makes itself, but it blanks the detailed client hints
+(full version list, architecture, bitness). The browser connection therefore
+auto-attaches to every tab, popup, frame and worker, paused before it runs, and
+restores them with `Network.setUserAgentOverride`.
+
+Chrome reports its user agent and client hints only once running, so they are
+saved in `PERRY_HOME/browser/user-agent.json` with the browser version. The
+first start ever runs Chrome twice (once to learn them). After a browser update,
+the first start runs it three times: the saved version no longer matches, so it
+starts once without them, learns, and starts again. A browser that does not
+report client hints runs as it is.
 
 Launch chooses an available loopback port before starting Chromium and passes
 that actual port to `--remote-debugging-port`. Native mode uses Chromium's real
