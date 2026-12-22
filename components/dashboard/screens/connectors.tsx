@@ -251,10 +251,15 @@ export function Connectors({ composioKey = "" }: { composioKey?: string } = {}) 
   const [returned, setReturned] = useState<{ slug: string; status: string | null; accountId: string | null } | null>(null);
   const [tokenApp, setTokenApp] = useState<{ slug: string; name: string } | null>(null);
 
-  const refresh = useCallback(async () => {
+  // `quick` first shows what Perry already knows, then reads the accounts afresh unless that was all there is to ask.
+  const refresh = useCallback(async (quick = false) => {
     setRefreshing(true);
     try {
-      const read = await getAccounts({ key: dashboardKey });
+      let read = await getAccounts({ key: dashboardKey, ...(quick ? { quick } : {}) });
+      if (read.unchecked) {
+        setState((current) => current ?? read);
+        read = await getAccounts({ key: dashboardKey });
+      }
       kept = { key: keptFor, state: read, catalog: kept?.key === keptFor ? kept.catalog : null };
       setState(read);
     } catch (cause) {
@@ -263,7 +268,9 @@ export function Connectors({ composioKey = "" }: { composioKey?: string } = {}) 
       setRefreshing(false);
     }
   }, [dashboardKey, keptFor, getAccounts]);
-  useEffect(() => { void refresh(); }, [refresh]);
+  // Back from a sign-in, only a full read will do.
+  const [startQuick] = useState(state === null && !returnedFromSignIn);
+  useEffect(() => { void refresh(startQuick); }, [refresh, startQuick]);
   // Asked once a visit, alongside the accounts rather than after them (Perry keeps it for hours, so it is quick), while
   // the one kept is shown. Without a Composio key Perry answers at once with none.
   const catalogAsked = useRef(false);

@@ -69,7 +69,7 @@ import { UpNext, type UpNextItem } from "./up-next";
 import { ClockIcon, Minimize2Icon, UnplugIcon } from "lucide-react";
 
 import { useChatDeadline, useChatEvent, useStableRecords } from "./render-isolation";
-import { useChatScroll } from "./use-chat-scroll";
+import { leftInHistory, useChatScroll } from "./use-chat-scroll";
 import { TimelineMinimap } from "./timeline-minimap";
 
 import { ChatPanel, ChatPanelToggle, useChatPanel } from "./panel/chat-panel";
@@ -119,6 +119,12 @@ const MAX_MOUNTED = 250;
 const NEWER_MARGIN_PX = 1500;
 /** Rows mounted per step on the way down: mounting rows of code and tables is the longest frame there, so a few at a time. */
 const NEWER_STEP = 25;
+/**
+ * Rows drawn as a chat opens: about a screen of its end, so it shows at once. The earlier ones of its window follow a
+ * few at a time, each after a paint, rather than in one long freeze (50 replies of tables and code took a quarter second).
+ */
+const FIRST_ROWS = 10;
+const FILL_STEP = 10;
 /** For a brand-new owner, with nothing of theirs yet to suggest from (convex/suggestions.ts). */
 const STARTERS = [
   "Plan my day tomorrow",
@@ -480,7 +486,22 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
   const savedRows = conversation.length - conversation.reduce((count, message) => count + (message.pending ? 1 : 0), 0);
   const afterIndex = rowWindow.chat === selectedId && rowWindow.after !== undefined ? conversation.findIndex((message) => message.id === rowWindow.after && !message.pending) : -1;
   const askedBelow = afterIndex >= 0 ? savedRows - afterIndex : 0;
-  const fitting = Math.min(rowWindow.chat === selectedId ? rowWindow.rows : MOUNTED_ROWS, savedRows - askedBelow);
+  // While the chat opens, only its last rows; all of the window once it has filled (below), and from the start when the
+  // chat opens at a row in its history (the place it was left, or a link to a message), which has to be there to be found.
+  const [filled, setFilled] = useState<{ chat: string | null; rows: number }>({ chat: null, rows: FIRST_ROWS });
+  const opensInHistory = useMemo(() => Boolean(selectedId && leftInHistory(selectedId)), [selectedId]);
+  const drawn = opensInHistory || search.has("message") || search.has("run") ? Infinity : filled.chat === selectedId ? filled.rows : FIRST_ROWS;
+  const wanted = Math.min(rowWindow.chat === selectedId ? rowWindow.rows : MOUNTED_ROWS, savedRows - askedBelow);
+  const fitting = Math.min(wanted, drawn);
+  const filling = fitting < wanted;
+  useEffect(() => {
+    if (!selectedId || messageStatus === "LoadingFirstPage" || drawn === Infinity) return;
+    // Filled: from here on the window alone decides, so rows asked for later are not held back.
+    if (!filling) { setFilled({ chat: selectedId, rows: Infinity }); return; }
+    let timer: number | undefined;
+    const frame = requestAnimationFrame(() => { timer = window.setTimeout(() => setFilled({ chat: selectedId, rows: drawn + FILL_STEP }), 0); });
+    return () => { cancelAnimationFrame(frame); window.clearTimeout(timer); };
+  }, [selectedId, messageStatus, drawn, filling]);
   const belowRows = askedBelow + Math.max(0, fitting - MAX_MOUNTED);
   const mountedRows = Math.min(fitting, MAX_MOUNTED);
   const hiddenRows = savedRows - belowRows - mountedRows;
@@ -628,6 +649,11 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
     if (messageStatus !== "LoadingMore") restorePagination();
     followLiveReply();
   }, [selectedId, messages.length, hiddenRows, belowRows, artifacts?.length, shownPending.length, waiting, liveWork?.stepCount, here.length, upNext.length, messageStatus, restorePagination, followLiveReply]);
+  // The first rows of a chat of short messages can leave the screen part empty: more join before it is painted, so nothing moves.
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    if (filling && element && element.scrollHeight <= element.clientHeight) setFilled({ chat: selectedId, rows: drawn + FILL_STEP });
+  }, [filling, drawn, selectedId, scroller]);
   // Back at the end, the older rows go: unmounted here, and the query drops its older pages.
   useEffect(() => {
     if (!atBottom || !selectedId) return;
@@ -1333,7 +1359,7 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
             <div className="flex flex-col gap-4 pt-6 pb-10" aria-busy={loading || undefined}>
               {parent && summary?.isAgent && <div className="flex items-center gap-3 text-xs text-muted-foreground"><span className="h-px flex-1 bg-border/50" /><Link className="flex min-h-11 min-w-0 touch-manipulation items-center gap-2 rounded-full border border-border/50 px-3 py-1.5 hover:text-foreground" href={`/chat/${parent.id}`}><BotIcon className="size-3.5 shrink-0" /><span className="truncate">Subagent of {"\u00b7"} {parent.title}</span></Link><span className="h-px flex-1 bg-border/50" /></div>}
               {loading && <ConversationSkeleton />}
-              {(messageStatus === "CanLoadMore" || hiddenRows > 0) && messageStatus !== "LoadingMore" && (
+              {(messageStatus === "CanLoadMore" || hiddenRows > 0) && !filling && messageStatus !== "LoadingMore" && (
                 <div className="flex justify-center">
                   <Button variant="outline" size="sm" onClick={loadEarlier}>
                     Load earlier messages

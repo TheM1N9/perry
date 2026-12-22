@@ -6,12 +6,12 @@ import { useParams, useRouter } from "next/navigation";
 import {
   DownloadIcon, FileIcon, FileTextIcon, FolderIcon, InfoIcon, LayoutGridIcon, ListIcon, MusicIcon, PlayIcon, SearchIcon, SparklesIcon, Trash2Icon, XIcon,
 } from "lucide-react";
-import { useDeferredValue, useEffect, useState } from "react";
+import { memo, useDeferredValue, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useAction, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { LibraryDetail, LibraryItem } from "@/convex/library";
-import { BY, FROM, HOW, KINDS, libraryFileUrl, libraryHref, previewOf, type LibraryKind } from "@/convex/lib/library";
+import { BY, FROM, HOW, KINDS, LIBRARY_MORE, LIBRARY_MOST, LIBRARY_PAGE, libraryFileUrl, libraryHref, previewOf, type LibraryKind } from "@/convex/lib/library";
 import { bytes, errorText, fullDate } from "@/lib/format";
 import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
@@ -27,6 +27,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { useChatEvent, useStableRecords } from "../chat/render-isolation";
 import { EmptyState, List, ListSkeleton, Page, RelativeTime, TopBar, useSearchParam } from "../common";
 
 /**
@@ -73,6 +74,9 @@ const fromLabel = (item: LibraryItem) => {
   return item.from === "folder" || label === "Chat" || label.toLowerCase().includes(FROM[item.from].toLowerCase()) ? FROM[item.from] : `${FROM[item.from]} · ${label}`;
 };
 
+const NO_ITEMS: LibraryItem[] = [];
+const itemKey = (item: LibraryItem) => item.id;
+
 export function Library() {
   const { dashboardKey } = useSession();
   const [view, setView] = useSearchParam("view", "gallery");
@@ -93,15 +97,27 @@ export function Library() {
     // setQ changes with the address; only the words matter here.
   }, [typed]);
   const pick = (value: string) => (value === ALL ? undefined : value);
-  const data = useQuery(api.library.list, {
-    key: dashboardKey, kind: pick(kind), by: pick(by), from: pick(from), since: pick(since), ...(needle ? { query: needle } : {}),
-  });
+  // A screen or two of files, and more as the end comes near: one live list that grows, so a file arriving while older
+  // ones show never leaves a gap. The list as it was stands in while a longer one loads; other filters start over.
+  const filters = { kind: pick(kind), by: pick(by), from: pick(from), since: pick(since), ...(needle ? { query: needle } : {}) };
+  const scope = JSON.stringify(filters);
+  const [size, setSize] = useState({ scope, limit: LIBRARY_PAGE });
+  const limit = size.scope === scope ? size.limit : LIBRARY_PAGE;
+  const page = useQuery(api.library.list, { key: dashboardKey, ...filters, limit });
+  const shown = useRef<{ scope: string; page: NonNullable<typeof page> } | undefined>(undefined);
+  if (page) shown.current = { scope, page };
+  const data = page ?? (shown.current?.scope === scope ? shown.current.page : undefined);
+  const items = useStableRecords(data?.items ?? NO_ITEMS, itemKey);
+  const older = Boolean(data?.more) && items.length < LIBRARY_MOST;
+  const showOlder = useChatEvent(() => { if (page && older) setSize({ scope, limit: Math.min(items.length + LIBRARY_MORE, LIBRARY_MOST) }); });
   const fromOptions = [...FROM_OPTIONS, ...(data?.projects ?? []).map((project) => ({ value: project.id, label: project.name }))];
   const filtered = kind !== ALL || by !== ALL || from !== ALL || since !== ALL || Boolean(needle);
   const router = useRouter();
   const [opened, setOpened] = useState<string | null>(null);
-  const viewing = opened === null ? [] : (data?.items ?? []).map(viewerItem);
+  const viewing = opened === null ? [] : items.map(viewerItem);
   const at = viewing.findIndex((item) => item.key === opened);
+  // Paging through the viewer reaches the older files too.
+  useEffect(() => { if (at >= 0 && at >= items.length - 3) showOlder(); }, [at, items.length, showOlder]);
   const clear = () => { setTyped(""); router.replace(view === "list" ? "/library?view=list" : "/library", { scroll: false }); };
 
   if (data && data.total === 0) {
@@ -134,12 +150,29 @@ export function Library() {
       </div>
       <div className="mt-6" aria-live="polite">
         {data === undefined ? (view === "list" ? <ListSkeleton rows={5} /> : <GallerySkeleton />)
-          : data.items.length === 0 ? <EmptyState title="Nothing matches" action={<Button variant="outline" size="sm" onClick={clear}>Clear filters</Button>} />
-          : view === "list" ? <Rows items={data.items} onOpen={setOpened} /> : <Gallery items={data.items} onOpen={setOpened} />}
+          : items.length === 0 ? <EmptyState title="Nothing matches" action={<Button variant="outline" size="sm" onClick={clear}>Clear filters</Button>} />
+          : view === "list" ? <Rows items={items} onOpen={setOpened} /> : <Gallery items={items} onOpen={setOpened} />}
       </div>
+      {older ? <OlderFiles key={scope} count={items.length} onShow={showOlder} />
+        : data?.more && <p className="mt-6 text-center text-sm text-muted-foreground">These are the newest {LIBRARY_MOST.toLocaleString()} files. Search or filter to find older ones.</p>}
       <MediaViewer items={viewing} index={at < 0 ? null : at} onIndex={(index) => setOpened(viewing[index]?.key ?? null)} onClose={() => setOpened(null)} />
     </Page>
   );
+}
+
+/** How far below the screen the end of the list is when more is asked for, so scrolling on doesn't meet it. */
+const OLDER_MARGIN_PX = 1200;
+
+/** The end of the files loaded so far: as it comes near, older ones are asked for (or by its button). Watched afresh each time the list grew. */
+function OlderFiles({ count, onShow }: { count: number; onShow: () => void }) {
+  const end = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!end.current || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver((entries) => { if (entries.some((entry) => entry.isIntersecting)) onShow(); }, { rootMargin: `0px 0px ${OLDER_MARGIN_PX}px 0px` });
+    observer.observe(end.current);
+    return () => observer.disconnect();
+  }, [count, onShow]);
+  return <div ref={end} className="mt-6 flex justify-center"><Button variant="outline" size="sm" onClick={onShow}>Show older files</Button></div>;
 }
 
 /** A Library file in the media viewer, with a way to its own page: where it came from, and delete. */
@@ -185,52 +218,61 @@ function Thumb({ item, className }: { item: LibraryItem; className?: string }) {
 function Gallery({ items, onOpen }: { items: LibraryItem[]; onOpen: (id: string) => void }) {
   return (
     <ul aria-label="Library" className="grid grid-cols-2 gap-x-3 gap-y-4 sm:grid-cols-3 lg:grid-cols-4" data-view="gallery">
-      {items.map((item) => (
-        <li key={item.id} className="group/tile min-w-0" data-kind={item.kind} data-by={item.by} data-from={item.from}>
-          {item.contentType.startsWith("audio/") ? (
-            // A voice note or song plays where it is; its name opens it.
-            <div className="relative flex aspect-square flex-col overflow-hidden rounded-xl bg-muted/60">
-              <Thumb item={item} className="flex-1" />
-              <AudioPlayer src={item.url} name={item.name} compact className="mx-1.5 mb-1.5 w-[calc(100%-0.75rem)] max-w-none border-transparent" />
-            </div>
-          ) : (
-            <button type="button" onClick={() => onOpen(item.id)} aria-label={`Preview ${item.name}`}
-              className="block aspect-square w-full cursor-zoom-in overflow-hidden rounded-xl bg-muted/60 outline-none focus-visible:ring-2 focus-visible:ring-ring">
-              <Thumb item={item} className="transition-transform duration-300 group-hover/tile:scale-[1.02]" />
-            </button>
-          )}
-          <WarmLink href={libraryHref(item.id)} className="mt-1.5 block truncate text-sm font-medium underline-offset-2 hover:underline" title={item.name}>
-            {item.name}
-          </WarmLink>
-          <p className="flex items-center gap-1 truncate text-xs text-muted-foreground">
-            {item.by === "perry" && <SparklesIcon className="size-3 shrink-0" aria-label="Made by Perry" />}
-            <RelativeTime at={item.createdAt} />
-          </p>
-        </li>
-      ))}
+      {items.map((item) => <Tile key={item.id} item={item} onOpen={onOpen} />)}
     </ul>
   );
 }
 
+/** One file, drawn again only when it changed: the list growing leaves the tiles before it alone. */
+const Tile = memo(function Tile({ item, onOpen }: { item: LibraryItem; onOpen: (id: string) => void }) {
+  return (
+    <li className="group/tile min-w-0" data-kind={item.kind} data-by={item.by} data-from={item.from}>
+      {item.contentType.startsWith("audio/") ? (
+        // A voice note or song plays where it is; its name opens it.
+        <div className="relative flex aspect-square flex-col overflow-hidden rounded-xl bg-muted/60">
+          <Thumb item={item} className="flex-1" />
+          <AudioPlayer src={item.url} name={item.name} compact className="mx-1.5 mb-1.5 w-[calc(100%-0.75rem)] max-w-none border-transparent" />
+        </div>
+      ) : (
+        <button type="button" onClick={() => onOpen(item.id)} aria-label={`Preview ${item.name}`}
+          className="block aspect-square w-full cursor-zoom-in overflow-hidden rounded-xl bg-muted/60 outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <Thumb item={item} className="transition-transform duration-300 group-hover/tile:scale-[1.02]" />
+        </button>
+      )}
+      <WarmLink href={libraryHref(item.id)} className="mt-1.5 block truncate text-sm font-medium underline-offset-2 hover:underline" title={item.name}>
+        {item.name}
+      </WarmLink>
+      <p className="flex items-center gap-1 truncate text-xs text-muted-foreground">
+        {item.by === "perry" && <SparklesIcon className="size-3 shrink-0" aria-label="Made by Perry" />}
+        <RelativeTime at={item.createdAt} />
+      </p>
+    </li>
+  );
+});
+
 function Rows({ items, onOpen }: { items: LibraryItem[]; onOpen: (id: string) => void }) {
   return (
     <List label="Library">
-      {items.map((item) => (
-        <li key={item.id} className="relative flex items-center gap-3 py-2.5" data-kind={item.kind} data-by={item.by} data-from={item.from}>
-          <button type="button" onClick={() => onOpen(item.id)} aria-label={`Preview ${item.name}`}
-            className="relative z-10 size-10 shrink-0 cursor-zoom-in overflow-hidden rounded-lg bg-muted/60 outline-none focus-visible:ring-2 focus-visible:ring-ring"><Thumb item={item} /></button>
-          <div className="min-w-0 flex-1">
-            <WarmLink href={libraryHref(item.id)} className="block truncate text-md after:absolute after:inset-0 hover:underline underline-offset-2">{item.name}</WarmLink>
-            <p className="truncate text-xs text-muted-foreground">
-              {bytes(item.size)} · {BY[item.by]} · {fromLabel(item)}{item.project ? ` · ${item.project.name}` : ""}
-            </p>
-          </div>
-          <RelativeTime at={item.createdAt} className="shrink-0 text-xs text-muted-foreground" />
-        </li>
-      ))}
+      {items.map((item) => <Row key={item.id} item={item} onOpen={onOpen} />)}
     </List>
   );
 }
+
+const Row = memo(function Row({ item, onOpen }: { item: LibraryItem; onOpen: (id: string) => void }) {
+  return (
+    <li className="relative flex items-center gap-3 py-2.5" data-kind={item.kind} data-by={item.by} data-from={item.from}>
+      <button type="button" onClick={() => onOpen(item.id)} aria-label={`Preview ${item.name}`}
+        className="relative z-10 size-10 shrink-0 cursor-zoom-in overflow-hidden rounded-lg bg-muted/60 outline-none focus-visible:ring-2 focus-visible:ring-ring"><Thumb item={item} /></button>
+      <div className="min-w-0 flex-1">
+        <WarmLink href={libraryHref(item.id)} className="block truncate text-md after:absolute after:inset-0 hover:underline underline-offset-2">{item.name}</WarmLink>
+        <p className="truncate text-xs text-muted-foreground">
+          {bytes(item.size)} · {BY[item.by]} · {fromLabel(item)}{item.project ? ` · ${item.project.name}` : ""}
+        </p>
+      </div>
+      <RelativeTime at={item.createdAt} className="shrink-0 text-xs text-muted-foreground" />
+    </li>
+  );
+});
 
 // --- One item ------------------------------------------------------------------------------------
 

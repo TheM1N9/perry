@@ -203,6 +203,17 @@ function Unlocked({ children }: { children: ReactNode }) {
     return () => { for (const name of events) window.removeEventListener(name, moved); };
   }, [dashboardKey, active]);
 
+  // The chat screen's code, once this page is idle: without it the first chat opened in a tab waits for it after the click.
+  useEffect(() => {
+    const load = () => void import("./chat/chat-screen").catch(() => {});
+    if (typeof requestIdleCallback === "function") {
+      const id = requestIdleCallback(load, { timeout: 5000 });
+      return () => cancelIdleCallback(id);
+    }
+    const timer = window.setTimeout(load, 2000);
+    return () => window.clearTimeout(timer);
+  }, []);
+
   // Search and New chat, on the keys chosen in Settings (⌘K and ⌘⇧O unless changed; ⌘N belongs to the browser);
   // Alt+↑/↓ for the chat above or below, ⌘Z for the last delete (shortcuts-nav.ts).
   const { shortcuts, mac } = useShortcuts();

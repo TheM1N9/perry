@@ -1,7 +1,8 @@
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import { internalMutation, mutation, query, type MutationCtx } from "./_generated/server";
+import { scheduler } from "node:timers/promises";
+import { internalAction, internalMutation, mutation, query, type MutationCtx } from "./_generated/server";
 import { assertDashboardKey } from "./lib/auth";
 
 /**
@@ -30,6 +31,8 @@ export const DEFAULT_ARCHIVE_DAYS = 90;
 /** How long after a line was last marked used it is marked again: once a day is enough to tell three months. */
 const MARK_EVERY_MS = DAY_MS;
 const BATCH = 2_000;
+/** Lines a step of the archive's pass reads: a few milliseconds, so what else is asked meanwhile is hardly held up. */
+const STEP = 200;
 
 /** The key a line's vector is searched under: its model, and live or archived (memories.byMeaning). */
 export const vectorKeyOf = (model: string | undefined, archived: boolean) => (model ? `${model}|${archived ? "archive" : "live"}` : undefined);
@@ -87,45 +90,58 @@ function keptOf(page: Doc<"notes"> | null, line: Line): boolean {
 }
 
 /**
- * One pass over a batch of lines, oldest first from where the last stopped
- * (installation.archiveCursor), archiving what has gone unused past the age
- * and what is past the time it held until; the next batch is scheduled until
- * the end, and the cursor starts again from the beginning next time. `now`
- * is for a check that moves time on; it is otherwise the clock.
+ * One step of the archive's pass: the lines stored after `after` (-1: from the first), oldest first, archiving what
+ * has gone unused past the age and what is past the time it held until.
  */
-export const run = internalMutation({
-  args: { now: v.optional(v.number()) },
-  returns: v.object({ archived: v.number(), done: v.boolean() }),
-  handler: async (ctx, args) => {
-    const now = args.now ?? Date.now();
+export const step = internalMutation({
+  args: { after: v.number(), now: v.number() },
+  returns: v.object({ archived: v.number(), end: v.number(), done: v.boolean() }),
+  handler: async (ctx, { after, now }) => {
     const install = await ctx.db.query("installation").first();
-    if (!install) return { archived: 0, done: true };
+    if (!install) return { archived: 0, end: after, done: true };
     const days = await archiveDays(ctx);
     // Lines count as used when the archive began: until then nobody kept when a line was used.
     const since = install.archiveSince ?? now;
     if (install.archiveSince === undefined) await ctx.db.patch(install._id, { archiveSince: now });
-    const from = install.archiveCursor ?? -1;
-    const taken = await ctx.db.query("memories").withIndex("by_created", (q) => q.gt("createdAt", from)).take(BATCH);
-    // Every line of the batch's last moment is in it, so none written at the same moment falls between two batches.
+    const taken = await ctx.db.query("memories").withIndex("by_created", (q) => q.gt("createdAt", after)).take(STEP);
+    // Every line of the step's last moment is in it, so none written at the same moment falls between two steps.
     const last = taken.at(-1)?.createdAt;
-    const batch = last === undefined ? [] : [...taken.filter((line) => line.createdAt < last), ...await ctx.db.query("memories").withIndex("by_created", (q) => q.eq("createdAt", last)).collect()];
+    const lines = last === undefined ? [] : [...taken.filter((line) => line.createdAt < last), ...await ctx.db.query("memories").withIndex("by_created", (q) => q.eq("createdAt", last)).collect()];
     const pages = new Map<string, Doc<"notes"> | null>();
     let archived = 0;
-    for (const line of batch) {
+    for (const line of lines) {
       if (line.supersededBy || line.archivedAt || !line.pageId) continue;
-      if (!pages.has(line.pageId)) pages.set(line.pageId, await ctx.db.get(line.pageId));
-      const page = pages.get(line.pageId)!;
-      if (keptOf(page, line)) continue;
       const expired = line.expiresAt !== undefined && line.expiresAt < now;
       const lastActive = Math.max(line.lastUsedAt ?? 0, line.createdAt, line.editedAt ?? 0, line.confirmedAt ?? 0, since);
       if (!expired && (days <= 0 || lastActive >= now - days * DAY_MS)) continue;
+      // Its page (its words with it) is only read for a line that would go.
+      if (!pages.has(line.pageId)) pages.set(line.pageId, await ctx.db.get(line.pageId));
+      if (keptOf(pages.get(line.pageId)!, line)) continue;
       await ctx.db.patch(line._id, { archivedAt: now, ...(line.embeddedWith ? { vectorKey: vectorKeyOf(line.embeddedWith, true) } : {}) });
       archived++;
     }
-    const done = taken.length < BATCH;
-    await ctx.db.patch(install._id, { archiveCursor: done || last === undefined ? undefined : last });
-    if (!done) await ctx.scheduler.runAfter(0, internal.archive.run, args.now ? { now: args.now } : {});
-    return { archived, done };
+    return { archived, end: last ?? after, done: taken.length < STEP };
+  },
+});
+
+/**
+ * The archive's pass over every line, in steps with a pause between, so nothing asked meanwhile waits for it. Cut
+ * short, the next pass starts over: what is archived already is left as it is. `now` is for a check that moves time
+ * on; it is otherwise the clock.
+ */
+export const run = internalAction({
+  args: { now: v.optional(v.number()) },
+  returns: v.object({ archived: v.number(), done: v.boolean() }),
+  handler: async (ctx, args): Promise<{ archived: number; done: boolean }> => {
+    const now = args.now ?? Date.now();
+    let archived = 0;
+    for (let after = -1; ;) {
+      const next: { archived: number; end: number; done: boolean } = await ctx.runMutation(internal.archive.step, { after, now });
+      archived += next.archived;
+      if (next.done) return { archived, done: true };
+      after = next.end;
+      await scheduler.yield();
+    }
   },
 });
 

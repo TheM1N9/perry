@@ -13,6 +13,8 @@ import { expiredConnection, reconnectMessage } from "./lib/connection-health";
 import { connectedDiagnostic, type ConnectedDiagnostic } from "./lib/connected-error";
 import { DEADLINE_MS, InternetError, publicUrl, type ConnectedRead, type InternetFailure, type InternetRequest, type Platform } from "./lib/internet";
 import { createHash } from "node:crypto";
+import { readFile, writeFile } from "node:fs/promises";
+import { PATHS } from "../runner/home";
 import type { Id } from "./_generated/dataModel";
 import { encryptCredential, decryptCredential } from "./lib/credential-encryption";
 import { AHEAD_MS, checked, eventItems, failed, fresh, mailEnvelopes, mailItems, sentStyle, MAX_ITEMS, MAX_PAGES, nextPage, sinceOf, type Collected, type Item } from "./lib/mailwatch";
@@ -143,8 +145,12 @@ export const connectors = internalAction({
 
 export type CatalogApp = { slug: string; name: string; logo?: string; description?: string; category?: string };
 
-/** Composio's catalogue changes rarely and is read whole, so it is kept for a while between page loads. */
+/**
+ * Composio's catalogue changes rarely and is read whole, which takes seconds, so the last one read is kept, here and on
+ * disk (a restart starts with it). Past its time it is still what is shown, while a new one is read for the next ask.
+ */
 let catalogCache: { at: number; apps: CatalogApp[] } | null = null;
+let catalogReading: Promise<CatalogApp[]> | null = null;
 const CATALOG_TTL_MS = 6 * 60 * 60_000;
 
 /** A description's first sentence, short enough for one line under the name. */
@@ -153,8 +159,27 @@ function blurb(description?: string): string | undefined {
   return first ? (first.length > 90 ? `${first.slice(0, 87).trimEnd()}…` : first) : undefined;
 }
 
+/** The catalogue kept from before, if there is one. */
+async function keptCatalog(): Promise<typeof catalogCache> {
+  if (catalogCache) return catalogCache;
+  try {
+    const read = JSON.parse(await readFile(/*turbopackIgnore: true*/ PATHS.connectorCatalog, "utf8")) as { at?: unknown; apps?: unknown };
+    if (typeof read.at === "number" && Array.isArray(read.apps) && read.apps.length) catalogCache ??= { at: read.at, apps: read.apps as CatalogApp[] };
+  } catch { /* none kept yet, or unreadable: it is read from Composio */ }
+  return catalogCache;
+}
+
 async function catalogOf(apiKey: string): Promise<CatalogApp[]> {
-  if (catalogCache && Date.now() - catalogCache.at < CATALOG_TTL_MS) return catalogCache.apps;
+  const kept = await keptCatalog();
+  if (kept && Date.now() - kept.at < CATALOG_TTL_MS) return kept.apps;
+  // One read however many ask.
+  const reading = catalogReading ??= readCatalog(apiKey).finally(() => { catalogReading = null; });
+  if (!kept) return await reading;
+  void reading.catch(() => {}); // the kept one stands; the next ask tries again
+  return kept.apps;
+}
+
+async function readCatalog(apiKey: string): Promise<CatalogApp[]> {
   const toolkits = await (await client(apiKey)).toolkits.get({ limit: 5000 } as never) as unknown as Array<{
     slug: string; name: string; meta?: { logo?: string; description?: string; categories?: Array<{ name?: string }> };
   }>;
@@ -166,6 +191,7 @@ async function catalogOf(apiKey: string): Promise<CatalogApp[]> {
     category: toolkit.meta?.categories?.[0]?.name,
   }));
   catalogCache = { at: Date.now(), apps };
+  await writeFile(/*turbopackIgnore: true*/ PATHS.connectorCatalog, JSON.stringify(catalogCache)).catch(() => {}); // only a restart misses it
   return apps;
 }
 
@@ -262,17 +288,29 @@ export type ConnectedAccount = {
   profile?: AccountProfile;
 };
 
+export type ConnectedAccounts = { configured: boolean; accounts: ConnectedAccount[]; error?: string; /** A quick answer, from before: ask in full next. */ unchecked?: boolean };
+
+/** The last full answer, for the key it was read with: what the page shows at once while it is read again. One, replaced by each read. */
+let lastAccounts: { apiKey: string; accounts: ConnectedAccount[] } | null = null;
+
 /**
  * Every connection, one row per account: a service can be connected twice
  * (two Google accounts), and an expired one is shown so it can be renewed.
+ *
+ * The full answer waits for Composio, and once a day for each service to say
+ * whose account it is. `quick` waits for no service: the last full answer, or
+ * without one Composio's list with the names already known.
  */
 export const accounts = internalAction({
-  args: {},
-  handler: async (ctx): Promise<{ configured: boolean; accounts: ConnectedAccount[]; error?: string }> => {
+  args: { quick: v.optional(v.boolean()) },
+  handler: async (ctx, { quick }): Promise<ConnectedAccounts> => {
     const apiKey: string | null = await ctx.runQuery(internal.secrets.get, { name: "COMPOSIO_API_KEY" });
     // No key yet is not a failure: the page shows how to set one up, with the key field under it.
     if (!apiKey) return { configured: false, accounts: [] };
+    if (quick && lastAccounts?.apiKey === apiKey) return { configured: true, accounts: lastAccounts.accounts, unchecked: true };
     try {
+      // Asked beside the list, not after it: it only gives each app its name and logo.
+      const catalog = quick ? keptCatalog().then((kept) => kept?.apps ?? []) : catalogOf(apiKey).catch(() => [] as CatalogApp[]);
       const composio = await client(apiKey);
       const items: Array<{ id: string; status: string; createdAt?: string; alias?: string | null; toolkit: { slug: string } }> = [];
       let cursor: string | undefined;
@@ -283,12 +321,12 @@ export const accounts = internalAction({
       } while (cursor);
 
       const health: Record<string, number> = await ctx.runQuery(internal.connectorHealth.read, { accounts: items.map((item) => ({ accountId: item.id, toolkit: item.toolkit.slug })) });
-      const apps = await catalogOf(apiKey).catch(() => [] as CatalogApp[]);
+      const apps = await catalog;
       const known: Record<string, { identity?: string; profile?: AccountProfile; checkedAt: number }> = await ctx.runQuery(internal.connectorAccounts.identities, { accountIds: items.map((item) => item.id) });
       // Upgrade older cached identities once; refresh profiles at most daily.
       const ask = items.filter((item) => item.status === "ACTIVE" && WHO_AM_I[item.toolkit.slug]
         && (health[item.id] !== undefined || !known[item.id] || !known[item.id].profile || Date.now() - known[item.id].checkedAt > 86_400_000));
-      await Promise.all(ask.map(async (item) => {
+      if (!quick) await Promise.all(ask.map(async (item) => {
         const [action, args] = WHO_AM_I[item.toolkit.slug];
         const startedAt = Date.now();
         const result = await composio.tools.execute(action, { userId: USER_ID, connectedAccountId: item.id, arguments: args, dangerouslySkipVersionCheck: true } as never)
@@ -304,23 +342,24 @@ export const accounts = internalAction({
         known[item.id] = { identity, profile, checkedAt: Date.now() };
       }));
 
-      return {
-        configured: true,
-        accounts: items.map((item) => {
-          const app = apps.find((entry) => entry.slug === item.toolkit.slug);
-          return {
-            id: item.id,
-            toolkit: item.toolkit.slug,
-            name: app?.name ?? item.toolkit.slug,
-            logo: app?.logo,
-            status: health[item.id] !== undefined ? "EXPIRED" : item.status,
-            authExpiredAt: health[item.id],
-            createdAt: item.createdAt,
-            account: item.alias || known[item.id]?.identity,
-            profile: known[item.id]?.profile,
-          };
-        }),
-      };
+      const bySlug = new Map(apps.map((app) => [app.slug, app]));
+      const found = items.map((item): ConnectedAccount => {
+        const app = bySlug.get(item.toolkit.slug);
+        return {
+          id: item.id,
+          toolkit: item.toolkit.slug,
+          name: app?.name ?? item.toolkit.slug,
+          logo: app?.logo,
+          status: health[item.id] !== undefined ? "EXPIRED" : item.status,
+          authExpiredAt: health[item.id],
+          createdAt: item.createdAt,
+          account: item.alias || known[item.id]?.identity,
+          profile: known[item.id]?.profile,
+        };
+      });
+      if (quick && (ask.length || !apps.length)) return { configured: true, accounts: found, unchecked: true };
+      lastAccounts = { apiKey, accounts: found };
+      return { configured: true, accounts: found };
     } catch (error) {
       return { configured: true, accounts: [], error: message(error) };
     }
@@ -336,6 +375,7 @@ export const disconnect = internalAction({
       const composio = await client(apiKey);
       const account = await composio.connectedAccounts.get(args.accountId);
       await composio.connectedAccounts.delete(args.accountId);
+      lastAccounts = null; // it has the one just removed
       await ctx.runMutation(internal.connectorHealth.forget, { accountId: args.accountId, toolkit: account.toolkit.slug });
       recheckInternetConnections();
       await ctx.runMutation(internal.connectorAccounts.forget, { accountId: args.accountId });

@@ -21,7 +21,7 @@ import { callName, DEFAULT_NAME, readPersona, type Persona, type PersonaVersion 
 import { PAUSED_ERROR, type Access } from "./lib/commands";
 import { assertRunning } from "./pause";
 import { ENGINE_LABELS, ENGINES, type EngineKind } from "./lib/engines";
-import type { CatalogApp, ConnectedAccount, TokenAuthOption } from "./composio";
+import type { CatalogApp, ConnectedAccounts, TokenAuthOption } from "./composio";
 import { policyOf, type Policy } from "./runner";
 import { turnHealth } from "./lib/turn-health";
 import { vAccess, vEngine, vMemoryKind, vPolicy } from "./schema";
@@ -2062,8 +2062,6 @@ export const getStatus = query({
     ctx,
     args,
   ): Promise<{
-    memories: number;
-    conversations: Array<{ channel: string; lastMessageAt: number }>;
     claimed: boolean;
     /** Telegram in particular; the install can be claimed on WhatsApp alone. */
     telegramPaired: boolean;
@@ -2082,8 +2080,7 @@ export const getStatus = query({
   }> => {
     assertDashboardKey(args.key);
 
-    const memories: number = await ctx.runQuery(internal.memories.count, {});
-    const conversations = await ctx.runQuery(internal.conversations.list, {});
+    // Every page asks this, so it reads a few single rows and nothing that grows.
     const install = await ctx.runQuery(internal.installation.status, {});
     const persona = await readPersona(ctx);
     const telegramToken: string | null = await ctx.runQuery(
@@ -2092,11 +2089,6 @@ export const getStatus = query({
     );
 
     return {
-      memories,
-      conversations: conversations.map((c) => ({
-        channel: c.channel,
-        lastMessageAt: c.lastMessageAt,
-      })),
       claimed: install.claimed,
       telegramPaired: install.claimed && install.ownerChannel === "telegram",
       ownerName: install.ownerName,
@@ -2770,10 +2762,10 @@ export const getConnectors = action({
 
 /** Each connection, with the account it is signed in to. */
 export const getConnectedAccounts = action({
-  args: { key: vKey },
-  handler: async (ctx, args): Promise<{ configured: boolean; accounts: ConnectedAccount[]; error?: string }> => {
+  args: { key: vKey, quick: v.optional(v.boolean()) },
+  handler: async (ctx, args): Promise<ConnectedAccounts> => {
     assertDashboardKey(args.key);
-    return await ctx.runAction(internal.composio.accounts, {});
+    return await ctx.runAction(internal.composio.accounts, args.quick ? { quick: true } : {});
   },
 });
 

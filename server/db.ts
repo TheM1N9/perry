@@ -94,6 +94,8 @@ const filterBuilder = {
   and: (...args: unknown[]) => ({ op: "and", args }),
   or: (...args: unknown[]) => ({ op: "or", args }),
   not: (a: unknown) => ({ op: "not", args: [a] }),
+  /** Not Convex's: a field's text holds these words as written (convex/lib/rows.ts). */
+  contains: (a: unknown, b: unknown) => ({ op: "contains", args: [a, b] }),
 };
 
 function evaluate(expr: unknown, doc: Doc): unknown {
@@ -111,6 +113,7 @@ function evaluate(expr: unknown, doc: Doc): unknown {
     case "and": return values.every(Boolean);
     case "or": return values.some(Boolean);
     case "not": return !a;
+    case "contains": return typeof a === "string" && (a as string).includes(b);
     default: throw new Error(`Unsupported filter operator: ${expr.op}`);
   }
 }
@@ -519,6 +522,11 @@ export class Store {
       .map((row) => ({ _id: row._id, _creationTime: row._creationTime, ...JSON.parse(row.doc) }));
   }
 
+  /** @internal how many documents a query's range holds; used by Query. */
+  countRows(table: string, where: string[], params: SQLInputValue[]): number {
+    return (this.prepare(`SELECT count(*) AS n FROM ${docTable(table)}${where.length ? ` WHERE ${where.join(" AND ")}` : ""}`).get(...params) as { n: number }).n;
+  }
+
   /** @internal rows for a query plan; used by Query. */
   rows(sqlText: string, params: SQLInputValue[]): Iterable<Doc> {
     // Started on the first row asked for, and the statement lent until the iteration ends (or is closed early).
@@ -556,10 +564,20 @@ class SearchBuilder {
 
 const SQL_OP = { eq: "IS", gt: ">", gte: ">=", lt: "<", lte: "<=" } as const;
 
-/** SQL that holds for every document `expr` keeps: its equalities of a field and a string, number, boolean, null or undefined. */
+/**
+ * SQL that holds for every document `expr` keeps: its equalities of a field and a string, number, boolean, null or
+ * undefined, and the words a field contains.
+ */
 function prefilter(expr: unknown, where: string[], params: SQLInputValue[]) {
   if (!isExpr(expr) || "field" in expr) return;
   if (expr.op === "and") { for (const arg of expr.args) prefilter(arg, where, params); return; }
+  if (expr.op === "contains") {
+    const [target, words] = expr.args;
+    if (!isExpr(target) || !("field" in target) || typeof words !== "string") return;
+    where.push(`instr(${extract(target.field)}, ?) > 0`);
+    params.push(words);
+    return;
+  }
   if (expr.op !== "eq") return;
   const [a, b] = expr.args;
   const field = isExpr(a) && "field" in a ? a.field : isExpr(b) && "field" in b ? b.field : null;
@@ -609,21 +627,38 @@ export class Query implements AsyncIterable<Doc> {
     return this;
   }
 
-  private *run(limit?: number, offset = 0): Generator<Doc> {
+  private track() {
     // Only the exact ordinary-note partition is narrower than a table read.
     // Other queries (including search) keep their conservative table dependency.
     const ordinary = this.table === "notes" && !this.search && this.indexFields?.[0] === "kind"
       && this.bounds.some((bound) => bound.field === "kind" && bound.op === "eq" && bound.value === undefined);
     this.reads?.add(ordinary ? ORDINARY_NOTES : this.table);
-    if (limit === 0) return;
+  }
+
+  /** The range (or a search's equalities) as SQL. */
+  private range(): { where: string[]; params: SQLInputValue[] } {
     const where: string[] = [];
     const params: SQLInputValue[] = [];
-    const bounds = this.search ? this.search.filters : this.bounds;
-    for (const bound of bounds) {
+    for (const bound of this.search ? this.search.filters : this.bounds) {
       const column = bound.field === "_creationTime" || bound.field === "_id" ? bound.field : extract(bound.field);
       where.push(`${column} ${SQL_OP[bound.op]} ?`);
       params.push(param(bound.value));
     }
+    return { where, params };
+  }
+
+  /** How many documents the range holds, none of them read. Not Convex's (convex/lib/rows.ts); it takes no filter or search. */
+  async count(): Promise<number> {
+    if (this.search || this.filters.length) throw new Error("count() takes an index range, not a filter or a search.");
+    this.track();
+    const { where, params } = this.range();
+    return this.store.countRows(this.table, where, params);
+  }
+
+  private *run(limit?: number, offset = 0): Generator<Doc> {
+    this.track();
+    if (limit === 0) return;
+    const { where, params } = this.range();
     // A filter's plain equalities also go to SQLite, so the rows they rule out are never parsed. It lets through at
     // least what the filter keeps (a missing field and null are both NULL to it), and the filter still decides.
     if (!this.search) for (const expr of this.filters) prefilter(expr, where, params);

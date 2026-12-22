@@ -49,6 +49,8 @@ export const PATHS = {
   skills: join(HOME, "skills"),
   logs: join(HOME, "logs"),
   claudeModels: join(HOME, "claude-models.json"),
+  /** The apps Composio can connect, as last read (convex/composio.ts). Public names and logos, nothing of the owner's. */
+  connectorCatalog: join(HOME, "connector-catalog.json"),
   engineVersions: join(HOME, "engine-versions.json"),
   updateRequest: join(HOME, "update-request.json"),
   updateResult: join(HOME, "update-result.json"),
