@@ -4,7 +4,7 @@
  * Claude Code is ../scheduled-jobs/fake-claude.mjs (its plan's windows from usage.json), Grok Build is
  * ../engine-acp/fake-agent.ts, Codex has an empty home. No model is called.
  *
- *   pnpm build && bun artifacts/task-explicit-model/run.ts artifacts/task-explicit-model/out
+ *   pnpm build && bun artifacts/task-explicit-model/run.ts artifacts/task-explicit-model/out   (out/ is ignored; result.json beside this file is the last run)
  *
  * Ways it could fail, written down before the checks:
  *   1. waits_*   A task picked for Claude, model and all, queued while Claude is past the 90% background cap with a
