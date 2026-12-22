@@ -25,10 +25,10 @@
     "codegen": "bun scripts/codegen.ts"
   },
   "dependencies": {
-    "@agentclientprotocol/sdk": "^1.5.0",
+    "@agentclientprotocol/sdk": "^2.15.0",
     "@anthropic-ai/claude-agent-sdk": "0.3.347",
     "@base-ui/react": "^1.9.0",
-    "@composio/core": "^0.34.0",
+    "@composio/core": "^0.19.0",
     "@huggingface/transformers": "4.3.0",
     "@napi-rs/canvas": "1.2.1",
     "@number0/iroh": "1.2.0",
@@ -60,7 +60,7 @@
     "next": "^16.4.6",
     "next-themes": "^0.4.6",
     "node-pty": "1.1.0",
-    "ora": "^9.4.1",
+    "ora": "^10.0.0",
     "pdfjs-dist": "6.5.438",
     "posthog-js": "^1.438.9",
     "qrcode": "1.5.4",
