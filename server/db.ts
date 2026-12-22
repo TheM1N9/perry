@@ -1,4 +1,4 @@
-import { ORDINARY_NOTES, noteWriteTags } from "../lib/notes-read-dependencies";
+import { ORDINARY_NOTES, RUNNER_BY_TOKEN, noteWriteTags, runnerWriteTags } from "../lib/notes-read-dependencies";
 import { randomBytes } from "node:crypto";
 import type { DatabaseSync, SQLInputValue, StatementSync } from "node:sqlite";
 import { protectCredential } from "../convex/lib/credential-encryption";
@@ -357,6 +357,7 @@ export class Store {
       .run(id, keep?._creationTime ?? this.creationTime(), JSON.stringify(fields));
     this.touched(table, id);
     if (table === "notes") noteWriteTags(writes, fields);
+    if (table === "runners") runnerWriteTags(writes, null, fields);
     this.sync?.record("insert", table, id, Object.keys(given).filter((field) => given[field] !== undefined));
     return id;
   }
@@ -381,6 +382,7 @@ export class Store {
     this.prepare(`UPDATE ${docTable(table)} SET doc = ? WHERE _id = ?`).run(text, id);
     this.touched(table, id);
     if (table === "notes") noteWriteTags(writes, current, kept);
+    if (table === "runners") runnerWriteTags(writes, current, kept);
     if (this.sync?.tracks(table)) {
       const vectorFields = new Set((this.tables[table]?.vectorIndexes ?? []).map((def) => def.vectorField));
       const all = [...Object.keys(kept), ...this.vectorFieldsOf(table, id).keys()];
@@ -409,6 +411,7 @@ export class Store {
     this.prepare(`DELETE FROM ${docTable(table)} WHERE _id = ?`).run(id);
     this.prepare("DELETE FROM _ids WHERE id = ?").run(id);
     if (table === "notes") noteWriteTags(writes, current);
+    if (table === "runners") runnerWriteTags(writes, null, null);
     this.touched(table, id);
     this.sync?.record("delete", table, id, []);
     return table;
@@ -480,6 +483,7 @@ export class Store {
     sync.write(row.id, row.tbl, merged, senderHasAll(merged, row) ? via : null);
     writes.add(row.tbl);
     if (row.tbl === "notes") noteWriteTags(writes, before, after);
+    if (row.tbl === "runners") runnerWriteTags(writes, before, after);
     return { before, after };
   }
 
@@ -614,7 +618,10 @@ export class Query implements AsyncIterable<Doc> {
     // Other queries (including search) keep their conservative table dependency.
     const ordinary = this.table === "notes" && !this.search && this.indexFields?.[0] === "kind"
       && this.bounds.some((bound) => bound.field === "kind" && bound.op === "eq" && bound.value === undefined);
-    this.reads?.add(ordinary ? ORDINARY_NOTES : this.table);
+    // A runner looked up by its token: its check-in clock is not part of the answer (runnerWriteTags).
+    const byToken = this.table === "runners" && !this.search && this.indexFields?.[0] === "token"
+      && this.bounds.some((bound) => bound.field === "token" && bound.op === "eq");
+    this.reads?.add(ordinary ? ORDINARY_NOTES : byToken ? RUNNER_BY_TOKEN : this.table);
     if (limit === 0) return;
     const where: string[] = [];
     const params: SQLInputValue[] = [];
