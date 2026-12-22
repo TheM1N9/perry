@@ -44,11 +44,15 @@ const HINTS = ["architecture", "bitness", "formFactors", "fullVersionList", "mod
 // Headless builds that name themselves in the brands too are given Chrome's name there as well.
 const brandList = z.array(z.object({ brand: z.string().max(100).transform(brand => brand.replace("HeadlessChrome", "Chrome")), version: z.string().max(50) })).max(10);
 const userAgentMetadata = z.object({ brands: brandList, fullVersionList: brandList.optional(), platform: z.string().max(50), platformVersion: z.string().max(50).default(""), architecture: z.string().max(50).default(""), model: z.string().max(100).default(""), mobile: z.boolean(), bitness: z.string().max(10).optional(), wow64: z.boolean().optional(), formFactors: z.array(z.string().max(50)).max(10).optional() });
-const savedAgent = z.object({ browser: z.string().max(200), userAgent: z.string().regex(/^[\x20-\x7e]{1,300}$/), metadata: userAgentMetadata.optional() });
+// `executable`: Chrome and Chromium of one version say the same `browser`, but not the same brands.
+const savedAgent = z.object({ browser: z.string().max(200), executable: z.string().max(4096), userAgent: z.string().regex(/^[\x20-\x7e]{1,300}$/), metadata: userAgentMetadata.optional() });
 type SavedAgent = z.infer<typeof savedAgent>;
-function savedUserAgent() {
-  try { return savedAgent.parse(JSON.parse(readFileSync(USER_AGENT_FILE, "utf8"))); }
-  catch { return null; }
+/** What was saved for this browser, if it was saved for this one. */
+function savedUserAgent(executable: string) {
+  try {
+    const saved = savedAgent.parse(JSON.parse(readFileSync(USER_AGENT_FILE, "utf8")));
+    return saved.executable === executable ? saved : null;
+  } catch { return null; }
 }
 /**
  * The client hints of a headless browser started without --user-agent; a loopback page is a secure
@@ -146,8 +150,8 @@ async function launch(): Promise<Tab> {
     rmSync(join(profile, "DevToolsActivePort"), { force: true });
     let extensions: string[] = [];
     try { extensions = z.array(z.string().regex(/^Default\/PerryExtensions\/[a-p]{32}\/[\d._]+$/)).parse(JSON.parse(readFileSync(join(profile, "perry-extensions.json"), "utf8"))).map(path => join(profile, path)); } catch { /* none installed yet, or an unreadable list: start without extensions */ }
-    const headless = !(state.nativeWindow ?? process.env.PERRY_BROWSER_HEADED === "1");
-    let agent = headless ? savedUserAgent() : null;
+    const headless = !state.nativeWindow;
+    let agent = headless ? savedUserAgent(path) : null;
     const signal = context.getStore()?.signal;
     let port = 0;
     let targets: Array<{ id: string; type: string; webSocketDebuggerUrl: string }> = [];
@@ -184,6 +188,8 @@ async function launch(): Promise<Tab> {
       const version = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.any([AbortSignal.timeout(3000), ...(signal ? [signal] : [])]) }).then(answer => answer.json()).catch(() => null);
       ensureCurrent();
       const running = z.object({ Browser: z.string(), "User-Agent": z.string() }).safeParse(version).data;
+      // A browser that no longer calls itself headless needs nothing saved: what was saved would only start it twice each time.
+      if (running && !agent && !running["User-Agent"].includes("HeadlessChrome")) rmSync(USER_AGENT_FILE, { force: true });
       // Started with what was saved for this version, it does not call itself headless, or it cannot say: use it as it is.
       if (!running || attempt === 2 || agent?.browser === running.Browser || (!agent && !running["User-Agent"].includes("HeadlessChrome"))) break;
       // A new browser version (an update) starts once without the saved one, to learn its own.
@@ -191,7 +197,7 @@ async function launch(): Promise<Tab> {
       else {
         const metadata = await learnClientHints(targets.find(target => target.type === "page")!.webSocketDebuggerUrl, port);
         ensureCurrent();
-        agent = savedAgent.parse({ browser: running.Browser, userAgent: running["User-Agent"].replace("HeadlessChrome", "Chrome"), ...(metadata ? { metadata } : {}) });
+        agent = savedAgent.parse({ browser: running.Browser, executable: path, userAgent: running["User-Agent"].replace("HeadlessChrome", "Chrome"), ...(metadata ? { metadata } : {}) });
         try {
           const temporary = `${USER_AGENT_FILE}.${process.pid}.tmp`;
           writeFileSync(temporary, JSON.stringify(agent), { mode: 0o600 });

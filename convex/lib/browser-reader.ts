@@ -101,6 +101,9 @@ export async function render(url: string, options: { guard: Guard; timeoutMs: nu
       await send(open, "Network.enable");
       // A service worker's own fetches would pass the checks by, so the page asks the network directly.
       await send(open, "Network.setBypassServiceWorker", { bypass: true });
+      // A browser started without Chrome's own user agent, which could not be learnt (launch): it still says Chrome here.
+      const agent = await evaluate<string>(open, "navigator.userAgent");
+      if (agent.includes("HeadlessChrome")) await send(open, "Network.setUserAgentOverride", { userAgent: agent.replace("HeadlessChrome", "Chrome") });
       await send(open, "Fetch.enable", { patterns: [{ urlPattern: "*" }] });
       const navigated = await send(open, "Page.navigate", { url }) as { errorText?: string };
       if (refused) throw refused;
