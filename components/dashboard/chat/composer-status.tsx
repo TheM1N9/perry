@@ -29,7 +29,8 @@ export function ComposerStatus({ assistant, offline, chooseEngine, connections =
   connections?: boolean;
   /** The hint says something of its own (where a message goes), so it stays under the trouble. */
   keepHint?: boolean;
-  children: ReactNode;
+  /** The hint; none where there is no box to write in. */
+  children?: ReactNode;
 }) {
   const { dashboardKey } = useSession();
   const router = useRouter();

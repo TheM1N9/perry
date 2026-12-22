@@ -1414,11 +1414,14 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
           <p className="sr-only" role="status" aria-live="polite">{chat?.waiting?.why ?? ""}</p>
           <ChatAnnouncer chatId={selectedId ?? null} status={summary?.status} />
           {summary?.taskId && ownerChatReady && <TaskBar key={summary.taskId} taskId={summary.taskId} />}
-          {summary?.isAgent && parent ? <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-border/50 bg-muted/30 px-4 py-3 text-sm" data-agent-bar>
+          {summary?.isAgent && parent ? <><div className="flex flex-wrap items-center gap-3 rounded-2xl border border-border/50 bg-muted/30 px-4 py-3 text-sm" data-agent-bar>
             <BotIcon className="size-4 text-muted-foreground" /><span className="font-medium">{model || (engine ? ENGINE_LABELS[engine] : "")}</span><span className="text-muted-foreground">{effort}</span>
             <span className="flex-1 text-muted-foreground"><AgentStatus agent={summary.agent} /></span><span className="text-xs text-muted-foreground">Runs on its own</span>
             <Link href={`/chat/${parent.id}`} className="inline-flex min-h-11 touch-manipulation items-center gap-1.5 rounded-md px-2 font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"><ArrowUpLeftIcon className="size-4" />Open parent</Link>
-          </div> : <ComposerDraft ref={draftControl} refreshSkills={refreshSkills} storageKey={`perry.prompt.${paramId ?? (inProject ? `project.${inProject}` : "new")}`}>{({ draft, setDraft, citations, setCitations, before, setBefore }) => {
+          </div>
+          {/* No box here, but a stalled agent has the same causes. */}
+          <ComposerStatus assistant={assistant} offline={offline !== null} chooseEngine={false} connections={false} />
+          </> : <ComposerDraft ref={draftControl} refreshSkills={refreshSkills} storageKey={`perry.prompt.${paramId ?? (inProject ? `project.${inProject}` : "new")}`}>{({ draft, setDraft, citations, setCitations, before, setBefore }) => {
             // Slash commands: past a command's name, the suggestions are its choices.
             const typedModel = parseModelCommand(draft);
             const typedThink = parseThinkCommand(draft);
@@ -1472,7 +1475,7 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
                   : null;
 
 
-          return chat?.contact ? (
+          return chat?.contact ? (<>
             <div className="flex items-start gap-3 px-1 pb-1 text-sm text-muted-foreground" role="note">
               {chat.contact.avatar && <PersonAvatar avatar={chat.contact.avatar} className="size-8" />}
               <div className="min-w-0">
@@ -1483,7 +1486,8 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
                 </p>
               </div>
             </div>
-          ) : (<>
+            <ComposerStatus assistant={assistant} offline={offline !== null} chooseEngine={false} connections={false} />
+          </>) : (<>
           <Composer
             ref={composer}
             assistant={assistant}
