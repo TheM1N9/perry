@@ -49,10 +49,21 @@ const freePort = () => new Promise<number>((resolve, reject) => {
   });
 });
 
+/**
+ * The Chrome the checks drive: PERRY_E2E_BROWSER, else the one Perry itself would use on this computer
+ * (convex/lib/browser.ts, findBrowser: PERRY_BROWSER_PATH, an installed Chrome, Edge or Chromium). Perry's module is
+ * loaded only now: loading it reads PERRY_HOME (runner/home.ts), which a check may set after importing this file.
+ */
+export async function e2eBrowser(): Promise<string> {
+  const found = process.env.PERRY_E2E_BROWSER || (await import("../convex/lib/browser")).findBrowser();
+  if (!found) throw new Error("No Chrome, Edge or Chromium found for the end-to-end checks. Install one, or set PERRY_E2E_BROWSER to its executable.");
+  return found;
+}
+
 export async function openChat(base: string, dashboardKey: string) {
   const port = await freePort();
   const profile = mkdtempSync(join(tmpdir(), "perry-e2e-profile-"));
-  const chrome = spawn(process.env.PERRY_E2E_BROWSER ?? "C:/Program Files/Google/Chrome/Application/chrome.exe", [
+  const chrome = spawn(await e2eBrowser(), [
     ...(process.platform === "linux" && process.env.GITHUB_ACTIONS === "true" ? ["--no-sandbox", "--disable-dev-shm-usage"] : []),
     "--no-first-run", "--no-default-browser-check", "--disable-background-networking", "--password-store=basic",
     "--headless=new", `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`,
