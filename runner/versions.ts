@@ -136,6 +136,8 @@ function installedBy(file: string, pkg: string): Installer {
   const path = real.replace(/\\/g, "/").toLowerCase();
   if (path.includes("/.bun/")) return "bun";
   if (path.includes("/pnpm/")) return "pnpm";
+  // A Homebrew formula keeps its own node_modules in its keg: brew's to update, never npm's.
+  if (/\/(caskroom|cellar)\//.test(path)) return "brew";
   if (path.includes("/node_modules/")) return "npm";
   // npm's shims on Windows sit beside the node_modules they run.
   if (pkg && existsSync(join(dirname(file), "node_modules", ...pkg.split("/")))) return "npm";
@@ -201,14 +203,60 @@ const perryInstall = (kind: EngineKind): string | undefined => {
   return undefined;
 };
 
-/** The command that updates a CLI installed this way. */
-function commandFor(kind: EngineKind, pkg: string | undefined, by: Installer): string | undefined {
+/**
+ * The prefix of npm's global install a package's CLI is in, for npm to put the new one in the same place:
+ * <prefix>/lib/node_modules/<pkg> on macOS and Linux, <prefix>\node_modules\<pkg> beside its shim on Windows.
+ * Without it, `npm install -g` writes to that npm's own prefix instead, which `perry setup` left for
+ * ~/.perry/npm when it needed sudo (scripts/setup.ts, installLine): the update then fails with EACCES, or
+ * installs a second copy while the one in use stays old. Anything else (a project's own install, another
+ * layout) is undefined, and updated as before.
+ */
+function npmPrefix(file: string, real: string, pkg: string): { prefix: string; writes: string[] } | undefined {
+  const at = `${sep}node_modules${sep}${pkg.split("/").join(sep)}`;
+  if (process.platform === "win32") {
+    const prefix = dirname(file);
+    return existsSync(join(prefix, "node_modules", ...pkg.split("/"))) && (real === file || real.startsWith(`${prefix}${at}${sep}`))
+      ? { prefix, writes: [prefix, join(prefix, "node_modules")] } : undefined;
+  }
+  const index = real.indexOf(`${at}${sep}`);
+  const lib = index > 0 ? real.slice(0, index) : "";
+  if (!lib.endsWith(`${sep}lib`) || lib.includes(`${sep}node_modules${sep}`)) return undefined;
+  const prefix = dirname(lib);
+  return { prefix, writes: [join(prefix, "bin"), join(lib, "node_modules")] };
+}
+
+/** npm where a shell here would find it, kept while PATH is the same: engines' statuses ask for it often. */
+let npmFound: { path: string; npm: string } | undefined;
+function npmOnPath(): string | undefined {
+  const path = process.env.PATH ?? "";
+  if (npmFound?.path === path) return npmFound.npm;
+  // Only a found one is kept: Node installed later, into a folder already on PATH, is found then.
+  const npm = onPath("npm");
+  npmFound = npm ? { path, npm } : undefined;
+  return npm;
+}
+
+/** The npm that updates a CLI: the one beside it, else the one on PATH, else the one Perry runs on; and where it is. */
+function npmFor(folder: string | undefined): { command: string; file?: string } {
+  const beside = folder && join(folder, process.platform === "win32" ? "npm.cmd" : "npm");
+  const file = (beside && existsSync(beside) ? beside : undefined) ?? npmOnPath();
+  return file ? { command: "npm", file } : { command: perryNpm().command };
+}
+
+/** The command that updates a CLI installed this way, from where it is (`file`). */
+function commandFor(kind: EngineKind, pkg: string | undefined, by: Installer, file?: string, real = file): string | undefined {
   if (by === "perry") return perryInstall(kind);
   if (!pkg) return OWN[kind]?.[by] ?? OWN[kind]?.own;
-  if (by === "npm") return `npm install -g ${pkg}@latest`;
+  if (by === "npm") {
+    const target = file && real ? npmPrefix(file, real, pkg) : undefined;
+    const npm = npmFor(file && dirname(file)).command;
+    return target ? `${npm} install -g --prefix "${target.prefix}" --no-audit --no-fund ${pkg}@latest` : `${npm} install -g ${pkg}@latest`;
+  }
   if (by === "pnpm") return `pnpm add -g ${pkg}@latest`;
   if (by === "bun") return `bun add -g ${pkg}@latest`;
-  return OWN[kind]?.[by] ?? OWN[kind]?.own ?? `npm install -g ${pkg}@latest`;
+  // A Homebrew formula with no command of its own here: upgraded by its name in the Cellar, never npm beside it.
+  const formula = by === "brew" && real ? /[\\/]Cellar[\\/]([^\\/]+)[\\/]/i.exec(real)?.[1] : undefined;
+  return OWN[kind]?.[by] ?? (formula ? `brew upgrade ${formula}` : undefined) ?? OWN[kind]?.own ?? `npm install -g ${pkg}@latest`;
 }
 
 /** The command that updates an engine's CLI on this computer, for the way it was installed here. */
@@ -216,8 +264,10 @@ export function updateCommand(kind: EngineKind, command: string = kind): string 
   if (!CLI_SOURCES[kind]) return undefined;
   const pkg = CLI_PACKAGES[kind];
   const file = onPath(command);
-  return commandFor(kind, pkg, file ? installedBy(file, pkg ?? "") : "own");
+  return commandFor(kind, pkg, file ? installedBy(file, pkg ?? "") : "own", file, file && realOf(file));
 }
+
+const realOf = (file: string) => { try { return realpathSync(file); } catch { return file; /* a broken link: the path as is */ } };
 
 // --- Running it -------------------------------------------------------------------
 
@@ -252,22 +302,27 @@ export function updatePlan(kind: EngineKind, command: string = kind): UpdatePlan
   const by = file ? installedBy(file, pkg ?? "") : "own";
   // One Perry installed is put back the way it came, by Perry.
   if (by === "perry") return installPlan(kind);
-  const shown = commandFor(kind, pkg, by);
+  const real = file && realOf(file);
+  const shown = commandFor(kind, pkg, by, file, real);
   if (!shown) return undefined;
-  let real = file;
-  if (file) try { real = realpathSync(file); } catch { /* a broken link: use the path as is */ }
   // The global node_modules a package manager's CLI is in: the first in its path.
   const modules = real && /^(.*?[\\/]node_modules)[\\/]/.exec(real)?.[1];
+  const target = by === "npm" && file && real && pkg ? npmPrefix(file, real, pkg) : undefined;
   const folders = !file || !real || by === "brew" ? []
     : by === "winget" ? [dirname(real)]
     : by === "own" ? [dirname(real), dirname(file)]
-    : [dirname(file), modules || join(dirname(file), "node_modules")];
+    : [dirname(file), modules || join(dirname(file), "node_modules"), ...target?.writes ?? []];
+  // sudo keeps a PATH of its own, which may have neither this npm nor its node.
+  const npm = by === "npm" ? npmFor(file && dirname(file)).file : undefined;
+  // npm is a `#!/usr/bin/env node` script: its folder, where its node is, goes on sudo's PATH with it.
+  const elevated = process.platform === "win32" ? shown
+    : `sudo ${npm && shown.startsWith("npm ") ? `env "PATH=${dirname(npm)}:/usr/bin:/bin" npm${shown.slice(3)}` : shown}`;
   return {
     command: shown,
     run: by === "winget" ? `${shown} --exact --silent --accept-source-agreements --accept-package-agreements --disable-interactivity` : shown,
     ...(file ? { folder: dirname(file) } : {}),
     locked: [...new Set(folders)].filter((folder) => !writable(folder)),
-    elevated: process.platform === "win32" ? shown : `sudo ${shown}`,
+    elevated,
   };
 }
 
