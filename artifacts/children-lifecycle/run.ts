@@ -14,13 +14,14 @@
  * Writes <out>/result.json and the screenshots; deletes the throwaway home. Kills only the processes it started.
  */
 import { randomBytes } from "node:crypto";
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { homedir, tmpdir } from "node:os";
+import { homedir, hostname, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { openChat, sleep } from "../browser";
+import { stopAll } from "./ours";
 
 const REPO = resolve(import.meta.dirname, "../..");
 const out = resolve(process.argv[2] ?? join(REPO, "artifacts/children-lifecycle/e2e"));
@@ -40,7 +41,8 @@ type Check = { name: string; passed: boolean; detail?: unknown };
 const report: { at: string; port: number; passed: boolean; checks: Check[]; cases: Record<string, unknown>; load?: unknown } = { at: new Date().toISOString(), port, passed: false, checks: [], cases: {} };
 /** The committed result never carries a credential, even a throwaway one: any token, secret, key, hash or password field is dropped. */
 const SECRET = /token|secret|key|hash|password|credential/i;
-const save = () => writeFileSync(join(out, "result.json"), JSON.stringify(report, (name, value) => SECRET.test(name) ? undefined : value, 2) + "\n");
+/** Nor this computer's name (a worker reports its host): it is a public repository. */
+const save = () => writeFileSync(join(out, "result.json"), JSON.stringify(report, (name, value) => SECRET.test(name) ? undefined : value, 2).replaceAll(hostname(), "THIS-COMPUTER") + "\n");
 const check = (name: string, passed: boolean, detail?: unknown) => { report.checks.push({ name, passed, ...(detail !== undefined ? { detail } : {}) }); save(); console.log(`${passed ? "ok  " : "FAIL"} ${name}${passed || detail === undefined ? "" : ` ${JSON.stringify(detail).slice(0, 400)}`}`); };
 const until = async <T>(test: () => T | Promise<T>, label: string, timeout = 30_000): Promise<NonNullable<T>> => {
   const end = Date.now() + timeout;
@@ -50,11 +52,9 @@ const until = async <T>(test: () => T | Promise<T>, label: string, timeout = 30_
 // ── The throwaway Perry ────────────────────────────────────────────────────
 let server: ChildProcess | null = null;
 let serverLog = "";
-const started: number[] = [];
 async function startServer() {
   server = spawn("node", ["--max-http-header-size=65536", join(REPO, "node_modules/next/dist/bin/next"), "start", "-p", String(port), "-H", "127.0.0.1"],
     { cwd: REPO, env, stdio: ["ignore", "pipe", "pipe"] });
-  started.push(server.pid!);
   for (const stream of [server.stdout!, server.stderr!]) stream.on("data", (chunk) => { serverLog = (serverLog + chunk).slice(-20_000); });
   await until(async () => { if (server!.exitCode !== null) throw new Error(serverLog); return fetch(`${base}/api/version`).then((r) => r.ok, () => false); }, "server up", 90_000);
   // Its backend has started (instrumentation) once a backend call answers.
@@ -104,11 +104,9 @@ async function launch(chat: string, name: string, script: string) {
   const reply = await cli(["worker", "run", "--name", name, "--result", result, "--chat", chat, "--", "sh", "-c", script.replaceAll("$RESULT", JSON.stringify(result))]);
   if (reply.code !== 0) throw new Error(`worker run failed: ${reply.output}`);
   const printed = JSON.parse(reply.output.slice(reply.output.indexOf("{"))) as { eventId: string; supervisor: number; output: string };
-  started.push(printed.supervisor);
   return { ...printed, name, chat, result };
 }
 const exitRecord = (eventId: string) => { try { return JSON.parse(readFileSync(join(home, "workers", eventId, "exit.json"), "utf8")) as { finishedAt: number }; } catch { return undefined; } };
-const alive = (pid?: number) => { if (!pid) return false; try { process.kill(pid, 0); return true; } catch { return false; } };
 
 /** One worker's end, as the parent saw it: one event, one parent turn, how long from its exit to the turn being queued. */
 async function settled(worker: { eventId: string; name: string; chat: string }, timeout = 30_000) {
@@ -149,17 +147,27 @@ async function panel(chat: string, shot: string, expect: { id: string; status: s
   return seen;
 }
 
-/** CPU seconds the server and every process under it used. */
+/** CPU seconds the server and every process under it used: from /proc on Linux (in ticks), else from ps. */
 function treeCpu(root: number): number {
-  const ticks = (pid: number): number => {
-    let total = 0;
-    try { const stat = readFileSync(`/proc/${pid}/stat`, "utf8").split(") ")[1].split(" "); total += Number(stat[11]) + Number(stat[12]); } catch { return 0; }
-    try { for (const child of readFileSync(`/proc/${pid}/task/${pid}/children`, "utf8").trim().split(/\s+/).filter(Boolean)) total += ticks(Number(child)); } catch {}
-    return total;
-  };
-  return ticks(root) / 100;
+  if (process.platform === "linux") {
+    const ticks = (pid: number): number => {
+      let total = 0;
+      try { const stat = readFileSync(`/proc/${pid}/stat`, "utf8").split(") ")[1].split(" "); total += Number(stat[11]) + Number(stat[12]); } catch { return 0; }
+      try { for (const child of readFileSync(`/proc/${pid}/task/${pid}/children`, "utf8").trim().split(/\s+/).filter(Boolean)) total += ticks(Number(child)); } catch {}
+      return total;
+    };
+    return ticks(root) / 100;
+  }
+  const table = spawnSync("ps", ["-A", "-o", "pid=,ppid=,time="], { encoding: "utf8" }).stdout.trim().split("\n").map((line) => line.trim().split(/\s+/));
+  // [[dd-]hh:]mm:ss[.cc]
+  const seconds = (time: string) => { const [days, rest] = time.includes("-") ? time.split("-") : ["0", time]; return Number(days) * 86_400 + rest.split(":").reduce((sum, part) => sum * 60 + Number(part), 0); };
+  const children = new Map<number, number[]>();
+  const cpu = new Map<number, number>();
+  for (const [pid, ppid, time] of table) { cpu.set(Number(pid), seconds(time)); children.set(Number(ppid), [...children.get(Number(ppid)) ?? [], Number(pid)]); }
+  const total = (pid: number): number => (cpu.get(pid) ?? 0) + (children.get(pid) ?? []).reduce((sum, child) => sum + total(child), 0);
+  return total(root);
 }
-const rssMb = (pid: number) => { try { return Number(/VmRSS:\s+(\d+)/.exec(readFileSync(`/proc/${pid}/status`, "utf8"))![1]) / 1024; } catch { return 0; } };
+const rssMb = (pid: number) => Number(spawnSync("ps", ["-o", "rss=", "-p", String(pid)], { encoding: "utf8" }).stdout.trim() || 0) / 1024;
 async function idleCpu(seconds: number) {
   const before = treeCpu(server!.pid!);
   await sleep(seconds * 1000);
@@ -233,7 +241,6 @@ try {
   const notify = registration.command.replace(/^perry /, `bun ${JSON.stringify(join(REPO, "scripts/perry.ts"))} `);
   const runArgs = registration.run.replace(/^perry /, "").replace(/ --$/, "").split(" ");
   const dupReply = await cli([...runArgs, "--", "sh", "-c", `echo 'self report' > ${JSON.stringify(join(work, "dup.md"))}; ${notify}; ${notify}; sleep 1`]);
-  started.push(JSON.parse(dupReply.output.slice(dupReply.output.indexOf("{"))).supervisor);
   const dup = { eventId: registration.eventId, name: "Notifies itself twice", chat: dupChat };
   await until(() => workerOf(dup.eventId)?.finishedAt, "dup exit reported", 30_000);
   const dupEnd = await settled(dup);
@@ -320,11 +327,9 @@ try {
 } finally {
   browser?.close();
   if (server) await stopServer().catch(() => {});
-  // Only what this run started: supervisors, and the workers under them.
-  // Only a process whose environment is this run's home: a pid can be reused during a long run.
-  const ours = (pid: number) => { try { return readFileSync(`/proc/${pid}/environ`, "utf8").split("\0").includes(`PERRY_HOME=${home}`); } catch { return false; } };
-  for (const pid of started) if (alive(pid) && ours(pid)) try { process.kill(pid, "SIGKILL"); } catch {}
-  for (const row of existsSync(join(home, "perry.sqlite")) ? rows("workers") : []) if (row.childPid && alive(row.childPid) && ours(row.childPid)) try { process.kill(-row.childPid, "SIGKILL"); } catch {}
+  // Only what this run started, found by its home in their environment or command line, not by the pids it recorded:
+  // a launch still in flight when the run failed, and the supervisor it started, were never recorded (failure-cases 32).
+  await stopAll(home);
   rmSync(home, { recursive: true, force: true });
   save();
 }

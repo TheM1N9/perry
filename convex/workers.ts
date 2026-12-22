@@ -196,14 +196,43 @@ async function admit(ctx: MutationCtx, event: Doc<"workerEvents">): Promise<Doc<
   await ctx.db.patch(chat._id, { lastMessageAt: now, ...(chat.channel === "web" ? { pendingTurns: (chat.pendingTurns ?? 0) + 1 } : {}) });
   await ctx.scheduler.runAfter(0, internal.brain.handleTurn, { channel: chat.channel, externalId: chat.externalId, text: event.prompt,
     preparingId: turnId, hidden: true, outside: true, policy: "steer", label: event.label });
-  // Its chat is gone (a task's or job's chat reports to the owner's chat above it: that is not orphaned).
-  const orphaned = event.origin !== undefined && chat._id !== event.origin && !await ctx.db.get(event.origin);
+  // Its chat is gone (a task's or job's chat reports to the owner's chat above it: that is not orphaned), or the chat
+  // it was sent to was deleted before answering it (reroute).
+  const orphaned = event.escalation === REROUTED || event.origin !== undefined && chat._id !== event.origin && !await ctx.db.get(event.origin);
+  // The prompt stays until that run is answered (settleReports): deleting this chat before then sends it on (reroute).
   await ctx.db.patch(event._id, {
-    state: "queued", conversationId: chat._id, turnId, queuedAt: now, prompt: undefined, retryAt: undefined, tries: (event.tries ?? 0) + 1,
+    state: "queued", conversationId: chat._id, turnId, runId: reservation.runId, queuedAt: now, retryAt: undefined, tries: (event.tries ?? 0) + 1,
     // Delivered after all: off Needs you, unless its own chat is gone.
     ...(orphaned ? { escalatedAt: now, escalation: "Its chat was deleted, so the report went to your main chat.", seenAt: undefined } : { escalatedAt: undefined, escalation: undefined }),
   });
   return (await ctx.db.get(event._id))!;
+}
+
+const REROUTED = "The chat it was sent to was deleted before it answered this report; Perry is sending it to your main chat.";
+
+/** Its run has settled (tasks.settleHandoffs). Answered, the report was read: its prompt is not kept twice. */
+export async function settleReports(ctx: MutationCtx, runId: Id<"runs">, answered: boolean) {
+  if (!answered) return;
+  for (const event of await ctx.db.query("workerEvents").withIndex("by_run", q => q.eq("runId", runId)).take(10)) {
+    if (event.prompt !== undefined) await ctx.db.patch(event._id, { prompt: undefined });
+  }
+}
+
+/**
+ * A chat is being deleted (settle.purgeChat) with a report it never answered: stopped with the queue it waited in,
+ * or its reply failed. It goes back to pending, and on to the main chat with Needs you saying why (admit).
+ */
+export async function reroute(ctx: MutationCtx, conversationId: Id<"conversations">) {
+  // Every report this chat was sent (a chat has few), as purgeChat reads everything else it owns.
+  for await (const event of ctx.db.query("workerEvents").withIndex("by_conversation", q => q.eq("conversationId", conversationId))) {
+    if (event.state !== "queued" || event.prompt === undefined) continue;
+    // Listed in Needs you from now on, even when the chat that started the worker is still there (a task's chat
+    // whose parent this was): the owner should know where it went.
+    await ctx.db.patch(event._id, { state: "pending", conversationId: undefined, turnId: undefined, runId: undefined, queuedAt: undefined, retryAt: undefined,
+      escalatedAt: Date.now(), escalation: REROUTED, seenAt: undefined });
+    // After the chat is gone, so admit finds it gone and sends the report to the main chat.
+    await ctx.scheduler.runAfter(250, internal.workers.deliver, { id: event._id });
+  }
 }
 
 export const deliver = internalMutation({

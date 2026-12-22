@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { asNode, HOME, perryFile } from "../runner/home";
-import { MAX_WORKER_RESULT, WORKER_HEARTBEAT_MS, workerCompletion, workerDir, workerRegistration } from "../lib/worker-webhook";
+import { MAX_WORKER_RESULT, SUPERVISOR_STARTED, WORKER_HEARTBEAT_MS, workerCompletion, workerDir, workerRegistration } from "../lib/worker-webhook";
 
 const USAGE = "Use perry worker run --name <worker> --result <file> [--chat <id>] [--ask <text>] [--engine <name>] -- <command…>\n"
   + "  or perry worker run --completion <from register_worker> -- <command…>";
@@ -19,17 +19,51 @@ function underService(): boolean {
   try { return /\.service$/m.test(readFileSync("/proc/self/cgroup", "utf8").trim()); } catch { return false; }
 }
 
-/** The process started and still running a moment later; null if it could not start, or ended at once with an error. */
+/** How long a supervisor has to say it started its worker: Node or Bun starting, and systemd-run asking the user manager first. */
+const START_MS = 15_000;
+
+/**
+ * Started, by the supervisor's own word: once it has started the worker it writes one line to its stdout, a pipe
+ * read here and closed. Anything else (it could not be run, it exited, or said nothing in time) is a failed start,
+ * however late it fails: systemd-run can be refused after a slow call to the user manager. One that said nothing
+ * in time is stopped, so it cannot start the worker after this has given up on it.
+ */
 async function start([program, ...args]: string[], env: NodeJS.ProcessEnv) {
-  const child = spawn(program, args, { detached: true, stdio: "ignore", windowsHide: true, cwd: process.cwd(), env });
+  const child = spawn(program, args, { detached: true, stdio: ["ignore", "pipe", "ignore"], windowsHide: true, cwd: process.cwd(), env });
   const started = await new Promise<boolean>((done) => {
-    child.once("error", () => done(false));
-    // systemd-run with no user manager to talk to fails at once, non-zero; the supervisor itself only ever exits 0.
-    child.once("exit", (code) => done(code === 0));
-    child.once("spawn", () => setTimeout(() => done(true), 300));
+    const timer = setTimeout(() => done(false), START_MS);
+    const settle = (ok: boolean) => { clearTimeout(timer); done(ok); };
+    let said = "";
+    child.stdout!.on("data", (chunk: Buffer) => { said += chunk; if (said.includes(SUPERVISOR_STARTED)) settle(true); });
+    child.stdout!.on("error", () => {});
+    child.once("error", () => settle(false));
+    // "close", not "exit": a supervisor that said it started and ended at once (a quick worker) is read to the end first.
+    child.once("close", () => settle(said.includes(SUPERVISOR_STARTED)));
   });
+  child.stdout!.destroy();
+  if (!started && child.exitCode === null && child.signalCode === null && child.pid) {
+    // The supervisor (or systemd-run still asking), in its own process group: it has not started the worker yet.
+    try { process.kill(process.platform === "win32" ? child.pid : -child.pid, "SIGKILL"); } catch { /* gone */ }
+  }
   child.unref();
   return started ? child : null;
+}
+
+/**
+ * No supervisor could start: the worker never ran. Its chat hears so now, with the worker's own scoped token, rather
+ * than at the registration's expiry a week later. Best effort: Perry down, the registration is reported lost then.
+ */
+async function reportUnstarted(worker: { name: string; result: string; ask?: string; eventId: string; token: string }, port: number, why: string): Promise<boolean> {
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/api/workers/notify`, {
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(10_000),
+      headers: { "content-type": "application/json", authorization: `Bearer ${worker.token}` },
+      body: JSON.stringify({ name: worker.name, result: worker.result, ...(worker.ask ? { ask: worker.ask } : {}), eventId: worker.eventId,
+        outcome: "failed", finishedAt: Date.now(), text: `The worker never ran: ${why}` }),
+    });
+    await response.body?.cancel();
+    return response.ok;
+  } catch { return false; }
 }
 
 export async function run(args: string[], env: Record<string, string>): Promise<boolean> {
@@ -69,9 +103,13 @@ export async function run(args: string[], env: Record<string, string>): Promise<
     // stops whole: a Perry restart or update would end every worker. A scope of its own keeps it out (systemd-run execs
     // the supervisor in place, so its pid is the supervisor's). launchd stops only the service's process group, which
     // `detached` already leaves.
+    // Refused by systemd-run, at once or late: a plain detached start, as off a service.
     const scoped = underService() ? await start(["systemd-run", "--user", "--scope", "--quiet", "--collect", `--unit=perry-worker-${worker.eventId.slice(0, 8)}-${Date.now()}`, "--", ...argv], childEnv) : null;
     const supervisor = scoped ?? await start(argv, childEnv);
-    if (!supervisor) throw new Error("Could not start the supervisor");
+    if (!supervisor) {
+      const told = await reportUnstarted(worker, port, "Perry could not start its supervisor, so the command was never started.");
+      throw new Error(`Could not start the supervisor${told ? "; its chat was told the worker failed" : ""}`);
+    }
     console.log(JSON.stringify({ eventId: worker.eventId, supervisor: supervisor.pid, output: join(dir, "log") }, null, 2));
     return true;
   } catch (error) {
