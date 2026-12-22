@@ -77,6 +77,13 @@ const REPLAYS: Replay[] = [
   { name: "file-render-integration", run: "node-plain", script: "artifacts/pr-300/file-render-integration.mjs", seconds: 2 },
   { name: "progress-adapters", run: "node", script: "artifacts/whatsapp-progress/adapters.mjs", out: true, e2eDir: true, seconds: 1 },
   { name: "orphan-tasks", run: "node", script: "artifacts/orphan-tasks/run.mjs", seconds: 2 },
+  // Seconds measured on Linux in the authoring sandbox, not yet on a CI runner (#775): their first runs' summaries give the real times.
+  { name: "engine-updates", run: "bun", script: "artifacts/engine-updates/run.ts", out: true, e2eDir: true, only: "linux", seconds: 41, minutes: 8,
+    paths: /^(runner\/(versions|index|home)\.ts$|runner\/engines\/|convex\/(engineUpdates|engines)\.ts$|convex\/lib\/engines\.ts$|scripts\/setup\.ts$|artifacts\/(engine-updates|engine-acp)\/)/ },
+  { name: "windowless-browser", run: "node", script: "artifacts/windowless-browser/run.mjs", out: true, only: "linux", seconds: 45, minutes: 6,
+    paths: /^(convex\/lib\/browser|server\/browser-|lib\/browser-protocol\.ts$|artifacts\/windowless-browser\/)/ },
+  { name: "panel-auto-open", run: "bun", script: "artifacts/panel-auto-open/run.ts", out: true, e2eDir: true, only: "linux", seconds: 86, minutes: 8,
+    paths: /^(components\/dashboard\/chat\/|convex\/dashboard\.ts$|convex\/lib\/browser|server\/browser-|artifacts\/(panel-auto-open|engine-acp)\/)/ },
 ];
 
 const LOADERS = {
