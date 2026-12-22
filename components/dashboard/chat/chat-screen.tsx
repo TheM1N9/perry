@@ -55,8 +55,7 @@ import { ProviderIcon } from "../provider-icon";
 import { PlanChecklist } from "./plan";
 import { PAUSED_TOAST, usePause } from "../pause";
 import { AttachmentList, type Attachment } from "./attachments";
-import { NoEngineNote } from "../default-engine";
-import { HealthNotice } from "../health-notice";
+import { ComposerStatus } from "./composer-status";
 import { ComposerDraft, type ComposerHandle, type DraftHandle, Composer, ComposerNote, MAX_BYTES, MAX_FILES, levelName, type Suggestion } from "./composer";
 import { InteractiveAnswer } from "./interactive-answer";
 import { ChatFiles } from "./markdown";
@@ -1305,17 +1304,6 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
             <AlertDescription>Check the requested changes before allowing them.</AlertDescription>
             <AlertAction><Button size="sm" variant="outline" nativeButton={false} render={<a href={`#approval-${here[0].id}`} onClick={() => { if (belowRows) flushSync(jumpToEnd); }} />}>Review</Button></AlertAction>
           </Alert>}
-          {!embed && <HealthNotice className="mt-4" />}
-          {noEngine && (
-            <Alert variant="quiet" className="mt-4" role="alert">
-              <AlertTitle>Choose the engine {assistant} thinks with</AlertTitle>
-              <AlertDescription>{assistant} doesn&apos;t pick one for you. Choose a default for every chat, or pick a model for this one in the box below.</AlertDescription>
-              <AlertAction>
-                <Button size="sm" nativeButton={false} render={<Link href="/settings/engines" />}>Choose</Button>
-              </AlertAction>
-            </Alert>
-          )}
-
           {!selectedId ? shownPending.length > 0 ? (
             <div className="flex flex-col gap-4 py-6">
               {shownPending.filter(item => !item.queued || item.failed).map(item => <PendingRow key={item.requestId} text={item.text} attachments={item.attachments} skills={skillNames} delivery={item.delivery}
@@ -1426,11 +1414,14 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
           <p className="sr-only" role="status" aria-live="polite">{chat?.waiting?.why ?? ""}</p>
           <ChatAnnouncer chatId={selectedId ?? null} status={summary?.status} />
           {summary?.taskId && ownerChatReady && <TaskBar key={summary.taskId} taskId={summary.taskId} />}
-          {summary?.isAgent && parent ? <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-border/50 bg-muted/30 px-4 py-3 text-sm" data-agent-bar>
+          {summary?.isAgent && parent ? <><div className="flex flex-wrap items-center gap-3 rounded-2xl border border-border/50 bg-muted/30 px-4 py-3 text-sm" data-agent-bar>
             <BotIcon className="size-4 text-muted-foreground" /><span className="font-medium">{model || (engine ? ENGINE_LABELS[engine] : "")}</span><span className="text-muted-foreground">{effort}</span>
             <span className="flex-1 text-muted-foreground"><AgentStatus agent={summary.agent} /></span><span className="text-xs text-muted-foreground">Runs on its own</span>
             <Link href={`/chat/${parent.id}`} className="inline-flex min-h-11 touch-manipulation items-center gap-1.5 rounded-md px-2 font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"><ArrowUpLeftIcon className="size-4" />Open parent</Link>
-          </div> : <ComposerDraft ref={draftControl} refreshSkills={refreshSkills} storageKey={`perry.prompt.${paramId ?? (inProject ? `project.${inProject}` : "new")}`}>{({ draft, setDraft, citations, setCitations, before, setBefore }) => {
+          </div>
+          {/* No box here, but a stalled agent has the same causes. */}
+          <ComposerStatus assistant={assistant} offline={offline !== null} chooseEngine={false} connections={false} />
+          </> : <ComposerDraft ref={draftControl} refreshSkills={refreshSkills} storageKey={`perry.prompt.${paramId ?? (inProject ? `project.${inProject}` : "new")}`}>{({ draft, setDraft, citations, setCitations, before, setBefore }) => {
             // Slash commands: past a command's name, the suggestions are its choices.
             const typedModel = parseModelCommand(draft);
             const typedThink = parseThinkCommand(draft);
@@ -1484,7 +1475,7 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
                   : null;
 
 
-          return chat?.contact ? (
+          return chat?.contact ? (<>
             <div className="flex items-start gap-3 px-1 pb-1 text-sm text-muted-foreground" role="note">
               {chat.contact.avatar && <PersonAvatar avatar={chat.contact.avatar} className="size-8" />}
               <div className="min-w-0">
@@ -1495,7 +1486,8 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
                 </p>
               </div>
             </div>
-          ) : (<>
+            <ComposerStatus assistant={assistant} offline={offline !== null} chooseEngine={false} connections={false} />
+          </>) : (<>
           <Composer
             ref={composer}
             assistant={assistant}
@@ -1552,7 +1544,6 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
               )}
               {offline !== null && updating && <ComposerNote tone="warning"><span data-update-restarting><span className="font-medium">Updating {assistant}…</span> This page reloads by itself when {assistant} is back. Messages you send now go then.</span></ComposerNote>}
               {offline !== null && !updating && <ComposerNote tone="warning"><span data-offline><span className="font-medium">Offline.</span> Showing what {assistant} had at {timeOf(offline)}. Messages you send now go when {assistant} is back.</span></ComposerNote>}
-              {offline === null && <NoEngineNote render={(children) => <ComposerNote tone="warning">{children}</ComposerNote>} />}
               {limit && limitSeen !== limitMark && (
                 <ComposerNote tone={limit.level === "out" ? "error" : "warning"} onDismiss={() => setLimitSeen(limitMark)}>
                   <span className="font-medium">{limit.title}.</span> {limit.detail}{" "}
@@ -1563,11 +1554,13 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
               {selectedId && <UpNext key={selectedId} items={upNext} editing={queueEdit?.id ?? null} onEdit={startQueueEdit} onCancelEdit={endQueueEdit} />}
             </>}
           />
-          {!live && <p className="mt-2 text-center text-xs text-muted-foreground">
-            {app
-              ? <>Your {app} chat. What you write here, and {assistant}&apos;s reply, also go to {app}.</>
-              : <>Type <Kbd className="font-mono">/</Kbd> for commands, <Kbd className="font-mono">$</Kbd> for skills.</>}
-          </p>}
+          <ComposerStatus assistant={assistant} offline={offline !== null} chooseEngine={noEngine} connections={!embed} keepHint={Boolean(app)}>
+            {!live && <p className="mt-2 text-center text-xs text-muted-foreground">
+              {app
+                ? <>Your {app} chat. What you write here, and {assistant}&apos;s reply, also go to {app}.</>
+                : <>Type <Kbd className="font-mono">/</Kbd> for commands, <Kbd className="font-mono">$</Kbd> for skills.</>}
+            </p>}
+          </ComposerStatus>
           {!live && !selectedId && !embed && suggested !== undefined && (
             <div className={cn("mt-3 flex flex-wrap justify-center gap-1.5", (Boolean(draft) || files.length > 0) && "invisible")} aria-hidden={Boolean(draft) || files.length > 0}>
               {(suggested.length ? suggested : STARTERS).map((text, index) => (
