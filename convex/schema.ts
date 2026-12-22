@@ -302,14 +302,20 @@ export default defineSchema({
     state: v.optional(v.union(v.literal("pending"), v.literal("queued"))),
     outcome: v.optional(vWorkerOutcome),
     origin: v.optional(v.id("conversations")),
-    /** The parent's prompt and its Activity label, kept until the turn is admitted. */
+    /**
+     * The parent's prompt and its Activity label. The prompt is kept until the run it was admitted as is answered
+     * (tasks.settleHandoffs): one stopped or failed there is sent on when that chat is deleted (workers.reroute).
+     */
     prompt: v.optional(v.string()), label: v.optional(v.string()),
+    /** The run it was admitted as (queued): a turn of its own, or a steer into the parent's running one. */
+    runId: v.optional(v.id("runs")),
     tries: v.optional(v.number()), queuedAt: v.optional(v.number()),
     /** When its scheduled retry runs (a full queue, an unavailable chat); unset while paused, which resume retries. */
     retryAt: v.optional(v.number()),
     /** In Needs you since then: not admitted within WORKER_ESCALATE_MS, or its chat was deleted. Dismissed at seenAt. */
     escalatedAt: v.optional(v.number()), escalation: v.optional(v.string()), seenAt: v.optional(v.number()),
-  }).index("by_event", ["eventId"]).index("by_state", ["state", "receivedAt"]).index("by_escalated", ["escalatedAt"]),
+  }).index("by_event", ["eventId"]).index("by_state", ["state", "receivedAt"]).index("by_escalated", ["escalatedAt"]).index("by_run", ["runId"])
+    .index("by_conversation", ["conversationId"]),
   interactiveAnswers: defineTable({
     conversationId: v.id("conversations"), requestId: v.string(), creationHash: v.string(), schemaVersion: v.literal(1), revision: v.number(),
     definition: v.string(), values: v.string(), previous: v.optional(v.string()), lastRequest: v.optional(v.string()), lastHash: v.optional(v.string()),
