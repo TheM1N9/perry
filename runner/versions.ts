@@ -226,11 +226,14 @@ function npmPrefix(file: string, real: string, pkg: string): { prefix: string; w
 }
 
 /** npm where a shell here would find it, kept while PATH is the same: engines' statuses ask for it often. */
-let npmFound: { path: string; npm?: string } | undefined;
+let npmFound: { path: string; npm: string } | undefined;
 function npmOnPath(): string | undefined {
   const path = process.env.PATH ?? "";
-  if (npmFound?.path !== path) npmFound = { path, npm: onPath("npm") };
-  return npmFound.npm;
+  if (npmFound?.path === path) return npmFound.npm;
+  // Only a found one is kept: Node installed later, into a folder already on PATH, is found then.
+  const npm = onPath("npm");
+  npmFound = npm ? { path, npm } : undefined;
+  return npm;
 }
 
 /** The npm that updates a CLI: the one beside it, else the one on PATH, else the one Perry runs on; and where it is. */
@@ -251,7 +254,9 @@ function commandFor(kind: EngineKind, pkg: string | undefined, by: Installer, fi
   }
   if (by === "pnpm") return `pnpm add -g ${pkg}@latest`;
   if (by === "bun") return `bun add -g ${pkg}@latest`;
-  return OWN[kind]?.[by] ?? OWN[kind]?.own ?? `npm install -g ${pkg}@latest`;
+  // A Homebrew formula with no command of its own here: upgraded by its name in the Cellar, never npm beside it.
+  const formula = by === "brew" && real ? /[\\/]Cellar[\\/]([^\\/]+)[\\/]/i.exec(real)?.[1] : undefined;
+  return OWN[kind]?.[by] ?? (formula ? `brew upgrade ${formula}` : undefined) ?? OWN[kind]?.own ?? `npm install -g ${pkg}@latest`;
 }
 
 /** The command that updates an engine's CLI on this computer, for the way it was installed here. */
@@ -307,9 +312,11 @@ export function updatePlan(kind: EngineKind, command: string = kind): UpdatePlan
     : by === "winget" ? [dirname(real)]
     : by === "own" ? [dirname(real), dirname(file)]
     : [dirname(file), modules || join(dirname(file), "node_modules"), ...target?.writes ?? []];
-  // sudo keeps a PATH of its own, which may not have this npm: it is named where it is.
+  // sudo keeps a PATH of its own, which may have neither this npm nor its node.
   const npm = by === "npm" ? npmFor(file && dirname(file)).file : undefined;
-  const elevated = process.platform === "win32" ? shown : `sudo ${npm && shown.startsWith("npm ") ? `"${npm}"${shown.slice(3)}` : shown}`;
+  // npm is a `#!/usr/bin/env node` script: its folder, where its node is, goes on sudo's PATH with it.
+  const elevated = process.platform === "win32" ? shown
+    : `sudo ${npm && shown.startsWith("npm ") ? `env "PATH=${dirname(npm)}:/usr/bin:/bin" npm${shown.slice(3)}` : shown}`;
   return {
     command: shown,
     run: by === "winget" ? `${shown} --exact --silent --accept-source-agreements --accept-package-agreements --disable-interactivity` : shown,
