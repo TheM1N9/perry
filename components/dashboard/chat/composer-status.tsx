@@ -49,7 +49,8 @@ export function ComposerStatus({ assistant, offline, updating = false, limit, ch
   const trouble: Trouble | undefined = issues?.find((issue) => !isConnection(issue))
     ?? (chooseEngine ? { id: "engine-choice", message: `Choose the engine ${assistant} thinks with.`, fix: { kind: "open", href: ENGINES, label: "Choose" } }
       : engines && !engines.some((engine) => engine.ready) ? { id: "engine-none", message: `${assistant} can't answer yet: no engine is set up.`, fix: { kind: "open", href: ENGINES, label: "Set up an engine" } }
-      : connections ? issues?.find(isConnection) : undefined);
+      // A plan's limit stops replies and an expired connection doesn't, so the limit is said first.
+      : connections && !limit ? issues?.find(isConnection) : undefined);
   if (offline !== null) return <Line id="offline" below={keepHint && children}>
     {updating
       ? <span data-update-restarting><b>Updating {assistant}…</b> This page reloads by itself when {assistant} is back. Messages you send now go then.</span>

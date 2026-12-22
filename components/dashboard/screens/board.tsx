@@ -447,7 +447,7 @@ export function Board() {
       <div className="relative flex min-h-0 flex-1 flex-col">
       <CardClock><DeckContext.Provider value={deck}>
         {place.view === "activity" ? <Activity board={board} threads={threads} place={place} channel={channel} onSeen={mark} />
-          : updatesView ? <Updates groups={inbox === undefined ? undefined : updates} place={place} open={update} news={hasNews} />
+          : updatesView ? <Updates groups={inbox === undefined ? undefined : updates} place={place} open={update} news={hasNews && !place.q && !place.channel && !place.computer} />
           : !board ? <BoardColumnsSkeleton />
           : <WorkView items={items} isGone={isGone} propsOf={propsOf} place={place} projects={projects} filtered={filtered} health={inHealth && !computer && (tab === "all" || tab === "failed") ? health.filter((group) => searchText(q, `${group.title} ${group.text}`)) : []} list={place.layout === "list" || inHealth} openUpdate={update} clear={clear} total={scoped.length}
               shown={shown} showMore={(key, count) => setShown((current) => ({ ...current, [key]: count }))} select={(ids) => setSelected(new Set(ids))}
@@ -793,7 +793,7 @@ function UpdateRow({ group, place, open }: { group: UpdateGroup; place: Address;
   </li>;
 }
 
-function Updates({ groups, place, open, news }: { groups?: UpdateGroup[]; place: Address; open: string | null; /** Perry has news of his own, which comes first. */ news: boolean }) {
+function Updates({ groups, place, open, news }: { groups?: UpdateGroup[]; place: Address; open: string | null; /** Perry has news of his own, which comes first; not under a filter, which it doesn't answer. */ news: boolean }) {
   const [limit, setLimit] = useState(PAGE.list);
   if (!groups) return <RowsLoading />;
   if (!groups.length && !news) return <div className="m-auto max-w-xs p-6 text-center text-muted-foreground" data-empty><p className="mb-1 font-semibold text-foreground">{place.q || place.channel || place.computer ? "No matching updates" : "You're up to date"}</p><p>News from schedules, watches and messages shows here.</p></div>;

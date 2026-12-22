@@ -30,7 +30,7 @@ import {
 import { ENGINE_LABELS, type EngineKind } from "@/convex/lib/engines";
 import { noteHref } from "@/convex/lib/notes";
 import { describeUsage, limitWarning } from "@/convex/lib/usage";
-import { copyText, errorText, timeOf } from "@/lib/format";
+import { copyText, errorText } from "@/lib/format";
 import { visibleInterval } from "@/lib/visible-interval";
 import type { VoiceSend } from "@/lib/voice-steer";
 import { cn } from "@/lib/utils";
