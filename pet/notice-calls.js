@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 
 // A microphone held by dictation (Wispr Flow, Windows voice typing), a game, a recorder or Perry itself is not a call.
 // Like Wispr Flow's meeting detector, the probes report which programs hold the microphone, and only a calling app counts;
@@ -110,7 +110,7 @@ const address = (selector) => {
   bytes.writeUInt32LE(Buffer.from("glob", "latin1").readUInt32BE(0), 4);
   return bytes.toString("base64");
 };
-const MAC = String.raw`function run() {
+export const MAC = String.raw`function run() {
   ObjC.import('Foundation');
   ObjC.import('AppKit');
   ObjC.import('CoreGraphics');
@@ -199,7 +199,17 @@ const MAC = String.raw`function run() {
   return JSON.stringify(out);
 }`;
 
-export function noticeCalls(changed, onFailure) {
+/** Whether a probe answer can still turn into a call without anything changing: a calling app or browser has the microphone. */
+const pending = (result) => Array.isArray(result?.holders)
+  && result.holders.some((holder) => platformOf(Array.isArray(holder) ? holder : [holder]));
+
+/**
+ * Tells `changed` whenever the call the owner is on changes. On macOS 14.2+ the desktop helper (computer/Mac.swift,
+ * `--calls`) says when a process starts or stops using a microphone, and is asked again every 10 s only while a calling
+ * app or browser holds one, or a call is on or just ended; nothing runs otherwise. `helper` resolves to its path; without
+ * one (no helper, an older macOS, or the helper failing), and on Windows, the probe runs every 10 s as before.
+ */
+export function noticeCalls(changed, onFailure, { helper } = {}) {
   if (process.platform !== "win32" && process.platform !== "darwin") return () => {};
   let stopped = false;
   let child = null;
@@ -208,6 +218,31 @@ export function noticeCalls(changed, onFailure) {
   let failed = 0;
   let track = callTracker();
   let degraded = false;
+  /** One probe answer in: the call is told when it changed; returns the parsed answer and the call (none for a failed probe). */
+  const answer = (error, stdout, stderr = "") => {
+    let next;
+    let result;
+    if (!error) {
+      try { result = JSON.parse(stdout.trim()); if (result && typeof result === "object") next = track(result, Date.now()); } catch { /* counted as a failure and reported just below */ }
+    }
+    failed = next ? 0 : failed + 1;
+    if (!next && failed === 1) {
+      const issue = { message: error?.message ?? "The call probe returned invalid JSON.", stdout: stdout.slice(0, 2_000), stderr: stderr.slice(0, 2_000) };
+      console.warn("Meeting detection probe failed:", issue);
+      onFailure?.(issue);
+    }
+    // Before macOS 14.2 there is no process list; the frontmost app counts only while it shows a meeting. Say so once.
+    if (result?.processError && !degraded) {
+      degraded = true;
+      const issue = { message: `CoreAudio process list unavailable: ${result.processError}`, stdout: stdout.slice(0, 2_000), stderr: stderr.slice(0, 2_000) };
+      console.warn("Meeting detection is guessing from the frontmost app:", issue);
+      onFailure?.(issue);
+    }
+    // Do not leave a detected call stuck on after the OS probe stops answering.
+    if (!next && failed >= 3) { next = { active: false }; track = callTracker(); }
+    if (next && JSON.stringify(next) !== previous) { previous = JSON.stringify(next); changed(next); }
+    return { result, call: next };
+  };
   const poll = () => {
     const windows = process.platform === "win32";
     child = execFile(windows ? "powershell.exe" : "osascript", windows
@@ -215,30 +250,55 @@ export function noticeCalls(changed, onFailure) {
       : ["-l", "JavaScript", "-e", MAC], { windowsHide: true, timeout: 8_000, killSignal: "SIGKILL" }, (error, stdout, stderr) => {
       child = null;
       if (stopped) return;
-      let next;
-      let result;
-      if (!error) {
-        try { result = JSON.parse(stdout.trim()); if (result && typeof result === "object") next = track(result, Date.now()); } catch { /* counted as a failure and reported just below */ }
-      }
-      failed = next ? 0 : failed + 1;
-      if (!next && failed === 1) {
-        const issue = { message: error?.message ?? "The call probe returned invalid JSON.", stdout: stdout.slice(0, 2_000), stderr: stderr.slice(0, 2_000) };
-        console.warn("Meeting detection probe failed:", issue);
-        onFailure?.(issue);
-      }
-      // Before macOS 14.2 there is no process list; the frontmost app counts only while it shows a meeting. Say so once.
-      if (result?.processError && !degraded) {
-        degraded = true;
-        const issue = { message: `CoreAudio process list unavailable: ${result.processError}`, stdout: stdout.slice(0, 2_000), stderr: stderr.slice(0, 2_000) };
-        console.warn("Meeting detection is guessing from the frontmost app:", issue);
-        onFailure?.(issue);
-      }
-      // Do not leave a detected call stuck on after the OS probe stops answering.
-      if (!next && failed >= 3) { next = { active: false }; track = callTracker(); }
-      if (next && JSON.stringify(next) !== previous) { previous = JSON.stringify(next); changed(next); }
+      answer(error, stdout, stderr);
       timer = setTimeout(poll, 10_000);
     });
   };
-  poll();
+  /** The helper's answers, one JSON line each; it is asked again ("p") only while a call may still start or end. */
+  const listen = (path) => {
+    const watcher = spawn(path, ["--calls"], { stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
+    child = watcher;
+    let buffered = "";
+    let fellBack = false;
+    const fallBack = (message) => {
+      if (fellBack || stopped) return;
+      fellBack = true;
+      clearTimeout(timer);
+      if (child === watcher) child = null;
+      watcher.kill("SIGKILL");
+      if (message) { console.warn("Meeting detection helper stopped; asking every 10 s instead:", message); onFailure?.({ message }); }
+      poll();
+    };
+    watcher.stdin.on("error", () => { /* it exited: handled below */ });
+    watcher.once("error", (error) => fallBack(error.message));
+    // "close", not "exit": its last line (an "unsupported" answer, say) is read first.
+    watcher.once("close", (code, signal) => fallBack(stopped ? null : `exited (${signal ?? code})`));
+    watcher.stdout.setEncoding("utf8").on("data", (text) => {
+      buffered += text;
+      if (buffered.length > 1_000_000) return fallBack("answer too long");
+      for (let cut = buffered.indexOf("\n"); cut >= 0 && !fellBack; cut = buffered.indexOf("\n")) {
+        const line = buffered.slice(0, cut);
+        buffered = buffered.slice(cut + 1);
+        // An older macOS has no process list to watch: the probe's own fallback guesses from the frontmost app.
+        let parsed = null;
+        try { parsed = JSON.parse(line); } catch { /* answer() counts it as a failure */ }
+        if (parsed?.unsupported) return fallBack(null);
+        // CoreAudio did not answer this once: a failed probe, as osascript failing is; asked again in 10 s.
+        const { result, call } = parsed?.failed ? answer(new Error(`CoreAudio: ${parsed.failed}`), "") : answer(null, line);
+        clearTimeout(timer);
+        timer = null;
+        if (pending(result) || call?.active || failed) timer = setTimeout(() => { timer = null; if (!stopped && !fellBack) watcher.stdin.write("p\n"); }, 10_000);
+      }
+    });
+  };
+  const start = async () => {
+    const path = process.platform === "darwin" && helper ? await helper().catch((error) => {
+      console.warn("Meeting detection helper unavailable; asking every 10 s instead:", error?.message ?? String(error));
+      return null;
+    }) : null;
+    if (stopped) return;
+    if (path) listen(path); else poll();
+  };
+  void start();
   return () => { stopped = true; clearTimeout(timer); child?.kill("SIGKILL"); };
 }
