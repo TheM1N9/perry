@@ -1,0 +1,108 @@
+{
+  "passed": true,
+  "checks": {
+    "saysNotChanged: a diverted write is not reported as an update, and names the page it did NOT change": true,
+    "pageUnchanged: the pinned page keeps its words": true,
+    "oneLineEach: each bullet and paragraph is its own memory line": true,
+    "protectionHolds: every diverted line is from outside, in Imported references": true,
+    "noHeadingsInjected: none of its headings land in Things to remember": true,
+    "appendOneLineEach: a diverted append of three bullets makes three lines": true,
+    "staleRevisionRefused: a stale expectedRevision stops a diverted replace, and nothing is saved": true,
+    "missingRevisionRefused: a diverted replace without expectedRevision is refused, as any replace is": true,
+    "emptySectionDropped: forgetting a section's last line removes its heading": true,
+    "ghostSectionDropped: an empty heading left from before goes with the next line written to the page": true,
+    "ownerSectionsKept: sections with lines stay": true,
+    "journalsMerge: two journal pages for the same day can be merged": true,
+    "otherDaysStayApart: journals of different days still cannot be merged": true,
+    "newLinesReachTheMergedDay: that day's next line goes to the page they were merged into": true,
+    "aboutUnchanged: About me is never written from outside": true,
+    "ownerLineKept: the owner's own line is still there, as the owner's": true
+  },
+  "notes": {
+    "replaced": {
+      "result": {
+        "error": "\"Fixture venture\" was NOT changed: this reply read something from outside, and outside material never rewrites a standing page. Its 4 points were kept instead as unverified reference lines in \"Things to remember\" → Imported references. Do not write them again, and do not tell the owner \"Fixture venture\" was updated as asked: tell them what you would change there, for them to do or confirm.",
+        "diverted": {
+          "notChanged": "Fixture venture",
+          "savedTo": "\"Things to remember\" → Imported references",
+          "lines": 4
+        }
+      },
+      "added": [
+        {
+          "text": "Teams hire fewer juniors.",
+          "section": "Imported references",
+          "origin": "tool"
+        },
+        {
+          "text": "Copilot drafts most boilerplate.",
+          "section": "Imported references",
+          "origin": "tool"
+        },
+        {
+          "text": "A recruiter said budgets moved to tooling.",
+          "section": "Imported references",
+          "origin": "tool"
+        },
+        {
+          "text": "A closing paragraph from the article.",
+          "section": "Imported references",
+          "origin": "tool"
+        }
+      ],
+      "rememberHeadings": [
+        "Preferences",
+        "Imported references"
+      ]
+    },
+    "appended": {
+      "result": {
+        "error": "\"Things to remember\" was NOT rewritten: this reply read something from outside, and outside material never rewrites a standing page. Its 3 points were kept as unverified reference lines in \"Things to remember\" → Imported references. Do not write them again, and do not tell the owner \"Things to remember\" was updated as asked: tell them what you would change there, for them to do or confirm.",
+        "diverted": {
+          "notChanged": "Things to remember",
+          "savedTo": "\"Things to remember\" → Imported references",
+          "lines": 3
+        }
+      },
+      "added": [
+        "Always book aisle seats.",
+        "Always reply within a day.",
+        "Never schedule before 9."
+      ]
+    },
+    "revision": {
+      "stale": {
+        "error": "The note changed since revision 0; it is at revision 1 now. Nothing was saved. Make your change again on the note as it is below, keeping what the owner wrote.",
+        "current": {
+          "id": "hs8w9fexe6b78t2ktz5exj4g25",
+          "title": "Fixture venture",
+          "pinned": true,
+          "revision": 1,
+          "updated": "2026-12-22 13:10",
+          "chars": 36,
+          "link": "/brain/hs8w9fexe6b78t2ktz5exj4g25",
+          "content": "## Plan\n\n- Ship the pilot in March.\n"
+        }
+      },
+      "missing": {
+        "error": "Replacing words needs expectedRevision, the revision read_note gave: read the note first."
+      }
+    },
+    "sections": {
+      "afterForget": [
+        "Preferences",
+        "Imported references"
+      ],
+      "afterWrite": [
+        "Preferences",
+        "Imported references",
+        "Other"
+      ]
+    },
+    "merged": {
+      "proposed": "Applied to Brain (jzedqxq6gdfnwywda62z0ewrb5). You can undo it in Brain."
+    },
+    "tempHomeRemoved": true
+  },
+  "at": "2026-12-22T13:10:50.539Z"
+}
