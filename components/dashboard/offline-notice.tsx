@@ -1,6 +1,5 @@
 "use client";
 
-import { WifiOffIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { useConnection } from "@/client/react";
@@ -12,9 +11,9 @@ import { useUpdateRestarting } from "./update-run";
 const QUIET_MS = 4_000;
 
 /**
- * Perry's server out of reach, said in plain words above a screen: what is shown is what Perry had when the
+ * Perry's server out of reach, said in plain words at the foot of a screen: what is shown is what Perry had when the
  * connection dropped, and it catches up by itself. The chat view says this its own way, so there it shows no
- * banner (`banner={false}`) but still keeps the page.
+ * line (`banner={false}`) but still keeps the page.
  *
  * Keeping the page: a link followed while the server is gone makes Next fall back to loading the whole address,
  * and the browser's own offline page replaces everything Perry had shown. So while offline, a click on one of
@@ -52,16 +51,17 @@ export function OfflineNotice({ banner = true }: { banner?: boolean }) {
 
   if (!offline || !banner) return null;
   // Perry restarting to update is not an outage: say what is happening, and that the page reloads by itself.
+  const line = "sticky bottom-0 z-10 mt-auto flex items-center justify-center gap-2 border-t bg-background/95 px-4 py-2 text-center text-xs text-pretty text-muted-foreground";
   if (updating) return (
-    <div role="status" data-update-restarting className="sticky top-0 z-10 flex items-center gap-2 border-b bg-muted px-4 py-2 text-sm text-foreground">
-      <Spinner aria-hidden className="size-4 shrink-0" />
-      <span><span className="font-medium">Updating Perry…</span> He’ll be back in a few minutes, and this page reloads by itself.</span>
+    <div role="status" data-update-restarting className={line}>
+      <Spinner aria-hidden className="size-3 shrink-0" />
+      <span><span className="font-medium text-foreground">Updating Perry…</span> He’ll be back in a few minutes, and this page reloads by itself.</span>
     </div>
   );
   return (
-    <div role="status" data-offline-notice className="sticky top-0 z-10 flex items-center gap-2 border-b bg-warning-soft px-4 py-2 text-sm text-warning">
-      <WifiOffIcon aria-hidden className="size-4 shrink-0" />
-      <span>Offline — showing what Perry had at {timeOf(since)}. It catches up when Perry is back.</span>
+    <div role="status" data-offline-notice className={line}>
+      <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warning" />
+      <span><span className="font-medium text-foreground">Offline.</span> Showing what Perry had at {timeOf(since)}. It catches up when Perry is back.</span>
     </div>
   );
 }

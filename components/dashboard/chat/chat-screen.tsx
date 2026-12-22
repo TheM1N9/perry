@@ -14,7 +14,6 @@ import {
   SquarePenIcon, Trash2Icon,
 } from "lucide-react";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
-import { flushSync } from "react-dom";
 import { toast } from "sonner";
 import { useAction, useConnection, useMutation, useOptionalQuery, usePaginatedQuery, useQuery, useConvex } from "@/client/react";
 import { BackendError, WriteOutcomeUnknownError } from "@/client/backend";
@@ -36,7 +35,6 @@ import { visibleInterval } from "@/lib/visible-interval";
 import type { VoiceSend } from "@/lib/voice-steer";
 import { cn } from "@/lib/utils";
 import { ACTIVE_CHAT, useSession } from "@/lib/session";
-import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
@@ -56,6 +54,7 @@ import { PlanChecklist } from "./plan";
 import { PAUSED_TOAST, usePause } from "../pause";
 import { AttachmentList, type Attachment } from "./attachments";
 import { ComposerStatus } from "./composer-status";
+import { NewsLine } from "../news";
 import { ComposerDraft, type ComposerHandle, type DraftHandle, Composer, ComposerNote, MAX_BYTES, MAX_FILES, levelName, type Suggestion } from "./composer";
 import { InteractiveAnswer } from "./interactive-answer";
 import { ChatFiles } from "./markdown";
@@ -318,7 +317,6 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
   const lastPicks = useQuery(api.dashboard.getLastPicks, { key: dashboardKey });
   const defaultEngine = useQuery(api.dashboard.getDefaultEngine, { key: dashboardKey });
   // The heads-up about the engine's limit the owner closed, until it changes.
-  const [limitSeen, setLimitSeen] = useState("");
   // The note about Perry moving the chat to another engine the owner closed, by when it moved.
   const [movedSeen, setMovedSeen] = useState(0);
   const setChatModel = useMutation(api.dashboard.setChatModel).withOptimisticUpdate((store, args) => {
@@ -690,7 +688,6 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
   // The chat's engine near or at its plan's limit, said before a reply fails for it.
   const engineUsage = planLimits?.engines.find((item) => item.kind === engine)?.usage;
   const limit = chat?.contact || !engine ? null : limitWarning(engine, engineUsage, now);
-  const limitMark = limit ? `${engine}:${limit.level}:${limit.title}` : "";
   const fail = (cause: unknown) => setError(errorText(cause));
   const computers = computerOptions?.computers ?? [];
   const usableComputers = computers.filter((item) => item.online && item.engines.length);
@@ -1299,11 +1296,6 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
         <div className={cn("mx-auto flex w-full max-w-3xl flex-col px-4 sm:px-6", selectedId && "min-h-full")}>
           {detailsUnavailable && <p className="mt-4 text-sm text-muted-foreground" role="status">Some chat details are temporarily unavailable.</p>}
           {selectedId && summary && <SettledNotice chat={summary} />}
-          {selectedId && here.length > 0 && <Alert variant="quiet" className="mt-4" role="status">
-            <AlertTitle>{here.length} {here.length === 1 ? "action needs" : "actions need"} your review</AlertTitle>
-            <AlertDescription>Check the requested changes before allowing them.</AlertDescription>
-            <AlertAction><Button size="sm" variant="outline" nativeButton={false} render={<a href={`#approval-${here[0].id}`} onClick={() => { if (belowRows) flushSync(jumpToEnd); }} />}>Review</Button></AlertAction>
-          </Alert>}
           {!selectedId ? shownPending.length > 0 ? (
             <div className="flex flex-col gap-4 py-6">
               {shownPending.filter(item => !item.queued || item.failed).map(item => <PendingRow key={item.requestId} text={item.text} attachments={item.attachments} skills={skillNames} delivery={item.delivery}
@@ -1315,6 +1307,7 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
             <div className="flex flex-col items-center gap-2 py-6 text-center">
               <p className="text-sm text-muted-foreground">{greeting(status?.displayName)}</p>
               <h2 className="text-2xl font-semibold tracking-tight text-balance">{project ? `What should we work on in ${project.name}?` : first ? "What’s first?" : "What would you like to get done?"}</h2>
+              {!project && !first && <NewsLine />}
             </div>
           ) : (
             <ChatFiles.Provider value={chatFiles ?? NO_FILES}>
@@ -1406,7 +1399,7 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
           <div className="pointer-events-none absolute inset-x-0 -top-12 flex justify-center">
             <Button variant="outline" size="sm" className="pointer-events-auto rounded-full bg-background shadow-md" onClick={jumpToEnd}>
               {/* It names what goes on below: "Jump to latest · Working". The queue is on the composer, in sight already. */}
-              <ArrowDownIcon />{["Jump to latest", replying ? "Working" : ""].filter(Boolean).join(" · ")}
+              <ArrowDownIcon />{["Jump to latest", here.length ? "Needs your review" : replying ? "Working" : ""].filter(Boolean).join(" · ")}
             </Button>
           </div>
         )}
@@ -1420,7 +1413,7 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
             <Link href={`/chat/${parent.id}`} className="inline-flex min-h-11 touch-manipulation items-center gap-1.5 rounded-md px-2 font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"><ArrowUpLeftIcon className="size-4" />Open parent</Link>
           </div>
           {/* No box here, but a stalled agent has the same causes. */}
-          <ComposerStatus assistant={assistant} offline={offline !== null} chooseEngine={false} connections={false} />
+          <ComposerStatus assistant={assistant} offline={offline} updating={updating} chooseEngine={false} connections={false} />
           </> : <ComposerDraft ref={draftControl} refreshSkills={refreshSkills} storageKey={`perry.prompt.${paramId ?? (inProject ? `project.${inProject}` : "new")}`}>{({ draft, setDraft, citations, setCitations, before, setBefore }) => {
             // Slash commands: past a command's name, the suggestions are its choices.
             const typedModel = parseModelCommand(draft);
@@ -1486,7 +1479,7 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
                 </p>
               </div>
             </div>
-            <ComposerStatus assistant={assistant} offline={offline !== null} chooseEngine={false} connections={false} />
+            <ComposerStatus assistant={assistant} offline={offline} updating={updating} chooseEngine={false} connections={false} />
           </>) : (<>
           <Composer
             ref={composer}
@@ -1542,19 +1535,11 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
                   {chat.moved.to ? `It goes back to ${ENGINE_LABELS[chat.moved.from]} once that has room.` : `Pick a ${ENGINE_LABELS[chat.moved.from]} model to move it back.`}
                 </ComposerNote>
               )}
-              {offline !== null && updating && <ComposerNote tone="warning"><span data-update-restarting><span className="font-medium">Updating {assistant}…</span> This page reloads by itself when {assistant} is back. Messages you send now go then.</span></ComposerNote>}
-              {offline !== null && !updating && <ComposerNote tone="warning"><span data-offline><span className="font-medium">Offline.</span> Showing what {assistant} had at {timeOf(offline)}. Messages you send now go when {assistant} is back.</span></ComposerNote>}
-              {limit && limitSeen !== limitMark && (
-                <ComposerNote tone={limit.level === "out" ? "error" : "warning"} onDismiss={() => setLimitSeen(limitMark)}>
-                  <span className="font-medium">{limit.title}.</span> {limit.detail}{" "}
-                  <Link href="/settings/engines?find=Engines" className="link">See usage</Link>
-                </ComposerNote>
-              )}
               {/* Last, so the queued messages sit on the box they were typed in. Keyed per chat: its "show all" and drag reset. */}
               {selectedId && <UpNext key={selectedId} items={upNext} editing={queueEdit?.id ?? null} onEdit={startQueueEdit} onCancelEdit={endQueueEdit} />}
             </>}
           />
-          <ComposerStatus assistant={assistant} offline={offline !== null} chooseEngine={noEngine} connections={!embed} keepHint={Boolean(app)}>
+          <ComposerStatus assistant={assistant} offline={offline} updating={updating} limit={limit} chooseEngine={noEngine} connections={!embed} keepHint={Boolean(app)}>
             {!live && <p className="mt-2 text-center text-xs text-muted-foreground">
               {app
                 ? <>Your {app} chat. What you write here, and {assistant}&apos;s reply, also go to {app}.</>
