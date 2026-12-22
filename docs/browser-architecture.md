@@ -52,7 +52,7 @@ auto-attaches to every tab, popup, frame and worker, paused before it runs, and
 restores them with `Network.setUserAgentOverride`.
 
 Chrome reports its user agent and client hints only once running, so they are
-saved in `PERRY_HOME/browser/user-agent.json` with the browser version. The
+saved in `PERRY_HOME/browser/user-agent.json` with the browser executable and version. The
 first start ever runs Chrome twice (once to learn them). After a browser update,
 the first start runs it three times: the saved version no longer matches, so it
 starts once without them, learns, and starts again. A browser that does not
