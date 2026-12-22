@@ -124,6 +124,7 @@ export class SyncEngine implements SyncControl {
   private roleState: { primary?: string; takeover: boolean; devices: Array<{ device: string; seenAt: number; removedAt?: number; home: string }> } = { takeover: true, devices: [] };
   private stopped = false;
   private timers: Array<ReturnType<typeof setInterval>> = [];
+  private roleTimer: ReturnType<typeof setInterval> | null = null;
   private localPetId: string | null = null;
   private schemaHash: string;
   private noticeText: string | null = null;
@@ -174,7 +175,7 @@ export class SyncEngine implements SyncControl {
     if (this.runtime.sync.enabled && !await this.prepareHere(false)) await this.removedHere("Another of your computers removed this one from sync.");
     await this.evaluateRole();
     if (this.stopped) return;
-    this.timers.push(setInterval(() => void this.evaluateRole(), ROLE_MS));
+    this.keepRoleTimer();
     this.timers.push(setInterval(() => void this.heartbeat(), HEARTBEAT_MS));
     for (const peer of this.peers.values()) if (peer.dials) this.dial(peer);
   }
@@ -184,6 +185,7 @@ export class SyncEngine implements SyncControl {
     this.shutdown.abort();
     for (const timer of this.timers) clearInterval(timer);
     this.timers = [];
+    this.keepRoleTimer();
     if (this.nudgeTimer) clearTimeout(this.nudgeTimer);
     if (this.settleTimer) clearTimeout(this.settleTimer);
     this.runtime.events.off("change", this.onChange);
@@ -267,7 +269,18 @@ export class SyncEngine implements SyncControl {
     return { acting: this.actingDevice, me: this.device, settled: !this.acting || this.isPrimary() };
   }
 
+  /**
+   * Who is main is asked again every ROLE_MS only while this computer syncs; on its own it always is, so nothing wakes.
+   * Called wherever sync may have been turned on or off.
+   */
+  private keepRoleTimer() {
+    const wanted = !this.stopped && this.runtime.sync.enabled;
+    if (wanted && !this.roleTimer) this.roleTimer = setInterval(() => void this.evaluateRole(), ROLE_MS);
+    else if (!wanted && this.roleTimer) { clearInterval(this.roleTimer); this.roleTimer = null; }
+  }
+
   private async evaluateRole() {
+    this.keepRoleTimer();
     if (this.stopped) return;
     if (!this.runtime.sync.enabled) { this.setActing(true, this.device); return; }
     try {
@@ -326,6 +339,7 @@ export class SyncEngine implements SyncControl {
   /** Turn sync on here, as the computer a group starts from. */
   private async startGroup() {
     if (!this.runtime.sync.enabled) await this.runtime.enableSync();
+    this.keepRoleTimer();
     await this.prepareHere(true);
   }
 
@@ -629,6 +643,7 @@ export class SyncEngine implements SyncControl {
         throw error;
       }
       commitCredentialKey(HOME);
+      this.keepRoleTimer();
       rmSync(JOIN_RECORD, { force: true });
       await this.runtime.exclusive(() => { this.loadPeers(); this.noticeText = null; });
       // Behind until caught up: whatever it did as main stops now, before the group's data arrives.

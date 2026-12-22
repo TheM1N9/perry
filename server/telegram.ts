@@ -40,13 +40,21 @@ export function pollTelegram(runtime: Runtime): () => void {
     let botId: string | null = null;
     let quietSince = 0;
     while (!stop.signal.aborted) {
+      // Armed before the read, so a token saved meanwhile still ends the wait.
+      const read = new AbortController();
+      const onStop = () => read.abort();
+      stop.signal.addEventListener("abort", onStop, { once: true });
+      const saved = runtime.whenChanged(["secrets"], 60_000, read.signal).finally(() => stop.signal.removeEventListener("abort", onStop));
       const token = await runtime.runQuery("secrets:get", { name: "TELEGRAM_BOT_TOKEN" }, { internal: true })
-        .then((result) => result.value as string | null, () => null);
+        .then((result) => result.value as string | null, () => undefined);
+      // The read failed: no answer, asked again shortly.
+      if (token === undefined) { read.abort(); await sleep(15_000, stop.signal); continue; }
       if (!token) {
-        // No bot; Perry is used from the dashboard. A token saved in Settings → Telegram is picked up here.
-        await sleep(15_000, stop.signal);
+        // No bot; Perry is used from the dashboard. A token saved in Settings → Telegram is picked up here, as it is saved.
+        await saved;
         continue;
       }
+      read.abort();
       try {
         // A bot set up for Convex had a webhook, and getUpdates refuses to run while one is set.
         if (cleared !== token) {

@@ -158,3 +158,119 @@ microphone is opened; its own microphone is the fake one, `PERRY_PET_FAKE_MIC`).
   owner's activity on this Mac, where the throwaway pet's window sits on their screen) and the pet woke and animated,
   as it does for the owner, for the rest of the window. That is the pet working, not idle drawing, so nothing is changed
   there; it is not counted as an effect of this branch either.
+
+## `attribute.ts` and `count.cjs`: what runs in next-server while idle
+
+```sh
+pnpm build
+bun artifacts/idle-energy/attribute.ts <out.json> [--runner] [--load notify|run] [--settle-s 90] [--idle-s 60]
+```
+
+A production Perry on a temp `PERRY_HOME` and port with `count.cjs` loaded into next-server (`NODE_OPTIONS=--require`)
+and a change stream held open. After `--settle-s`, a window of `--idle-s`: the process's CPU (`ps`, mean and per 10 s),
+and from inside it the backend calls by name with their CPU, the change events by table, and the timers that fired by
+where they were set. `--runner` adds the real runner. `--load` then gives 50 chats a worker's completion each, as #763's
+end-to-end run did (`notify`: `perry notify`, which every Perry has; `run`: supervised `perry worker run` workers, waited
+on until all are delivered and no sweep is scheduled), and measures a window right after and one two minutes later.
+
+Ways it could fail (written before the runs):
+- The counting changes what it counts: wrapping timers and calls costs CPU. Compare windows of one tool, never its CPU
+  with `run.ts`'s.
+- A call's CPU is approximate: anything else running before it settles counts too. At rest that is little.
+- Timers set before the preload (none: it loads before Next) or with `setImmediate` are not counted; promise timers
+  (`node:timers/promises`) are counted when set, not when they fire, and are not timed.
+- 10 s samples from `ps` have 10 ms resolution: 0.1% is one tick.
+- A window that catches a one-minute cron or not differs by its cost: compare means over the same length.
+- The load's own tail (turns being admitted, supervisors exiting) lands in the window right after it: hence the second.
+
+## Server idle, 2026-12-22 (#736, #763)
+
+### What ran while idle (`origin/qa` 6977d062, server + runner + one change stream, 120 s window)
+
+next-server used 274 ms of CPU in 120 s (0.23% of a core) for 206 backend calls. Most of it was not the calls themselves
+but the HTTP requests behind them:
+
+| what | how often | why |
+|---|---|---|
+| The runner's subscribed queries re-asked over HTTP | 16 queries every 30 s | Its check-in writes `lastSeenAt` on its `runners` row, and every one of its queries reads that table to authenticate (`authenticate`, by token) |
+| `whatsapp:link` | every 3 s (40 in 120 s) | WhatsApp not linked: the loop asked again every 3 s; its inbound loop also woke every 500 ms (every 250 ms while linked, with a mutation each time) |
+| `secrets:get` | every 15 s | Telegram with no bot token asked again every 15 s |
+| the sync engine's role timer | every 2 s | Asks who is main even with sync off, where the answer is always "this computer" |
+| crons (`recovery:sweep`, `jobs:tick`, `updates:tick`, …) | 9 a minute | Each 0.2-3 ms; left as they are |
+
+### What changed
+
+- A read of a runner by its token depends on a narrower scope (`runners:by-token`, `lib/notes-read-dependencies.ts`)
+  that a write changing only `lastSeenAt` does not touch. Every other read of `runners` (who is online, the Computers
+  screen) still wakes on each check-in. A revocation, a new token or any other field still wakes the runner's queries.
+- `runtime.whenChanged(tables, ms, signal)`: one listener on the change events for every waiter. WhatsApp waits on
+  `whatsappLink` (unlinked, and for an unlink while connected) and `whatsappInbox` (new messages; a message held back
+  is retried when its lease ends), Telegram on `secrets`, each looking again after 60 s at most.
+- The sync engine's 2 s role timer runs only while sync is on.
+
+After (same 120 s window): 84 ms of CPU for 102 calls; the runner's queries are no longer re-asked, `whatsapp:link` 2,
+no 2 s timer. What is left is the crons and the runner's own 30 s heartbeat (check-in, turn recovery, limits).
+
+### Before / after (`run.ts`, server + runner, no pet, 150 s settle, 60 s idle, alternated)
+
+`origin/qa` 259401b8 built in a second worktree against this branch. `results/server-{before,after}-N.json`.
+
+| pair | run | load (1 min) | server CPU % mean / p50 / p99 / max | runner CPU % mean / p99 / max | next-server MB | runner MB | change events / min | next-server wakeups/s |
+|---|---|---|---|---|---|---|---|---|
+| 1 | before | 3.1→2.9 | 0.20 / 0 / 7 / 7 | 0.07 / 1 / 1 | 97 | 51 | 2 (runners) | 0.95 |
+| 1 | after | 2.5→3.3 | **0.03** / 0 / 1 / 1 | 0.05 / 1 / 1 | 98 | 48 | 2 (runners) | 0.05 |
+| 2 | before | 3.1→8.2 | 0.22 / 0 / 7.3 / 7.3 | 0.07 / 1 / 1 | 91 | 48 | 2 | 0 |
+| 2 | after | 4.3→4.6 | **0.07** / 0 / 1 / 1 | 0.07 / 2 / 2 | 87 | 48 | 2 | 0 |
+| 3 | before | 3.9→4.7 | 0.27 / 0 / 8.9 / 8.9 | 0.08 / 1 / 1 | 84 | 48 | 2 | 0.48 |
+| 3 | after | 4.7→9.6 | **0.08** / 0 / 1.9 / 1.9 | 0.08 / 2 / 2 | 96 | 48 | 2 | 0 |
+
+The server is under the 0.2% target in every pair (0.03-0.08%, from 0.20-0.27%), and its per-second tail falls from
+7-9% to 1-2%: the burst was the 16 re-asked queries landing in the same second. Memory is unchanged. `top`'s IDLEW is
+often 0 for both in a 60 s window, so wakeups are better read from `attribute.ts`'s timer counts.
+
+### #763 and idle CPU
+
+#763 reported the server tree at 0.07-0.10% of a core idle before its 50-worker load and 0.40-0.47% after, on Linux,
+over 30 s windows. Measured here with and without it, the same load on both (server only as #763's run was, 60 s
+windows; `results/763-*.json`). These were taken with the draft of `attribute.ts`: the same windows, load and counts,
+but its result names its windows `before`/`after`/`after+3min` (the supervised run: `before`/`right-after-30s`/
+`then-60s`/`after+2min`), lists each call twice (`call …` and `runMutation …`), holds each call's CPU in milliseconds
+under `calls` and their counts under `callCounts`, and has no `timers`.
+
+| build | load | before the load | right after | 2 min later | change events in the windows |
+|---|---|---|---|---|---|
+| cba39f51, the commit before #763 | 50 × `perry notify` | 0.083% | 0.066% | 0.066% | none |
+| 7d1f8819, #763 merged | 50 × `perry notify` | 0.099% | 0.116% | 0.066% | none |
+| 7d1f8819, #763 merged | 50 × supervised `perry worker run`, measured as #763 did, once all were delivered and no sweep was scheduled | 0.083% | 0.065% (30 s), then 0.132% (60 s, one `updates:tick` of 13 ms in it) | 0.083% | none |
+| this branch | 50 × `perry notify` | 0.00% | 0.017% | 0.033% | none |
+
+With and without #763 the idle server is the same within the noise (the windows differ by up to 0.05 points, the 0.132%
+one only by catching `updates:tick`), and no #763 code runs while idle: there are no change events at all,
+`workers:sweep` is not scheduled, and every call counted on both builds is a cron or loop that predates #763 (no
+`workers:` function is among them; which crons a window catches varies, e.g. `wake:*` once).
+The 0.40-0.47% was not reproduced. It came from a single 30 s window per side on Linux, whose `/proc` ticks are 10 ms
+(0.1% of 30 s is 3 ticks), the second taken right after the load, with a headless dashboard open in both; whatever it was, it was not idle
+work that #763 added. This branch's fixes take the server below #763's own "before" anyway.
+
+### The worker supervisor's memory (#763)
+
+Measured on this Mac (`ps` RSS and `footprint`, the physical memory macOS charges; 3 supervisors each, `sleep 90` as the
+worker, a local stand-in for Perry taking the heartbeats), after the first heartbeat and after the second:
+
+| runtime | RSS MB | footprint MB |
+|---|---|---|
+| Bun, as a checkout runs it (today) | 21.2 | 6.4 |
+| Bun `--smol` | 18.6 | 6.4 |
+| Bun, `node:http` instead of `fetch` | 26.4 | 9.5 |
+| Node 26 | 44.9 | 33 |
+| Node 26, `--max-semi-space-size=1 --max-old-space-size=16` | 60.1 | 41.7 |
+| Electron's Node, as an installed release runs it | 79.4 | 28 |
+| Electron's Node, `node:http` instead of `fetch` | 85.6 | 27 |
+| Electron's Node, `--v8-pool-size=1` (with or without `--max-semi-space-size=1`) | 79.5 | 28 |
+
+#763's 33.5 MB was Linux RSS under Bun, which counts the runtime's shared, file-backed pages in every process; what each
+supervisor costs on a Mac is its footprint, 6.4 MB under Bun. Nothing measured lowers it soundly: `--smol` trims RSS by
+2.6 MB and footprint by nothing, `node:http` costs more than `fetch` under Bun, and with `--jitless` (Node, small heap)
+or `--lite-mode` (Electron) the supervisor exited before its first heartbeat. An installed release runs the supervisor on Electron's Node, 28 MB each, which is the
+runtime's own floor. Lowering that means one supervisor per computer for all workers, or a native one; that is a change
+to how workers are run, left to a follow-up (it is #763's own suggestion).
