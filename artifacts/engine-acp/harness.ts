@@ -43,6 +43,8 @@ export async function perry(options: {
   /** Where the server listens; unset, Next's default (every address). */
   host?: string;
 }) {
+  // The runner is started with this process's own runtime, and a checkout's runs on Bun (package.json, "runner").
+  if (!process.versions.bun) throw new Error("Run this check with Bun (https://bun.sh): bun artifacts/<check>/run.ts. Perry's runner, which it starts from this checkout, runs on Bun.");
   mkdirSync(options.outDir, { recursive: true });
   const PORT = await freePort();
   const BASE = `http://127.0.0.1:${PORT}`;
