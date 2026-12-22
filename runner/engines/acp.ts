@@ -5,12 +5,13 @@ import { tmpdir } from "node:os";
 import { readFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { Writable, type Readable } from "node:stream";
+// The unstable build of the same v1 protocol: only it has a reply's token usage (PromptResponse.usage).
 import {
   client, ndJsonStream, PROTOCOL_VERSION,
   type ClientConnection, type ClientContext, type ContentBlock, type InitializeResponse, type McpServer, type PermissionOption,
   type PromptResponse, type RequestPermissionRequest, type RequestPermissionResponse, type SessionConfigOption,
   type SessionModeState, type SessionNotification, type SessionUpdate, type ToolCall,
-} from "@agentclientprotocol/sdk";
+} from "@agentclientprotocol/sdk/unstable";
 import {
   type Access, type Engine, type EngineAttachment, type EngineCapabilities, type EngineItem, type EngineKind, type EngineModel,
   type EngineRequest, type EngineStatus, type ItemStatus, type ItemType, type LoginFlow, type PerryTools, type QuickTurn, type RequestOption,
@@ -312,7 +313,7 @@ function contentText(call: ToolCall): string | undefined {
       const old = content.oldText ? content.oldText.split("\n").map((line) => `-${line}`).join("\n") + "\n" : "";
       return `--- ${content.path}\n+++ ${content.path}\n${old}${content.newText.split("\n").map((line) => `+${line}`).join("\n")}`;
     }
-    return `[terminal ${content.terminalId}]`;
+    return content.type === "terminal" ? `[terminal ${content.terminalId}]` : `[session ${content.sessionId}]`;
   }).filter(Boolean);
   return parts.length ? parts.join("\n") : undefined;
 }
@@ -455,7 +456,8 @@ export abstract class AcpEngine implements Engine {
       this.warn(`${this.label} sent a message of ${Math.round(bytes / 1048576)} MB; it was skipped.`),
       (line) => { state.stderr = `${state.stderr}
 ${line}`.slice(-4000); this.onText(line); });
-    const stream = ndJsonStream(Writable.toWeb(child.stdin) as WritableStream<Uint8Array>, lines);
+    // The SDK's own cap (32 MB) ends the connection. cappedLines has already dropped just the lines too long, so it never applies.
+    const stream = ndJsonStream(Writable.toWeb(child.stdin) as WritableStream<Uint8Array>, lines, { maxMessageBytes: this.options.maxLineBytes + 1024 });
     const sessions = new Map<string, Session>();
     // Params pass through as sent: an agent a version ahead may add fields the SDK's schema does not know.
     const connection = client({ name: "perry" })

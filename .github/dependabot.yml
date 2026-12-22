@@ -14,6 +14,8 @@ updates:
     groups:
       minor-and-patch:
         update-types: [minor, patch]
+        # Before 1.0, a minor release breaks things: 0.34 made the retries and timeout convex/composio.ts sets read-only.
+        exclude-patterns: ['@composio/core']
 
   - package-ecosystem: github-actions
     directory: /
