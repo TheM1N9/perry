@@ -163,7 +163,9 @@ export function Composer({
   }, [typingInVoice]);
   const shown = dismissed || voiceOnly ? [] : suggestions;
   const index = Math.min(highlight, Math.max(0, shown.length - 1));
-  const empty = !draft.trim() && citations.length === 0 && files.length === 0 && !editing?.attachments.some((file) => !file.removed);
+  /** What is being said, shown dimmed at the caret until it settles. */
+  const saying = dictation.speech.interim;
+  const empty = !draft.trim() && !saying && citations.length === 0 && files.length === 0 && !editing?.attachments.some((file) => !file.removed);
   const stopping = waiting && empty && onStop;
   const [dismissedRun, setDismissedRun] = useState<string>();
   const hint = !draft && empty && !busy && !waiting && !editing && !editingQueued && !dictation.listening && !dictation.speech.writing
@@ -173,6 +175,24 @@ export function Composer({
     setDismissedRun(hint.runId);
     editor.current?.replaceAroundCaret(0, 0, hint.text);
   }
+
+  // Sent while words are still coming: they settle first (a tenth of a second), then all of it goes. Each send reads the
+  // draft of its own render, so it is called from an effect of the render that has the last words.
+  const sends = useRef({ onSubmit, onQueue, scope });
+  sends.current = { onSubmit, onQueue, scope };
+  const settling = useRef(false);
+  const [settledFor, setSettledFor] = useState<{ which: "onSubmit" | "onQueue"; scope: typeof scope } | null>(null);
+  useEffect(() => {
+    if (!settledFor) return;
+    setSettledFor(null);
+    if (sends.current.scope === settledFor.scope) sends.current[settledFor.which]?.();
+  }, [settledFor]);
+  const send = (which: "onSubmit" | "onQueue") => {
+    if (!dictation.speech.streaming) { sends.current[which]?.(); return; }
+    if (settling.current) return;
+    settling.current = true;
+    void dictation.speech.settled().then((all) => { if (all) setSettledFor({ which, scope }); }).finally(() => { settling.current = false; });
+  };
 
   /** Keys the box gives the composer first; true when one was taken. Enter that is not taken sends (prompt-editor.tsx). */
   function onKey(event: KeyboardEvent) {
@@ -249,10 +269,11 @@ export function Composer({
           value={draft}
           onChange={onDraftChange}
           onCaret={onCaret}
-          onSubmit={onSubmit}
+          onSubmit={() => send("onSubmit")}
+          ghost={saying}
           onKeyDown={onKey}
           onFiles={(pasted) => { if (!editingQueued) onAddFiles(pasted); return true; }}
-          placeholder={hint ? "" : editingQueued ? "Edit the queued message" : waiting ? "Add to the reply, or stop it" : `Message ${assistant}`}
+          placeholder={hint || saying ? "" : editingQueued ? "Edit the queued message" : waiting ? "Add to the reply, or stop it" : `Message ${assistant}`}
           attributes={{ id: editing ? "edit-composer" : "composer", role: "combobox", "aria-autocomplete": "list" }}
           aria={{
             "aria-label": editing ? "Edit your message" : editingQueued ? "Edit the queued message" : `Message ${assistant}`,
@@ -286,15 +307,15 @@ export function Composer({
           {uploading && <span className="nums mr-1 flex items-center gap-1.5 text-xs text-muted-foreground" role="status"><Spinner className="size-3" />Uploading {uploading.index} of {uploading.total}</span>}
           {!editing && !editingQueued && waiting && !empty && <>
             {onStop && <Hint label="Stop the reply" keys="Esc"><Button type="button" size="icon" variant="secondary" className="size-9 shrink-0 rounded-full" aria-label="Stop the reply" onClick={onStop}><SquareIcon className="size-3.5 fill-current" /></Button></Hint>}
-            {onQueue && <Hint label="Send after this reply finishes"><Button type="button" size="sm" variant="secondary" className="shrink-0 rounded-full" aria-label="Queue message after the reply" onClick={onQueue} disabled={busy || Boolean(uploading)}>Queue</Button></Hint>}
+            {onQueue && <Hint label="Send after this reply finishes"><Button type="button" size="sm" variant="secondary" className="shrink-0 rounded-full" aria-label="Queue message after the reply" onClick={() => send("onQueue")} disabled={busy || Boolean(uploading)}>Queue</Button></Hint>}
           </>}
           {editing ? <>
             <Button type="button" variant="ghost" size="sm" onClick={editing.onCancel} disabled={busy || Boolean(uploading)}>Cancel</Button>
-            <Button type="button" size="sm" onClick={onSubmit} disabled={empty || busy || waiting || Boolean(uploading)}>Save and resend</Button>
+            <Button type="button" size="sm" onClick={() => send("onSubmit")} disabled={empty || busy || waiting || Boolean(uploading)}>Save and resend</Button>
           </> : editingQueued ? <>
             {/* Its files stay with it; only the words change. */}
             <Button type="button" variant="ghost" size="sm" className="rounded-full" onClick={editingQueued.onCancel} disabled={busy}>Cancel</Button>
-            <Button type="button" size="sm" className="rounded-full" aria-label="Save the queued message" onClick={onSubmit} disabled={busy}>Save</Button>
+            <Button type="button" size="sm" className="rounded-full" aria-label="Save the queued message" onClick={() => send("onSubmit")} disabled={busy}>Save</Button>
           </> : stopping ? (
             <Hint label="Stop the reply" keys="Esc">
               <Button type="button" size="icon" className="size-9 rounded-full" aria-label="Stop the reply" onClick={onStop}>
@@ -305,7 +326,7 @@ export function Composer({
             // Nothing to send yet: a quiet grey circle, not a greyed-out teal one.
             <Hint label={waiting ? "Add to the reply" : "Send"} keys="Enter">
               <Button type="button" size="icon" variant={empty ? "secondary" : "default"} className={cn("size-9 rounded-full", empty && "text-muted-foreground disabled:opacity-100")} aria-label={waiting ? "Send into the reply" : "Send message"}
-                onClick={onSubmit} disabled={empty || busy || Boolean(uploading)}>
+                onClick={() => send("onSubmit")} disabled={empty || busy || Boolean(uploading)}>
                 {uploading ? <Spinner /> : <ArrowUpIcon className="size-[18px]" />}
               </Button>
             </Hint>

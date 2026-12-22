@@ -6,13 +6,13 @@ import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { Spinner } from "@/components/ui/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { useLiveSpeech } from "@/components/notes/live-speech";
+import { between, useLiveSpeech } from "@/components/notes/live-speech";
 import { cn } from "@/lib/utils";
 import type { PromptHandle } from "./prompt-editor";
 
 /**
  * Dictation in the composer: Riff's (components/notes/live-speech.ts, Perry's own Whisper), written at the caret
- * instead of into a document. The hook closes the microphone, its meter and the recorder on unmount and when the
+ * instead of into a document, and shown there dimmed while they are being said where words come live. The hook closes the microphone, its meter and the recorder on unmount and when the
  * page is hidden. `halt` ends it for a send, and `forget` for another chat: both drop what was still being written down
  * (live-speech.ts, abandon), so words said for one message never land in the next.
  */
@@ -22,13 +22,16 @@ export function useDictation(editor: RefObject<PromptHandle | null>, touched: Re
     const box = editor.current;
     if (!box) return;
     const { before } = box.around();
-    box.replaceAroundCaret(0, 0, `${before && !/\s$/.test(before) ? " " : ""}${text}`);
+    box.replaceAroundCaret(0, 0, `${between(before, text)}${text}`);
   }, meter);
   const listening = speech.phase === "starting" || speech.phase === "listening";
   const toggle = () => {
     if (listening) { speech.stop(); return; }
     // A draft that was never clicked into takes the words at its end, not at the start of the box.
     if (!touched.current) editor.current?.focus("end");
+    // Back to the box from the button, so Enter sends what was said rather than pressing the button again. Not by touch,
+    // where that would bring the keyboard up.
+    else if (window.matchMedia("(pointer: fine)").matches) editor.current?.focus();
     void speech.start();
   };
   /** The message was sent: the microphone closes with it, what failed to be written down stays for Try again. */

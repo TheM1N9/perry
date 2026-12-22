@@ -9,6 +9,7 @@ import { transcribeWhatsAppVoice } from "../server/whatsapp-voice";
 import { diarizePiece, type PieceSpeakers, type Turn } from "../server/meeting-piece";
 import { withSpeakers } from "./lib/meetings";
 import { downloadModel, modelState, transcribePiece, type DictationModel, type DictationOptions } from "../server/dictation";
+import { hear, installLive, liveState, writeDown, type Heard } from "../server/live-dictation";
 import { assertDashboardKey } from "./lib/auth";
 import { ArgumentError } from "../server/validate";
 
@@ -241,44 +242,93 @@ export const transcribe = action({
  * Transcription settings name, run on this computer whatever those settings send
  * meetings to, in the language they name.
  */
-async function dictationOptions(ctx: ActionCtx): Promise<DictationOptions & { label: string }> {
+async function dictationOptions(ctx: ActionCtx, spoken?: string): Promise<DictationOptions & { label: string; locale: string | null }> {
   const settings = (await ctx.runQuery(internal.installation.get, {}))?.meetingSpeech;
   const size = settings?.model ?? "small";
-  return { model: process.env.PERRY_VOICE_MODEL ?? `onnx-community/whisper-${size}`, language: settings?.language ?? "en", label: size === "small" ? "about 240 MB" : "about 1 GB" };
+  // Live dictation needs to know the language. Its country is the browser's, when that speaks the same one ("en-IN").
+  const language = settings?.language ?? "en";
+  const locale = language === "auto" ? null : spoken && /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/.test(spoken) && spoken.split("-")[0] === language ? spoken : language;
+  return { locale, model: process.env.PERRY_VOICE_MODEL ?? `onnx-community/whisper-${size}`, language: settings?.language ?? "en", label: size === "small" ? "about 240 MB" : "about 1 GB" };
 }
 
-/** Whether dictation can start: the model is here, downloading, or missing. `warm` loads it ahead of the first words. */
+/** The owner's words, for the speech model to listen for. */
+const spelled = (vocabulary: string) => vocabulary.split(", ").map((word) => word.trim()).filter(Boolean);
+
+/**
+ * Whether dictation can start: the model is here, downloading, or missing. `live`: words come as they are said
+ * (server/live-dictation.ts). `warm` loads Whisper ahead of the first words, when it is Whisper that writes them.
+ * `spoken` is the browser's language.
+ */
 export const dictationModel = action({
-  args: { key: v.string(), warm: v.optional(v.boolean()) },
-  handler: async (ctx, args): Promise<DictationModel & { size: string }> => {
+  args: { key: v.string(), warm: v.optional(v.boolean()), spoken: v.optional(v.string()) },
+  handler: async (ctx, args): Promise<DictationModel & { size: string; live?: true }> => {
     assertDashboardKey(args.key);
-    const options = await dictationOptions(ctx);
-    return { ...modelState(options, args.warm === true), size: options.label };
+    const options = await dictationOptions(ctx, args.spoken);
+    const whisper = modelState(options);
+    const live = await liveState(options.locale, whisper.state !== "ready");
+    if (live.state === "ready") return { state: "ready", size: "", live: true };
+    if (whisper.state === "ready") {
+      // Whisper writes until Apple's model is here. The owner took the bigger download already, so this one is fetched for them.
+      if (live.state === "missing" && options.locale) void installLive(options.locale);
+      return { ...modelState(options, args.warm === true), size: options.label };
+    }
+    // Nothing to write with yet: Apple's model is the one to fetch where it can be used, unless Whisper's is on its way.
+    if (whisper.state === "missing" && live.state === "downloading") return { ...live, size: "" };
+    if (whisper.state === "missing" && live.state === "missing") return { state: "missing", size: "" };
+    return { ...whisper, size: options.label };
   },
 });
 
-/** The owner asked for the speech model: fetched once from Hugging Face, then it runs offline. */
+/** The owner asked for the speech model: fetched once, by macOS from Apple or from Hugging Face, then it runs offline. */
 export const downloadDictationModel = action({
-  args: { key: v.string() },
+  args: { key: v.string(), spoken: v.optional(v.string()) },
   handler: async (ctx, args): Promise<DictationModel & { size: string }> => {
     assertDashboardKey(args.key);
-    const options = await dictationOptions(ctx);
+    const options = await dictationOptions(ctx, args.spoken);
+    const live = await liveState(options.locale, true);
+    if (live.state === "ready") return { state: "ready", size: "" };
+    if (live.state !== "none" && options.locale) {
+      void installLive(options.locale);
+      return { state: "downloading", progress: live.state === "downloading" ? live.progress : 0, size: "" };
+    }
     return { ...downloadModel(options), size: options.label };
   },
 });
 
 /** One piece of what the owner said: 16 kHz mono PCM16 of at most 30 seconds, base64. */
 export const dictate = action({
-  args: { key: v.string(), audio: v.string() },
+  args: { key: v.string(), audio: v.string(), spoken: v.optional(v.string()) },
   handler: async (ctx, args): Promise<{ text: string } | { missing: true }> => {
     assertDashboardKey(args.key);
     // ArgumentError, so the dashboard shows these words rather than a generic failure.
     if (args.audio.length > 1_300_000) throw new ArgumentError("That piece of speech is too long. Pause now and then while you talk.");
     const pcm = Buffer.from(args.audio, "base64");
     if (pcm.length < 3_200 || pcm.length % 2) throw new ArgumentError("That piece of speech couldn't be read.");
-    const options = await dictationOptions(ctx);
+    const options = await dictationOptions(ctx, args.spoken);
     const vocabulary = await ctx.runQuery(internal.writing.vocabularyPrompt, {});
+    if (options.locale && (await liveState(options.locale, false)).state === "ready") {
+      const text = await writeDown(pcm, { locale: options.locale, words: spelled(vocabulary) }).catch(() => null);
+      if (text !== null) return { text: text.slice(0, 4_000) };
+      // It failed: Whisper writes it, if it is here.
+    }
     const text = await transcribePiece(pcm, options, vocabulary).catch((error: unknown) => { throw new ArgumentError(error instanceof Error ? error.message : String(error)); });
     return text === null ? { missing: true } : { text: text.slice(0, 4_000) };
+  },
+});
+
+/**
+ * What the microphone heard since the last call, while the owner speaks: 16 kHz mono PCM16, base64, a fraction of a
+ * second of it. Answers with the words settled after the first `have` and those still being heard; `end` closes it.
+ */
+export const dictateLive = action({
+  args: { key: v.string(), id: v.string(), audio: v.string(), have: v.number(), start: v.optional(v.boolean()), end: v.optional(v.boolean()), spoken: v.optional(v.string()) },
+  handler: async (ctx, args): Promise<Heard> => {
+    assertDashboardKey(args.key);
+    if (!/^[\w-]{16,64}$/.test(args.id) || !Number.isSafeInteger(args.have) || args.have < 0 || args.audio.length > 1_300_000) throw new ArgumentError("That piece of speech couldn't be read.");
+    const options = await dictationOptions(ctx, args.spoken);
+    if (!options.locale) throw new ArgumentError("Live dictation needs a language. Choose one in Settings → Meetings.");
+    const words = !args.start ? [] : spelled(await ctx.runQuery(internal.writing.vocabularyPrompt, {}));
+    return await hear(args.id, { locale: options.locale, words }, Buffer.from(args.audio, "base64"), args.have, args.start === true, args.end === true)
+      .catch((error: unknown) => { throw new ArgumentError(error instanceof Error ? error.message : String(error)); });
   },
 });
