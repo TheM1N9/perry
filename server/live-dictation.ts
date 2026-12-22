@@ -4,7 +4,7 @@ import { access, mkdir, readFile, rename, rm } from "node:fs/promises";
 import { release } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { HOME, perryRoot } from "../runner/home";
+import { HOME, isPrebuilt, perryRoot } from "../runner/home";
 
 /**
  * Dictation as it is said, on a Mac with macOS 26 or later: Apple's own on-device speech recognition, through a small
@@ -21,6 +21,8 @@ const QUIET_MS = 15_000;
 /** How long the last words may take to settle once the microphone closes. */
 const SETTLE_MS = 5_000;
 const MOST_AT_ONCE = 4;
+/** After a build that failed, before the next. */
+const RETRY_MS = 10 * 60_000;
 
 /** macOS 26 is Darwin 25. */
 const able = () => process.platform === "darwin" && parseInt(release(), 10) >= 25 && process.env.PERRY_DICTATION !== "whisper";
@@ -32,6 +34,8 @@ let helper: Promise<string | null> | null = null;
 function theHelper(): Promise<string | null> {
   return helper ??= build().catch((error: unknown) => {
     console.error(`[perry] live dictation is off, Whisper writes instead: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}`);
+    // Tried again later: the tools may have been busy, or come since.
+    setTimeout(() => { helper = null; }, RETRY_MS).unref();
     return null;
   });
 }
@@ -40,6 +44,8 @@ async function build(): Promise<string> {
   const there = (path: string) => access(/*turbopackIgnore: true*/ path).then(() => true, () => false);
   const shipped = join(/*turbopackIgnore: true*/ FOLDER(), "perry-speech");
   if (await there(shipped)) return shipped;
+  // A release compiles nothing where it runs: one built without the helper has none.
+  if (isPrebuilt()) throw new Error("this release was built without the speech helper.");
   const source = join(/*turbopackIgnore: true*/ FOLDER(), "Speech.swift");
   const cache = join(HOME, "speech");
   const path = join(/*turbopackIgnore: true*/ cache, createHash("sha256").update(await readFile(/*turbopackIgnore: true*/ source)).digest("hex").slice(0, 32));
@@ -70,16 +76,20 @@ function lines(child: ChildProcess, heard: (said: Said) => void) {
 
 // --- Apple's model ------------------------------------------------------------------
 
-export type LiveState = { state: "ready" | "missing" | "none" } | { state: "downloading"; progress: number };
+export type LiveState = { state: "ready" | "missing" | "none" } | { state: "downloading"; progress: number } | { state: "failed"; error: string };
 /** Languages whose model is known to be here; one that isn't is asked about each time. */
 const ready = new Set<string>();
-let install: { locale: string; progress: number } | null = null;
+/** The downloads under way, by language. */
+const installs = new Map<string, { progress: number }>();
+/** Why a language's last download did not finish, until it is asked for again. */
+const failures = new Map<string, string>();
 
 /** Whether words can be written down live in this language. `wait`: also for the helper's first build, which takes seconds; otherwise it is not ready until built. */
 export async function liveState(locale: string | null, wait: boolean): Promise<LiveState> {
   if (!locale || !able()) return { state: "none" };
   if (ready.has(locale)) return { state: "ready" };
-  if (install?.locale === locale) return { state: "downloading", progress: install.progress };
+  const install = installs.get(locale);
+  if (install) return { state: "downloading", progress: install.progress };
   const building = theHelper();
   const path = wait ? await building : await Promise.race([building, new Promise<null>((done) => setTimeout(done, 300, null))]);
   if (!path) return { state: "none" };
@@ -87,14 +97,18 @@ export async function liveState(locale: string | null, wait: boolean): Promise<L
     const { stdout } = await run(path, ["status", locale], { timeout: 5_000 });
     const { status } = JSON.parse(stdout) as Said;
     if (status === "installed") { ready.add(locale); return { state: "ready" }; }
+    const error = failures.get(locale);
+    if (status === "supported" && error) return { state: "failed", error };
     return { state: status === "supported" ? "missing" : "none" };
   } catch { return { state: "none" }; }
 }
 
 /** Have macOS fetch Apple's model for the language, once; asking again while it does changes nothing. */
 export async function installLive(locale: string): Promise<void> {
-  if (install || ready.has(locale)) return;
-  const current = install = { locale, progress: 0 };
+  if (installs.has(locale) || ready.has(locale)) return;
+  const current = { progress: 0 };
+  installs.set(locale, current);
+  failures.delete(locale);
   try {
     const path = await theHelper();
     if (!path) return;
@@ -103,12 +117,15 @@ export async function installLive(locale: string): Promise<void> {
       lines(child, (said) => {
         if (said.progress !== undefined) current.progress = said.progress;
         if (said.status === "installed") ready.add(locale);
-        if (said.error) console.error(`[perry] Apple's speech model for ${locale} did not download: ${said.error}`);
+        if (said.error) {
+          console.error(`[perry] Apple's speech model for ${locale} did not download: ${said.error}`);
+          failures.set(locale, `The speech model didn't download: ${said.error}`);
+        }
       });
       child.once("error", () => done());
       child.once("exit", () => done());
     });
-  } finally { install = null; }
+  } finally { installs.delete(locale); }
 }
 
 // --- Listening --------------------------------------------------------------------------

@@ -157,10 +157,11 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
     current.piece = null;
     if (piece) finish(piece, keep && piece.speech);
     // Its last words are on their way: written down before anything said later.
-    const streamed = current.streaming;
-    if (streamed) enqueue(async () => { await streamed.stop(); if (mounted.current) { setStreaming(false); setInterim(""); } });
+    // Asked for the last of the sound now, while its audio thread still runs, which ends with the context.
+    const last = current.streaming?.stop();
+    if (last) enqueue(async () => { await last; if (mounted.current) { setStreaming(false); setInterim(""); } });
     for (const track of current.stream.getTracks()) { track.onended = null; track.stop(); }
-    void current.context.close().catch(() => { /* already closed */ });
+    void Promise.resolve(last).then(() => current.context.close()).catch(() => { /* already closed */ });
     if (meter?.current) {
       meter.current.style.transform = "";
       meter.current.style.removeProperty("--voice-level");
@@ -423,7 +424,9 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
       const current: Session = { stream: microphone, context, analyser, timer: 0, piece: null, streaming: null, closed: false, cancelled: false, noise: FLOOR / 2, lastVoice: performance.now() };
       if (!asSaid || context.state !== "running" || !await stream(current, source)) current.piece = record(microphone);
       if (request.cancelled || !mounted.current) {
+        current.closed = true;
         void current.streaming?.stop();
+        if (mounted.current) { setStreaming(false); setInterim(""); }
         if (current.piece) finish(current.piece, false);
         for (const track of microphone.getTracks()) track.stop();
         return;

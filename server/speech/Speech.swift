@@ -63,9 +63,14 @@ struct Pause {
   var peak: Float = 0
   var quiet = 0
   var spoke = false
+  /// Half a sample, when a read of the pipe ended between its two bytes.
+  var odd = Data()
 
   /// Whether this piece ends a pause's worth of quiet after speech.
-  mutating func heard(_ bytes: Data) -> Bool {
+  mutating func heard(_ read: Data) -> Bool {
+    let all = odd + read
+    let bytes = Data(all.prefix(all.count / 2 * 2))
+    odd = Data(all.suffix(all.count % 2))
     var paused = false
     bytes.withUnsafeBytes { raw in
       let samples = raw.bindMemory(to: Int16.self)
@@ -136,7 +141,7 @@ func listen(_ locale: Locale) async throws {
       bytes = Data(line[line.index(after: end)...])
     }
     if let piece = input.take(bytes) { feed.yield(piece) }
-    if bytes.count % 2 == 0, pause.heard(bytes) { ask.yield() }
+    if pause.heard(bytes) { ask.yield() }
   }
   ask.finish()
   feed.finish()

@@ -252,7 +252,10 @@ async function dictationOptions(ctx: ActionCtx, spoken?: string): Promise<Dictat
 }
 
 /** The owner's words, for the speech model to listen for. */
-const spelled = (vocabulary: string) => vocabulary.split(", ").map((word) => word.trim()).filter(Boolean);
+const spelled = (vocabulary: string) => {
+  const words = vocabulary.split(", ").map((word) => word.trim()).filter(Boolean);
+  return vocabulary.length >= 800 ? words.slice(0, -1) : words; // cut at 800 characters (writing.ts), so its last can be half a word
+};
 
 /**
  * Whether dictation can start: the model is here, downloading, or missing. `live`: words come as they are said
@@ -273,7 +276,7 @@ export const dictationModel = action({
       return { ...modelState(options, args.warm === true), size: options.label };
     }
     // Nothing to write with yet: Apple's model is the one to fetch where it can be used, unless Whisper's is on its way.
-    if (whisper.state === "missing" && live.state === "downloading") return { ...live, size: "" };
+    if (whisper.state === "missing" && (live.state === "downloading" || live.state === "failed")) return { ...live, size: "" };
     if (whisper.state === "missing" && live.state === "missing") return { state: "missing", size: "" };
     return { ...whisper, size: options.label };
   },

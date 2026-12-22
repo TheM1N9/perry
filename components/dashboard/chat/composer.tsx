@@ -1,7 +1,7 @@
 "use client";
 
 import { AudioLinesIcon, ArrowUpIcon, MonitorIcon, PaperclipIcon, SlidersHorizontalIcon, SquareIcon, XIcon } from "lucide-react";
-import { useCallback, useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { ACCESS_HINTS, ACCESS_LABELS, ACCESSES, typingSkill, type Access, type ModelOption } from "@/convex/lib/commands";
 import { cn } from "@/lib/utils";
 import { randomUUID } from "@/lib/uuid";
@@ -179,7 +179,7 @@ export function Composer({
   // Sent while words are still coming: they settle first (a tenth of a second), then all of it goes. Each send reads the
   // draft of its own render, so it is called from an effect of the render that has the last words.
   const sends = useRef({ onSubmit, onQueue, scope });
-  sends.current = { onSubmit, onQueue, scope };
+  useLayoutEffect(() => { sends.current = { onSubmit, onQueue, scope }; });
   const settling = useRef(false);
   const [settledFor, setSettledFor] = useState<{ which: "onSubmit" | "onQueue"; scope: typeof scope } | null>(null);
   useEffect(() => {

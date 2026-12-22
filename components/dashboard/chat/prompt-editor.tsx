@@ -41,13 +41,17 @@ function verbatim(editor: Editor) {
   (editor.markdown as unknown as { encodeTextForMarkdown: (text: string) => string }).encodeTextForMarkdown = (text) => text;
 }
 
-/** The caret's block, as text: a line break as a newline, anything else that is not text as nothing. */
+/** Part of a block as text: a line break as a newline, anything else that is not text as nothing. */
+const textIn = (block: EditorView["state"]["doc"], from: number, to: number) =>
+  block.textBetween(from, to, undefined, (leaf) => leaf.type.name === "hardBreak" ? "\n" : "");
+
+/** The caret's block, as text. */
 function around(view: EditorView) {
   const { $from } = view.state.selection;
   const block = $from.parent;
   return {
-    before: block.textBetween(0, $from.parentOffset, undefined, (leaf) => leaf.type.name === "hardBreak" ? "\n" : ""),
-    after: block.textBetween($from.parentOffset, block.content.size, undefined, (leaf) => leaf.type.name === "hardBreak" ? "\n" : ""),
+    before: textIn(block, 0, $from.parentOffset),
+    after: textIn(block, $from.parentOffset, block.content.size),
   };
 }
 
@@ -102,9 +106,9 @@ export function PromptEditor({
       Extension.create({ name: "promptGhost", addProseMirrorPlugins: () => [new Plugin({ props: { decorations: (state) => {
         const words = latest.current.ghost;
         if (!words) return null;
-        const { $head } = state.selection;
-        const text = `${between($head.parent.textBetween(0, $head.parentOffset), words)}${words}`;
-        return DecorationSet.create(state.doc, [Decoration.widget($head.pos, () => {
+        const { $from } = state.selection;
+        const text = `${between(textIn($from.parent, 0, $from.parentOffset), words)}${words}`;
+        return DecorationSet.create(state.doc, [Decoration.widget($from.pos, () => {
           const shown = document.createElement("span");
           shown.textContent = text;
           shown.className = "text-muted-foreground";

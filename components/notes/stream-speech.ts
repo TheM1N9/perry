@@ -28,6 +28,8 @@ export async function streamSpeech(context: AudioContext, source: AudioNode, sen
   const id = randomUUID();
   let waiting: Uint8Array[] = [];
   let unsettled: Uint8Array[] = [];
+  /** Bytes of `unsettled`. */
+  let held = 0;
   let have = 0;
   let start = true;
   let busy = false;
@@ -52,11 +54,17 @@ export async function streamSpeech(context: AudioContext, source: AudioNode, sen
         const audio = joined(waiting);
         waiting = [];
         unsettled.push(audio);
+        held += audio.length;
+        // Dictation can stay on in a quiet room for hours: what is older than could be written down again is let go.
+        while (held - (unsettled[0]?.length ?? 0) >= KEEP_BYTES) held -= unsettled.shift()!.length;
         const words = await send({ id, audio, have, start, end: last });
         start = false;
         have += words.finals.length;
-        // Settled words need their sound no more; of what is still being heard, its last seconds are enough to start from.
-        if (words.finals.length) unsettled = words.draft ? [joined(unsettled).slice(-2 * BYTES_A_SECOND)] : [];
+        // Settled words need their sound no more. What is being heard beside them began since the last answer, a moment before at most.
+        if (words.finals.length) {
+          unsettled = words.draft ? [joined(unsettled).slice(-(2 * BYTES_A_SECOND + audio.length))] : [];
+          held = unsettled[0]?.length ?? 0;
+        }
         heard(words);
         if (last) { end(); return; }
       }
