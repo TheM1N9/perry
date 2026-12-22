@@ -531,6 +531,10 @@ export const snapshot = internalQuery({
         decision: t.decision,
         result: t.result,
         error: t.error,
+        // What was picked for it, and what its last turn actually ran on (issue #345): engine/model, "default" for the engine's own.
+        ...(t.pick?.engine ? { picked: `${t.pick.engine}/${t.pick.model ?? "default"}` } : {}),
+        ...(t.ran ? { ranOn: `${t.ran.engine}/${t.ran.model ?? "default"}` } : {}),
+        ...(t.status === "queued" && t.waiting ? { waiting: t.waiting } : {}),
       })),
       goals: goals.map((g) => ({
         id: g._id,

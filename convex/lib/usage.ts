@@ -100,7 +100,8 @@ export function standing(usage: EngineUsage | undefined, now: number): { level: 
   return { level: "ok", window: fullest };
 }
 
-const clock = (at: number, now: number, timeZone?: string) => {
+/** A time, with its day when it is not today: "3:15 PM", "Thu, Dec 24, 3:15 PM". */
+export const clock = (at: number, now: number, timeZone?: string) => {
   const sameDay = new Date(at).toDateString() === new Date(now).toDateString() && at - now < 86_400_000;
   return new Date(at).toLocaleString(undefined, sameDay
     ? { hour: "numeric", minute: "2-digit", timeZone }

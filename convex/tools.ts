@@ -1716,7 +1716,8 @@ const queue_task = createTool({
 const resume_task = createTool({
   description:
     "Continue the same background task when the owner answers its question (status blocked) or asks to retry it " +
-    "after failure (status failed). Requeues its existing task and chat, preserving its plan and model selection. " +
+    "after failure (status failed), or pass the owner's words to one still waiting in line (status queued: they reach it when it starts, and it is routed again now). " +
+    "Requeues its existing task and chat, preserving its plan and model selection. " +
     "Use this instead of creating a replacement or changing models. Any owner channel can answer the same task. Task ids come from status_report. A result-ready background task requires its current completion.version. For a tracked plan without a task chat, continue in sourceChatId and update its plan with set_plan, preserving existing deliverables. Silence is never an answer; an explicit decline means manage_task_decision drop, not resume.",
   inputSchema: z.object({ taskId: z.string(), answer: z.string().min(1).max(4000).describe("The owner's answer or instruction to continue, in their words."), decisionVersion: z.string().optional().describe("Current decision.version from status_report, when present."), completionVersion: z.string().optional().describe("Exact current completion.version from status_report for a result-ready background task. Re-read before retrying a changed receipt.") }),
   execute: async (ctx, input): Promise<{ resumed: boolean; refused?: boolean; note?: string; error?: string }> => {
@@ -1744,7 +1745,7 @@ const steer_task = createTool({
   description: "Forward the owner's updated instructions to a running background task without cancelling it, or hand it files " +
     "you made for it in this reply (attach them with share_file first, then pass their paths as artifacts). " +
     "Use only when the owner asks to change that task, or for work they approved. Completed work stays done; engines that cannot steer queue a follow-up. " +
-    "Task ids come from status_report. Use resume_task for a blocked task's answer.",
+    "Task ids come from status_report. Use resume_task for a blocked task's answer, or for a task still waiting in line (status queued).",
   inputSchema: z.object({
     taskId: z.string(),
     instructions: z.string().min(1).max(4000).optional().describe("The owner's new instructions, in their words. Leave out when only handing over files."),

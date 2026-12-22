@@ -340,7 +340,7 @@ async function chatSummaries(ctx: QueryCtx, listed: Doc<"conversations">[]): Pro
       systemJob: Boolean(chat.jobId && jobs.get(chat.jobId)?.builtin),
       taskId: chat.taskId,
       isAgent: Boolean(chat.taskId || chat.providerAgent),
-      engine: (chat.taskId ? tasks.get(chat.taskId)?.route?.engine : undefined) ?? chat.engine,
+      engine: (chat.taskId ? shownEngine(tasks.get(chat.taskId)) : undefined) ?? chat.engine,
       ...(chat.providerAgent ? { agent: { status: chat.providerAgent.status, startedAt: chat.providerAgent.startedAt, finishedAt: chat.providerAgent.finishedAt } }
         : chat.taskId && tasks.has(chat.taskId) ? { agent: { status: tasks.get(chat.taskId)!.status, startedAt: tasks.get(chat.taskId)!.createdAt,
           execution: await taskExecution(ctx, tasks.get(chat.taskId)!),
@@ -585,7 +585,7 @@ export const getChatAgents = query({
       .map((worker) => workerAgent(ctx, args.id, worker)));
     return [...native, ...workers, ...await Promise.all(tasks.map(async (task): Promise<ChatAgent> => ({
       id: task._id, kind: "task", runId: task.originRunId, conversationId: task.conversationId, parentId: args.id, title: task.title,
-      status: task.status, engine: task.route?.engine ?? task.pick?.engine, text: task.result ?? task.question ?? task.error,
+      status: task.status, engine: shownEngine(task) ?? task.pick?.engine, text: task.result ?? task.question ?? task.error,
       plan: task.plan,
       execution: await taskExecution(ctx, task),
       startedAt: task.createdAt,
@@ -594,6 +594,9 @@ export const getChatAgents = query({
     })))].sort((a, b) => a.startedAt - b.startedAt);
   },
 });
+
+/** A task's engine: while it runs, where its turn was routed; once it stops, what its last turn ran on (issue #345). */
+const shownEngine = (task?: Doc<"tasks"> | null) => task?.status === "running" ? task.route?.engine ?? task.ran?.engine : task?.ran?.engine ?? task?.route?.engine;
 
 /** The newest agents of each kind a chat lists. */
 const CHAT_AGENTS = 100;

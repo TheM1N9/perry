@@ -598,8 +598,10 @@ export default defineSchema({
     seenAt: v.optional(v.number()),
     /** Perry's pick of tier, model or thinking level for it (queue_task); unset, the tier's rule picks (lib/routing.ts). */
     pick: v.optional(vPerryPick),
-    /** What its last turn ran on, and why. */
+    /** What its last turn was routed to, and why. */
     route: v.optional(vRoute),
+    /** The engine and model its last turn actually ran on, as its computer reported them (issue #345); no model: the engine's default. */
+    ran: v.optional(v.object({ engine: vEngine, model: v.optional(v.string()), at: v.number() })),
     /** Waiting for an engine's plan to reset before its next turn; it is queued meanwhile. */
     waiting: v.optional(vWaiting),
     /** A limit stopped it and Perry is getting it going again: told once, cleared when a turn goes through. */
