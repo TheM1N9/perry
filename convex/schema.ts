@@ -716,7 +716,7 @@ export default defineSchema({
     /** The pet asked: one on another computer, or none for the one on Perry's own. */
     device: v.optional(v.id("petDevices")),
   }).index("by_status", ["status", "createdAt"]).index("by_turn", ["turnId"])
-    .index("by_capture", ["action", "kept", "path"]),
+    .index("by_capture", ["action", "kept", "path"]).index("by_path", ["path"]),
 
   /**
    * A row per desktop pet: when it last checked in, and when the owner last

@@ -292,13 +292,16 @@ const FILL_BATCH = 100;
  * The next rows of a table in the order they were made, after `after` (-1: from the first), and where they end. Every
  * row of the batch's last moment is in it, so none made at the same moment falls between two batches.
  */
-async function rowsAfter<T extends "library" | "chatAttachments">(ctx: QueryCtx, table: T, after: number, size: number): Promise<{ rows: Doc<T>[]; end: number; done: boolean }> {
-  const query = () => (ctx.db as unknown as { query(table: string): ReturnType<QueryCtx["db"]["query"]> }).query(table);
-  const taken = await query().withIndex("by_creation_time", (q) => q.gt("_creationTime", after)).take(size);
+async function rowsAfter<T extends "library" | "chatAttachments">(ctx: QueryCtx, table: T, after: number, size: number, unlinked = false): Promise<{ rows: Doc<T>[]; end: number; done: boolean }> {
+  type Range = { eq(field: string, value: unknown): Range; gt(field: string, value: unknown): Range };
+  type Rows = { withIndex(name: string, range: (q: Range) => Range): { take(n: number): Promise<Doc<T>[]>; collect(): Promise<Doc<T>[]> } };
+  const rowsWhere = (range: (q: Range) => Range) => (ctx.db as unknown as { query(table: string): Rows }).query(table)
+    .withIndex(unlinked ? "by_library" : "by_creation_time", (q) => range(unlinked ? q.eq("libraryId", undefined) : q));
+  const taken = await rowsWhere((q) => q.gt("_creationTime", after)).take(size);
   const last = taken.at(-1)?._creationTime;
-  if (last === undefined || taken.length < size) return { rows: taken as unknown as Doc<T>[], end: last ?? after, done: true };
-  const ties = await query().withIndex("by_creation_time", (q) => q.eq("_creationTime", last)).collect();
-  return { rows: [...taken.filter((row) => row._creationTime < last), ...ties] as unknown as Doc<T>[], end: last, done: false };
+  if (last === undefined || taken.length < size) return { rows: taken, end: last ?? after, done: true };
+  const ties = await rowsWhere((q) => q.eq("_creationTime", last)).collect();
+  return { rows: [...taken.filter((row) => row._creationTime < last), ...ties], end: last, done: false };
 }
 
 const vFill = v.object({ files: v.number(), items: v.number() });
@@ -326,15 +329,17 @@ export const setFilled = internalMutation({
 
 const vStep = v.object({ end: v.number(), done: v.boolean(), added: v.number() });
 
-/** A batch of the chats' files, indexed. */
+/** A batch of the chats' files, indexed; `unlinked`, of those not in the Library alone. */
 export const fillFiles = internalMutation({
-  args: { after: v.number() },
+  args: { after: v.number(), unlinked: v.optional(v.boolean()) },
   returns: vStep,
   handler: async (ctx, args) => {
-    const { rows, end, done } = await rowsAfter(ctx, "chatAttachments", args.after, FILL_BATCH);
+    const { rows, end, done } = await rowsAfter(ctx, "chatAttachments", args.after, FILL_BATCH, args.unlinked);
     // What the pet looked at is only asked of a file that is not in the Library yet.
-    const looks = rows.some((row) => !row.libraryId && row.localPath)
-      ? new Set((await ctx.db.query("screenLooks").collect()).flatMap((look) => look.path ? [look.path] : [])) : undefined;
+    const looks = new Set<string>();
+    for (const { libraryId, localPath } of rows) {
+      if (!libraryId && localPath && await ctx.db.query("screenLooks").withIndex("by_path", (q) => q.eq("path", localPath)).first()) looks.add(localPath);
+    }
     const before = await countRows(ctx.db.query("library"));
     for (const row of rows) await index(ctx, row._id, {}, looks);
     return { end, done, added: await countRows(ctx.db.query("library")) - before };
@@ -372,7 +377,7 @@ export const fillItems = internalMutation({
 /**
  * Every chat file from before the Library, indexed; what is indexed already is left as it is. Run when Perry starts:
  * the first time over everything, then over what was made since the last start (a file copied to another chat is only
- * indexed here). In batches with a pause between, so the dashboard is never held up by it; where it got to is kept
+ * indexed here) and what is still not in the Library (a file that was away then may be back). In batches with a pause between, so the dashboard is never held up by it; where it got to is kept
  * once it is through, so one cut short starts over, which changes nothing twice.
  */
 export const backfill = internalAction({
@@ -390,6 +395,7 @@ export const backfill = internalAction({
         await scheduler.yield();
       }
     };
+    if (from.files >= 0) await through(-1, (after) => ctx.runMutation(internal.library.fillFiles, { after, unlinked: true }));
     const files = await through(from.files, (after) => ctx.runMutation(internal.library.fillFiles, { after }));
     const items = await through(from.items, (after) => ctx.runMutation(internal.library.fillItems, { after }));
     if (files !== from.files || items !== from.items) await ctx.runMutation(internal.library.setFilled, { to: { files, items } });

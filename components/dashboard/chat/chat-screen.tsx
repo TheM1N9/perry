@@ -494,14 +494,16 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
   const wanted = Math.min(rowWindow.chat === selectedId ? rowWindow.rows : MOUNTED_ROWS, savedRows - askedBelow);
   const fitting = Math.min(wanted, drawn);
   const filling = fitting < wanted;
+  // A reader who scrolled up already keeps the row they are at: at the very top the browser doesn't hold it by itself.
+  const keepRow = useChatEvent(() => { if (!atBottom) beginPagination(false); });
   useEffect(() => {
     if (!selectedId || messageStatus === "LoadingFirstPage" || drawn === Infinity) return;
     // Filled: from here on the window alone decides, so rows asked for later are not held back.
     if (!filling) { setFilled({ chat: selectedId, rows: Infinity }); return; }
     let timer: number | undefined;
-    const frame = requestAnimationFrame(() => { timer = window.setTimeout(() => setFilled({ chat: selectedId, rows: drawn + FILL_STEP }), 0); });
+    const frame = requestAnimationFrame(() => { timer = window.setTimeout(() => { keepRow(); setFilled({ chat: selectedId, rows: drawn + FILL_STEP }); }, 0); });
     return () => { cancelAnimationFrame(frame); window.clearTimeout(timer); };
-  }, [selectedId, messageStatus, drawn, filling]);
+  }, [selectedId, messageStatus, drawn, filling, keepRow]);
   const belowRows = askedBelow + Math.max(0, fitting - MAX_MOUNTED);
   const mountedRows = Math.min(fitting, MAX_MOUNTED);
   const hiddenRows = savedRows - belowRows - mountedRows;
