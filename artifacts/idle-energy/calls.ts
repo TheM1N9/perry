@@ -38,15 +38,18 @@ try {
   let buffered = "";
   real.stdout!.setEncoding("utf8").on("data", (text: string) => {
     buffered += text;
-    for (let cut = buffered.indexOf("\n"); cut >= 0; cut = buffered.indexOf("\n")) { lines.push({ at: Date.now(), probe: JSON.parse(buffered.slice(0, cut)) }); buffered = buffered.slice(cut + 1); }
+    for (let cut = buffered.indexOf("\n"); cut >= 0; cut = buffered.indexOf("\n")) {
+      const line = buffered.slice(0, cut);
+      buffered = buffered.slice(cut + 1);
+      try { lines.push({ at: Date.now(), probe: JSON.parse(line) as Probe }); } catch { check("every answer is JSON", false, line.slice(0, 200)); }
+    }
   });
   for (let i = 0; i < 40 && !lines.length; i++) await sleep(50);
   const first = lines[0];
   check("first answer within 2 s, in the probe's shape", Boolean(first && first.at - started < 2000 && Array.isArray(first.probe.holders) && Array.isArray(first.probe.windows)), first && { ms: first.at - started, holders: first.probe.holders?.length });
 
   // The osascript probe (pet/notice-calls.js's own script) reads the same state: the same holders, by the same names.
-  const source = readFileSync(join(REPO, "pet/notice-calls.js"), "utf8");
-  const script = new Function("Buffer", `${source.slice(source.indexOf("const address = "), source.indexOf("}`;", source.indexOf("const MAC = ")) + 3)}; return MAC;`)(Buffer) as string;
+  const { MAC: script } = await import(pathToFileURL(join(REPO, "pet/notice-calls.js")).href) as { MAC: string };
   const viaOsascript = () => JSON.parse(execFileSync("/usr/bin/osascript", ["-l", "JavaScript", "-e", script], { encoding: "utf8" })) as Probe;
   const sameHolders = (a: Probe, b: Probe) => JSON.stringify([...(a.holders ?? [])].map((h) => h.join("|")).sort()) === JSON.stringify([...(b.holders ?? [])].map((h) => h.join("|")).sort());
   real.stdin!.write("p\n");
