@@ -55,8 +55,7 @@ import { ProviderIcon } from "../provider-icon";
 import { PlanChecklist } from "./plan";
 import { PAUSED_TOAST, usePause } from "../pause";
 import { AttachmentList, type Attachment } from "./attachments";
-import { NoEngineNote } from "../default-engine";
-import { HealthNotice } from "../health-notice";
+import { ComposerStatus } from "./composer-status";
 import { ComposerDraft, type ComposerHandle, type DraftHandle, Composer, ComposerNote, MAX_BYTES, MAX_FILES, levelName, type Suggestion } from "./composer";
 import { InteractiveAnswer } from "./interactive-answer";
 import { ChatFiles } from "./markdown";
@@ -1305,17 +1304,6 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
             <AlertDescription>Check the requested changes before allowing them.</AlertDescription>
             <AlertAction><Button size="sm" variant="outline" nativeButton={false} render={<a href={`#approval-${here[0].id}`} onClick={() => { if (belowRows) flushSync(jumpToEnd); }} />}>Review</Button></AlertAction>
           </Alert>}
-          {!embed && <HealthNotice className="mt-4" />}
-          {noEngine && (
-            <Alert variant="quiet" className="mt-4" role="alert">
-              <AlertTitle>Choose the engine {assistant} thinks with</AlertTitle>
-              <AlertDescription>{assistant} doesn&apos;t pick one for you. Choose a default for every chat, or pick a model for this one in the box below.</AlertDescription>
-              <AlertAction>
-                <Button size="sm" nativeButton={false} render={<Link href="/settings/engines" />}>Choose</Button>
-              </AlertAction>
-            </Alert>
-          )}
-
           {!selectedId ? shownPending.length > 0 ? (
             <div className="flex flex-col gap-4 py-6">
               {shownPending.filter(item => !item.queued || item.failed).map(item => <PendingRow key={item.requestId} text={item.text} attachments={item.attachments} skills={skillNames} delivery={item.delivery}
@@ -1552,7 +1540,6 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
               )}
               {offline !== null && updating && <ComposerNote tone="warning"><span data-update-restarting><span className="font-medium">Updating {assistant}…</span> This page reloads by itself when {assistant} is back. Messages you send now go then.</span></ComposerNote>}
               {offline !== null && !updating && <ComposerNote tone="warning"><span data-offline><span className="font-medium">Offline.</span> Showing what {assistant} had at {timeOf(offline)}. Messages you send now go when {assistant} is back.</span></ComposerNote>}
-              {offline === null && <NoEngineNote render={(children) => <ComposerNote tone="warning">{children}</ComposerNote>} />}
               {limit && limitSeen !== limitMark && (
                 <ComposerNote tone={limit.level === "out" ? "error" : "warning"} onDismiss={() => setLimitSeen(limitMark)}>
                   <span className="font-medium">{limit.title}.</span> {limit.detail}{" "}
@@ -1563,11 +1550,13 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
               {selectedId && <UpNext key={selectedId} items={upNext} editing={queueEdit?.id ?? null} onEdit={startQueueEdit} onCancelEdit={endQueueEdit} />}
             </>}
           />
-          {!live && <p className="mt-2 text-center text-xs text-muted-foreground">
-            {app
-              ? <>Your {app} chat. What you write here, and {assistant}&apos;s reply, also go to {app}.</>
-              : <>Type <Kbd className="font-mono">/</Kbd> for commands, <Kbd className="font-mono">$</Kbd> for skills.</>}
-          </p>}
+          <ComposerStatus assistant={assistant} offline={offline !== null} chooseEngine={noEngine} connections={!embed} keepHint={Boolean(app)}>
+            {!live && <p className="mt-2 text-center text-xs text-muted-foreground">
+              {app
+                ? <>Your {app} chat. What you write here, and {assistant}&apos;s reply, also go to {app}.</>
+                : <>Type <Kbd className="font-mono">/</Kbd> for commands, <Kbd className="font-mono">$</Kbd> for skills.</>}
+            </p>}
+          </ComposerStatus>
           {!live && !selectedId && !embed && suggested !== undefined && (
             <div className={cn("mt-3 flex flex-wrap justify-center gap-1.5", (Boolean(draft) || files.length > 0) && "invisible")} aria-hidden={Boolean(draft) || files.length > 0}>
               {(suggested.length ? suggested : STARTERS).map((text, index) => (
