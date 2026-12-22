@@ -954,6 +954,8 @@ export type Work = {
   stopped?: true;
   /** A /compact, not a reply: the chat says "Compacting context", then "Context compacted". */
   compact?: true;
+  /** It used Perry's browser (runs.toolCalls), so the chat panel can show it while it runs. */
+  browser?: true;
 };
 /** A step of a run, as the chat lists it: `label` while it runs ("Running git status"), `done` once it is over ("Ran git status"). */
 export type WorkStep = Step & { id: Id<"runSpans">; name: string; text?: string; done: string; kind: Doc<"runSpans">["kind"]; status: Doc<"runSpans">["status"]; startedAt: number; durationMs?: number };
@@ -985,6 +987,7 @@ export const getChatRuns = query({
         ...(run.status === "error" && run.error === STOPPED ? { stopped: true as const } : {}),
         // Commands never become messages, so only requestCompact's run carries this prompt.
         ...(run.prompt === "/compact" ? { compact: true as const } : {}),
+        ...(calls.includes("browser") ? { browser: true as const } : {}),
       };
     });
   },

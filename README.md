@@ -133,7 +133,7 @@ Run `perry pet` to enable the desktop companion. In **Settings → Perry**, choo
 
 Recent changes on `main` include:
 
-- **Perry's browser stays in the sidebar.** It no longer opens a Chrome window on your computer; the chat's browser panel shows it, and **Open in a desktop window** in its menu brings the window back. Searches from it are no longer turned away by Google's "unusual traffic" page.
+- **Perry's browser stays in the sidebar.** It no longer opens a Chrome window on your computer; the chat's browser panel shows it, and **Open in a desktop window** in its menu brings the window back. The chat panel opens on the browser by itself when Perry starts using it. Searches from it are no longer turned away by Google's "unusual traffic" page.
 - **Update synced computers together.** Paired phones and desktop apps add new fields to Perry's data, so computers that sync with each other pause syncing (Settings → Devices shows **Update Perry**) until every one of them is updated. Nothing is lost; sync catches up once they match.
 - **Perry on several computers.** Pair computers in Settings → Devices → Sync: each keeps all of Perry and works on its own, changes go both ways, and Perry can move a chat to another computer when you ask ("do this on my PC").
 - **Scroll a topic.** Ask what people are posting about something in the last 6 hours to a week. Perry searches the platforms it can reach, remembers what it already showed you, and says which platforms are not set up.

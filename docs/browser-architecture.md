@@ -56,7 +56,14 @@ saved in `PERRY_HOME/browser/user-agent.json` with the browser version. The
 first start ever runs Chrome twice (once to learn them). After a browser update,
 the first start runs it three times: the saved version no longer matches, so it
 starts once without them, learns, and starts again. A browser that does not
-report client hints runs as it is.
+report client hints gets the user agent alone.
+
+When a running reply first uses the browser tool (its run lists `browser` in
+`toolCalls`), the chat panel shows its Browser tab, once per reply and without
+taking focus from the composer. It does so only where the panel docks beside
+the chat, not as a phone's sheet or a narrow window's floating panel. Closing it
+keeps it closed until the next reply that browses. With
+`PERRY_BROWSER_HEADED=1` the menu offers **Open in panel only** instead.
 
 Launch chooses an available loopback port before starting Chromium and passes
 that actual port to `--remote-debugging-port`. Native mode uses Chromium's real
