@@ -19,7 +19,8 @@ export function LazyMarkdown(props: ComponentProps<typeof Markdown>) {
   const [, setReady] = useState(false);
   const [failed, setFailed] = useState<{ error: unknown } | null>(null);
   useEffect(() => {
-    if (Loaded) return;
+    // Come between the first render and here: shown now.
+    if (Loaded) { setReady(true); return; }
     let live = true;
     loadMarkdown().then(() => { if (live) setReady(true); }, (error: unknown) => { if (live) setFailed({ error }); });
     return () => { live = false; };

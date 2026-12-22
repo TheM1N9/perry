@@ -292,6 +292,8 @@ export type ConnectedAccounts = { configured: boolean; accounts: ConnectedAccoun
 
 /** The last full answer, for the key it was read with: what the page shows at once while it is read again. One, replaced by each read. */
 let lastAccounts: { apiKey: string; accounts: ConnectedAccount[] } | null = null;
+/** How many were disconnected: a read that began before one still has it, and is not kept. */
+let disconnected = 0;
 
 /**
  * Every connection, one row per account: a service can be connected twice
@@ -309,6 +311,7 @@ export const accounts = internalAction({
     if (!apiKey) return { configured: false, accounts: [] };
     if (quick && lastAccounts?.apiKey === apiKey) return { configured: true, accounts: lastAccounts.accounts, unchecked: true };
     try {
+      const began = disconnected;
       // Asked beside the list, not after it: it only gives each app its name and logo.
       const catalog = quick ? keptCatalog().then((kept) => kept?.apps ?? []) : catalogOf(apiKey).catch(() => [] as CatalogApp[]);
       const composio = await client(apiKey);
@@ -358,7 +361,7 @@ export const accounts = internalAction({
         };
       });
       if (quick && (ask.length || !apps.length)) return { configured: true, accounts: found, unchecked: true };
-      lastAccounts = { apiKey, accounts: found };
+      if (began === disconnected) lastAccounts = { apiKey, accounts: found };
       return { configured: true, accounts: found };
     } catch (error) {
       return { configured: true, accounts: [], error: message(error) };
@@ -376,6 +379,7 @@ export const disconnect = internalAction({
       const account = await composio.connectedAccounts.get(args.accountId);
       await composio.connectedAccounts.delete(args.accountId);
       lastAccounts = null; // it has the one just removed
+      disconnected++;
       await ctx.runMutation(internal.connectorHealth.forget, { accountId: args.accountId, toolkit: account.toolkit.slug });
       recheckInternetConnections();
       await ctx.runMutation(internal.connectorAccounts.forget, { accountId: args.accountId });

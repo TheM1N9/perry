@@ -307,6 +307,8 @@ export const filled = internalQuery({
   args: {},
   returns: vFill,
   handler: async (ctx) => {
+    // Synced, another computer's files can arrive long after they were made, behind any mark: all are read, in the same small batches.
+    if (syncHandle()) return { files: -1, items: -1 };
     const fill = (await ctx.db.query("installation").first())?.libraryFill;
     return fill?.version === FILL_VERSION ? { files: fill.files, items: fill.items } : { files: -1, items: -1 };
   },
