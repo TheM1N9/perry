@@ -372,7 +372,7 @@ function ReplyBody({ reply, files, server, markdownStyles, onOpen }: {
           case "media": return <Collage key={index} items={part.items} width={COLLAGE_WIDTH} onOpen={(item) => onOpen(item)} />;
           case "audio": return <AudioChip key={index} item={part.item} mine={false} />;
           case "doc": return <DocChip key={index} item={part.item} mine={false} />;
-          case "visual": return <VisualPicture key={index} title={part.title} item={part.item} onOpen={onOpen} />;
+          case "visual": return <VisualPicture key={`${index}-${part.item?.key ?? "oversize"}`} title={part.title} item={part.item} onOpen={onOpen} />;
         }
       })}
     </View>
@@ -383,7 +383,12 @@ function ReplyBody({ reply, files, server, markdownStyles, onOpen }: {
 function VisualPicture({ title, item, onOpen }: { title: string; item: MediaItem | null; onOpen: (item: MediaItem) => void }) {
   const [ratio, setRatio] = useState(1.2);
   const [failed, setFailed] = useState(false);
-  if (!item || failed) return <Text className="text-sm text-foreground-muted">{`${title}: open this chat on your computer to see it.`}</Text>;
+  if (!item) return <Text className="text-sm text-foreground-muted">{`Open this chat on your computer to see ${title}.`}</Text>;
+  if (failed) return (
+    <Pressable accessibilityRole="button" onPress={() => setFailed(false)}>
+      <Text className="text-sm text-foreground-muted">{`Couldn’t load ${title}. Tap to retry.`}</Text>
+    </Pressable>
+  );
   return (
     <Pressable testID="visual" accessibilityRole="imagebutton" accessibilityLabel={`${title}. Opens full screen`} onPress={() => onOpen(item)} className="active:opacity-80">
       <Picture source={item.source} recyclingKey={item.key} contentFit="contain" className="w-full overflow-hidden rounded-[14px]" style={{ aspectRatio: ratio }}

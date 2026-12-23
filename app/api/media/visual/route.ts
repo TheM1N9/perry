@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server";
 import { MAX_VISUAL_CHARS } from "@/lib/visual";
 import { drawVisual } from "@/server/visual";
+import { busyResponse, requestSlotInLine } from "@/server/request-limits";
 import { dashboardKey, query } from "../store";
 
 /**
@@ -16,6 +17,8 @@ export async function GET(request: NextRequest) {
   const encoded = params.get("spec") ?? "";
   const width = Math.round(Number(params.get("width")));
   if (!encoded || encoded.length > MAX_VISUAL_CHARS || !(width >= 240 && width <= 1000)) return new Response("Bad request", { status: 400 });
+  const release = await requestSlotInLine("visual", request.signal);
+  if (!release) return busyResponse("visual");
   try {
     const picture = await drawVisual(Buffer.from(encoded, "base64url").toString("utf8"), { width, dark: params.get("dark") === "1" });
     if (!picture) return new Response("Nothing to draw", { status: 422 });
@@ -23,5 +26,7 @@ export async function GET(request: NextRequest) {
   } catch (error) {
     console.error(`Could not draw a visual: ${String(error)}`);
     return new Response("Could not draw this", { status: 422 });
+  } finally {
+    release();
   }
 }

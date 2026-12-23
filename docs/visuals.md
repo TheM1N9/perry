@@ -7,7 +7,7 @@ The language and engine are [SayShape](https://github.com/premmannava/sayshape) 
 |---|---|---|
 | Dashboard, pet | The engine on a canvas, live as the reply streams, in Perry's colours | `components/dashboard/chat/visual.tsx`, `visual-canvas.tsx` |
 | Phone app | Perry's picture of it (`/api/media/visual`); a tap opens it full screen | `server/visual.ts`, `mobile/src/media/` |
-| Telegram, WhatsApp, notifications | Its title and where to see it | `lib/visual.ts`, `withoutVisuals` |
+| Telegram, WhatsApp, notifications | Its title | `lib/visual.ts`, `withoutVisuals` |
 
 **What the model is told.** The standing instructions (`convex/assistant.ts`) carry the report and one calculator, which
 cover most answers. `visual_guide` returns the rest for the elements it names, from the engine's own definitions, so an

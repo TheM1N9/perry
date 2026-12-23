@@ -14,6 +14,7 @@ import { shownStep, type Pose } from "@/convex/lib/activity";
 import { limitWarning } from "@/convex/lib/usage";
 import type { Board, TodoView } from "@/convex/todos";
 import { errorText, plural, tickText } from "@/lib/format";
+import { withoutVisuals } from "@/lib/visual";
 import { askTitle, chatName, noticeWords, oneLine } from "@/components/pet/bubble-words";
 import { NOTICE_HEADING, noticePath } from "@/lib/notice-actions";
 import { KEY_STORAGE, SessionContext, useDashboardKey } from "@/lib/session";
@@ -1312,7 +1313,7 @@ const reported = (talk: HotkeyState, look: HotkeyState, listen: HotkeyState, pas
 
 /** A line or two of a reply, for a bubble: its start, or while it is being written, its end. */
 function excerpt(text: string, end = false): string {
-  const plain = text.replace(/[*_`#>]/g, "").replace(/\s+/g, " ").trim();
+  const plain = withoutVisuals(text).replace(/[*_`#>]/g, "").replace(/\s+/g, " ").trim();
   if (plain.length <= 140) return plain;
   return end ? `…${plain.slice(-140)}` : `${plain.slice(0, 140)}…`;
 }

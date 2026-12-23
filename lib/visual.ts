@@ -51,7 +51,7 @@ export function visualTitle(spec: string): string {
 /** The words alone, for a channel, a notification or anything else that can't draw: each visual is its title. */
 export function withoutVisuals(text: string): string {
   if (!hasVisual(text)) return text;
-  return splitVisuals(text).map((piece) => piece.type === "text" ? piece.text : `[${visualTitle(piece.spec)}: open this chat in Perry to see it]`).join("\n");
+  return splitVisuals(text).map((piece) => piece.type === "text" ? piece.text : `[${visualTitle(piece.spec)}]`).join("\n");
 }
 
 /** The longest spec asked for in an address: the phone's way to Perry (server/anywhere-worker.mjs) takes 16 KB of headers. */

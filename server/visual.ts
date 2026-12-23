@@ -13,6 +13,8 @@ const FONT = "Perry Inter Tight";
 const SCALE = 2;
 /** The tallest picture, in its own pixels: a longer one is cut there, so a huge table can't take the server's memory. */
 const MAX_HEIGHT = 12_000;
+// At most 40 MB of RGBA pixels per canvas, including wide pictures.
+const MAX_PIXELS = 10_000_000;
 
 let engine: Promise<typeof import("sayshape") & { createCanvas: typeof import("@napi-rs/canvas").createCanvas; FakeCanvas: typeof import("sayshape/testing").FakeCanvas }> | undefined;
 const load = () => engine ??= (async () => {
@@ -28,12 +30,13 @@ export async function drawVisual(spec: string, { width, dark }: { width: number;
   const { SayShape, coreComponents, themeFromTokens, createCanvas, FakeCanvas } = await load();
   const tokens = TOKENS[dark ? "dark" : "light"];
   const picture = createCanvas(width * SCALE, 1);
+  const maxHeight = Math.min(MAX_HEIGHT, Math.floor(MAX_PIXELS / (width * SCALE)));
   // The engine's stand-in for a page's canvas, with a real one's pixels.
   const canvas = new FakeCanvas();
   Object.defineProperties(canvas, {
     getContext: { value: () => picture.getContext("2d") },
     width: { get: () => picture.width, set: (value: number) => { picture.width = value; } },
-    height: { get: () => picture.height, set: (value: number) => { picture.height = Math.min(MAX_HEIGHT, value); } },
+    height: { get: () => picture.height, set: (value: number) => { picture.height = Math.min(maxHeight, value); } },
   });
   const ui = new SayShape(canvas as unknown as HTMLCanvasElement, {
     components: coreComponents, presets: true, width, pixelRatio: SCALE, padding: 14, animate: false, changeChartShape: false, selectText: false, accessibility: "off",
