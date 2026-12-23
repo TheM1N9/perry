@@ -20,7 +20,7 @@ import {
 import { LIVE_AUDIO_FILE } from "../../lib/voice-note";
 import { HOME, PATHS } from "../home";
 import { describeMachine } from "../shell";
-import { instructionsUpdate } from "../instructions";
+import { acpForget, acpGave, acpGiven, instructionsUpdate } from "../instructions";
 import { killTree, spawnEngine } from "./process";
 
 /**
@@ -194,6 +194,9 @@ export type AcpOptions = {
   neverChoose?: string[];
 };
 
+/** A context this much smaller than the agent last said was compacted; its count wavers by less. */
+const COMPACTED_BELOW = 0.75;
+
 /** A session the agent has loaded, as this process knows it. */
 type Session = {
   id: string;
@@ -204,8 +207,10 @@ type Session = {
   modeWritten?: boolean;
   /** A model was written to it: an agent that offers thinking levels only after one (Kiro) has been shown them. */
   modelWritten?: boolean;
-  /** The instructions a prompt the session took last gave it, in this process; unset, it has had none. */
+  /** The instructions a prompt it took last gave it (instructions.ts, acpGiven); unset, the next prompt gives them in full. */
   given?: string;
+  /** The tokens its context held when the agent last said. */
+  used?: number;
   /** A session/load is replaying it: its updates are dropped. The time of the last one. */
   replaying?: { lastAt: number };
   turn?: Turn;
@@ -226,6 +231,9 @@ type Turn = {
   progressEnd: number;
   thought: { id: string; text: string } | null;
   thoughts: number;
+  /** The agent said how full its context is during the turn, and whether it fell: it compacted. */
+  counted?: boolean;
+  compacted?: boolean;
   tools: Map<string, ToolCall>;
   declined: Set<string>;
   plan?: string;
@@ -611,8 +619,39 @@ ${line}`.slice(-4000); this.onText(line); });
   private track(conn: Connection, id: string, cwd: string, response: { modes?: SessionModeState | null; configOptions?: SessionConfigOption[] | null }, fresh = false): Session {
     const session: Session = { id, cwd, modes: response.modes, config: response.configOptions ?? [] };
     conn.sessions.set(id, session);
+    if (!fresh) this.recallGiven(session);
     this.learn(session.config, fresh);
     return session;
+  }
+
+  /** A session the agent has back still holds what Perry told it. */
+  private recallGiven(session: Session) {
+    const kept = acpGiven(this.kind, session.id);
+    session.given = kept?.instructions;
+    session.used = kept?.used;
+  }
+
+  /**
+   * The turn is over: its session holds `given` from now on, unless it may
+   * not. An agent compacts by itself when its context fills, and the
+   * instructions go with what it summarised; all that shows it is the context
+   * it reports falling. So one that did not report is told them in full every
+   * time, as is one that dropped the prompt (stopped, refused) or was told to
+   * compact.
+   */
+  private keepGiven(session: Session, turn: Turn, input: TurnInput, taken: boolean, given?: string) {
+    // A quick turn's session goes with it.
+    if (input.deadline !== undefined) return;
+    const { compaction } = this.capabilities;
+    const compacting = compaction.type === "slash-command" && input.prompt === compaction.command;
+    if (compacting || turn.compacted || !turn.counted) {
+      session.given = undefined;
+      acpForget(this.kind, session.id);
+      return;
+    }
+    if (taken && given !== undefined) session.given = given;
+    // Kept after a stopped turn too: the count the next one is held against has grown.
+    if (session.given !== undefined && session.used !== undefined) acpGave(this.kind, session.id, { instructions: session.given, used: session.used });
   }
 
   /**
@@ -642,6 +681,7 @@ ${line}`.slice(-4000); this.onText(line); });
         if (this.isAuthError(error) || conn.closed) throw error;
         this.warn(`${this.label} could not resume this chat's session (${message(error)}); starting a new one.`);
         const fresh = await this.newSession(conn, cwd, mcpServers);
+        acpForget(this.kind, cursor);
         const history = await sink.onHistory?.();
         if (history) input.history = history;
         await sink.onSession(fresh.id, cursor);
@@ -691,6 +731,7 @@ ${line}`.slice(-4000); this.onText(line); });
       const loaded = await within(conn.agent.request("session/load", { sessionId: id, cwd, mcpServers, ...this.meta }), Math.max(this.options.startupMs, 120_000), `${this.label}'s session/load`);
       session.modes = loaded.modes;
       session.config = loaded.configOptions ?? [];
+      this.recallGiven(session);
       this.learn(session.config);
       const began = Date.now();
       while (Date.now() - session.replaying!.lastAt < this.options.replayQuietMs && Date.now() - began < this.options.replayMaxMs) {
@@ -811,8 +852,8 @@ ${line}`.slice(-4000); this.onText(line); });
 
   /**
    * Ahead of the message: the instructions and the chat so far in a session's
-   * first prompt in this process, and after that, what changed in the
-   * instructions since the session was last given them (instructions.ts).
+   * first prompt, and after that, what changed in the instructions since the
+   * session was last given them (instructions.ts).
    */
   private instructionsFor(session: Session, input: TurnInput): string | null {
     if (!input.instructions) return null;
@@ -885,11 +926,12 @@ ${line}`.slice(-4000); this.onText(line); });
     const watchdog = setInterval(() => this.checkIdle(conn, session, turn), 5_000);
     let failure: string | undefined;
     let last: PromptResponse | undefined;
+    // The instructions count as given once the agent has taken the prompt they went in: one it
+    // turned away leaves the session as it was, so the next message tells them again.
+    const given = input.instructions ? this.instructionsOf(input) : undefined;
+    let taken = false;
     try {
       const first = this.send(conn, session, turn, blocks);
-      // The instructions count as given once the agent has taken the prompt they went in: one it
-      // turned away leaves the session as it was, so the next message tells them again.
-      const given = input.instructions ? this.instructionsOf(input) : undefined;
       sink.onStarted?.({ cursor: session.id, turnId: turn.id });
       // A steer is a prompt of its own; the turn ends once every prompt in it has.
       while (turn.prompts.size) {
@@ -900,7 +942,7 @@ ${line}`.slice(-4000); this.onText(line); });
         turn.prompts.delete(settled.prompt);
         if (settled.error !== undefined) failure ??= message(settled.error);
         else last = settled.response;
-        if (settled.prompt === first && settled.error === undefined && given !== undefined) session.given = given;
+        if (settled.prompt === first) taken = settled.response !== undefined && settled.response.stopReason !== "cancelled" && settled.response.stopReason !== "refusal";
         // A steer queued behind a stopped reply would start next: it is stopped too.
         if ((turn.interrupted || turn.stalled) && turn.prompts.size && !conn.closed) void conn.agent.notify("session/cancel", { sessionId: session.id }).catch(() => {});
       }
@@ -909,6 +951,7 @@ ${line}`.slice(-4000); this.onText(line); });
       clearInterval(watchdog);
       this.endThought(turn);
       if (turn.plan) turn.sink.onEvent?.({ type: "item", phase: "completed", item: this.planItem(turn, true), atMs: Date.now() });
+      this.keepGiven(session, turn, input, taken, given);
       if (session.turn === turn) delete session.turn;
       this.rest();
     }
@@ -1170,6 +1213,11 @@ ${line}`.slice(-4000); this.onText(line); });
       }
       case "usage_update":
         // How full the context window is, not tokens spent: PromptResponse.usage carries those.
+        // Only compacting empties it by much (keepGiven).
+        if (!update.used) return;
+        if (session.used !== undefined && update.used < session.used * COMPACTED_BELOW) turn.compacted = true;
+        turn.counted = true;
+        session.used = update.used;
         return;
       default:
         return;
