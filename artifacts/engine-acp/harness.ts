@@ -43,8 +43,6 @@ export async function perry(options: {
   /** Where the server listens; unset, Next's default (every address). */
   host?: string;
 }) {
-  // The runner is started with this process's own runtime, and a checkout's runs on Bun (package.json, "runner").
-  if (!process.versions.bun) throw new Error("Run this check with Bun (https://bun.sh): bun artifacts/<check>/run.ts. Perry's runner, which it starts from this checkout, runs on Bun.");
   mkdirSync(options.outDir, { recursive: true });
   const PORT = await freePort();
   const BASE = `http://127.0.0.1:${PORT}`;
@@ -64,6 +62,8 @@ export async function perry(options: {
   const logs = { server: "", runner: "" };
   const children: ChildProcess[] = [];
   const start = (name: "server" | "runner"): ChildProcess => {
+    // Server-only checks such as page recovery run on Node. Only the runner inherits this executable.
+    if (name === "runner" && !process.versions.bun) throw new Error("Run this check with Bun (https://bun.sh): bun artifacts/<check>/run.ts. Perry's runner, which it starts from this checkout, runs on Bun.");
     const [command, args]: [string, string[]] = name === "server"
       ? ["node", [join(REPO, "node_modules", "next", "dist", "bin", "next"), "start", "-p", String(PORT), ...(options.host ? ["-H", options.host] : [])]]
       : [process.execPath, [join(REPO, "runner", "index.ts")]];

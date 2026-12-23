@@ -2,7 +2,7 @@
 
 import { FileTextIcon, PuzzleIcon } from "lucide-react";
 import Link from "next/link";
-import { createContext, memo, useContext, useMemo, useRef, type ComponentProps, type ReactElement, type ReactNode } from "react";
+import { createContext, isValidElement, memo, useContext, useMemo, useRef, type ComponentProps, type ReactElement, type ReactNode } from "react";
 import ReactMarkdown, { defaultUrlTransform, type Components, type ExtraProps, type Options as RenderOptions } from "react-markdown";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
@@ -11,9 +11,10 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { Checkbox } from "@/components/ui/checkbox";
 import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton, CodeBlockHeader, CodeBlockLine, CodeBlockTitle } from "@/components/ui/code-block";
 import { useHighlightedCode } from "@/hooks/use-highlighted-code";
+import { readyHighlighter } from "@/lib/highlighter";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { streamingMarkdown } from "./streaming-markdown";
-import { growMarkdownBlocks, type BlockCache } from "./markdown-blocks";
+import { growMarkdownBlocks, splitMarkdownBlocks, type BlockCache } from "./markdown-blocks";
 import { pictureSite, WebPicture } from "./web-picture";
 import { mediaRuns, runPieces, textOf as hastText, type HastNode } from "./media-runs";
 import { chatMedia, Chip, InMediaGroup, isAudio, isPicture, isVideo, mediaKey, Tiles, useMedia, type ChatMedia } from "./message-media";
@@ -334,6 +335,29 @@ function cachedParse(text: string, skills: ReadonlySet<string> | undefined): Rea
   return element;
 }
 
+/** The code blocks in what a parse rendered, highlighted as Code will highlight them (useHighlightedCode), and kept. */
+function warmCode(node: ReactNode) {
+  if (Array.isArray(node)) { for (const child of node) warmCode(child); return; }
+  if (!isValidElement(node)) return;
+  const { children } = node.props as { children?: ReactNode };
+  if (node.type !== COMPONENTS.pre) { warmCode(children); return; }
+  // As Code and useHighlightedCode each drop a last line break, so the same lines are kept under the same key.
+  const code = textOf(children).replace(/\n$/, "").replace(/\n$/, "");
+  const end = code.lastIndexOf("\n");
+  // Only a language that has loaded (loading one is the first block's to do, not the idle page's), and only code the
+  // highlighter keeps (keepAhead).
+  if (end > 0) readyHighlighter(languageOf(children) ?? "text")?.keepAhead(code.slice(0, end));
+}
+
+/**
+ * A message's Markdown parsed and its code highlighted ahead, into the same bounded caches its rows read (cachedParse,
+ * lib/highlighter.tsx), cut into blocks as Markdown cuts it: the chat calls it while the page is idle for the rows the
+ * reader is about to bring into view. A text kept already costs a lookup.
+ */
+export function warmMarkdown(text: string, skills?: ReadonlySet<string>) {
+  for (const block of splitMarkdownBlocks(text) ?? [text]) if (block.length <= RENDERED_CHARS / 4) warmCode(cachedParse(block, mentioned(block, skills)));
+}
+
 /**
  * Messages are GitHub-flavoured Markdown, with single line breaks kept as a
  * chat reader expects. Raw HTML stays text, since replies quote web pages and
@@ -356,22 +380,22 @@ export const MarkdownSource = memo(function MarkdownSource({ text, openNote, ski
 });
 
 /**
- * A reply still streaming is cut into its blocks (markdown-blocks.ts): each tick parses only the last, still growing
- * one, and the finished ones keep what they rendered, so a tick costs the same at 100,000 characters as at 100.
- * Saved Markdown is parsed whole, exactly as written.
+ * Markdown is cut into its blocks (markdown-blocks.ts), each parsed on its own: while a reply streams, each tick parses
+ * only the last, still growing one, and the finished ones keep what they rendered, so a tick costs the same at 100,000
+ * characters as at 100. A saved text is cut the same way, so the reply saved after streaming keeps every block it drew
+ * (a parse of only its last one) and a block parsed once is kept (cachedParse) for any message that has it.
+ * Each block renders exactly as it would inside the whole text, which is parsed whole where it could not be (footnotes,
+ * raw HTML, link definitions).
  */
 export const Markdown = memo(function Markdown({ text, openNote, skills, streaming = false }: MarkdownProps) {
   const cache = useRef<BlockCache | null>(null);
-  let blocks: string[] | null = null;
-  if (streaming) {
-    cache.current = growMarkdownBlocks(cache.current, text);
-    blocks = cache.current.blocks;
-  } else cache.current = null;
+  cache.current = growMarkdownBlocks(cache.current, text);
+  const blocks = cache.current.blocks;
   return (
     <div className="prose-chat">
       {blocks
         // Blocks only ever change at the end, so an index is a stable key.
-        ? blocks.map((block, index) => <MarkdownSource key={index} text={block} skills={skills} openNote={openNote} streaming={index === blocks.length - 1} />)
+        ? blocks.map((block, index) => <MarkdownSource key={index} text={block} skills={skills} openNote={openNote} streaming={streaming && index === blocks.length - 1} />)
         : <MarkdownSource text={text} skills={skills} openNote={openNote} streaming={streaming} />}
     </div>
   );
