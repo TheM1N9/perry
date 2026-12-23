@@ -483,4 +483,11 @@ export interface Engine {
    * Called with no turn running on it.
    */
   reload?(): void;
+  /**
+   * Its CLI changed on disk, outside Perry (a terminal, Homebrew, its own
+   * updater): forget what was found of it, so the next status() reads its
+   * version again. Unlike reload(), nothing that runs is ended; a process
+   * still on the old CLI starts on the new one when it next can.
+   */
+  forget?(): void;
 }

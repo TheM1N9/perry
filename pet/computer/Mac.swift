@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import CoreAudio
 import ScreenCaptureKit
 
 struct Region: Decodable {
@@ -187,6 +188,113 @@ func input(_ request: Request, deliver: ([CGEvent]) throws -> Void) throws {
 }
 
 #if !PERRY_FIXTURE
+// MARK: Calls (pet/notice-calls.js, `--calls`)
+// Which processes use a microphone, told by CoreAudio when that changes rather than asked every 10 s. Each answer is a
+// JSON line in the shape of notice-calls.js's osascript probe: the same properties, bundle ids and window list, read by
+// the same app, so it asks for nothing the probe did not. The pet asks again ("p" on stdin) only while a calling app or
+// browser holds the microphone; stdin closing ends this.
+
+private func fourCC(_ code: String) -> AudioObjectPropertySelector { code.utf8.reduce(0) { $0 << 8 | AudioObjectPropertySelector($1) } }
+// kAudioHardwarePropertyProcessObjectList, kAudioProcessPropertyIsRunningInput and kAudioProcessPropertyPID (macOS 14.2).
+private let processList = fourCC("prs#"), runningInput = fourCC("piri"), processPID = fourCC("ppid")
+private let audioSystem = AudioObjectID(kAudioObjectSystemObject)
+
+private func audioAddress(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
+    AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+}
+
+private func audioValues<T: FixedWidthInteger>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _: T.Type) -> [T]? {
+    var address = audioAddress(selector)
+    var size: UInt32 = 0
+    guard AudioObjectGetPropertyDataSize(object, &address, 0, nil, &size) == noErr else { return nil }
+    var values = [T](repeating: 0, count: Int(size) / MemoryLayout<T>.size)
+    if values.isEmpty { return [] }
+    guard AudioObjectGetPropertyData(object, &address, 0, nil, &size, &values) == noErr else { return nil }
+    return Array(values.prefix(Int(size) / MemoryLayout<T>.size))
+}
+
+/** A holder's names as the probe gives them: each enclosing .app or .xpc bundle's id, outermost first, its running app's id, its executable. */
+private func holderNames(_ pid: pid_t) -> [String] {
+    var buffer = [CChar](repeating: 0, count: 4096)
+    let path = proc_pidpath(pid, &buffer, 4096) > 0 ? String(cString: buffer) : ""
+    var names: [String] = []
+    var prefix = ""
+    for part in path.split(separator: "/") {
+        prefix += "/" + part
+        let lower = part.lowercased()
+        if (lower.hasSuffix(".app") || lower.hasSuffix(".xpc")), let id = Bundle(path: prefix)?.bundleIdentifier { names.append(id) }
+    }
+    if let id = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier { names.append(id) }
+    if let last = path.split(separator: "/").last { names.append(String(last)) }
+    return names.filter { !$0.isEmpty }
+}
+
+/** Every normal window's owner and title (empty without Screen Recording), as the probe lists them. */
+private func callWindows() -> [Object] {
+    guard let list = CGWindowListCopyWindowInfo(CGWindowListOption(rawValue: 0), kCGNullWindowID) as? [Object] else { return [] }
+    var owners: [pid_t: String] = [:]
+    return list.compactMap { window in
+        guard window[kCGWindowLayer as String] as? Int == 0, let pid = window[kCGWindowOwnerPID as String] as? pid_t else { return nil }
+        if owners[pid] == nil { owners[pid] = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier ?? window[kCGWindowOwnerName as String] as? String ?? "" }
+        return ["owner": owners[pid]!, "title": window[kCGWindowName as String] as? String ?? ""]
+    }
+}
+
+private func callProbe() -> Object {
+    // Supported (checked at start) but not read this time: a failed probe, not a missing feature.
+    guard let objects = audioValues(audioSystem, processList, UInt32.self) else { return ["failed": "process-list"] }
+    var holders: [[String]] = []
+    for object in objects {
+        guard let running = audioValues(object, runningInput, UInt32.self)?.first, running != 0,
+              let pid = audioValues(object, processPID, Int32.self)?.first else { continue }
+        holders.append(holderNames(pid))
+    }
+    return ["holders": holders, "windows": holders.isEmpty ? [] : callWindows()]
+}
+
+private func emitLine(_ object: Object) {
+    guard var data = try? JSONSerialization.data(withJSONObject: object) else { return }
+    data.append(10)
+    let written = data.withUnsafeBytes { bytes in write(STDOUT_FILENO, bytes.baseAddress, bytes.count) }
+    if written != data.count { exit(0) } // The pet is gone.
+}
+
+private func watchCalls() {
+    signal(SIGPIPE, SIG_IGN)
+    var list = audioAddress(processList)
+    // Before macOS 14.2 there is no process list: the pet goes on asking osascript, which guesses from the frontmost app.
+    guard AudioObjectHasProperty(audioSystem, &list) else { emitLine(["unsupported": "process-list"]); return }
+    let queue = DispatchQueue(label: "perry.calls")
+    var watched = Set<AudioObjectID>()
+    var due = false
+    let answer = { due = false; emitLine(callProbe()) }
+    // A calling app opens several streams at once: one answer for the burst.
+    let changed = { if !due { due = true; queue.asyncAfter(deadline: .now() + 0.25, execute: answer) } }
+    let onInput: AudioObjectPropertyListenerBlock = { _, _ in changed() }
+    let follow = {
+        let now = Set(audioValues(audioSystem, processList, UInt32.self) ?? [])
+        for object in now.subtracting(watched) {
+            var input = audioAddress(runningInput)
+            if AudioObjectAddPropertyListenerBlock(object, &input, queue, onInput) == noErr { watched.insert(object) }
+        }
+        for object in watched.subtracting(now) {
+            var input = audioAddress(runningInput)
+            _ = AudioObjectRemovePropertyListenerBlock(object, &input, queue, onInput)
+            watched.remove(object)
+        }
+    }
+    let onList: AudioObjectPropertyListenerBlock = { _, _ in follow(); changed() }
+    guard AudioObjectAddPropertyListenerBlock(audioSystem, &list, queue, onList) == noErr else { emitLine(["unsupported": "listener"]); return }
+    queue.sync { follow(); answer() }
+    let loop = CFRunLoopGetCurrent()
+    FileHandle.standardInput.readabilityHandler = { pipe in
+        if pipe.availableData.isEmpty { CFRunLoopStop(loop) } else { queue.async(execute: answer) }
+    }
+    CFRunLoopRun()
+    FileHandle.standardInput.readabilityHandler = nil
+    _ = AudioObjectRemovePropertyListenerBlock(audioSystem, &list, queue, onList)
+}
+
 // Listen without swallowing or recording input. Only one-byte signals cross
 // the pipe. The parent keeps stdin open for the lifetime of the turn.
 private let perryTag: Int64 = 0x5045525259
@@ -385,6 +493,10 @@ struct Computer {
     static func main() async {
         if let mode = CommandLine.arguments.dropFirst().first, mode == "--watch" || mode == "--point" {
             watch(pointing: mode == "--point")
+            return
+        }
+        if CommandLine.arguments.dropFirst().first == "--calls" {
+            watchCalls()
             return
         }
         do {

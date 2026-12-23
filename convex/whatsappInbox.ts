@@ -63,7 +63,9 @@ export const next = internalMutation({
   args: { account: v.string() },
   handler: async (ctx, args) => {
     const row = await ctx.db.query("whatsappInbox").withIndex("by_account_state", q => q.eq("account", args.account).eq("state", "pending")).first();
-    if (!row || row.nextAt > Date.now()) return null;
+    if (!row) return null;
+    // Its handling was cut short: tried again when the lease ends (server/whatsapp.ts waits until then).
+    if (row.nextAt > Date.now()) return { retryAt: row.nextAt };
     if (row.acceptedAt !== undefined) { await ctx.db.patch(row._id, { state: "done", payload: undefined }); return null; }
     let decoded: { key?: unknown; payload?: unknown };
     try {

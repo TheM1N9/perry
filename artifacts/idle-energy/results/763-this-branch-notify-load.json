@@ -1,0 +1,116 @@
+{
+ "before": {
+  "cpuPct": 0,
+  "per10s": {
+   "p50": 0,
+   "max": 0
+  },
+  "rssMb": 81.8,
+  "processCpuMs": 6.461,
+  "calls": {
+   "call jobs:tick": 1.144,
+   "runMutation jobs:tick": 1.092,
+   "call updates:tick": 0.753,
+   "runAction updates:tick": 0.747,
+   "call recovery:sweep": 0.622,
+   "runMutation recovery:sweep": 0.6,
+   "runQuery updates:plan": 0.472,
+   "call notify:releaseHeld": 0.385,
+   "runAction notify:releaseHeld": 0.356,
+   "runMutation notify:recoverDeliveries": 0.208,
+   "call tasks:tick": 0.178,
+   "runMutation tasks:tick": 0.171
+  },
+  "callCounts": {
+   "runQuery secrets:get": 3,
+   "runQuery updates:plan": 2,
+   "call recovery:sweep": 2,
+   "runMutation recovery:sweep": 2,
+   "call media:sweepScreenshots": 2,
+   "runAction media:sweepScreenshots": 2,
+   "runMutation media:detachScreenshots": 2,
+   "runQuery jobs:listening": 2,
+   "call jobs:tick": 1,
+   "runMutation jobs:tick": 1,
+   "call todos:tick": 1,
+   "runMutation todos:tick": 1
+  },
+  "changes": {}
+ },
+ "after": {
+  "cpuPct": 0.017,
+  "per10s": {
+   "p50": 0,
+   "max": 0.1
+  },
+  "rssMb": 72.9,
+  "processCpuMs": 9.591,
+  "calls": {
+   "call updates:tick": 3.499,
+   "runAction updates:tick": 3.485,
+   "runQuery updates:plan": 3.041,
+   "call jobs:tick": 0.727,
+   "runMutation jobs:tick": 0.713,
+   "call recovery:sweep": 0.591,
+   "runMutation recovery:sweep": 0.567,
+   "call notify:releaseHeld": 0.347,
+   "runAction notify:releaseHeld": 0.337,
+   "call meetings:sweep": 0.286,
+   "runMutation meetings:sweep": 0.282,
+   "runQuery jobs:listening": 0.246
+  },
+  "callCounts": {
+   "runQuery secrets:get": 3,
+   "call recovery:sweep": 2,
+   "runMutation recovery:sweep": 2,
+   "call media:sweepScreenshots": 2,
+   "runAction media:sweepScreenshots": 2,
+   "runMutation media:detachScreenshots": 2,
+   "runQuery jobs:listening": 2,
+   "runQuery updates:plan": 2,
+   "call jobs:tick": 1,
+   "runMutation jobs:tick": 1,
+   "call todos:tick": 1,
+   "runMutation todos:tick": 1
+  },
+  "changes": {}
+ },
+ "after+3min": {
+  "cpuPct": 0.033,
+  "per10s": {
+   "p50": 0,
+   "max": 0.2
+  },
+  "rssMb": 71.6,
+  "processCpuMs": 14.276,
+  "calls": {
+   "call updates:tick": 4.886,
+   "runAction updates:tick": 4.87,
+   "runQuery updates:plan": 4.251,
+   "call jobs:tick": 2.122,
+   "runMutation jobs:tick": 2.022,
+   "call recovery:sweep": 1.079,
+   "runMutation recovery:sweep": 1.044,
+   "call notify:releaseHeld": 0.756,
+   "runAction notify:releaseHeld": 0.738,
+   "call media:sweepScreenshots": 0.502,
+   "runAction media:sweepScreenshots": 0.48,
+   "call tasks:tick": 0.426
+  },
+  "callCounts": {
+   "runQuery secrets:get": 3,
+   "call recovery:sweep": 2,
+   "runMutation recovery:sweep": 2,
+   "call media:sweepScreenshots": 2,
+   "runAction media:sweepScreenshots": 2,
+   "runMutation media:detachScreenshots": 2,
+   "runQuery jobs:listening": 2,
+   "runQuery updates:plan": 2,
+   "call jobs:tick": 1,
+   "runMutation jobs:tick": 1,
+   "call todos:tick": 1,
+   "runMutation todos:tick": 1
+  },
+  "changes": {}
+ }
+}

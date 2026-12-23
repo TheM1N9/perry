@@ -183,12 +183,14 @@ try {
     const result = await mcp(chat, { action: "open", ...(identity(chat) ? { identity: identity(chat) } : {}), url: site + path });
     rememberChild(chat); if (result.error) throw Error(result.error); return result;
   };
+  // Windowless Chrome reports the user agent it has with a window, so its launch flags tell the two apart.
+  const windowless = chat => browser.browserControl(chat).current.child.spawnargs.some(arg => arg.startsWith("--headless"));
   const mode = async (name, value, expected) => {
     if (value === undefined) delete process.env.PERRY_BROWSER_HEADED; else process.env.PERRY_BROWSER_HEADED = value;
     const chat = await fresh(name); const observed = await open(chat, "/article");
     const version = await browser.withBrowserView(chat, () => browser.hostCommand("Browser.getVersion"));
     const status = await owner(chat, { action: "status" });
-    check(name, status.nativeWindow === expected && /HeadlessChrome/.test(version.userAgent) !== expected && (baseline || observed.source === "perry"));
+    check(name, status.nativeWindow === expected && windowless(chat) !== expected && !/HeadlessChrome/.test(version.userAgent) && (baseline || observed.source === "perry"));
     return chat;
   };
   const desktop = runtime.nativeBrowserAvailable();
@@ -680,28 +682,31 @@ try {
     await close(frameChat);
     check("closing the browser evicts its shared adapter and signal", !globalThis.__perryBrowserFrameControllers?.has(liveTabBeforeReimport) && !globalThis.__perryBrowserFrameSignals?.has(liveTabBeforeReimport));
   }
-  const defaultChat = await mode("agent default matches local desktop availability", undefined, desktop);
-  const defaultState = browser.browserControl(defaultChat), timer = defaultState.current?.idle;
-  const idle = idleCallbacks.get(timer);
+  const defaultChat = await mode("agent default is windowless", undefined, false);
+  const idle = idleCallbacks.get(browser.browserControl(defaultChat).current?.idle);
   check("agent-created browser retains bounded idle cleanup", Boolean(idle));
-  const beforeTakeover = identity(defaultChat);
-  await owner(defaultChat, { action: "takeover" });
-  idle?.();
-  check("an old idle callback does not close a desktop browser after owner takeover", !desktop || identity(defaultChat)?.sessionId === beforeTakeover.sessionId);
   await close(defaultChat);
   await close(await mode("explicit headless override remains headless", "0", false));
-  if (desktop) await close(await mode("explicit desktop override remains headed", "1", true));
+  if (desktop) {
+    const desktopChat = await mode("explicit desktop override remains headed", "1", true);
+    const desktopIdle = idleCallbacks.get(browser.browserControl(desktopChat).current?.idle);
+    const beforeTakeover = identity(desktopChat);
+    await owner(desktopChat, { action: "takeover" });
+    desktopIdle?.();
+    check("an old idle callback does not close a desktop browser after owner takeover", identity(desktopChat)?.sessionId === beforeTakeover.sessionId);
+    await close(desktopChat);
+  }
   process.env.PERRY_BROWSER_HEADED = "1";
   const panel = await fresh("panel-only");
   await owner(panel, { action: "start", nativeWindow: false }); rememberChild(panel);
   const panelVersion = await browser.withBrowserView(panel, () => browser.hostCommand("Browser.getVersion"));
-  check("explicit panel-only mode overrides headed environment", /HeadlessChrome/.test(panelVersion.userAgent) && (await owner(panel, { action: "status" })).nativeWindow === false);
+  check("explicit panel-only mode overrides headed environment", windowless(panel) && !/HeadlessChrome/.test(panelVersion.userAgent) && (await owner(panel, { action: "status" })).nativeWindow === false);
   await close(panel);
   delete process.env.PERRY_BROWSER_HEADED;
   scopes.add("public-reader");
   await browser.withBrowserView("public-reader", () => browser.hostTargets()); rememberChild("public-reader");
   const publicVersion = await browser.withBrowserView("public-reader", () => browser.hostCommand("Browser.getVersion"));
-  check("public reader stays headless and uses its private profile", /HeadlessChrome/.test(publicVersion.userAgent) && browser.browserProfileId("public-reader") === "private");
+  check("public reader stays headless and uses its private profile", windowless("public-reader") && !/HeadlessChrome/.test(publicVersion.userAgent) && browser.browserProfileId("public-reader") === "private");
   await close("public-reader");
 
   process.env.PERRY_BROWSER_HEADED = "0";

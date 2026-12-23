@@ -8,7 +8,7 @@ export async function browserStatus(scope: string, importEnabled: boolean): Prom
 }
 function controlStatus(scope: string, importEnabled: boolean): BrowserState {
   const state = browser.browserControl(scope);
-  const result: BrowserState = { importEnabled, source: state.source, nativeWindow: state.nativeWindow ?? process.env.PERRY_BROWSER_HEADED === "1", state: state.error ? "disconnected" : state.current ? state.controller === "owner" ? "paused" : "live" : "closed", identity: state.error ? null : browser.identity(scope), viewport: browser.browserViewport(), canGoBack: false, canGoForward: false, tabs: [], loading: state.error ? false : state.loading, error: state.error, verification: null, dialog: state.dialog, upload: state.upload !== null, private: state.private, downloads: [...state.downloads.values()].slice(-30) };
+  const result: BrowserState = { importEnabled, source: state.source, nativeWindow: state.nativeWindow ?? process.env.PERRY_BROWSER_HEADED === "1", windowAvailable: importEnabled && nativeBrowserAvailable(), state: state.error ? "disconnected" : state.current ? state.controller === "owner" ? "paused" : "live" : "closed", identity: state.error ? null : browser.identity(scope), viewport: browser.browserViewport(), canGoBack: false, canGoForward: false, tabs: [], loading: state.error ? false : state.loading, error: state.error, verification: null, dialog: state.dialog, upload: state.upload !== null, private: state.private, downloads: [...state.downloads.values()].slice(-30) };
   if (state.source === "chrome") result.profileName = "Running Chrome";
   else {
     result.profileId = browser.browserProfileId(scope);
@@ -104,7 +104,7 @@ async function controlInScope(scope: string, request: BrowserRequest, importEnab
     if (request.nativeWindow && !nativeBrowserAvailable()) throw new Error("The browser desktop window is unavailable on this host. Open it in the panel instead.");
     if (state.error && state.current) await browser.withBrowserView(scope, async () => browser.closeBrowser());
     if (state.current && request.nativeWindow !== undefined && request.nativeWindow !== state.nativeWindow) throw new Error("The browser is already open. Close it before changing window mode.");
-    if (!state.current) state.nativeWindow = request.nativeWindow ?? (process.env.PERRY_BROWSER_HEADED === "1" || (process.env.PERRY_BROWSER_HEADED !== "0" && importEnabled && nativeBrowserAvailable()));
+    if (!state.current) state.nativeWindow = request.nativeWindow ?? process.env.PERRY_BROWSER_HEADED === "1";
     state.controller = "owner"; state.private = true; state.epoch++; state.revision++; browser.saveBrowserControl(scope);
     await browser.withOwnerBrowser(scope, async () => { await browser.hostTargets(); });
     return browserStatus(scope, importEnabled);
