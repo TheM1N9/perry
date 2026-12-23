@@ -11,6 +11,7 @@ import type { Id } from "@/convex/_generated/dataModel";
 import type { BoardEvent, BoardStatus, BoardThread, BoardView, BoardWaiting } from "@/convex/board";
 import { plainReason } from "@/convex/lib/plain";
 import { groupUpdates, type UpdateGroup } from "@/convex/lib/updates";
+import { News, useNews } from "../news";
 import { errorText, tickText } from "@/lib/format";
 import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
@@ -307,6 +308,8 @@ export function Board() {
   const noticesOf = (id: string) => notices.filter((item) => noticeThread(item) === id);
   // The same news once: deliveries by chat or day, repeated failures once, Perry's own upkeep under health.
   const grouped = useMemo(() => groupUpdates(inbox ?? []), [inbox]);
+  const news = useNews();
+  const hasNews = Boolean(news.day || news.count);
   const updates = useMemo(() => grouped.updates.filter((group) => {
     const thread = threads.find((item) => item.id === noticeThread(group.items[0]));
     return searchText(q, `${group.title} ${group.text}`) && (!channel || Boolean(thread && channel.has(thread))) && (!computer || Boolean(thread && onComputer(thread, computer)));
@@ -420,7 +423,7 @@ export function Board() {
       <header data-desktop-bar="" data-tight={filtered || finding || undefined} className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-1 border-b pl-[calc(0.75rem+var(--desktop-inset-left,0px))] pr-[calc(0.75rem+var(--desktop-inset-right,0px))]">
         <SidebarTrigger className="text-muted-foreground" />
         <h1 className="sr-only top-6">Board</h1>
-        <Views place={place} updates={grouped.actionable} />
+        <Views place={place} updates={grouped.actionable + news.needsYou} />
         {onWork && liveNow.length > 0 && <Button variant="ghost" size="sm" className="ml-1 text-muted-foreground aria-pressed:bg-accent aria-pressed:text-foreground" aria-pressed={tab === "live"} data-live-chip={liveNow.length}
           title={liveNow.map((item) => `${whoName(item.thread)}: ${item.thread.title}`).join("\n")} onClick={() => place.go(tab === "live" ? { tab: "all" } : { tab: "live", channel: null, computer: null, q: null })}>
           <span aria-hidden className="flex -space-x-1">{liveNow.slice(0, 3).map((item) => <span key={item.thread.id} className="grid size-4.5 place-items-center rounded-full bg-background"><Who thread={item.thread} className="size-3.25" /></span>)}</span>
@@ -444,7 +447,7 @@ export function Board() {
       <div className="relative flex min-h-0 flex-1 flex-col">
       <CardClock><DeckContext.Provider value={deck}>
         {place.view === "activity" ? <Activity board={board} threads={threads} place={place} channel={channel} onSeen={mark} />
-          : updatesView ? <Updates groups={inbox === undefined ? undefined : updates} place={place} open={update} />
+          : updatesView ? <Updates groups={inbox === undefined ? undefined : updates} place={place} open={update} news={hasNews && !place.q && !place.channel && !place.computer} />
           : !board ? <BoardColumnsSkeleton />
           : <WorkView items={items} isGone={isGone} propsOf={propsOf} place={place} projects={projects} filtered={filtered} health={inHealth && !computer && (tab === "all" || tab === "failed") ? health.filter((group) => searchText(q, `${group.title} ${group.text}`)) : []} list={place.layout === "list" || inHealth} openUpdate={update} clear={clear} total={scoped.length}
               shown={shown} showMore={(key, count) => setShown((current) => ({ ...current, [key]: count }))} select={(ids) => setSelected(new Set(ids))}
@@ -790,11 +793,12 @@ function UpdateRow({ group, place, open }: { group: UpdateGroup; place: Address;
   </li>;
 }
 
-function Updates({ groups, place, open }: { groups?: UpdateGroup[]; place: Address; open: string | null }) {
+function Updates({ groups, place, open, news }: { groups?: UpdateGroup[]; place: Address; open: string | null; /** Perry has news of his own, which comes first; not under a filter, which it doesn't answer. */ news: boolean }) {
   const [limit, setLimit] = useState(PAGE.list);
   if (!groups) return <RowsLoading />;
-  if (!groups.length) return <div className="m-auto max-w-xs p-6 text-center text-muted-foreground" data-empty><p className="mb-1 font-semibold text-foreground">{place.q || place.channel || place.computer ? "No matching updates" : "You're up to date"}</p><p>News from schedules, watches and messages shows here.</p></div>;
+  if (!groups.length && !news) return <div className="m-auto max-w-xs p-6 text-center text-muted-foreground" data-empty><p className="mb-1 font-semibold text-foreground">{place.q || place.channel || place.computer ? "No matching updates" : "You're up to date"}</p><p>News from schedules, watches and messages shows here.</p></div>;
   return <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pt-1.5 pb-6" data-thin data-scroll="updates">
+    {news && <News className="mx-auto mb-3 max-w-215" />}
     <ul aria-label="Updates" className="mx-auto max-w-215" data-rows>{groups.slice(0, limit).map((group) => <UpdateRow key={group.key} group={group} place={place} open={group.items.some((item) => updateId(item) === open)} />)}</ul>
     {groups.length > limit && <div className="mx-auto max-w-215"><MoreButton label="Show more updates" onClick={() => setLimit(limit + PAGE.list)}>Show {Math.min(PAGE.list, groups.length - limit)} more</MoreButton></div>}
   </div>;

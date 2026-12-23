@@ -21,6 +21,7 @@ import { isLocalAttachment } from "./library";
 import { sync, thisDevice } from "./lib/sync";
 import { acceptedUpdates, clip, updatePrompt } from "./lib/plain";
 import { markOf } from "./work";
+import { settleReports } from "./workers";
 
 /**
  * Background tasks (issue #102): work Perry takes on and carries out by
@@ -674,16 +675,24 @@ async function deferReport(ctx: MutationCtx, handoff: Doc<"taskHandoffs">) {
   await ctx.db.patch(handoff._id, { state: "waiting", runId: undefined, escalatedAt: handoff.escalatedAt ?? Date.now(), seenAt: undefined });
 }
 
+/**
+ * Whether a task's report went to the main chat only because the chat that queued it was deleted. A contact's chat
+ * or a task's own chat reports to the owner's chat above it (channels.reportingChat): that is where it was meant to go.
+ */
+export async function redirected(ctx: Pick<QueryCtx, "db">, task: Doc<"tasks"> | null): Promise<boolean> {
+  return task?.origin !== undefined && !await ctx.db.get(task.origin);
+}
+
 /** Finalization settles the exact delivery run, including results applied as steers. */
 export async function settleHandoffs(ctx: MutationCtx, runId: Id<"runs">, answered: boolean) {
+  await settleReports(ctx, runId, answered);
   const handoffs = await ctx.db.query("taskHandoffs").withIndex("by_run", q => q.eq("runId", runId)).collect();
   for (const item of handoffs) {
     if (item.state !== "pending") continue;
     if (answered) {
       // Answered where it was meant to be: off Needs you. Answered in the main chat for a deleted parent: it stays.
-      const task = item.escalatedAt === undefined ? null : await ctx.db.get(item.taskId);
-      const redirected = task?.origin !== undefined && task.origin !== item.conversationId;
-      await ctx.db.patch(item._id, { state: "answered", settledAt: Date.now(), ...(item.escalatedAt !== undefined && !redirected ? { escalatedAt: undefined } : {}) });
+      const moved = item.escalatedAt !== undefined && await redirected(ctx, await ctx.db.get(item.taskId));
+      await ctx.db.patch(item._id, { state: "answered", settledAt: Date.now(), ...(item.escalatedAt !== undefined && !moved ? { escalatedAt: undefined } : {}) });
     }
     else if (item.tries >= HANDOFF_TRIES) await deferReport(ctx, item);
     else {

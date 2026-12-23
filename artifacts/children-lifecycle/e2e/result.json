@@ -1,6 +1,6 @@
 {
-  "at": "2026-12-19T07:38:19.668Z",
-  "port": 36011,
+  "at": "2026-12-22T11:53:24.213Z",
+  "port": 53723,
   "passed": true,
   "checks": [
     {
@@ -8,19 +8,19 @@
       "passed": true,
       "detail": {
         "name": "Killed with its supervisor",
-        "result": "/tmp/perry-children-6kvmkt/work/Killed-with-its-supervisor.md",
+        "result": "/var/folders/71/g5rld1650y7dsh41r_m9rc680000gn/T/perry-children-SXuKyU/work/Killed-with-its-supervisor.md",
         "engine": "sh",
-        "eventId": "be078a2c-25ee-4425-87e6-b71bad12c5dc",
-        "expiresAt": 1798270706958,
-        "origin": "xrxb21wygzj7feezhpmmpnabhn",
+        "eventId": "c7274a76-b77a-43e5-b50b-75ca91897737",
+        "expiresAt": 1798545212094,
+        "origin": "m8zbctkf7cs7dkhh6rhb6w60zg",
         "state": "running",
-        "createdAt": 1797665906959,
-        "pid": 2899781,
-        "childPid": 2899784,
-        "host": "hallpc",
-        "startedAt": 1797665906969,
-        "heartbeatAt": 1797665906977,
-        "_id": "6y3179r7hj2q2etpnw97askp02"
+        "createdAt": 1797940412094,
+        "pid": 76693,
+        "childPid": 76694,
+        "host": "THIS-COMPUTER",
+        "startedAt": 1797940412109,
+        "heartbeatAt": 1797940412116,
+        "_id": "9yhhc3cdzxvejc12dpn7v40ycj"
       }
     },
     {
@@ -28,13 +28,13 @@
       "passed": true,
       "detail": [
         {
-          "id": "6y3179r7hj2q2etpnw97askp02",
+          "id": "9yhhc3cdzxvejc12dpn7v40ycj",
           "status": "running",
           "kind": "worker",
           "link": false,
           "dot": "working",
-          "label": "Worker: Killed with its supervisor, running, 1 second",
-          "text": "Killed with its supervisorRunning1s"
+          "label": "Worker: Killed with its supervisor, running, 0 seconds",
+          "text": "Killed with its supervisorRunning<1s"
         }
       ]
     },
@@ -47,7 +47,7 @@
         "events": 1,
         "turns": 1,
         "outcome": "done",
-        "latencyMs": 9,
+        "latencyMs": 8,
         "text": "\nFound 12 sources; verified dates.\n\n----- end of worker result -----"
       }
     },
@@ -56,7 +56,7 @@
       "passed": true,
       "detail": [
         {
-          "id": "459y58fkdgzqxgpxcqye455pdq",
+          "id": "cahp02zh76a1f4evbrgxvxk8cb",
           "status": "done",
           "kind": "worker",
           "link": false,
@@ -75,8 +75,8 @@
         "events": 1,
         "turns": 1,
         "outcome": "failed",
-        "latencyMs": 3,
-        "text": "\n(No result file at /tmp/perry-children-6kvmkt/work/Exits-3.md. The end of its output:)\ncompile error: missing semicolon\n\n----- end of worker result -----"
+        "latencyMs": 4,
+        "text": "\n(No result file at /var/folders/71/g5rld1650y7dsh41r_m9rc680000gn/T/perry-children-SXuKyU/work/Exits-3.md. The end of its output:)\ncompile error: missing semicolon\n\n----- end of worker result -----"
       }
     },
     {
@@ -84,7 +84,7 @@
       "passed": true,
       "detail": [
         {
-          "id": "6haftkr7j7j7bfhkcafygaksjj",
+          "id": "1b43t3xh1f40hzmqh4j2pqx5v3",
           "status": "failed",
           "kind": "worker",
           "link": false,
@@ -103,8 +103,8 @@
         "events": 1,
         "turns": 1,
         "outcome": "failed",
-        "latencyMs": 3,
-        "text": "\n(No result file at /tmp/perry-children-6kvmkt/work/kill-9-of-the-worker.md. The end of its output:)\nstarted\n\n----- end of worker result -----"
+        "latencyMs": 1,
+        "text": "\n(No result file at /var/folders/71/g5rld1650y7dsh41r_m9rc680000gn/T/perry-children-SXuKyU/work/kill-9-of-the-worker.md. The end of its output:)\nstarted\n\n----- end of worker result -----"
       }
     },
     {
@@ -116,8 +116,8 @@
         "events": 1,
         "turns": 1,
         "outcome": "done",
-        "latencyMs": 2,
-        "text": "\n(No result file at /tmp/perry-children-6kvmkt/work/Forgets-to-notify.md. The end of its output:)\ndid the work, forgot the result file\n\n----- end of worker result -----"
+        "latencyMs": 5,
+        "text": "\n(No result file at /var/folders/71/g5rld1650y7dsh41r_m9rc680000gn/T/perry-children-SXuKyU/work/Forgets-to-notify.md. The end of its output:)\ndid the work, forgot the result file\n\n----- end of worker result -----"
       }
     },
     {
@@ -140,7 +140,7 @@
         "events": 1,
         "turns": 1,
         "outcome": "done",
-        "latencyMs": 2,
+        "latencyMs": 4,
         "text": "\nbusy-parent result\n\n----- end of worker result -----",
         "ownStatus": "queued",
         "reportStatus": "error"
@@ -155,10 +155,10 @@
         "events": 1,
         "turns": 1,
         "outcome": "done",
-        "latencyMs": 15526,
+        "latencyMs": 3679,
         "text": "\nwritten while Perry was down\n\n----- end of worker result -----",
-        "downForMs": 3564,
-        "deliveredAfterUpMs": 6462
+        "downForMs": 11519,
+        "deliveredAfterUpMs": -35
       }
     },
     {
@@ -169,9 +169,9 @@
         "events": 1,
         "turns": 1,
         "outcome": "lost",
-        "latencyMs": 0,
+        "latencyMs": 2,
         "text": "\n(No result file. The end of its output:)\n\n----- end of worker result -----",
-        "foundAfterMs": 148339
+        "foundAfterMs": 148922
       }
     },
     {
@@ -179,7 +179,7 @@
       "passed": true,
       "detail": [
         {
-          "id": "6y3179r7hj2q2etpnw97askp02",
+          "id": "9yhhc3cdzxvejc12dpn7v40ycj",
           "status": "lost",
           "kind": "worker",
           "link": false,
@@ -206,28 +206,28 @@
       "passed": true,
       "detail": {
         "workers": 50,
-        "launchAllMs": 1452,
+        "launchAllMs": 926,
         "deliveryLatencyMs": {
-          "p50": 104,
-          "p99": 247,
-          "max": 247
+          "p50": 55,
+          "p99": 88,
+          "max": 88
         },
         "oneEventEach": true,
         "oneTurnEach": true,
         "supervisorRssMb": {
-          "mean": 33.5,
-          "max": 33.8,
+          "mean": 22.7,
+          "max": 22.9,
           "n": 50
         },
-        "workerShRssMb": 2,
+        "workerShRssMb": 1.9,
         "idleBefore": {
-          "cpuPercent": 0.1,
-          "rssMb": 168.2,
+          "cpuPercent": 0.07,
+          "rssMb": 138.9,
           "seconds": 30
         },
         "idleAfter": {
-          "cpuPercent": 0.47,
-          "rssMb": 210.1,
+          "cpuPercent": 0.33,
+          "rssMb": 94.1,
           "seconds": 30
         }
       }
@@ -237,28 +237,28 @@
       "passed": true,
       "detail": {
         "workers": 50,
-        "launchAllMs": 1452,
+        "launchAllMs": 926,
         "deliveryLatencyMs": {
-          "p50": 104,
-          "p99": 247,
-          "max": 247
+          "p50": 55,
+          "p99": 88,
+          "max": 88
         },
         "oneEventEach": true,
         "oneTurnEach": true,
         "supervisorRssMb": {
-          "mean": 33.5,
-          "max": 33.8,
+          "mean": 22.7,
+          "max": 22.9,
           "n": 50
         },
-        "workerShRssMb": 2,
+        "workerShRssMb": 1.9,
         "idleBefore": {
-          "cpuPercent": 0.1,
-          "rssMb": 168.2,
+          "cpuPercent": 0.07,
+          "rssMb": 138.9,
           "seconds": 30
         },
         "idleAfter": {
-          "cpuPercent": 0.47,
-          "rssMb": 210.1,
+          "cpuPercent": 0.33,
+          "rssMb": 94.1,
           "seconds": 30
         }
       }
@@ -271,7 +271,7 @@
       "events": 1,
       "turns": 1,
       "outcome": "done",
-      "latencyMs": 9,
+      "latencyMs": 8,
       "text": "\nFound 12 sources; verified dates.\n\n----- end of worker result -----"
     },
     "nonZero": {
@@ -280,8 +280,8 @@
       "events": 1,
       "turns": 1,
       "outcome": "failed",
-      "latencyMs": 3,
-      "text": "\n(No result file at /tmp/perry-children-6kvmkt/work/Exits-3.md. The end of its output:)\ncompile error: missing semicolon\n\n----- end of worker result -----"
+      "latencyMs": 4,
+      "text": "\n(No result file at /var/folders/71/g5rld1650y7dsh41r_m9rc680000gn/T/perry-children-SXuKyU/work/Exits-3.md. The end of its output:)\ncompile error: missing semicolon\n\n----- end of worker result -----"
     },
     "kill9Worker": {
       "state": "failed",
@@ -289,8 +289,8 @@
       "events": 1,
       "turns": 1,
       "outcome": "failed",
-      "latencyMs": 3,
-      "text": "\n(No result file at /tmp/perry-children-6kvmkt/work/kill-9-of-the-worker.md. The end of its output:)\nstarted\n\n----- end of worker result -----"
+      "latencyMs": 1,
+      "text": "\n(No result file at /var/folders/71/g5rld1650y7dsh41r_m9rc680000gn/T/perry-children-SXuKyU/work/kill-9-of-the-worker.md. The end of its output:)\nstarted\n\n----- end of worker result -----"
     },
     "neverNotifies": {
       "state": "done",
@@ -298,8 +298,8 @@
       "events": 1,
       "turns": 1,
       "outcome": "done",
-      "latencyMs": 2,
-      "text": "\n(No result file at /tmp/perry-children-6kvmkt/work/Forgets-to-notify.md. The end of its output:)\ndid the work, forgot the result file\n\n----- end of worker result -----"
+      "latencyMs": 5,
+      "text": "\n(No result file at /var/folders/71/g5rld1650y7dsh41r_m9rc680000gn/T/perry-children-SXuKyU/work/Forgets-to-notify.md. The end of its output:)\ndid the work, forgot the result file\n\n----- end of worker result -----"
     },
     "duplicateNotify": {
       "state": "done",
@@ -314,7 +314,7 @@
       "events": 1,
       "turns": 1,
       "outcome": "done",
-      "latencyMs": 2,
+      "latencyMs": 4,
       "text": "\nbusy-parent result\n\n----- end of worker result -----",
       "ownStatus": "queued",
       "reportStatus": "error"
@@ -325,19 +325,19 @@
       "events": 1,
       "turns": 1,
       "outcome": "done",
-      "latencyMs": 15526,
+      "latencyMs": 3679,
       "text": "\nwritten while Perry was down\n\n----- end of worker result -----",
-      "downForMs": 3564,
-      "deliveredAfterUpMs": 6462
+      "downForMs": 11519,
+      "deliveredAfterUpMs": -35
     },
     "lost": {
       "state": "lost",
       "events": 1,
       "turns": 1,
       "outcome": "lost",
-      "latencyMs": 0,
+      "latencyMs": 2,
       "text": "\n(No result file. The end of its output:)\n\n----- end of worker result -----",
-      "foundAfterMs": 148339
+      "foundAfterMs": 148922
     },
     "supervisorOnly": {
       "state": "lost",
@@ -350,28 +350,28 @@
   },
   "load": {
     "workers": 50,
-    "launchAllMs": 1452,
+    "launchAllMs": 926,
     "deliveryLatencyMs": {
-      "p50": 104,
-      "p99": 247,
-      "max": 247
+      "p50": 55,
+      "p99": 88,
+      "max": 88
     },
     "oneEventEach": true,
     "oneTurnEach": true,
     "supervisorRssMb": {
-      "mean": 33.5,
-      "max": 33.8,
+      "mean": 22.7,
+      "max": 22.9,
       "n": 50
     },
-    "workerShRssMb": 2,
+    "workerShRssMb": 1.9,
     "idleBefore": {
-      "cpuPercent": 0.1,
-      "rssMb": 168.2,
+      "cpuPercent": 0.07,
+      "rssMb": 138.9,
       "seconds": 30
     },
     "idleAfter": {
-      "cpuPercent": 0.47,
-      "rssMb": 210.1,
+      "cpuPercent": 0.33,
+      "rssMb": 94.1,
       "seconds": 30
     }
   }

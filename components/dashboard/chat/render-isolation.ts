@@ -12,19 +12,33 @@ export function useChatEvent<Args extends unknown[], Result>(handler: (...args: 
   return useCallback((...args: Args) => current.current(...args), []);
 }
 
-/** JSON query payloads have no row identities after a changed response. One map
- * lookup and serialization per record keeps unchanged rows, in linear work. */
+/** Whether two records from JSON are the same: each field the same value, or the same JSON where it holds more. */
+function sameRecord(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  const one = a as Record<string, unknown>, other = b as Record<string, unknown>;
+  const keys = Object.keys(one);
+  if (keys.length !== Object.keys(other).length) return false;
+  for (const key of keys) {
+    const value = one[key], next = other[key];
+    if (value === next) continue;
+    if (!value || !next || typeof value !== "object" || typeof next !== "object" || JSON.stringify(value) !== JSON.stringify(next)) return false;
+  }
+  return true;
+}
+
+/** JSON query payloads have no row identities after a changed response. One map lookup and a field-by-field compare per
+ * record keeps unchanged rows, in linear work: a chat read back 2,000 messages serialized them all on every page. */
 export function useStableRecords<T>(records: T[], key: (record: NoInfer<T>) => string): T[] {
-  const committed = useRef(new Map<string, { json: string; value: T }>());
+  const committed = useRef(new Map<string, T>());
   const result = useMemo(() => {
-    const next = new Map<string, { json: string; value: T }>();
+    const next = new Map<string, T>();
     const values = records.map((record) => {
       const id = key(record);
-      const json = JSON.stringify(record);
       const previous = committed.current.get(id);
-      const entry = previous?.json === json ? previous : { json, value: record };
-      next.set(id, entry);
-      return entry.value;
+      const value = previous !== undefined && sameRecord(previous, record) ? previous : record;
+      next.set(id, value);
+      return value;
     });
     return { next, values };
   }, [records, key]);

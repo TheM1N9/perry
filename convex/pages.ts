@@ -6,7 +6,7 @@ import { assertDashboardKey } from "./lib/auth";
 import { appended, cleanTitle, CONTENT_LIMIT, editSection, MEMORY_PAGE_LIMIT, tooLong } from "./lib/notes";
 import {
   blocksOf, dayOfHeading, itemOf, JOURNEY_TITLE, journalTitle, peopleIn, personKey, reconcile, removeLine, replaceLine, sameKey,
-  snippet, type PageKind,
+  snippet, withoutEmptySections, type PageKind,
 } from "./lib/pages";
 import { timezoneOf } from "./jobs";
 import { aliasesIn } from "./lib/recall";
@@ -421,6 +421,7 @@ export async function putLine(ctx: Writer, page: Note, input: { text: string; se
     const edited = input.section ? editSection(page.content, input.section, itemOf(text), "append") : null;
     content = edited && "content" in edited ? edited.content : appended(page.content, itemOf(text));
   }
+  content = tidySections(page, content);
   const added = await writePage(ctx, page, { content }, author);
   const id = added.get(sameKey(text)) ?? [...added.values()].at(-1) ?? (await linesOf(ctx, page._id)).filter((line) => sameKey(line.text) === sameKey(text)).at(-1)?._id;
   if (!id) throw new Error("The memory could not be written into its page.");
@@ -429,10 +430,20 @@ export async function putLine(ctx: Writer, page: Note, input: { text: string; se
   return id;
 }
 
+/**
+ * A memory page Perry files lines into (Things to remember, a person's, a chat's) keeps no empty section: one emptied
+ * by forgetting its last line goes, and so does one left empty before (issue #476), the next time a line is written
+ * there. Sections the owner pinned stay. Other pages keep their headings as written.
+ */
+function tidySections(page: Note, content: string): string {
+  return page.kind === "remember" || page.kind === "person" || page.kind === "chat" ? withoutEmptySections(content, page.pinnedSections ?? []) : content;
+}
+
 /** A line taken out of its page (forget). One whose words are no longer in the page goes as a row. */
 export async function dropLine(ctx: Writer, line: Line, author: Author): Promise<void> {
   const page = line.pageId ? await ctx.db.get(line.pageId) : null;
-  const content = page ? removeLine(page.content, line.text) : null;
+  const removed = page ? removeLine(page.content, line.text) : null;
+  const content = page && removed !== null ? tidySections(page, removed) : null;
   if (page && content !== null) await writePage(ctx, page, { content }, author);
   if (await ctx.db.get(line._id)) await deleteLine(ctx, line._id);
 }

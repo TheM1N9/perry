@@ -373,7 +373,7 @@ export class CodexEngine implements Engine {
     app.close();
   }
 
-  async status(): Promise<EngineStatus> {
+  async status(restarted = false): Promise<EngineStatus> {
     // The runner looks every 30 seconds; a stopped app-server is not started again for each look.
     if (!this.app && !this.starting && this.looked && Date.now() - this.looked.at < LOOK_EVERY_MS) return this.looked.status;
     try {
@@ -388,7 +388,11 @@ export class CodexEngine implements Engine {
         auth: { type: account.authMode, label: signedIn ? "ChatGPT" : account.authMode, email: account.email, plan: planName(account.planType) },
         models: signedIn ? await app.models().catch(() => []) : [],
       };
-      await this.followUpdates(app);
+      // Ended for a Codex that changed on disk: the one installed now is started and read instead, once.
+      if (await this.followUpdates(app) && !restarted) {
+        this.looked = null;
+        return await this.status(true);
+      }
       this.looked = { at: Date.now(), status };
       return status;
     } catch (error) {
@@ -409,19 +413,28 @@ export class CodexEngine implements Engine {
    * starts whatever is installed then. Any other is compared with the Codex on
    * PATH every five minutes, and started again between turns once it differs.
    */
-  private async followUpdates(app: CodexAppServer) {
-    if (this.turns.size || this.agents.size) return;
-    let restart = updateOf({ kind: "codex", version: app.version })?.need === "required";
-    if (!restart && Date.now() - this.comparedAt > 5 * 60_000) {
+  private async followUpdates(app: CodexAppServer): Promise<boolean> {
+    if (this.turns.size || this.agents.size) return false;
+    const tooOld = updateOf({ kind: "codex", version: app.version })?.need === "required";
+    let changed = false;
+    if (!tooOld && Date.now() - this.comparedAt > 5 * 60_000) {
       this.comparedAt = Date.now();
       const printed = await runCli({ command: "codex", args: [] }, ["--version"], 10_000).catch(() => null);
       const installed = printed?.code === 0 ? versionIn(printed.stdout) : undefined;
-      restart = Boolean(installed && app.version && installed !== app.version);
+      changed = Boolean(installed && app.version && installed !== app.version);
     }
-    if (!restart || this.turns.size || this.agents.size || this.app !== app) return;
+    if (!(tooOld || changed) || this.turns.size || this.agents.size || this.app !== app) return false;
     this.app = null;
     this.lastAttempt = 0;
     app.close();
+    // Only a Codex that changed is worth reading again now; one too old is ended after every look as before.
+    return changed;
+  }
+
+  /** The Codex on PATH changed: compared with the running app-server's at the next look, which starts it again if they differ. */
+  forget(): void {
+    this.looked = null;
+    this.comparedAt = 0;
   }
 
   /** ChatGPT's device code: the owner opens a page, signs in and types the code. */

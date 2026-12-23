@@ -21,8 +21,11 @@ on the way:
 perry worker run --name 'Build checks' --result /work/RESULT.md --chat '<conversationId>' -- ./check.sh
 ```
 
-It returns at once and prints the event id, the supervisor's pid and where the
-worker's output goes (`~/.perry/workers/<event>/log`). A detached supervisor
+It returns as soon as the supervisor says it has started the command, and prints
+the event id, the supervisor's pid and where the worker's output goes
+(`~/.perry/workers/<event>/log`). If no supervisor starts (a refused
+`systemd-run` falls back to a plain start first), it exits non-zero and the chat
+is told at once that the worker failed, rather than at its token's expiry. A detached supervisor
 starts the command in its own process group and waits on its exit event; it
 costs nothing while the worker works but a heartbeat of about 120 bytes a
 minute. On any exit it posts the completion itself:
@@ -69,7 +72,8 @@ parent chat as a hidden turn (queued behind a busy parent, or joining its runnin
 turn). A paused Perry holds it until resume; a full queue or an unavailable chat
 is retried with backoff (4 s doubling to 60 s), and one not admitted after 15
 minutes is also listed in Needs you. A deleted parent gets it in the owner's main
-chat, also listed in Needs you. The worker's own `perry notify` and its
+chat, also listed in Needs you; so does a report its parent never answered (the
+owner stopped the chat with the report still in its queue, then deleted it). The worker's own `perry notify` and its
 supervisor's exit report for the same event are one report, not two.
 
 ## Final-step notification (unsupervised)

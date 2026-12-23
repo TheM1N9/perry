@@ -31,12 +31,11 @@ import {
 import { ENGINE_LABELS, type EngineKind } from "@/convex/lib/engines";
 import { noteHref } from "@/convex/lib/notes";
 import { describeUsage, limitWarning } from "@/convex/lib/usage";
-import { copyText, errorText, timeOf } from "@/lib/format";
+import { copyText, errorText } from "@/lib/format";
 import { visibleInterval } from "@/lib/visible-interval";
 import type { VoiceSend } from "@/lib/voice-steer";
 import { cn } from "@/lib/utils";
 import { ACTIVE_CHAT, useSession } from "@/lib/session";
-import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
@@ -55,14 +54,13 @@ import { ProviderIcon } from "../provider-icon";
 import { PlanChecklist } from "./plan";
 import { PAUSED_TOAST, usePause } from "../pause";
 import { AttachmentList, type Attachment } from "./attachments";
-import { NoEngineNote } from "../default-engine";
-import { HealthNotice } from "../health-notice";
+import { ComposerStatus } from "./composer-status";
+import { NewsLine } from "../news";
 import { ComposerDraft, type ComposerHandle, type DraftHandle, Composer, ComposerNote, MAX_BYTES, MAX_FILES, levelName, type Suggestion } from "./composer";
 import { InteractiveAnswer } from "./interactive-answer";
-import { ChatFiles } from "./markdown";
+import { ChatFiles, warmMarkdown } from "./markdown";
 import { MessageEditor, type MessageEdit } from "./message-editor";
-import { LiveReply } from "./live-reply";
-import { MessageRow, PendingRow, ReplyInProgress, type ChatMessage } from "./message";
+import { MessageRow, PendingRow, ReplyInProgress, ReplyRow, type ChatMessage } from "./message";
 import { Interrupted, LANDING_MS, pairWork, RunSteps, SLOT_NOTICE_MS, WorkSummary, type Turn } from "./work";
 import { NowAction, ThreadNow, type NowLine } from "./thread-now";
 import { UpNext, type UpNextItem } from "./up-next";
@@ -117,8 +115,24 @@ const MOUNT_STEP = 50;
 const MAX_MOUNTED = 250;
 /** How far below the window the reader is when the newer rows start mounting, so scrolling down never meets the edge. */
 const NEWER_MARGIN_PX = 1500;
-/** Rows mounted per step on the way down: mounting rows of code and tables is the longest frame there, so a few at a time. */
-const NEWER_STEP = 25;
+/**
+ * Rows mounted in one frame, above the window ("Load earlier messages", a page that arrives) or below it (scrolling
+ * down): as many as hold about this many characters, one at least. Mounting rows of code and tables is the longest
+ * frame there; 25 or 50 rows at once were frames of 100 to 450 ms (artifacts/t3-speed).
+ */
+const STEP_CHARS = 1_500;
+/** Rows nearest the window on either side, parsed and highlighted ahead while the page is idle (warmMarkdown). */
+const WARM_ROWS = 40;
+
+/** A row with few words still costs its box, its actions and any pictures: it counts as this many characters at least. */
+const ROW_CHARS = 200;
+
+/** How many rows from `from`, going by `by` (1 down the chat, -1 up it) and short of `to`, make one step. */
+function stepRows(rows: ReadonlyArray<{ text: string }>, from: number, to: number, by: 1 | -1) {
+  let count = 0;
+  for (let index = from, chars = 0; index !== to && (count === 0 || chars < STEP_CHARS); index += by, count++) chars += Math.max(ROW_CHARS, rows[index]!.text.length);
+  return count;
+}
 /** For a brand-new owner, with nothing of theirs yet to suggest from (convex/suggestions.ts). */
 const STARTERS = [
   "Plan my day tomorrow",
@@ -240,6 +254,9 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
   const runQuery = useOptionalQuery(api.dashboard.getChatRuns, chatArgs);
   const answerQuery = useOptionalQuery(api.interactive.list, selectedId && ownerChatReady ? { key: dashboardKey, conversationId: selectedId } : "skip");
   const workQuery = runQuery.value;
+  // The newest running reply that used Perry's browser; read from the end, with nothing copied, as the chat re-renders often.
+  let browserRun: string | undefined;
+  for (let index = (workQuery?.length ?? 0) - 1; index >= 0 && !browserRun; index--) if (workQuery![index].status === "running" && workQuery![index].browser) browserRun = workQuery![index].runId;
   const artifacts = answerQuery.value;
   // Sent and next in line, but not taken by its computer: held in Perry's queue while every slot is busy (its run is
   // listed as running from the moment it was sent, so the runs cannot tell). Said as "Waiting for a free slot" once it
@@ -319,7 +336,6 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
   const lastPicks = useQuery(api.dashboard.getLastPicks, { key: dashboardKey });
   const defaultEngine = useQuery(api.dashboard.getDefaultEngine, { key: dashboardKey });
   // The heads-up about the engine's limit the owner closed, until it changes.
-  const [limitSeen, setLimitSeen] = useState("");
   // The note about Perry moving the chat to another engine the owner closed, by when it moved.
   const [movedSeen, setMovedSeen] = useState(0);
   const setChatModel = useMutation(api.dashboard.setChatModel).withOptimisticUpdate((store, args) => {
@@ -484,8 +500,19 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
   const belowRows = askedBelow + Math.max(0, fitting - MAX_MOUNTED);
   const mountedRows = Math.min(fitting, MAX_MOUNTED);
   const hiddenRows = savedRows - belowRows - mountedRows;
-  const mounted = useMemo(() => hiddenRows || belowRows ? conversation.slice(hiddenRows, belowRows ? savedRows - belowRows : undefined) : conversation,
-    [conversation, hiddenRows, belowRows, savedRows]);
+  // Rows the window gains above the first one on the page come in a step at a time (stepRows), a frame apart, the row
+  // being read kept still; a jump (Jump to latest, a link to a message) mounts its window at once. `topRow` is the first
+  // row the page had at its last commit: while the window starts above it, a render the click or the next frame asked
+  // for (`stepping`) mounts one step more, and any other render (a page arriving, whose list alone is a frame's work)
+  // none.
+  const topRow = useRef<{ chat: string | null; id?: string }>({ chat: null });
+  const stepping = useRef(false);
+  const topIndex = topRow.current.chat === selectedId && topRow.current.id !== undefined ? conversation.findIndex((message) => message.id === topRow.current.id) : -1;
+  const shownFrom = topIndex > hiddenRows && topIndex < savedRows - belowRows ? topIndex - (stepping.current ? stepRows(conversation, topIndex - 1, hiddenRows - 1, -1) : 0) : hiddenRows;
+  const [, setStep] = useState(0);
+  const entering = useMemo(() => new Set(topIndex > shownFrom ? conversation.slice(shownFrom, topIndex).map((message) => message.id) : []), [conversation, shownFrom, topIndex]);
+  const mounted = useMemo(() => shownFrom || belowRows ? conversation.slice(shownFrom, belowRows ? savedRows - belowRows : undefined) : conversation,
+    [conversation, shownFrom, belowRows, savedRows]);
   /** The first message of the newest `below` saved rows: the window's `after`. */
   const firstOfLast = (below: number) => below > 0 ? conversation[savedRows - below]?.id : undefined;
   // Rows past MAX_MOUNTED that have loaded go below the window by id once they are there, so a later rewind or new
@@ -499,12 +526,13 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
       setRowWindow({ chat: selectedId, rows: mountedRows, after: belowRows > 0 ? conversation[savedRows - belowRows]?.id : undefined });
     }
   }, [rowWindow, selectedId, fitting, afterIndex, mountedRows, belowRows, conversation, savedRows, messageStatus]);
-  /** Bring the newer rows below the window back, letting as many of its oldest go. */
-  const showNewer = () => setRowWindow({ chat: selectedId, rows: mountedRows, after: firstOfLast(Math.max(0, belowRows - NEWER_STEP)) });
-  /** A window holding row `index` of the conversation, with room around it. */
-  const showAround = useChatEvent((index: number) => setRowWindow({
-    chat: selectedId, rows: MAX_MOUNTED, after: firstOfLast(Math.max(0, savedRows - index - Math.floor(MAX_MOUNTED / 2))),
-  }));
+  /** Bring a step of the newer rows below the window back, letting as many of its oldest go. */
+  const showNewer = () => setRowWindow({ chat: selectedId, rows: mountedRows, after: firstOfLast(belowRows - stepRows(conversation, savedRows - belowRows, savedRows, 1)) });
+  /** A window holding row `index` of the conversation, with room around it, mounted at once. */
+  const showAround = useChatEvent((index: number) => {
+    topRow.current = { chat: null };
+    setRowWindow({ chat: selectedId, rows: MAX_MOUNTED, after: firstOfLast(Math.max(0, savedRows - index - Math.floor(MAX_MOUNTED / 2))) });
+  });
   // A queued message edited in the composer that started meanwhile: the words stay in the composer, unsaved.
   useEffect(() => {
     if (!queueEdit || queueEdit.conversationId !== selectedId || messageStatus === "LoadingFirstPage" || upNext.some((item) => item.queued?.id === queueEdit.id)) return;
@@ -615,38 +643,87 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
   // What is mounted: from the first mounted message on (what sits with an earlier message goes with it), up to the first
   // message below the window (with all that comes after it: the reply on its way, messages still being sent).
   const shownTimeline = useMemo(() => {
-    if (!hiddenRows && !belowRows) return timeline;
-    const first = hiddenRows ? Math.max(0, timeline.findIndex((entry) => entry.key === mounted[0]?.id)) : 0;
+    if (!shownFrom && !belowRows) return timeline;
+    const first = shownFrom ? Math.max(0, timeline.findIndex((entry) => entry.key === mounted[0]?.id)) : 0;
     const next = belowRows ? timeline.findIndex((entry) => entry.key === conversation[savedRows - belowRows]?.id) : -1;
     return timeline.slice(first, next >= first ? next : undefined);
-  }, [timeline, mounted, hiddenRows, belowRows, conversation, savedRows]);
+  }, [timeline, mounted, shownFrom, belowRows, conversation, savedRows]);
 
   const { scroller, atBottom, onScroll, followLiveReply, jumpToLatest, release: releaseScroll, readerRevision, beginPagination, restorePagination } = useChatScroll(selectedId, Boolean(selectedId) && chat !== undefined && messageStatus !== "LoadingFirstPage", belowRows === 0);
   // Text commits stay in the live leaf; structural changes only follow while
   // the reader has opted in. Pagination restores its visible message instead.
+  // Rows stepped in above while a page is still on its way (one is asked for ahead) are put back at once too.
+  const restoredFrom = useRef(shownFrom);
   useLayoutEffect(() => {
-    if (messageStatus !== "LoadingMore") restorePagination();
+    const stepped = restoredFrom.current !== shownFrom;
+    restoredFrom.current = shownFrom;
+    if (messageStatus !== "LoadingMore" || stepped) restorePagination();
     followLiveReply();
-  }, [selectedId, messages.length, hiddenRows, belowRows, artifacts?.length, shownPending.length, waiting, liveWork?.stepCount, here.length, upNext.length, messageStatus, restorePagination, followLiveReply]);
+  }, [selectedId, messages.length, hiddenRows, shownFrom, belowRows, artifacts?.length, shownPending.length, waiting, liveWork?.stepCount, here.length, upNext.length, messageStatus, restorePagination, followLiveReply]);
   // Back at the end, the older rows go: unmounted here, and the query drops its older pages.
   useEffect(() => {
     if (!atBottom || !selectedId) return;
     setRowWindow((now) => now.chat === selectedId && (now.rows > MOUNTED_ROWS || now.after !== undefined) ? { chat: selectedId, rows: MOUNTED_ROWS } : now);
     trimTo(MOUNTED_ROWS);
   }, [atBottom, selectedId, trimTo]);
-  /** "Load earlier messages": the rows already loaded first, then the next page from the server. */
+  // The first row on the page, noted at each commit; while rows wait above it in the window, the next step comes next
+  // frame, with the row being read noted first and put back after (restorePagination, above), in the same task so
+  // nothing moves between. At every commit, not on its inputs: a step rendered and dropped for another (a query that
+  // changed meanwhile) must not leave the rest waiting.
+  const stepFrame = useRef(0);
+  useLayoutEffect(() => {
+    topRow.current = { chat: selectedId, id: conversation[shownFrom]?.id };
+    stepping.current = false;
+    // None left (all in, or a jump mounted its window at once): a frame still asked for would note a row to keep still
+    // that nothing puts back, and the end would stop being followed.
+    if (shownFrom <= hiddenRows) { cancelAnimationFrame(stepFrame.current); stepFrame.current = 0; return; }
+    if (stepFrame.current) return;
+    stepFrame.current = requestAnimationFrame(() => {
+      stepFrame.current = 0;
+      beginPagination(false);
+      stepping.current = true;
+      flushSync(() => setStep((step) => step + 1));
+    });
+  });
+  useEffect(() => () => { cancelAnimationFrame(stepFrame.current); stepFrame.current = 0; }, []);
+  // What the reader will see next, parsed and highlighted while the page is idle (markdown.tsx, warmMarkdown), so
+  // mounting it is only React's and the browser's work: the rows nearest the window above it and below it, in turn.
+  useEffect(() => {
+    if (!selectedId || (shownFrom === 0 && belowRows === 0) || typeof requestIdleCallback === "undefined") return;
+    const above = conversation.slice(Math.max(0, shownFrom - WARM_ROWS), shownFrom).reverse();
+    const below = conversation.slice(savedRows - belowRows, savedRows - belowRows + WARM_ROWS);
+    const queue = Array.from({ length: Math.max(above.length, below.length) }, (_, index) => [above[index], below[index]]).flat().filter((row) => row !== undefined);
+    // One row at least each time, and within a second however busy the page is: a reader scrolling all the time leaves
+    // the page few idle moments, and these rows are the ones that will be mounted.
+    const warm = (deadline: IdleDeadline) => {
+      do {
+        const row = queue.shift();
+        if (row) warmMarkdown(row.text, row.role === "user" ? skillNames : undefined);
+      } while (queue.length && deadline.timeRemaining() > 2);
+      if (queue.length) handle = requestIdleCallback(warm, { timeout: 1000 });
+    };
+    let handle = requestIdleCallback(warm, { timeout: 1000 });
+    return () => cancelIdleCallback(handle);
+  }, [selectedId, conversation, shownFrom, belowRows, savedRows, skillNames]);
+  /**
+   * "Load earlier messages": the rows already loaded first, then the next page from the server. One page more than
+   * that is asked for, so the next click finds its rows loaded and made ready while the page was idle (warmMarkdown,
+   * above) rather than arriving to be parsed and highlighted as they mount.
+   */
   const loadEarlier = () => {
     beginPagination();
+    stepping.current = true;
     setRowWindow({ chat: selectedId, rows: Math.max(mountedRows + MOUNT_STEP, rowWindow.chat === selectedId ? rowWindow.rows : MOUNTED_ROWS), after: firstOfLast(belowRows) });
-    if (hiddenRows < MOUNT_STEP && messageStatus === "CanLoadMore") loadMore(MOUNT_STEP);
+    if (hiddenRows < 2 * MOUNT_STEP && messageStatus === "CanLoadMore") loadMore(2 * MOUNT_STEP - hiddenRows);
   };
   /** Scrolled down to the bottom of a window that is not the chat's end: the next newer rows, the row being read kept still. */
   const loadNewer = useChatEvent(() => {
     beginPagination(false);
-    showNewer();
+    flushSync(showNewer);
   });
   /** "Jump to latest" from anywhere: the window goes back to the end first. */
   const jumpToEnd = () => {
+    topRow.current = { chat: null };
     if (belowRows) setRowWindow({ chat: selectedId, rows: MOUNTED_ROWS });
     jumpToLatest();
   };
@@ -667,10 +744,10 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
       return;
     }
     // Loaded but not mounted: move the window to it. Not loaded yet: ask for the next page.
-    const at = hiddenRows || belowRows ? conversation.findIndex((message) => sourceMessage ? message.attachmentKey === sourceMessage : message.runId === sourceRun || rowWork.get(message.id)?.runIds.some((runId) => runId === sourceRun)) : -1;
-    if (at >= 0 && (at < hiddenRows || at >= savedRows - belowRows)) showAround(at);
+    const at = shownFrom || belowRows ? conversation.findIndex((message) => sourceMessage ? message.attachmentKey === sourceMessage : message.runId === sourceRun || rowWork.get(message.id)?.runIds.some((runId) => runId === sourceRun)) : -1;
+    if (at >= 0 && (at < shownFrom || at >= savedRows - belowRows)) showAround(at);
     else if (messageStatus === "CanLoadMore") loadMore(50);
-  }, [selectedId, sourceMessage, sourceRun, messages.length, hiddenRows, belowRows, savedRows, conversation, rowWork, showAround, messageStatus, loadMore, releaseScroll, readerRevision]);
+  }, [selectedId, sourceMessage, sourceRun, messages.length, hiddenRows, shownFrom, belowRows, savedRows, conversation, rowWork, showAround, messageStatus, loadMore, releaseScroll, readerRevision]);
 
   const models = modelQuery.value?.models;
   // The chat's engine; a chat not sent yet is on the owner's default, unless a model was picked for it. None while there is neither.
@@ -691,7 +768,6 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
   // The chat's engine near or at its plan's limit, said before a reply fails for it.
   const engineUsage = planLimits?.engines.find((item) => item.kind === engine)?.usage;
   const limit = chat?.contact || !engine ? null : limitWarning(engine, engineUsage, now);
-  const limitMark = limit ? `${engine}:${limit.level}:${limit.title}` : "";
   const fail = (cause: unknown) => setError(errorText(cause));
   const computers = computerOptions?.computers ?? [];
   const usableComputers = computers.filter((item) => item.online && item.engines.length);
@@ -1218,7 +1294,7 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
   rowMotion.current.live = timeline.some((entry) => "live" in entry);
   // Rows loaded but not mounted yet (above the window or below it) are not new when they are mounted: they come in without easing.
   const markKnown = (index: number) => { if (!rowMotion.current.known.has(conversation[index]!.id)) rowMotion.current.known.set(conversation[index]!.id, false); };
-  for (let index = 0; index < hiddenRows; index++) markKnown(index);
+  for (let index = 0; index < shownFrom; index++) markKnown(index);
   for (let index = savedRows - belowRows; index < savedRows; index++) markKnown(index);
   const enters = (key: string, quiet = false) => {
     const motion = rowMotion.current;
@@ -1226,6 +1302,16 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
     if (value === undefined) { value = motion.ready && !quiet; motion.known.set(key, value); }
     return value;
   };
+  /** A turn's row eases in as the reply's did when it started (`live`), and never again when its key changes to the turn's. */
+  const turnEnters = (turn: string, live: string) => {
+    const motion = rowMotion.current;
+    let value = motion.known.get(turn);
+    if (value === undefined) { value = motion.known.has(live) ? false : enters(live); motion.known.set(turn, value); }
+    return value;
+  };
+  // Each key once per render: a turn's key already given (it can't be, but a duplicate key would lose a row) is not used again.
+  const rowKeys = new Set<string>();
+  const rowKey = (key: string) => rowKeys.has(key) ? undefined : (rowKeys.add(key), key);
   useEffect(() => { if (!loading) rowMotion.current.ready = true; });
   const detailsUnavailable = agentQuery.unavailable || limitQuery.unavailable || runQuery.unavailable || answerQuery.unavailable
     || computerQuery.unavailable || modelQuery.unavailable || fileQuery.unavailable;
@@ -1300,22 +1386,6 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
         <div className={cn("mx-auto flex w-full max-w-3xl flex-col px-4 sm:px-6", selectedId && "min-h-full")}>
           {detailsUnavailable && <p className="mt-4 text-sm text-muted-foreground" role="status">Some chat details are temporarily unavailable.</p>}
           {selectedId && summary && <SettledNotice chat={summary} />}
-          {selectedId && here.length > 0 && <Alert variant="quiet" className="mt-4" role="status">
-            <AlertTitle>{here.length} {here.length === 1 ? "action needs" : "actions need"} your review</AlertTitle>
-            <AlertDescription>Check the requested changes before allowing them.</AlertDescription>
-            <AlertAction><Button size="sm" variant="outline" nativeButton={false} render={<a href={`#approval-${here[0].id}`} onClick={() => { if (belowRows) flushSync(jumpToEnd); }} />}>Review</Button></AlertAction>
-          </Alert>}
-          {!embed && <HealthNotice className="mt-4" />}
-          {noEngine && (
-            <Alert variant="quiet" className="mt-4" role="alert">
-              <AlertTitle>Choose the engine {assistant} thinks with</AlertTitle>
-              <AlertDescription>{assistant} doesn&apos;t pick one for you. Choose a default for every chat, or pick a model for this one in the box below.</AlertDescription>
-              <AlertAction>
-                <Button size="sm" nativeButton={false} render={<Link href="/settings/engines" />}>Choose</Button>
-              </AlertAction>
-            </Alert>
-          )}
-
           {!selectedId ? shownPending.length > 0 ? (
             <div className="flex flex-col gap-4 py-6">
               {shownPending.filter(item => !item.queued || item.failed).map(item => <PendingRow key={item.requestId} text={item.text} attachments={item.attachments} skills={skillNames} delivery={item.delivery}
@@ -1327,6 +1397,7 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
             <div className="flex flex-col items-center gap-2 py-6 text-center">
               <p className="text-sm text-muted-foreground">{greeting(status?.displayName)}</p>
               <h2 className="text-2xl font-semibold tracking-tight text-balance">{project ? `What should we work on in ${project.name}?` : first ? "What’s first?" : "What would you like to get done?"}</h2>
+              {!project && !first && <NewsLine />}
             </div>
           ) : (
             <ChatFiles.Provider value={chatFiles ?? NO_FILES}>
@@ -1342,14 +1413,26 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
               )}
               {messageStatus === "LoadingMore" && <p className="text-center text-sm text-muted-foreground" role="status">Loading earlier messages…</p>}
               {shownTimeline.map((entry) => {
-                if ("live" in entry) return <Enter key={entry.key} on={enters(entry.key)}>
+                // The reply on its way and the saved reply it becomes are one row, under its turn's key (rowKey), in the
+                // same places of the same parents: React keeps what it drew (ReplyRow). Until its run is known the row is
+                // under the chat's live key, and is drawn again once under the turn's, before it has words to speak of.
+                if ("live" in entry) {
+                  const turn = liveWork && rowKey(`turn:${liveWork.runId}`);
+                  return <Fragment key={turn ?? entry.key}>
+                  <Enter on={turn ? turnEnters(turn, entry.key) : enters(entry.key)}>
+                  <>
                   {chat?.taskPlan && chat.taskPlan.plan.length > 0 && <PlanChecklist steps={chat.taskPlan.plan} active={["queued", "running", "blocked"].includes(chat.taskPlan.status)} running={chat.isRunning && chat.taskPlan.status === "running"} />}
                   {chat?.screenshot && <AttachmentList attachments={[chat.screenshot]} />}
-                  <LiveReply conversationId={selectedId} onContentChange={followLiveReply} workFrom={entry.from}
-                    work={liveWork} agents={agentsForWork(agents, liveWork)} approving={here.length > 0} unresponsive={chat?.unresponsive} waitingForSlot={waitingForSlot}
-                    since={waitingForSlot ? sentAt : replySince} stage={replyHead?.delivery} engine={engine} />
+                  </>
+                  <ReplyRow assistant={assistant} live={{
+                    conversationId: selectedId, onContentChange: followLiveReply, workFrom: entry.from,
+                    work: liveWork, agents: agentsForWork(agents, liveWork), approving: here.length > 0, unresponsive: chat?.unresponsive, waitingForSlot,
+                    since: waitingForSlot ? sentAt : replySince, stage: replyHead?.delivery, engine,
+                  }} />
                   {here.map((approval) => <LiveApproval key={approval.id} approval={approval} />)}
-                </Enter>;
+                  </Enter>
+                  </Fragment>;
+                }
                 if ("work" in entry) return <RunSteps key={entry.key} runIds={entry.work.runIds} live={entry.work.status === "running"}
                   held={here.length > 0} unresponsive={Boolean(chat?.unresponsive)} from={entry.from} before={entry.before} agents={agentsForWork(agents, entry.work)} />;
                 if ("artifact" in entry) return <InteractiveAnswer key={entry.key} artifact={entry.artifact} />;
@@ -1357,12 +1440,19 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
                   {...unsentActions(entry.pending)} /></Enter>;
                 const { message } = entry;
                 const quiet = message.role === "assistant" ? hadLive : Boolean(message.attachmentKey && rowMotion.current.known.has(`pending:${message.attachmentKey}`));
-                return <Fragment key={entry.key}>
-                <Enter on={enters(entry.key, quiet)}>
-                <MessageRow
-                  key={message.id}
+                const work = rowWork.get(message.id);
+                // A reply that streamed here keeps its turn's key, and the row it was drawn in.
+                const turn = message.role === "assistant" && work && rowMotion.current.known.has(`turn:${work.runId}`) ? rowKey(`turn:${work.runId}`) : undefined;
+                const Row = message.role === "assistant" ? ReplyRow : MessageRow;
+                // A reply mounted by a step above the first row on the page is out of view: skipped until it comes near.
+                const away = message.role === "assistant" && topIndex > shownFrom && entering.has(message.id);
+                return <Fragment key={turn ?? entry.key}>
+                <Enter on={turn ? turnEnters(turn, entry.key) : enters(entry.key, quiet)}>
+                {null}
+                <Row
                   message={message}
-                  work={rowWork.get(message.id)}
+                  away={away}
+                  work={work}
                   agents={rowAgents.get(message.id)}
                   assistant={assistant}
                   latest={message.id === lastMessage?.id}
@@ -1378,6 +1468,7 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
                   onSaveNote={noteRow}
                   onReact={!app ? reactRow : undefined}
                 />
+                {null}
                 </Enter>
                 {message.failure?.error === "Stopped before it finished." && (message.role === "assistant" || message.runId !== chat?.lastErrorRunId) && runRows.last.get(message.runId!) === message.id && <Interrupted busy={busy || waiting}
                   onRetry={!app && !waiting && runRows.prompt.get(message.runId!) ? () => { const prompt = runRows.prompt.get(message.runId!); if (prompt) void rewind(prompt); } : undefined} />}
@@ -1418,7 +1509,7 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
           <div className="pointer-events-none absolute inset-x-0 -top-12 flex justify-center">
             <Button variant="outline" size="sm" className="pointer-events-auto rounded-full bg-background shadow-md" onClick={jumpToEnd}>
               {/* It names what goes on below: "Jump to latest · Working". The queue is on the composer, in sight already. */}
-              <ArrowDownIcon />{["Jump to latest", replying ? "Working" : ""].filter(Boolean).join(" · ")}
+              <ArrowDownIcon />{["Jump to latest", here.length ? "Needs your review" : replying ? "Working" : ""].filter(Boolean).join(" · ")}
             </Button>
           </div>
         )}
@@ -1426,11 +1517,14 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
           <p className="sr-only" role="status" aria-live="polite">{chat?.waiting?.why ?? ""}</p>
           <ChatAnnouncer chatId={selectedId ?? null} status={summary?.status} />
           {summary?.taskId && ownerChatReady && <TaskBar key={summary.taskId} taskId={summary.taskId} />}
-          {summary?.isAgent && parent ? <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-border/50 bg-muted/30 px-4 py-3 text-sm" data-agent-bar>
+          {summary?.isAgent && parent ? <><div className="flex flex-wrap items-center gap-3 rounded-2xl border border-border/50 bg-muted/30 px-4 py-3 text-sm" data-agent-bar>
             <BotIcon className="size-4 text-muted-foreground" /><span className="font-medium">{model || (engine ? ENGINE_LABELS[engine] : "")}</span><span className="text-muted-foreground">{effort}</span>
             <span className="flex-1 text-muted-foreground"><AgentStatus agent={summary.agent} /></span><span className="text-xs text-muted-foreground">Runs on its own</span>
             <Link href={`/chat/${parent.id}`} className="inline-flex min-h-11 touch-manipulation items-center gap-1.5 rounded-md px-2 font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"><ArrowUpLeftIcon className="size-4" />Open parent</Link>
-          </div> : <ComposerDraft ref={draftControl} refreshSkills={refreshSkills} storageKey={`perry.prompt.${paramId ?? (inProject ? `project.${inProject}` : "new")}`}>{({ draft, setDraft, citations, setCitations, before, setBefore }) => {
+          </div>
+          {/* No box here, but a stalled agent has the same causes. */}
+          <ComposerStatus assistant={assistant} offline={offline} updating={updating} chooseEngine={false} connections={false} />
+          </> : <ComposerDraft ref={draftControl} refreshSkills={refreshSkills} storageKey={`perry.prompt.${paramId ?? (inProject ? `project.${inProject}` : "new")}`}>{({ draft, setDraft, citations, setCitations, before, setBefore }) => {
             // Slash commands: past a command's name, the suggestions are its choices.
             const typedModel = parseModelCommand(draft);
             const typedThink = parseThinkCommand(draft);
@@ -1484,7 +1578,7 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
                   : null;
 
 
-          return chat?.contact ? (
+          return chat?.contact ? (<>
             <div className="flex items-start gap-3 px-1 pb-1 text-sm text-muted-foreground" role="note">
               {chat.contact.avatar && <PersonAvatar avatar={chat.contact.avatar} className="size-8" />}
               <div className="min-w-0">
@@ -1495,7 +1589,8 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
                 </p>
               </div>
             </div>
-          ) : (<>
+            <ComposerStatus assistant={assistant} offline={offline} updating={updating} chooseEngine={false} connections={false} />
+          </>) : (<>
           <Composer
             ref={composer}
             assistant={assistant}
@@ -1550,24 +1645,17 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
                   {chat.moved.to ? `It goes back to ${ENGINE_LABELS[chat.moved.from]} once that has room.` : `Pick a ${ENGINE_LABELS[chat.moved.from]} model to move it back.`}
                 </ComposerNote>
               )}
-              {offline !== null && updating && <ComposerNote tone="warning"><span data-update-restarting><span className="font-medium">Updating {assistant}…</span> This page reloads by itself when {assistant} is back. Messages you send now go then.</span></ComposerNote>}
-              {offline !== null && !updating && <ComposerNote tone="warning"><span data-offline><span className="font-medium">Offline.</span> Showing what {assistant} had at {timeOf(offline)}. Messages you send now go when {assistant} is back.</span></ComposerNote>}
-              {offline === null && <NoEngineNote render={(children) => <ComposerNote tone="warning">{children}</ComposerNote>} />}
-              {limit && limitSeen !== limitMark && (
-                <ComposerNote tone={limit.level === "out" ? "error" : "warning"} onDismiss={() => setLimitSeen(limitMark)}>
-                  <span className="font-medium">{limit.title}.</span> {limit.detail}{" "}
-                  <Link href="/settings/engines?find=Engines" className="link">See usage</Link>
-                </ComposerNote>
-              )}
               {/* Last, so the queued messages sit on the box they were typed in. Keyed per chat: its "show all" and drag reset. */}
               {selectedId && <UpNext key={selectedId} items={upNext} editing={queueEdit?.id ?? null} onEdit={startQueueEdit} onCancelEdit={endQueueEdit} />}
             </>}
           />
-          {!live && <p className="mt-2 text-center text-xs text-muted-foreground">
-            {app
-              ? <>Your {app} chat. What you write here, and {assistant}&apos;s reply, also go to {app}.</>
-              : <>Type <Kbd className="font-mono">/</Kbd> for commands, <Kbd className="font-mono">$</Kbd> for skills.</>}
-          </p>}
+          <ComposerStatus assistant={assistant} offline={offline} updating={updating} limit={limit} chooseEngine={noEngine} connections={!embed} keepHint={Boolean(app)}>
+            {!live && <p className="mt-2 text-center text-xs text-muted-foreground">
+              {app
+                ? <>Your {app} chat. What you write here, and {assistant}&apos;s reply, also go to {app}.</>
+                : <>Type <Kbd className="font-mono">/</Kbd> for commands, <Kbd className="font-mono">$</Kbd> for skills.</>}
+            </p>}
+          </ComposerStatus>
           {!live && !selectedId && !embed && suggested !== undefined && (
             <div className={cn("mt-3 flex flex-wrap justify-center gap-1.5", (Boolean(draft) || files.length > 0) && "invisible")} aria-hidden={Boolean(draft) || files.length > 0}>
               {(suggested.length ? suggested : STARTERS).map((text, index) => (
@@ -1585,7 +1673,7 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
       </div>
 
     </div>
-      {!embed && (!selectedId || ownerChatReady) && <ChatPanel panel={panel} conversationId={selectedId} project={project}
+      {!embed && (!selectedId || ownerChatReady) && <ChatPanel panel={panel} conversationId={selectedId} project={project} browserRun={browserRun}
         details={{ engine, model, effort, access, status: summary?.status, project, context: chat?.context, usage: engineUsage }} />}
       {summary && <RenameDialog chat={renaming ? summary : null} onClose={() => setRenaming(false)} />}
       {summary && <DeleteDialog chat={removing ? summary : null} onClose={() => setRemoving(false)} />}

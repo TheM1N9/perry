@@ -130,7 +130,7 @@ iCloud Keychain passwords are unsupported.
 Set `PERRY_BROWSER_PATH` to the executable inside a dedicated Google Chrome
 for Testing bundle. Set `PERRY_E2E_PLAYWRIGHT` to Playwright's `index.mjs`
 if the Codex runtime is unavailable. Set `PERRY_E2E_ELECTRON_ZIP` to the
-Electron 44.9.1 macOS zip for your architecture, as cached by Electron’s installer.
+Electron 45.7.0 macOS zip for your architecture, as cached by Electron’s installer.
 Run from this checkout with pnpm, Bun,
 and Node 22.16 or newer.
 
@@ -212,12 +212,12 @@ Written before `mac-profile.ts`:
 ## Repeat Perry.app copy-out and Mac passwords
 
 Uses only temporary folders, a throwaway Electron bundle built from the cached
-Electron 44.9.1 zip, a throwaway source Safe Storage password and Chrome for
+Electron 45.7.0 zip, a throwaway source Safe Storage password and Chrome for
 Testing with `--use-mock-keychain` (Perry's browser's Keychain item is replaced by
 Chromium's fixed mock password through `PERRY_IMPORT_KEYCHAIN_FIXTURE`).
 
 ```sh
-PERRY_BROWSER_PATH=".../Google Chrome for Testing" PERRY_E2E_ELECTRON_ZIP=.../electron-v44.9.1-darwin-arm64.zip \
+PERRY_BROWSER_PATH=".../Google Chrome for Testing" PERRY_E2E_ELECTRON_ZIP=.../electron-v45.7.0-darwin-arm64.zip \
   pnpm dlx tsx artifacts/native-browser-import/mac-profile.ts
 ```
 

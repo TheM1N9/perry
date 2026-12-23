@@ -42,7 +42,8 @@ export function blocksOf(markdown: string): Block[] {
     if (!current) return;
     const [first, ...rest] = current.lines;
     const head = current.item ? itemWords(first) : first.trim();
-    const body = current.item ? rest.map((line) => line.replace(/^ {1,4}|^\t/, "")) : rest.map((line) => line.trimEnd());
+    // A further line of an item that reads as a heading was written with its # escaped (under): read back as written.
+    const body = current.item ? rest.map((line) => line.replace(/^ {1,4}|^\t/, "").replace(/^\\(#{1,6}(?:\s|$))/, "$1")) : rest.map((line) => line.trimEnd());
     const text = [head, ...body].join("\n").trim();
     if (text && !COMMENT_ONLY.test(text)) blocks.push({ text, ...(section ? { section } : {}), start: current.start, end });
     current = null;
@@ -177,10 +178,56 @@ export function snippet(text: string, width = 200): string {
 
 // --- Writing one line ------------------------------------------------------------------------------
 
+/**
+ * A line's further lines, indented under its first: one that reads as a heading ("## People") would still be one,
+ * indented or not, and would start a section of the page (issue #476), so its # is escaped. Inside a code fence it is
+ * code, and stays as it is.
+ */
+function under(rest: string[], indent: string): string[] {
+  let fence: string | null = null;
+  return rest.map((line) => {
+    if (!line.trim()) return "";
+    const mark = FENCE.exec(line)?.[1]?.[0];
+    if (mark && (!fence || mark === fence)) fence = fence ? null : mark;
+    else if (!fence && /^\s*#{1,6}(?:\s|$)/.test(line)) return `${indent}${line.trimStart().replace(/^#/, "\\#")}`;
+    return `${indent}${line}`;
+  });
+}
+
 /** A memory as a page's line: a list item, with any further lines indented under it. */
 export function itemOf(text: string): string {
   const [first, ...rest] = text.trim().replace(/\r\n?/g, "\n").split("\n");
-  return [`- ${first}`, ...rest.map((line) => (line.trim() ? `  ${line}` : ""))].join("\n");
+  return [`- ${first}`, ...under(rest, "  ")].join("\n");
+}
+
+/**
+ * The page without its empty sections: a heading with no line under it, nor under any heading below it, goes (a
+ * section is made again when a line goes in it). `keep`: headings that stay even empty (sections the owner pinned).
+ */
+export function withoutEmptySections(content: string, keep: string[] = []): string {
+  const kept = new Set(keep.map((name) => headingText(name).toLocaleLowerCase()));
+  const lines = splitLines(content);
+  const headings: Array<{ at: number; level: number; text: string }> = [];
+  const filled = new Set<number>();
+  let fence: string | null = null;
+  lines.forEach((line, at) => {
+    const mark = FENCE.exec(line)?.[1]?.[0];
+    if (fence) { filled.add(at); if (mark === fence) fence = null; return; }
+    if (mark) { fence = mark; filled.add(at); return; }
+    const heading = HEADING.exec(line);
+    if (heading) headings.push({ at, level: heading[1].length, text: headingText(heading[2]) });
+    else if (line.trim() && !COMMENT_ONLY.test(line) && !RULE.test(line)) filled.add(at);
+  });
+  const empty = headings.filter((heading, index) => {
+    if (kept.has(heading.text.toLocaleLowerCase())) return false;
+    const next = headings.slice(index + 1).find((other) => other.level <= heading.level);
+    const end = next?.at ?? lines.length;
+    for (let at = heading.at + 1; at < end; at++) if (filled.has(at)) return false;
+    return true;
+  });
+  if (!empty.length) return content;
+  const gone = new Set(empty.map((heading) => heading.at));
+  return tidy(lines.filter((_line, at) => !gone.has(at)));
 }
 
 const splitLines = (content: string) => content.replace(/\r\n?/g, "\n").split("\n");
@@ -194,7 +241,7 @@ export function replaceLine(content: string, oldText: string, newText: string): 
   const marker = /^(\s*(?:[-*+]|\d{1,9}[.)])\s+(?:\[[ xX]\]\s+)?)/.exec(lines[block.start])?.[1];
   const [first, ...rest] = newText.trim().replace(/\r\n?/g, "\n").split("\n");
   const indent = marker ? " ".repeat(marker.length) : "";
-  const fresh = [`${marker ?? ""}${first}`, ...rest.map((line) => (line.trim() ? `${indent}${line}` : ""))];
+  const fresh = [`${marker ?? ""}${first}`, ...under(rest, indent)];
   lines.splice(block.start, block.end - block.start + 1, ...fresh);
   return tidy(lines);
 }
@@ -219,7 +266,7 @@ export function replaceLines(content: string, oldTexts: string[], newTexts: stri
   const marker = /^(\s*(?:[-*+]|\d{1,9}[.)])\s+)/.exec(lines[first.start])?.[1]?.replace(/\d{1,9}([.)])/, "1$1") ?? "- ";
   const fresh = newTexts.flatMap((text) => {
     const [head, ...rest] = text.trim().replace(/\r\n?/g, "\n").split("\n");
-    return [`${marker}${head}`, ...rest.map((line) => (line.trim() ? `${" ".repeat(marker.length)}${line}` : ""))];
+    return [`${marker}${head}`, ...under(rest, " ".repeat(marker.length))];
   });
   // From the last up, so earlier places stay where they are.
   for (const block of [...found].sort((a, b) => b.start - a.start)) lines.splice(block.start, block.end - block.start + 1, ...(block === first ? fresh : []));

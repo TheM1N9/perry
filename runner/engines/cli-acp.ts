@@ -204,6 +204,11 @@ export abstract class CliAcpEngine extends AcpEngine {
     return this.cli?.command ?? this.spec.names[0];
   }
 
+  /** Its version is asked again; its agent keeps running until it next starts. */
+  forget(): void {
+    this.looked = null;
+  }
+
   /** Its agent ends with the old CLI, and what it said is asked again. */
   reload(): void {
     this.kill();

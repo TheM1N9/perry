@@ -22,7 +22,7 @@ import { useShortcuts } from "@/hooks/use-shortcuts";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { NoteEditor } from "@/components/notes/editor";
 import { inspectMarkdown } from "@/components/notes/markdown";
-import { useLiveSpeech } from "@/components/notes/live-speech";
+import { between, useLiveSpeech } from "@/components/notes/live-speech";
 import { RiffDiff } from "@/components/notes/riff-diff";
 import { Dock, DockRow, Ghost, Meters, StylePicker, useMinute, versionTime } from "@/components/notes/riff-parts";
 import { Button } from "@/components/ui/button";
@@ -268,7 +268,7 @@ function LiveDocument({ note, chatId }: { note: NoteView; chatId: Id<"conversati
   };
   const meter = useRef<HTMLSpanElement>(null);
   const speech = useLiveSpeech((text) => {
-    const next = [pendingRef.current, text].filter(Boolean).join(" ");
+    const next = `${pendingRef.current}${between(pendingRef.current, text)}${text}`;
     keepPending(next);
     if (next.length > MAX_PENDING) {
       speech.stop();

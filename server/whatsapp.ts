@@ -46,6 +46,8 @@ const MEDIA_LIMIT = Math.min(FILE_TRANSFER_LIMIT / 1024 / 1024, Math.max(1, Numb
  * closing, never on an account where nobody happens to write for a while.
  */
 const QUIET_MS = Number(process.env.PERRY_WHATSAPP_QUIET_MS ?? 30 * 60_000);
+/** How long a loop that waits on the data (runtime.whenChanged) waits at most before it looks again anyway. */
+const IDLE_RECHECK_MS = 60_000;
 /**
  * How long a QR or code keeps being refreshed with nobody using it. WhatsApp
  * shows a QR for a minute, then new ones every 20 seconds, then closes the
@@ -573,14 +575,39 @@ export function runWhatsApp(runtime: Runtime): () => Promise<void> {
   let driver: Promise<Driver> | null = null;
   const driverOf = () => driver ??= loadDriver(runtime).catch(error => { driver = null; throw error; });
 
+  /**
+   * A wait on `tables` (runtime.whenChanged) armed now, before the read it follows, so a write made meanwhile ends it;
+   * `cancel` (or stopping) ends it too.
+   */
+  const arm = (tables: string[], ms: number) => {
+    const ended = new AbortController();
+    const cancel = () => ended.abort();
+    // Already stopped: an abort listener added now would never run.
+    if (stop.signal.aborted) cancel();
+    else stop.signal.addEventListener("abort", cancel, { once: true });
+    const done = runtime.whenChanged(tables, ms, ended.signal).finally(() => stop.signal.removeEventListener("abort", cancel));
+    return { done, cancel };
+  };
+  /** The inbound loop's wait: a message saved to the inbox ends it, as does a connection opening (wakeInbound). */
+  let wakeInbound: (() => void) | null = null;
+  const armInbound = (ms: number) => {
+    const armed = arm(["whatsappInbox"], ms);
+    wakeInbound = armed.cancel;
+    return { cancel: armed.cancel, done: armed.done.finally(() => { if (wakeInbound === armed.cancel) wakeInbound = null; }) };
+  };
   const inboundLoop = (async () => {
     while (!stop.signal.aborted) {
       const current = socket;
-      if (!connected || !current || !account) { await sleep(500, stop.signal); continue; }
+      if (!connected || !current || !account) { await armInbound(IDLE_RECHECK_MS).done; continue; }
+      const armed = armInbound(IDLE_RECHECK_MS);
       try {
-        if (!await recovered || stop.signal.aborted) break;
-        const row = await runtime.runMutation("whatsappInbox:next", { account }, internal) as { _id: string; messageId: string; payload?: string; mode: "self" | "separate" } | null;
-        if (!row) { await sleep(250, stop.signal); continue; }
+        if (!await recovered || stop.signal.aborted) { armed.cancel(); break; }
+        const row = await runtime.runMutation("whatsappInbox:next", { account }, internal) as { _id: string; messageId: string; payload?: string; mode: "self" | "separate" } | { retryAt: number } | null;
+        // Nothing waiting: the next message saved to the inbox wakes this.
+        if (!row) { await armed.done; continue; }
+        armed.cancel();
+        // One held back (its handling was cut short) is tried again when its lease ends.
+        if ("retryAt" in row) { await armInbound(Math.min(IDLE_RECHECK_MS, Math.max(0, row.retryAt - Date.now()) + 50)).done; continue; }
         let error: string | undefined;
         try {
           const { BufferJSON } = await import("baileys");
@@ -589,6 +616,7 @@ export function runWhatsApp(runtime: Runtime): () => Promise<void> {
         } catch (cause) { seen.delete(row.messageId); error = cause instanceof Error ? cause.message : String(cause); }
         await runtime.runMutation("whatsappInbox:finish", { id: row._id, ...(error ? { error } : {}) }, internal);
       } catch (error) {
+        armed.cancel();
         console.error(`[perry] WhatsApp inbox: ${String(error)}`);
         await sleep(1000, stop.signal);
       }
@@ -598,8 +626,11 @@ export function runWhatsApp(runtime: Runtime): () => Promise<void> {
   const loop = (async () => {
     let failures = 0;
     while (!stop.signal.aborted) {
-      const wanted = await link().catch(() => null);
-      if (stop.signal.aborted) break;
+      // Armed before the read: a link made from the dashboard while this one clears credentials still ends the wait.
+      const linkWrite = arm(["whatsappLink"], IDLE_RECHECK_MS);
+      let unread = false;
+      const wanted = await link().catch(() => { unread = true; return null; });
+      if (stop.signal.aborted) { linkWrite.cancel(); break; }
       if (!wanted?.wanted || cleanupPending) {
         linkingSince = null;
         // Not linked, or unlinked from the dashboard: forget the device, then wait to be asked.
@@ -614,9 +645,15 @@ export function runWhatsApp(runtime: Runtime): () => Promise<void> {
             continue;
           }
         }
-        await sleep(3_000, stop.signal);
+        // Linking from the dashboard writes the link row; nothing is asked again until it does. A read that failed is
+        // no answer: asked again shortly.
+        if (unread) { linkWrite.cancel(); await sleep(3_000, stop.signal); }
+        // Credentials cleared for a link still wanted: connect again now.
+        else if (wanted?.wanted) linkWrite.cancel();
+        else await linkWrite.done;
         continue;
       }
+      linkWrite.cancel();
       mkdirSync(AUTH_DIR, { recursive: true });
       mode = wanted.mode;
       type Ending = "logged-out" | "dropped" | "unlinked" | "refresh" | "restart";
@@ -663,6 +700,7 @@ export function runWhatsApp(runtime: Runtime): () => Promise<void> {
             opened = true;
             const nextAccount = bare(current.user?.id);
             if (account !== nextAccount) { groupNames.clear(); sentIds.clear(); seen.clear(); account = nextAccount; }
+            wakeInbound?.();
             linkingSince = null;
             failures = 0;
             console.log("[perry] WhatsApp: connected");
@@ -756,11 +794,17 @@ export function runWhatsApp(runtime: Runtime): () => Promise<void> {
           }
         });
         dropped = () => closed("dropped");
-        // Unlinked from the dashboard, or quiet for too long: end this connection.
-        const watch = setInterval(() => {
-          void link().then((now) => { if (isCurrent() && (!now?.wanted || now.mode !== wanted.mode || now.phone !== wanted.phone)) closed("unlinked"); }).catch(() => {});
-          if (connected && Date.now() - lastEvent > QUIET_MS) { console.warn("[perry] WhatsApp: quiet for too long; reconnecting"); closed("dropped"); }
-        }, 5_000);
+        // Unlinked from the dashboard (a write to the link row), or quiet for too long: end this connection.
+        const watching = new AbortController();
+        void (async () => {
+          // Looked at once now (an unlink while this connected), then on each write to the link row, armed before the read.
+          while (!watching.signal.aborted) {
+            const next = runtime.whenChanged(["whatsappLink"], Math.max(1_000, Math.min(IDLE_RECHECK_MS, QUIET_MS)), watching.signal);
+            await link().then((now) => { if (isCurrent() && (!now?.wanted || now.mode !== wanted.mode || now.phone !== wanted.phone)) closed("unlinked"); }).catch(() => {});
+            if (connected && Date.now() - lastEvent > QUIET_MS) { console.warn("[perry] WhatsApp: quiet for too long; reconnecting"); closed("dropped"); }
+            await next;
+          }
+        })();
         // Photos that came due since: someone new in People, or one a week old.
         const photos = setInterval(() => refreshPhotos(current, isCurrent), 60_000);
         const onAbort = () => closed("unlinked");
@@ -769,7 +813,7 @@ export function runWhatsApp(runtime: Runtime): () => Promise<void> {
         let reason: Ending;
         try { reason = await ended; }
         finally {
-          clearInterval(watch);
+          watching.abort();
           clearInterval(photos);
           stop.signal.removeEventListener("abort", onAbort);
           active = false;

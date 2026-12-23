@@ -29,18 +29,18 @@
 
 import { randomBytes } from "node:crypto";
 import { trackInstallation } from "./telemetry";
-import { accessSync, chmodSync, constants, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
-import { delimiter, dirname, join } from "node:path";
+import { delimiter, dirname } from "node:path";
 import { listensOnNetwork } from "../convex/lib/devices";
-import { ENGINE_LABELS, isRunnable, RUNNABLE_ENGINES, updateOf, type EngineKind } from "../convex/lib/engines";
+import { canInstall, ENGINE_LABELS, isRunnable, RUNNABLE_ENGINES, updateOf, type EngineKind } from "../convex/lib/engines";
 import type { Engine, EngineStatus } from "../runner/engine";
 import { createEngines } from "../runner/engines";
 import { findClaude } from "../runner/engines/claude";
 import { commandOf } from "../runner/engines/process";
-import { ensureHome, envFile, HOME, isPrebuilt, PATHS } from "../runner/home";
-import { latestVersionNow, updateCommand } from "../runner/versions";
-import { bold, callPerry, dim, done, INSTALL_COMMANDS, run, runOnPath, runShell, spinner, yellow } from "./lib";
+import { engineDir, ensureHome, envFile, isPrebuilt, PATHS } from "../runner/home";
+import { installPlan, latestVersionNow, runUpdate, updateCommand } from "../runner/versions";
+import { bold, callPerry, dim, done, INSTALL_COMMANDS, run, runOnPath, runShell, spinner, yellow, type Ran } from "./lib";
 
 const ENV_FILE = envFile();
 
@@ -174,22 +174,34 @@ async function lookAgain(kind: EngineKind): Promise<EngineStatus> {
 }
 
 /**
- * The command that installs an engine here. npm's global folder where it is
- * this user's to write; else, as install.sh does, Perry's own (~/.perry/npm),
- * so nothing needs root, put on this run's PATH to be found.
+ * How setup installs an engine, the way Settings → Install does (convex/engineUpdates.ts): into Perry's own folder
+ * for it, ~/.perry/engines/<engine> (runner/versions.ts, installPlan), from its source (npm, or the ACP registry's
+ * build), with no admin rights, found by Perry from then on and updated there from Settings. Claude Code, and
+ * OpenCode on a Mac, keep their makers' installers, which update themselves. Before, setup put npm engines in
+ * npm's global folder, or in ~/.perry/npm when that needed sudo, a third place Settings' update didn't know (#774).
+ * `manual` is what the owner can run themselves, when there is such a line.
  */
-async function installLine(kind: EngineKind): Promise<string | undefined> {
+function installFor(kind: EngineKind): { what: string; manual?: string; run: () => Promise<Ran> } | undefined {
   const line = INSTALL_COMMANDS[kind];
-  if (!line?.startsWith("npm ") || process.platform === "win32") return line;
-  const prefix = (await runOnPath("npm", ["prefix", "-g"])).output.trim();
-  try {
-    accessSync(prefix, constants.W_OK);
-    return line;
-  } catch {
-    const own = join(HOME, "npm");
-    process.env.PATH = `${process.env.PATH}${delimiter}${join(own, "bin")}`;
-    return `${line} --prefix "${own}"`;
-  }
+  if (line && !line.startsWith("npm ")) return { what: `It runs: ${line}`, manual: line, run: () => runShell(line) };
+  if (!canInstall(kind, process.platform)) return line ? { what: `It runs: ${line}`, manual: line, run: () => runShell(line) } : undefined;
+  return {
+    what: `It goes in Perry's own folder, ${engineDir(kind)}, with no admin rights`,
+    manual: line,
+    run: async () => {
+      // Made only now, as the owner said yes: it creates the engine's folder.
+      const plan = installPlan(kind);
+      if (!plan) return { code: null, output: "Perry can't install it on this computer." };
+      // Windows: as Settings runs it (versions.ts, runUpdate), whose cmd.exe quoting a quoted npm path needs.
+      if (process.platform === "win32") {
+        const ran = await runUpdate(plan, 60 * 60_000, () => {});
+        return { code: ran.timedOut ? null : ran.code, output: ran.output };
+      }
+      // Elsewhere in this terminal's process group, so Ctrl-C stops it with setup; the plan's folder (npm's) first on PATH.
+      if (plan.folder) process.env.PATH = `${plan.folder}${delimiter}${process.env.PATH ?? ""}`;
+      return await runShell(plan.run);
+    },
+  };
 }
 
 /** No display to open a browser on (a server, or over SSH): a sign-in goes by a device code, entered on any device. */
@@ -291,19 +303,20 @@ async function chooseEngine(): Promise<{ engine: EngineKind; chosen: boolean; li
 
   // Not installed: offered, and run; with no one to answer, the engine named for it is installed.
   if (!found.installed) {
-    const command = await installLine(engine);
-    if (!command) { say(yellow(`  ${label} can't be installed from here.`)); process.exit(1); }
-    if (!(await confirm(`  ${label} isn't installed here. Install it now? It runs: ${command}`, true))) {
-      say(yellow(`  Install it with: ${command}`));
+    const install = installFor(engine);
+    if (!install) { say(yellow(`  ${label} can't be installed from here.`)); process.exit(1); }
+    const yourself = install.manual ? `Install it with: ${install.manual}` : "Install it from Settings → Engines once Perry runs";
+    if (!(await confirm(`  ${label} isn't installed here. Install it now? ${install.what}.`, true))) {
+      say(yellow(`  ${yourself}`));
       say(yellow("  Then run setup again."));
       process.exit(1);
     }
     const installing = await spinner(`Installing ${label}…`);
-    const installed = await runShell(command);
+    const installed = await install.run();
     if (installed.code !== 0) {
       installing.fail(yellow(`Installing ${label} failed:`));
       say(dim(installed.output.trim().split(/\r?\n/).slice(-8).join("\n")));
-      say(yellow(`  Install it yourself with: ${command}, then run setup again.`));
+      say(yellow(`  ${install.manual ? `Install it yourself with: ${install.manual}` : "Install it from Settings → Engines once Perry runs"}, then run setup again.`));
       process.exit(1);
     }
     installing.stop();

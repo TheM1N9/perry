@@ -43,3 +43,16 @@ where it is checked. "Once" means one completion event and one hidden turn in th
 | # | Failure | What happens |
 | - | --- | --- |
 | 26 | Parent run crashes or is stopped with a subagent "running" | Listed as Lost in the Agents panel (derived from the run's status, no write) |
+
+## Gaps left open by the first round (checked by `gaps.ts`)
+
+Written before `gaps.ts`. Each is a way a child's report could still miss the owner.
+
+| # | Failure | Before | Now | Checked |
+| - | --- | --- | --- | --- |
+| 27 | A worker's report is queued behind its busy parent; the owner stops the chat (Delete refuses a busy chat, so that comes first) and deletes it | Stop ended the report's hidden turn with the rest of the queue; the event stayed `queued` in a chat that no longer exists. Nobody was told | The prompt is kept until the report's run is answered, so deleting the chat sends an unanswered report back to `pending`; it is delivered to the main chat and listed in Needs you | gaps.ts deletedQueued_* |
+| 28 | The parent's reply to the report fails (engine error), then the chat is deleted | Same as 27 | Same as 27: only an answered report counts as read | same path as 27 |
+| 29 | `systemd-run` (or the supervisor itself) fails after the 300 ms start check | Printed as started; the registration stayed `running` with no pid and was reported lost at the 7-day expiry | The supervisor says it started (one line on a pipe) once it has spawned the worker; anything else is a failed start. A failed `systemd-run` falls back to a plain detached start | isolated start check (Linux-only path) |
+| 30 | No supervisor can start at all | Same as 29 | `perry worker run` reports the worker failed to its chat at once, with its scoped token, and exits non-zero | gaps.ts noSupervisor_* |
+| 31 | A task queued from a contact chat: its report goes to the owner's chat, fails three tries, then is answered there | Stayed in Needs you, said "the chat that queued it was deleted" | Only a deleted origin counts as redirected; answered where it was meant to go, it leaves Needs you | gaps.ts contactTask_* |
+| 32 | The E2E run fails while launches are in flight | Supervisors not yet printed were never killed | Cleanup finds every process whose environment names this run's home | run.ts / gaps.ts cleanup |

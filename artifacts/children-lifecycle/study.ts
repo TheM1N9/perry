@@ -22,7 +22,8 @@ const rows = <T>(table: string): (T & { _id: string; _creationTime: number })[] 
 const tables = ["workers", "workerEvents", "tasks", "taskHandoffs", "conversations", "codexTurns", "runs"];
 const now = Math.max(...tables.map((table) => (db.prepare(`select max(_creationTime) as at from "doc_${table}"`).get() as unknown as { at: number | null }).at ?? 0));
 const workers = rows<{ eventId: string; name: string; result: string; origin?: string; createdAt: number; expiresAt: number }>("workers");
-const events = rows<{ eventId: string; name: string; conversationId: string; turnId: string; receivedAt: number }>("workerEvents");
+// state: pending (saved, never admitted to a chat), queued (admitted as a turn), unset (admitted, from before states).
+const events = rows<{ eventId: string; name: string; conversationId?: string; turnId?: string; receivedAt: number; state?: "pending" | "queued" }>("workerEvents");
 const tasks = rows<{ status: string; origin?: string; conversationId?: string; createdAt: number; updatedAt: number; title: string; reported?: string }>("tasks");
 const handoffs = rows<{ taskId: string; conversationId: string; outcome: string; state: string; tries: number; runId?: string; createdAt: number; triedAt?: number; settledAt?: number }>("taskHandoffs");
 const chats = rows<{ parentConversationId?: string; taskId?: string; providerAgent?: { status: string; runId: string; startedAt: number; updatedAt?: number; finishedAt?: number }; lastMessageAt: number }>("conversations");
@@ -43,19 +44,32 @@ const when = (at: number) => new Date(at).toISOString().slice(0, 16).replace("T"
 console.log(`Perry children lifecycle study — database copy as of ${when(now)} UTC\n`);
 
 // ── Workers ─────────────────────────────────────────────────────────────────
-const eventOf = new Map(events.map((event) => [event.eventId, event]));
-const delivered = workers.filter((worker) => eventOf.has(worker.eventId));
+// A worker's report is its own event, or the sweep's `<eventId>:lost` when it was found gone. Only one admitted to a
+// chat (queued, or from before states) reached its parent; a pending one is saved but still on its way.
+const reached = (event: { state?: string }) => event.state !== "pending";
+const eventOf = new Map<string, typeof events[number]>();
+for (const event of [...events].sort((a, b) => a.receivedAt - b.receivedAt)) {
+  const id = event.eventId.replace(/:lost$/, "");
+  const known = eventOf.get(id);
+  if (!known || (!reached(known) && reached(event))) eventOf.set(id, event);
+}
+const delivered = workers.filter((worker) => { const event = eventOf.get(worker.eventId); return event && reached(event); });
+const onTheWay = workers.filter((worker) => { const event = eventOf.get(worker.eventId); return event && !reached(event); });
 const silent = workers.filter((worker) => !eventOf.has(worker.eventId));
-console.log(`WORKERS (perry worker register → perry notify): ${workers.length} registered, ${events.length} events, ${delivered.length} matched`);
+console.log(`WORKERS (perry worker register → perry notify): ${workers.length} registered, ${events.length} events, ${delivered.length} delivered to a chat, ${onTheWay.length} saved but not yet admitted`);
 line("registration → completion event", delivered.map((worker) => eventOf.get(worker.eventId)!.receivedAt - worker.createdAt));
 // A run is reserved (and its startedAt set) when the event is admitted; the turn's own startedAt is when an engine took it.
 const startOf = (turnId: string) => turns.get(turnId)?.startedAt;
 const turnOfRun = new Map([...turns.values()].map((turn) => [turn.runId, turn]));
-const workerQueue = events.flatMap((event) => { const at = startOf(event.turnId); return at === undefined ? [] : [at - event.receivedAt]; });
+const workerQueue = events.flatMap((event) => { const at = event.turnId ? startOf(event.turnId) : undefined; return at === undefined ? [] : [at - event.receivedAt]; });
 line("event → parent's follow-up turn started (queue wait)", workerQueue);
-console.log(`  events whose turn is pruned (not measurable): ${events.length - workerQueue.length}`);
+// Not measurable, each for its own reason: never admitted to a chat is not a pruned turn.
+const unadmitted = events.filter((event) => !reached(event) || !event.turnId).length;
+const waitingTurn = events.filter((event) => reached(event) && event.turnId && turns.has(event.turnId) && turns.get(event.turnId)!.startedAt === undefined).length;
+const pruned = events.filter((event) => reached(event) && event.turnId && !turns.has(event.turnId)).length;
+console.log(`  not measurable: never admitted to a chat ${unadmitted}, turn not started yet ${waitingTurn}, turn pruned ${pruned}`);
 const remote = workers.filter((worker) => worker.result.startsWith("/home/"));
-console.log(`  remote (result under /home/…): ${remote.length}, of which never delivered: ${remote.filter((worker) => !eventOf.has(worker.eventId)).length}`);
+console.log(`  remote (result under /home/…): ${remote.length}, of which never delivered: ${remote.filter((worker) => silent.includes(worker)).length}`);
 console.log(`  workers with no origin chat: ${workers.filter((worker) => !worker.origin).length}`);
 console.log(`\nNEVER DELIVERED: ${silent.length} of ${workers.length} (${(100 * silent.length / workers.length).toFixed(1)}%)`);
 const ages = silent.map((worker) => now - worker.createdAt);

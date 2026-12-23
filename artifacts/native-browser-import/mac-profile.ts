@@ -11,7 +11,7 @@ import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 
 const zip = process.env.PERRY_E2E_ELECTRON_ZIP;
-assert(zip && existsSync(zip), "Set PERRY_E2E_ELECTRON_ZIP to the Electron 44.9.1 macOS zip");
+assert(zip && existsSync(zip), "Set PERRY_E2E_ELECTRON_ZIP to the Electron 45.7.0 macOS zip");
 const engine = process.env.PERRY_BROWSER_PATH;
 assert(engine && basename(engine) === "Google Chrome for Testing" && existsSync(engine), "Set PERRY_BROWSER_PATH to Google Chrome for Testing");
 const dir = resolve("artifacts/native-browser-import"), root = realpathSync(mkdtempSync(join(tmpdir(), "perry-macprofile-")));

@@ -9,6 +9,7 @@ import { ArgumentError } from "../server/validate";
 import { APPROVAL_TTL_MS } from "./approvals";
 import { chatDeleted, chatPurged, ours, storedElsewhere } from "./library";
 import { cancelTitle } from "./titles";
+import { reroute } from "./workers";
 
 /**
  * Settled chats, after T3 Code's settled threads (apps/server/src/orchestration-v2/ThreadSettlementService.ts):
@@ -479,7 +480,9 @@ export async function purgeChat(ctx: MutationCtx, chat: Doc<"conversations">, fi
     await ctx.db.delete(request._id);
   }
   for (const row of await ctx.db.query("terminalSessions").withIndex("by_chat", (q) => q.eq("conversationId", id)).collect()) await ctx.db.delete(row._id);
-  // A child's report still on its way here is not lost with the chat: handOff sends it to the main chat (tasks.ts).
+  // A child's report still on its way here is not lost with the chat: handOff sends it to the main chat (tasks.ts),
+  // and so does a worker's this chat never answered (workers.reroute).
+  await reroute(ctx, id);
   for (const row of await ctx.db.query("taskHandoffs").withIndex("by_conversation_state", (q) => q.eq("conversationId", id)).collect()) {
     if (row.state !== "pending" && row.state !== "waiting") { await ctx.db.delete(row._id); continue; }
     await ctx.db.patch(row._id, { state: "pending", runId: undefined, tries: 0 });

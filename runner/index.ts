@@ -81,6 +81,7 @@ import { installCoreSkills } from "./core-skills";
 import { TurnTrace } from "./trace";
 import { appOf } from "./apps";
 import { addEngineBins, installPlan, runUpdate, updatePlan, withVersions } from "./versions";
+import { cliWatcher } from "./cli-watch";
 import { compileCacheDir } from "../pet/compile-cache.js";
 import { TURN_IDLE_MIN, TURN_MAX_MIN } from "../convex/lib/turnLimits";
 import { LIMIT_HIT, LIMITS_EVERY_MS } from "../convex/lib/usage";
@@ -333,6 +334,8 @@ async function main() {
   const updating = new Set<EngineKind>();
   /** Engines whose CLI is being replaced right now: not looked at, so nothing starts the old one or a half-installed one meanwhile. */
   const replacing = new Set<EngineKind>();
+  /** When Perry last finished updating each engine's CLI: its own writes are not a change from outside (cli-watch.ts). */
+  const updatedAt = new Map<EngineKind, number>();
   /** Quick turns (the reviewer, chat names) running, by engine: an update waits for them as for a reply. */
   const quickRunning = new Map<EngineKind, number>();
   /** The engine of a turn being claimed (pumpTurns), not yet among those running: an update waits for it too. */
@@ -357,6 +360,12 @@ async function main() {
       if (update?.need === "required" && (!before || updateOf(before)?.need !== "required")) console.log(yellow(`  ${refusal(ENGINE_LABELS[status.kind], update)}`));
       statuses.set(status.kind, status);
     }
+    // Where each installed CLI is now, watched for a change outside Perry (cli-watch.ts), whether or not the report gets through.
+    for (const engine of engines.values()) {
+      const status = statuses.get(engine.kind);
+      const where = status?.installed || status?.version ? engine.where?.() : undefined;
+      if (where) clis.follow(engine.kind, where); else clis.stop(engine.kind);
+    }
     await client.mutation(api.engines.report, { token, engines: found });
     const said = JSON.stringify(found);
     engineLookEvery = said === engineLookSaid ? Math.min(engineLookEvery * 2, ENGINE_LOOK_MAX_MS) : CHECKIN_MS;
@@ -373,6 +382,18 @@ async function main() {
     return update?.need === "required" ? update : undefined;
   };
   let probing: Promise<void> | null = null;
+  /**
+   * A CLI changed on disk outside Perry: that engine forgets its version and every engine is looked at now,
+   * and at the next check-ins until they settle. Not while Perry updates it himself, which looks afterwards.
+   */
+  const clis = cliWatcher((kind) => {
+    // Perry's own update looks afterwards itself, and its last writes can settle just after it.
+    if (updating.has(kind) || replacing.has(kind) || Date.now() - (updatedAt.get(kind) ?? 0) < 10_000) return;
+    engines.get(kind)?.forget?.();
+    engineLookEvery = CHECKIN_MS;
+    void refreshEngines(true);
+  });
+  process.on("exit", () => clis.close());
   /**
    * Report every engine's status. Probes never overlap: a heartbeat while one
    * runs shares it, and `fresh` (after a sign-in) waits for it and probes again.
@@ -1583,6 +1604,7 @@ ${text}` } : asked;
         }
         updating.delete(kind);
       }
+      updatedAt.set(kind, Date.now());
       void pumpTurns();
     }
   };
