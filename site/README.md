@@ -17,7 +17,7 @@ pnpm build && pnpm start
 
 The public site uses Vercel Web Analytics and Speed Insights through its `/_vercel/*` routes. These are separate from the local dashboard and do not read its data. Their scripts are loaded by `app/layout.tsx`.
 
-PostHog is an additional, optional provider in `instrumentation-client.ts`, enabled only when the deployer builds with `NEXT_PUBLIC_POSTHOG_ENABLED=true`. When enabled it sends page views, interactions, click heatmaps, exception and performance data to `us.i.posthog.com`; it respects Do Not Track and masks inputs and personal-data properties. It is not restricted to the site's own origin. Dashboard diagnostics and installer milestones have their own consent/defaults, documented in the root README.
+The site enables PostHog in production builds unless you set `NEXT_PUBLIC_POSTHOG_ENABLED=false` at build time. It sends page views, interactions, click heatmaps, exceptions and performance data to `us.i.posthog.com`. The site creates visitor profiles and allows session recordings when the PostHog project enables them. It respects Do Not Track and masks inputs and personal-data properties. The root README describes the separate controls for dashboard diagnostics and installer counts.
 
 **One manual step:** in the Vercel dashboard, open the project and turn on **Analytics** (Analytics tab → Enable) and **Speed Insights** (Speed Insights tab → Enable), then redeploy. Until then the scripts load but Vercel records nothing.
 
@@ -40,6 +40,6 @@ Sent with `track()` from `lib/analytics.ts`, which lists them with their propert
 ### Outside Vercel
 
 - `pnpm dev` loads Vercel's debug scripts, which print each page view and event to the browser console and send nothing.
-- `pnpm build && pnpm start` loads the real scripts from `/_vercel/insights` and `/_vercel/speed-insights`, which only exist on Vercel. Locally they 404 and the browser console says so once each; the page works and nothing is sent.
+- With `pnpm build && pnpm start`, the two Vercel scripts return 404 locally, so Vercel receives no analytics or speed data. PostHog still sends events directly from the browser in local production builds. Set `NEXT_PUBLIC_POSTHOG_ENABLED=false` before running `pnpm build` to disable it.
 
 This was checked end to end by a replay, since removed; see git history.

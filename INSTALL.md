@@ -5,9 +5,10 @@ are stored under `~/.perry`. You use your own engine account and connect only
 the services you need. The chosen engine and those services receive the
 content needed for your request; local storage does not mean offline processing.
 
-Optional dashboard diagnostics are off by default. Control them in **Settings
-→ General → Privacy** for each browser. Installer analytics are a separate
-opt-in through `PERRY_TELEMETRY_ENABLED=1`; `PERRY_TELEMETRY_DISABLED=1` disables them.
+Perry shares usage diagnostics with PostHog by default: pages opened, features
+used, speed and error types, never messages, files or keys. Turn them off in
+**Settings → Privacy** for each browser. The installer also sends an
+install count; set `PERRY_TELEMETRY_DISABLED=1` before installing to stop it.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/TheM1N9/perry/main/install.sh | sh    # macOS, Linux, WSL

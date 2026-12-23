@@ -9,13 +9,12 @@ import { BackendClient } from "@/client/backend";
 import { BackendProvider } from "@/client/react";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { trackDashboardEvent } from "@/lib/analytics";
+import { trackDashboardEvent, trackOperation } from "@/lib/analytics";
 
 /** Perry's backend is this same server, under /api/backend. */
 const backend = new BackendClient();
 if (typeof window !== "undefined") {
   backend.onOperation = (operation, kind, success, durationMs) => {
-    if (operation === "jobs:setTimezone") return;
     if (success && operation === "dashboard:sendChat") {
       try {
         const stored = Number(localStorage.getItem("perry.starPrompts") ?? 0);
@@ -31,7 +30,7 @@ if (typeof window !== "undefined") {
         });
       } catch { /* storage blocked: no star prompt this time */ }
     }
-    trackDashboardEvent("Feature used", { operation, kind, success, duration_ms: durationMs });
+    trackOperation(operation, kind, success, durationMs);
   };
   backend.onConnection = (connected) => trackDashboardEvent("Backend connection", { connected });
   window.addEventListener("pagehide", () => backend.suspend());

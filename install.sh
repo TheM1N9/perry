@@ -281,7 +281,7 @@ install_release() {
     printf '\n  \033[32mInstalled.\033[0m There is no terminal to ask questions in; run \033[1mperry setup\033[0m in one,\n'
     printf '  or this again with \033[1m--engine\033[0m and an engine (codex, claude, cursor, …) to set up without questions.\n\n'
   fi
-  # Optional install count: off unless PERRY_TELEMETRY_ENABLED=1; PERRY_TELEMETRY_DISABLED=1 overrides.
+  # Install count, without credentials or content. PERRY_TELEMETRY_DISABLED=1 turns it off.
   "$current/node/bin/node" "$current/scripts/telemetry.mjs" "Installation completed" || true
 }
 
@@ -393,5 +393,5 @@ else
   bun --cwd "$DIR" "$DIR/scripts/perry.ts" link
 fi
 
-# Optional install count: off unless PERRY_TELEMETRY_ENABLED=1; PERRY_TELEMETRY_DISABLED=1 overrides.
+# Install count, without credentials or content. PERRY_TELEMETRY_DISABLED=1 turns it off.
 bun --cwd "$DIR" "$DIR/scripts/telemetry.ts" "Installation completed" || true

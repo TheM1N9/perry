@@ -59,9 +59,10 @@ export function Privacy() {
     <Seen as="section" id="privacy" aria-labelledby="privacy-title" className="px-5 py-28 text-center">
       <div className="rise relative mx-auto h-[150px] w-[170px]"><Obj i={3} width={140} className="absolute left-3 top-0 rotate-[-6deg]" /></div>
       <h2 id="privacy-title" className="serif mt-4 text-[44px] md:text-[60px]"><span className="rise block" style={d(60)}>No Perry servers.</span><i className="rise block" style={d(120)}>Your files stay on your disk.</i></h2>
-      <p className="rise mx-auto mt-5 max-w-[620px] text-[18px] leading-relaxed text-ink-3" style={d(180)}>Your chats, memory and files live in one folder on your computer, and there’s no Perry cloud in between. Only what you ask about goes to the model you pick. Perry asks before it sends, publishes, deletes or spends anything, and shows every step it took.</p>
+      <p className="rise mx-auto mt-5 max-w-[620px] text-[18px] leading-relaxed text-ink-3" style={d(180)}>Your chats, memory and files live in one folder on your computer. You choose the model that handles your requests. Each chat’s access settings control when Perry asks for approval before acting on your behalf.</p>
+      <p className="rise mx-auto mt-4 max-w-[620px] text-[16px] leading-relaxed text-ink-3" style={d(210)}>Perry shares usage diagnostics with PostHog by default. Turn them off in Settings → Privacy in each browser. To skip the separate install and setup counts, set <code className="break-all">PERRY_TELEMETRY_DISABLED=1</code> in your environment before installing.</p>
       <div className="rise mt-8 flex flex-wrap justify-center gap-2.5" style={d(240)}>
-        {["Open source, MIT", "Asks before it acts", "Nothing tracked by default"].map((t) => <span key={t} className="rounded-full bg-white px-4 py-2 text-[14px] font-medium shadow-[0_0_0_1px_var(--color-hair)]">{t}</span>)}
+        {["Open source, MIT", "Per-chat permissions", "Usage stats you can turn off"].map((t) => <span key={t} className="rounded-full bg-white px-4 py-2 text-[14px] font-medium shadow-[0_0_0_1px_var(--color-hair)]">{t}</span>)}
       </div>
     </Seen>
   );

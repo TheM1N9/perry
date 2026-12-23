@@ -847,7 +847,7 @@ function Privacy() {
   useEffect(() => { setEnabled(dashboardAnalyticsAllowed()); }, []);
   return (
     <SettingRow label="Share usage diagnostics" htmlFor="usage-diagnostics"
-      tip="Saved for this browser. Sends page routes, feature use, performance and error types to PostHog. Never messages, files, keys or recordings."
+      tip="On by default and saved for this browser. Sends page routes, feature use, performance and error types to PostHog. Never messages, files, keys or recordings."
       description={locked ? "Turned off for this installation." : reload ? "Reload to start sharing." : undefined}
       control={<>
         {reload && <Button variant="outline" size="sm" onClick={() => window.location.reload()}>Reload</Button>}

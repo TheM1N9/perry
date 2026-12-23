@@ -21,7 +21,8 @@ if (enabled && key) {
       capture_pageleave: true,
       person_profiles: "identified_only",
       respect_dnt: true,
-      loaded: instance => { if (dashboardAnalyticsAllowed()) instance.opt_in_capturing(); },
+      // Only an explicit choice in Settings can reverse a stored PostHog opt-out.
+      loaded: instance => { if (instance.has_opted_out_capturing() && dashboardAnalyticsAllowed(true)) instance.opt_in_capturing(); },
       autocapture: { dom_event_allowlist: ["click"], capture_copied_text: false },
       mask_all_text: true,
       mask_all_element_attributes: true,

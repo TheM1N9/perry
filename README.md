@@ -142,7 +142,7 @@ Recent changes on `main` include:
 - **Riff voice document editing.** Dictate a document and revise it through its own editing conversation.
 - **GitHub token connections.** Connect GitHub with a personal access token as an alternative to OAuth, using the permissions granted to that token.
 - **Voice, meetings and recovery improvements.** Recent updates improve voice input, meeting prompts and local transcription, message delivery, interrupted work and HTTP image attachments.
-- **Privacy controls.** Optional dashboard diagnostics and installer analytics are off by default.
+- **Privacy controls.** Usage diagnostics leave out messages, files and keys, and turn off in Settings → Privacy.
 
 See [merged pull requests](https://github.com/TheM1N9/perry/pulls?q=is%3Apr+is%3Amerged) for the full history.
 
@@ -173,7 +173,7 @@ Sending, publishing, deleting or spending still requires the appropriate owner a
 
 The selected engine and connected services receive the content needed for your request. Composio manages connected-account credentials. WhatsApp uses an unofficial connection; a separate number is recommended.
 
-Optional dashboard diagnostics are controlled in **Settings → General → Privacy** for each browser. They exclude message and file contents, credentials and session recordings. Installer analytics have a separate opt-in through `PERRY_TELEMETRY_ENABLED=1`; `PERRY_TELEMETRY_DISABLED=1` disables them.
+Perry shares usage diagnostics with PostHog by default: pages opened, features used, speed and error types. They exclude message and file contents, credentials and session recordings. Turn them off in **Settings → Privacy** for each browser. The installer also sends an install count; set `PERRY_TELEMETRY_DISABLED=1` before installing to stop it.
 
 ## Need help?
 
