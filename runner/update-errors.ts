@@ -17,7 +17,7 @@ export function updateFailure(output: string, platform: NodeJS.Platform = proces
   // On Windows an open file can cause EPERM. Elsewhere EPERM alone doesn't tell us sudo will help.
   if (platform === "win32" && /\bEPERM\b|operation not permitted/i.test(output)) return { kind: "busy" };
   if (/\bEACCES\b|permission denied|access is denied/i.test(output)) return { kind: "permission" };
-  if (/\bENOTFOUND\b|\bEAI_AGAIN\b|\bETIMEDOUT\b|\bECONNREFUSED\b|\bECONNRESET\b|\bENETUNREACH\b|getaddrinfo|could not resolve host|failed to connect to|network is unreachable/i.test(output)) return { kind: "offline" };
+  if (/\bENOTFOUND\b|\bEAI_AGAIN\b|\bETIMEDOUT\b|\bECONNREFUSED\b|\bECONNRESET\b|\bENETUNREACH\b|getaddrinfo|could not resolve (?:host|proxy)|connection timed out|failed to connect to|network is unreachable/i.test(output)) return { kind: "offline" };
   const missing = MISSING.exec(output);
   if (missing) return { kind: "missing", program: (missing[1] ?? missing[2] ?? missing[3]).toLowerCase() };
   return undefined;
