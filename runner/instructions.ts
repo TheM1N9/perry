@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PATHS } from "./home";
 
@@ -92,5 +92,44 @@ export function gave(thread: string, instructions: string) {
     writeFileSync(file(thread), instructions, { encoding: "utf8", mode: 0o600 });
   } catch (error) {
     console.error(`Could not keep what a Codex thread was told: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+/**
+ * What an ACP session was last given, and the tokens its context held then:
+ * kept in Perry's home, since the agent keeps the session and what it was told
+ * past its own process, which ends after a few idle minutes.
+ */
+export type Given = { instructions: string; used: number };
+
+const acpFile = (engine: string, session: string) => join(PATHS.acpInstructions, `${engine}-${session.replace(/[^\w.-]/g, "_")}.json`);
+/** The newest kept: a scheduled job's session leaves one too. One dropped only costs its session its instructions in full once more. */
+const ACP_KEPT = 200;
+
+export function acpGiven(engine: string, session: string): Given | undefined {
+  try {
+    const kept = JSON.parse(readFileSync(acpFile(engine, session), "utf8")) as Partial<Given> | null;
+    return typeof kept?.instructions === "string" && typeof kept.used === "number" ? { instructions: kept.instructions, used: kept.used } : undefined;
+  } catch { return undefined; }
+}
+
+/** The session is told all of its instructions again next time. */
+export function acpForget(engine: string, session: string) {
+  rmSync(acpFile(engine, session), { force: true });
+}
+
+export function acpGave(engine: string, session: string, given: Given) {
+  try {
+    mkdirSync(PATHS.acpInstructions, { recursive: true });
+    const path = acpFile(engine, session);
+    const isNew = !existsSync(path);
+    writeFileSync(path, JSON.stringify(given), { encoding: "utf8", mode: 0o600 });
+    if (!isNew) return;
+    const names = readdirSync(PATHS.acpInstructions);
+    if (names.length <= ACP_KEPT) return;
+    const byAge = names.map((name) => join(PATHS.acpInstructions, name)).map((path) => ({ path, at: statSync(path).mtimeMs })).sort((a, b) => b.at - a.at);
+    for (const { path } of byAge.slice(ACP_KEPT)) rmSync(path, { force: true });
+  } catch (error) {
+    console.error(`Could not keep what a session was told: ${error instanceof Error ? error.message : String(error)}`);
   }
 }

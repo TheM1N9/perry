@@ -14,6 +14,7 @@ import { keepHomePrivate } from "../pet/private.js";
  *   runner.json     how this machine's runner connects
  *   codex-results/  finished Codex turns not yet delivered
  *   codex-instructions/  what each Codex thread was last told to follow (instructions.ts)
+ *   acp-instructions/  the same for each ACP engine's session, and how full its context was; the newest are kept
  *   uploads/        files the owner attached in chat
  *   files/          the agent's own folder for what it makes, organised as it sees fit
  *   steps/          small pictures of Perry's browser for the chat's steps; the newest are kept
@@ -41,6 +42,7 @@ export const PATHS = {
   runnerConfig: join(HOME, "runner.json"),
   codexResults: join(HOME, "codex-results"),
   codexInstructions: join(HOME, "codex-instructions"),
+  acpInstructions: join(HOME, "acp-instructions"),
   uploads: join(HOME, "uploads"),
   files: join(HOME, "files"),
   steps: join(HOME, "steps"),
