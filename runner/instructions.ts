@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PATHS } from "./home";
@@ -102,11 +103,15 @@ export function gave(thread: string, instructions: string) {
  */
 export type Given = { instructions: string; used: number };
 
-const acpFile = (engine: string, session: string) => join(PATHS.acpInstructions, `${engine}-${session.replace(/[^\w.-]/g, "_")}.json`);
+// Agent session IDs are opaque. Keep names short and distinct even on case-insensitive filesystems.
+const acpFile = (engine: string, session: string) => join(PATHS.acpInstructions, `${engine}-${createHash("sha256").update(session).digest("hex")}.json`);
 /** The newest kept: a scheduled job's session leaves one too. One dropped only costs its session its instructions in full once more. */
 const ACP_KEPT = 200;
+// If a stale record could not be removed, send full instructions for the rest of this runner's lifetime.
+let cacheDisabled = false;
 
 export function acpGiven(engine: string, session: string): Given | undefined {
+  if (cacheDisabled) return undefined;
   try {
     const kept = JSON.parse(readFileSync(acpFile(engine, session), "utf8")) as Partial<Given> | null;
     return typeof kept?.instructions === "string" && typeof kept.used === "number" ? { instructions: kept.instructions, used: kept.used } : undefined;
@@ -115,17 +120,24 @@ export function acpGiven(engine: string, session: string): Given | undefined {
 
 /** The session is told all of its instructions again next time. */
 export function acpForget(engine: string, session: string) {
-  rmSync(acpFile(engine, session), { force: true });
+  try {
+    rmSync(acpFile(engine, session), { force: true });
+  } catch (error) {
+    // Cache maintenance must never interrupt turn cleanup or leave a chat busy.
+    if (!cacheDisabled) console.error(`Could not clear ACP instructions: ${error instanceof Error ? error.message : String(error)}`);
+    cacheDisabled = true;
+  }
 }
 
 export function acpGave(engine: string, session: string, given: Given) {
+  if (cacheDisabled) return;
   try {
     mkdirSync(PATHS.acpInstructions, { recursive: true });
     const path = acpFile(engine, session);
     const isNew = !existsSync(path);
     writeFileSync(path, JSON.stringify(given), { encoding: "utf8", mode: 0o600 });
     if (!isNew) return;
-    const names = readdirSync(PATHS.acpInstructions);
+    const names = readdirSync(PATHS.acpInstructions).filter((name) => /-[a-f0-9]{64}\.json$/.test(name));
     if (names.length <= ACP_KEPT) return;
     const byAge = names.map((name) => join(PATHS.acpInstructions, name)).map((path) => ({ path, at: statSync(path).mtimeMs })).sort((a, b) => b.at - a.at);
     for (const { path } of byAge.slice(ACP_KEPT)) rmSync(path, { force: true });
