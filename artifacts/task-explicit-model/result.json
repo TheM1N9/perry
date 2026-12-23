@@ -1,0 +1,124 @@
+{
+  "ranAt": "2026-12-22T12:55:49.254Z",
+  "checks": {
+    "ran_record: the task records the engine and model its turn actually ran on, as the runner reported it": true,
+    "ran_statusReport: status_report shows what it ran on beside what was picked": true,
+    "queuedSlots_resume: a task waiting for a free slot takes the owner's words with resume_task": true,
+    "queuedSlots_steer: steer_task on it says to use resume_task instead of refusing with no way forward": true,
+    "queuedSlots_delivered: when a slot frees it runs with the owner's words": true,
+    "waits_kept: a task with a picked model is not moved to Grok while Claude is past its cap": true,
+    "waits_untilReset: it waits in the queue for Claude's reported reset, and says when": true,
+    "unpicked_moves: a task with no model picked still moves to Grok, as before": true,
+    "queued_resume: resume_task takes the owner's words for a task waiting in the queue": true,
+    "queued_steer: steer_task does not dead-end: it says to use resume_task, which takes it": true,
+    "queued_delivered: once Claude has room it runs on Claude, with the owner's words": true,
+    "fails_kept: refused by Grok for its limit, it is not carried on on Claude": true,
+    "fails_said: with no reset reported, it fails saying it was kept on Grok because a model was picked": true
+  },
+  "notes": {
+    "models": {
+      "claudeModel": "claude-fable-5-2",
+      "grokModel": "grok-fake-fast"
+    },
+    "ran": {
+      "status": "done",
+      "route": {
+        "engine": "claude",
+        "model": "claude-fable-5-2"
+      },
+      "ran": {
+        "engine": "claude",
+        "model": "claude-fable-5-2",
+        "at": 1797943981734
+      },
+      "runModel": "claude/claude-fable-5-2 · medium",
+      "statusReport": {
+        "ranOn": "claude/claude-fable-5-2",
+        "picked": "claude/claude-fable-5-2"
+      }
+    },
+    "queuedSlots": {
+      "inLine": "queued",
+      "resumed": true,
+      "steered": "tasks:steer: This task is waiting in line, not running, so it cannot be steered. Pass the owner's words with resume_task instead: they reach it when it starts.",
+      "status": "done",
+      "sawUpdate": true
+    },
+    "waits": {
+      "status": "queued",
+      "waiting": {
+        "until": 1797954899790,
+        "why": "95% of Claude Code's weekly limit is used. Claude Code (claude-fable-5-2) was picked for it, so it does not move to another engine: it waits for Claude Code's reported reset, 9:24 PM."
+      },
+      "ranOnGrok": false
+    },
+    "unpicked": {
+      "status": "running",
+      "route": "grok"
+    },
+    "queued": {
+      "resumed": true,
+      "steered": "tasks:steer: This task is waiting in line (95% of Claude Code's weekly limit is used. Claude Code (claude-fable-5-2) was picked for it, so it does not move to another engine: it waits for Claude Code's reported reset, 9:24 PM.), not running, so it cannot be steered. Pass the owner's words with resum",
+      "status": "queued",
+      "waiting": true,
+      "answer": "Also include the QUEUED-UPDATE section."
+    },
+    "queuedRan": {
+      "again": true,
+      "status": "done",
+      "ran": {
+        "engine": "claude",
+        "model": "default",
+        "at": 1797944118609
+      },
+      "turns": [
+        "claude"
+      ]
+    },
+    "fails": {
+      "status": "failed",
+      "error": "It could not run: Grok Build refused it for its plan's limit, and Grok Build reports no time it resets. Grok Build (grok-fake-fast) was picked for it, so it does not move to another engine. Resume it once Grok Build has room again.",
+      "route": "grok",
+      "ranOnClaude": false
+    },
+    "runnerLog": [
+      "\u001b[2mSkills updated: scroll, workers\u001b[0m",
+      "\u001b[1mAssistant runner\u001b[0m",
+      "\u001b[2m  machine    THIS-PC (darwin)\u001b[0m",
+      "\u001b[2m  directory  /private/tmp/perry-pr2\u001b[0m",
+      "\u001b[2m  access     set per chat: Ask, Auto or Full access, from the chat or Settings\u001b[0m",
+      "\u001b[2m  connection outbound only, nothing is listening here\u001b[0m",
+      "\u001b[2m",
+      "  `pnpm run service stop` takes Assistant's hands away.",
+      "\u001b[0m",
+      "\u001b[32m  connected.",
+      "\u001b[0m",
+      "(node:99874) [CLAUDE_SDK_CAN_USE_TOOL_SHADOWED] Warning: canUseTool will not be invoked for: mcp__assistant, WebSearch. Bare allowedTools entries auto-approve the whole tool before the callback is consulted. To gate every tool call, use a PreToolUse hook; or remove the bare names from allowedTools so they fall through to canUseTool. Allow rules from settings files can also shadow the callback but are not visible here.",
+      "(Use `bun --trace-warnings ...` to show where the warning was created)",
+      "\u001b[2m  saved turn 78cmyt9b1h3m3a861pd1arzbr5\u001b[0m",
+      "(node:99874) [CLAUDE_SDK_CAN_USE_TOOL_SHADOWED] Warning: canUseTool will not be invoked for: mcp__assistant, WebSearch. Bare allowedTools entries auto-approve the whole tool before the callback is consulted. To gate every tool call, use a PreToolUse hook; or remove the bare names from allowedTools so they fall through to canUseTool. Allow rules from settings files can also shadow the callback but are not visible here.",
+      "\u001b[2m  saved turn tqmy1skjn9j4eqh9ysjt50ew5p\u001b[0m",
+      "\u001b[2m  saved turn r9z4saj90v119pkrqbg3knrmq0\u001b[0m",
+      "(node:99874) [CLAUDE_SDK_CAN_USE_TOOL_SHADOWED] Warning: canUseTool will not be invoked for: mcp__assistant, WebSearch. Bare allowedTools entries auto-approve the whole tool before the callback is consulted. To gate every tool call, use a PreToolUse hook; or remove the bare names from allowedTools so they fall through to canUseTool. Allow rules from settings files can also shadow the callback but are not visible here.",
+      "\u001b[2m  saved turn pwk39jcv9n5jhaqey0x6nhn3bb\u001b[0m",
+      "\u001b[2m  saved turn wggye7fpdqrqysyzkw6ejkf7m2\u001b[0m",
+      "\u001b[2m  saved turn w7m22ghrcg933rf7g50dfaqe79\u001b[0m",
+      "\u001b[2m  saved turn mpzabgsbttbg997ee7b2wjc9c4\u001b[0m",
+      "\u001b[2m  saved turn gvbmv8bq7nrvtnp2qvfn5c8f2c\u001b[0m",
+      "\u001b[2m  saved turn 9schtm2qz1dprcdfpcfyakk64p\u001b[0m",
+      "\u001b[2m  saved turn d45qs41bs8zam1fjeng49krrva\u001b[0m",
+      "\u001b[2m  saved turn em566wknngbjjbvwstn2r9fx6q\u001b[0m",
+      "(node:99874) [CLAUDE_SDK_CAN_USE_TOOL_SHADOWED] Warning: canUseTool will not be invoked for: mcp__assistant, WebSearch. Bare allowedTools entries auto-approve the whole tool before the callback is consulted. To gate every tool call, use a PreToolUse hook; or remove the bare names from allowedTools so they fall through to canUseTool. Allow rules from settings files can also shadow the callback but are not visible here.",
+      "\u001b[2m  saved turn 2y3qvq1rh326tqcnsf80md1dny\u001b[0m",
+      "\u001b[2m  saved turn nztt0s3g2bmh15pffcxd40859f\u001b[0m",
+      "\u001b[2m  saved turn nfx2ngz5mskj4h1f2pwzq9apz0\u001b[0m",
+      "\u001b[33m  Grok Build refused the turn for your plan's limit\u001b[0m",
+      "\u001b[2m  saved turn y6k0jp40dzfrvwy6w411wvte42\u001b[0m",
+      "\u001b[2m",
+      "  runner stopped. Assistant has no hands here now.",
+      "\u001b[0m"
+    ],
+    "tempHomeRemoved": true
+  },
+  "passed": true
+}

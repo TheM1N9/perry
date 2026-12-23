@@ -6,6 +6,7 @@ import { internalMutation, internalQuery, mutation, query, type MutationCtx, typ
 import { createThread } from "./lib/agent";
 import { assertDashboardKey } from "./lib/auth";
 import { ENGINE_LABELS } from "./lib/engines";
+import { modelOfRun } from "./lib/commands";
 import type { Choice } from "./lib/routing";
 import { LIMIT_HIT } from "./lib/usage";
 import { projectFrom } from "./projects";
@@ -374,6 +375,11 @@ export const admitTurn = internalMutation({
       await ctx.runMutation(internal.tasks.wait, { id: task._id, until: choice.wait.until, why: choice.wait.why });
       return null;
     }
+    // Given a model whose engine has no room and says no reset: it fails, rather than run elsewhere (issue #345).
+    if (choice?.fail) {
+      await ctx.runMutation(internal.tasks.afterTurn, { id: task._id, error: choice.fail });
+      return null;
+    }
     const route = choice ? routeOf(choice) : undefined;
     if (route) await ctx.runMutation(internal.tasks.routed, { id: task._id, route });
     const existing = task.conversationId ? await ctx.runQuery(internal.conversations.getWebById, { id: task.conversationId }) : null;
@@ -452,6 +458,13 @@ export async function recoverTask(ctx: MutationCtx, task: Doc<"tasks">): Promise
   const refused = task.route?.engine;
   const choice = await chooseOrNull(ctx, await taskAsk(ctx, task, refused ? [refused] : undefined));
   if (!choice) return false;
+  if (choice.fail) {
+    // Kept on the engine its model was picked for, which says no reset: it fails saying so, once (issue #345).
+    await ctx.db.patch(task._id, { status: "failed", error: `It could not run: ${choice.fail}`.slice(0, 2000), recovery: { at: Date.now(), tries: tries + 1 }, updatedAt: Date.now() });
+    if (task.status === "running") await reportAfterTurn(ctx, (await ctx.db.get(task._id))!, "failed");
+    await ctx.scheduler.runAfter(0, internal.tasks.tick, {});
+    return true;
+  }
   const what = `${refused ? ENGINE_LABELS[refused] : "Its engine"} refused it for its plan's limit`;
   await requeue(ctx, task, choice.wait);
   await tellOnce(ctx, task, `🧩 **${task.title}** stopped: ${what}. ${choice.wait ? choice.wait.why : `It carries on on ${ENGINE_LABELS[choice.engine]}.`}`, tries + 1);
@@ -477,7 +490,17 @@ export const afterTurn = internalMutation({
   handler: async (ctx, args) => {
     const task = await ctx.db.get(args.id);
     if (!task) return null;
-    if (args.turnId) await ctx.db.patch(task._id, markOf(task, await ctx.db.get(args.turnId)));
+    if (args.turnId) {
+      const turn = await ctx.db.get(args.turnId);
+      // What it ran on, by its computer's own word ("claude/opus · high"), not what it was routed to (issue #345).
+      const model = turn?.engine ? modelOfRun(turn.model, turn.engine).model : undefined;
+      // Any turn of its own chat newer than the last one recorded, including the one whose finish_task settled it; a
+      // late or repeated callback for that same turn changes nothing.
+      const at = turn?.finishedAt ?? turn?.startedAt;
+      const ran = turn?.engine && at !== undefined && turn.conversationId === task.conversationId && (task.ran?.at ?? 0) < at
+        ? { engine: turn.engine, ...(model ? { model } : {}), at } : undefined;
+      await ctx.db.patch(task._id, { ...markOf(task, turn), ...(ran ? { ran } : {}) });
+    }
     if (task.status === "blocked" && task.completion && !task.question) return null;
     let status = task.status;
     if (status === "running" && task.expiredApprovalId && task.conversationId && await turnAhead(ctx, task.conversationId)) return null;
@@ -771,6 +794,7 @@ export const resume = internalMutation({
     if (args.turnId && answering?.conversationId !== args.conversationId) return false;
     const id = ctx.db.normalizeId("tasks", args.id);
     const task = id ? await ctx.db.get(id) : null;
+    if (task?.status === "queued") return await addToQueued(ctx, task, args.answer, args, answering);
     if (!task || (task.status !== "blocked" && task.status !== "failed") || !args.answer.trim()) return false;
     if (task.completion ? task.completion.version !== args.completionVersion : args.completionVersion !== undefined) return false;
     if (task.completion && !task.conversationId) return false;
@@ -811,6 +835,27 @@ export const resume = internalMutation({
     return true;
   },
 });
+
+/**
+ * The owner's words for a task waiting in line (for its engine's reset, a free slot, or a turn ahead in its chat):
+ * kept with what it starts with, and it is routed again now, so "go ahead" after a reset is taken at once. A queued
+ * task used to refuse both resume_task and steer_task, so the owner's words had nowhere to go (issue #345).
+ */
+async function addToQueued(ctx: MutationCtx, task: Doc<"tasks">, said: string, args: { conversationId?: Id<"conversations">; decisionVersion?: string; completionVersion?: string }, answering: Doc<"codexTurns"> | null): Promise<boolean> {
+  const answer = said.trim().slice(0, 4000);
+  if (!answer || task.completion || task.decision || args.decisionVersion !== undefined || args.completionVersion !== undefined) return false;
+  if (task.goalId && (await ctx.db.get(task.goalId))?.status !== "active") return false;
+  if (args.conversationId && !await ownerChat(ctx, args.conversationId)) return false;
+  await ctx.db.patch(task._id, {
+    answer: (task.answer ? `${task.answer}\n\nThen the owner added: ${answer}` : answer).slice(0, 8000),
+    waiting: undefined,
+    // From a turn that read something from outside: its next turns start so too (issue #351).
+    ...(answering?.outsideAt !== undefined && task.outsideAt === undefined ? { outsideAt: Date.now() } : {}),
+    updatedAt: Date.now(),
+  });
+  await ctx.scheduler.runAfter(0, internal.tasks.tick, {});
+  return true;
+}
 
 /** A saved result is resolved explicitly; neither action trusts an old receipt or an unsettled worker. */
 export const resolveCompletionFromDashboard = mutation({
@@ -902,6 +947,7 @@ async function steerTask(ctx: MutationCtx, args: { id: string; text: string; req
     return previous.deliveryId;
   }
   await assertRunning(ctx);
+  if (task.status === "queued") throw new ArgumentError(`This task is waiting in line${task.waiting ? ` (${task.waiting.why})` : ""}, not running, so it cannot be steered. Pass the owner's words with resume_task instead: they reach it when it starts.`);
   if (task.status !== "running" || !task.conversationId || !task.turns) throw new Error("Only a running background task can take an update. Answer blocked tasks instead.");
   if ((task.steering?.length ?? 0) >= 40) throw new Error("This task has reached its 40-update limit.");
   const chat = await ctx.db.get(task.conversationId);

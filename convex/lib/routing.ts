@@ -1,6 +1,6 @@
 import { ENGINE_LABELS, ENGINES, type EngineKind } from "./engines";
 import { modelsOf, type ModelOption } from "./commands";
-import { resetsText, usedNow, type EngineUsage } from "./usage";
+import { clock, resetsText, usedNow, type EngineUsage } from "./usage";
 
 /**
  * How Perry picks the engine, model and thinking level for work, and where
@@ -22,7 +22,9 @@ import { resetsText, usedNow, type EngineUsage } from "./usage";
  * Required native-tool lockdown excludes incompatible engines first. Otherwise routing steps in for a plan's limit:
  * when the engine has no room, the work moves to the
  * default engine if that has room, else to the signed-in engine with the most of its plan left,
- * and says why; work the owner said to keep on its engine (`stay`) waits for its reset instead.
+ * and says why; work the owner said to keep on its engine (`stay`) waits for its reset instead, and so
+ * does a background task given a model (issue #345): it waits for that engine's reported reset, and with
+ * none reported it fails saying so, never moving to another engine.
  * Background work with nowhere to go waits for the earliest reset rather than failing. A chat
  * moves only when its engine's plan is used up: the owner is there, and the last of a plan is
  * theirs. An engine that is only signed out is not routed around: the work stays, and says so.
@@ -173,6 +175,8 @@ export type Choice = {
   movedFrom?: Moved;
   /** Nothing has room for this background work: it waits until then. */
   wait?: { until: number; why: string };
+  /** A task given a model, whose engine has no room and reports no reset: it fails with this, rather than move. */
+  fail?: string;
 };
 
 export type RouteInput = {
@@ -266,6 +270,26 @@ export function route(input: RouteInput): Choice | null {
   // A compatible engine that is only signed out keeps its selection; an incompatible engine cannot run preparation.
   if (!input.engines.includes(home) && (!lockable || lockable.includes(home))) return choose(home, `On ${ENGINE_LABELS[home]}, ${where}.`);
   if (!eligible.length) return null;
+  // A background task given a model (by queue_task or in its chat) runs on that model's engine or not at all
+  // (issue #345): it waits for that engine's reported reset, or fails saying none is reported. Refused just now while
+  // its windows still show room, nothing says when it opens.
+  const picked = work.kind === "task" && !input.attended && eligible.includes(home)
+    && (owner?.engine === home && Boolean(owner.model) || owner?.model === undefined && perry?.engine === home && Boolean(perry.model));
+  if (picked) {
+    // The model as picked, even one the engine no longer lists (it then runs on the engine's default, and says so in `ran`).
+    const model = owner?.engine === home && owner.model ? owner.model : perry?.model;
+    const kept = `${ENGINE_LABELS[home]} (${model}) was picked for it, so it does not move to another engine`;
+    const opens = room(home).state !== "room" && room(home).resetKnown && room(home).until! > now ? room(home).until! : undefined;
+    const choice = choose(home, `Kept on ${ENGINE_LABELS[home]}: ${kept}.`);
+    if (opens) return { ...choice, wait: { until: opens + RESET_MARGIN_MS, why: `${whyNot(home)}. ${kept}: it waits for ${ENGINE_LABELS[home]}'s reported reset, ${clock(opens, now, timeZone)}.` } };
+    // Refused just now by an engine that does report its windows, before a reading after the refusal: it waits the
+    // hour a refusal holds an engine, and is routed again on a fresh reading (its reset, or room).
+    if (usage[home]?.limits?.windows?.length && (avoid.has(home) || room(home).state === "out")) {
+      const until = Math.max(now, room(home).state === "out" && room(home).until! > now ? room(home).until! : now + HIT_HOLD_MS) + RESET_MARGIN_MS;
+      return { ...choice, wait: { until, why: `${whyNot(home)}. ${kept}: it waits for ${ENGINE_LABELS[home]}'s next reading of its limits, ${clock(until, now, timeZone)}.` } };
+    }
+    return { ...choice, fail: `${whyNot(home)}, and ${ENGINE_LABELS[home]} reports no time it resets. ${kept}. Resume it once ${ENGINE_LABELS[home]} has room again.` };
+  }
   if (eligible.includes(home) && input.waitForReset && room(home).state === "out" && room(home).resetKnown && room(home).until! > now) {
     const until = room(home).until! + RESET_MARGIN_MS;
     return { ...choose(home, `Waiting for ${ENGINE_LABELS[home]}'s reported usage reset.`), wait: { until, why: `${ENGINE_LABELS[home]} resumes after its usage reset at ${clockAt(until - RESET_MARGIN_MS, timeZone)}.` } };
