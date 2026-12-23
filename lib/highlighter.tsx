@@ -182,7 +182,14 @@ function makeHighlighter(shiki: HighlighterCore, lang: keyof typeof languages | 
     return result
   }
 
-  return { highlight, highlightFromStart }
+  // highlightFromStart ahead of time, for code that will be kept: a block too long to keep is left for when it shows.
+  function keepAhead(code: string) {
+    if (code.length <= KEPT_CHARS / 4) {
+      highlightFromStart(code)
+    }
+  }
+
+  return { highlight, highlightFromStart, keepAhead }
 }
 
 // Returns one React node per line, or null for a language that is not listed.
