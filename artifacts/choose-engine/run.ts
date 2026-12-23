@@ -124,7 +124,7 @@ process.exit(ran.status ?? 1);
     PERRY_HOME: join(root, "perry-home"),
     HOME: home, USERPROFILE: home,
     CODEX_HOME: join(home, ".codex"), CLAUDE_CONFIG_DIR: join(home, ".claude"),
-    FAKE_CLI_HOME: state, FAKE_CLI_BIN: bin, FAKE_ACP_HOME: acp, FAKE_ACP_LOGIN_MS: "500", FAKE_CLI_LOGIN_MS: "4000",
+    FAKE_CLI_HOME: state, FAKE_CODEX_PREFIX: join(root, "perry-home", "engines", "codex"), FAKE_ACP_HOME: acp, FAKE_ACP_LOGIN_MS: "500", FAKE_CLI_LOGIN_MS: "4000",
     // npm's registry for the newest releases: a port nothing listens on, so nothing is looked up for real.
     PERRY_NPM_REGISTRY: "http://127.0.0.1:9",
     NO_COLOR: "1",
@@ -255,7 +255,7 @@ async function terminal() {
     answers: [
       [/Bot token, or Enter to skip: $/, ""],
       [/Which should Perry use by default\? \[[^\]]+\] $/, (output) => numberOf(output, "Codex")],
-      [/Install it now\? It runs: .* \[Y\/n\] $/, "y"],
+      [/Install it now\? .* \[Y\/n\] $/, "y"],
       [/Sign in now\? \[Y\/n\] $/, ""],
     ],
   });
@@ -268,8 +268,11 @@ async function terminal() {
     && /^1\.0\.42-fake, signed in with Grok account/.test(list[0]?.standing ?? "") && list[1]?.standing.startsWith("experimental, not turned on")
     && list[2]?.standing === "2.1.277, not signed in" && list.slice(3).every((item) => item.standing === "not installed")
     && asked.output.includes(`[1-${RUNNABLE_ENGINES.length}, Enter for Grok Build]`), list);
-  check("installsTheChosenOne", asked.code === 0 && npm.some((entry) => entry.args.join(" ") === "install -g @openai/codex")
-    && !logOf(fresh.state).some((entry) => entry.cli === "installer") && existsSync(join(fresh.bin, WINDOWS ? "codex.cmd" : "codex")),
+  const prefix = fresh.env.FAKE_CODEX_PREFIX;
+  const shimName = WINDOWS ? "codex.cmd" : "codex";
+  check("installsTheChosenOne", asked.code === 0 && asked.output.includes(prefix) && npm.length === 1
+    && !logOf(fresh.state).some((entry) => entry.cli === "installer") && !existsSync(join(fresh.bin, shimName))
+    && existsSync(join(prefix, "node_modules", ".bin", shimName)),
     { npm: npm.map((entry) => entry.args.join(" ")) });
   const logins = logOf(fresh.state).filter((entry) => (entry.args ?? [])[0] === "login" && (entry.args ?? [])[1] !== "status");
   check("signsInToTheChosenOne", asked.code === 0 && logins.length >= 1 && logins.every((entry) => entry.cli === "codex")
