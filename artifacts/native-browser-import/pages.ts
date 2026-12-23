@@ -10,7 +10,7 @@ import { pathToFileURL } from "node:url";
 import { once } from "node:events";
 
 const electronArchive = process.env.PERRY_E2E_ELECTRON_ZIP;
-assert(electronArchive && existsSync(electronArchive), "Set PERRY_E2E_ELECTRON_ZIP to the Electron 44.9.1 macOS zip");
+assert(electronArchive && existsSync(electronArchive), "Set PERRY_E2E_ELECTRON_ZIP to the Electron 45.7.0 macOS zip");
 const engine = process.env.PERRY_BROWSER_PATH;
 assert(engine && basename(engine) === "Google Chrome for Testing" && existsSync(engine), "Set PERRY_BROWSER_PATH to Google Chrome for Testing");
 const { chromium } = await import(pathToFileURL(process.env.PERRY_E2E_PLAYWRIGHT ?? join(homedir(), ".cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright/index.mjs")).href);
@@ -121,7 +121,7 @@ try {
     `--user-data-dir=${join(desktop, "electron-data")}`, join(dir, "desktop-fixture.mjs"),
   ], { env: { PATH: "/usr/bin:/bin", HOME: desktop, CFFIXED_USER_HOME: desktop, PERRY_HOME: desktop, PERRY_PAGES_FIXTURE: desktop, PERRY_PORT: "17944", TMPDIR: root }, timeout: 30000 });
   const selections = JSON.parse(readFileSync(join(desktop, "selections.json"), "utf8"));
-  check("Electron desktop reader rejects outside files, links, open sources and pending writes", selections.electron === "44.9.1");
+  check("Electron desktop reader rejects outside files, links, open sources and pending writes", selections.electron === "45.7.0");
   let selection: unknown = null;
   await page.exposeFunction("chooseBrowserPages", () => selection);
   const choose = async (name: string, data: unknown, category: string) => {
