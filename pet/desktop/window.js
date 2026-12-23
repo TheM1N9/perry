@@ -9,6 +9,7 @@
 
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, screen, session, shell, systemPreferences } from "electron";
 import { chooseBrowserPages } from "./browser-pages.js";
+import { contextMenu } from "./context-menu.js";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -261,6 +262,7 @@ export function mainWindow({ state, base, local = () => false, icon, onError, on
     };
     for (const event of ["hide", "minimize", "show", "restore", "focus"]) window.on(event, watchHidden);
     historyGestures(window);
+    contextMenu(window.webContents);
     // macOS hides the traffic lights in full screen, so the page stops making room for them.
     window.on("enter-full-screen", () => window.webContents.send("desktop:fullscreen", true));
     window.on("leave-full-screen", () => {
