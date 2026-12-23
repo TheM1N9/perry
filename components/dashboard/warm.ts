@@ -1,6 +1,7 @@
 "use client";
 
 import type { BackendClient } from "@/client/backend";
+import { LIBRARY_PAGE } from "@/convex/lib/library";
 
 /** The first reads the destination subscribes to. The normal live query client owns all answers. */
 const SCREENS: Record<string, string[]> = {
@@ -10,7 +11,6 @@ const SCREENS: Record<string, string[]> = {
   "/todos": ["todos:board"],
   "/live": ["notes:listLive"],
   "/meetings": ["meetings:list", "meetings:recommendations"],
-  "/library": ["library:list"],
   "/brain": ["notes:list", "memories:embedProgress", "compaction:list", "pages:memoryPages", "pages:pinnedUsage"],
   "/apps/connectors": ["dashboard:getKeys"],
   "/settings/general": ["dashboard:getPersona", "archive:getSetting"],
@@ -78,6 +78,7 @@ export function warmScreen(client: BackendClient, key: string, href: string, nav
   if (navigating && path === "/settings/logins") queries.push(["dashboard:getVault", { key }]);
   if (navigating && path === "/settings/people") queries.push(["people:list", { key, search: "", limit: 50 }]);
   if (navigating && parent === "/settings/people" && id) queries.push(["people:get", { key, id }]);
+  if (path === "/library") queries.push(["library:list", { key, limit: LIBRARY_PAGE }]);
   if (path === "/brain") queries.push(["dashboard:listMemories", { key, query: "" }]);
   if (DETAILS[parent]) queries.push([DETAILS[parent], { key, id }]);
   if (parent === "/projects") queries.push(["notes:list", { key, projectId: id }], ["pages:memoryPages", { key }]);

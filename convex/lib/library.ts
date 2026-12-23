@@ -18,6 +18,11 @@ export const HOW: Record<LibraryHow, string> = {
   look: "Look at the screen", added: "Added to the Library", folder: "In Perry's files folder",
 };
 
+/** How many files the Library page asks for first, and how many more as its end comes near; the most a list gives (library.list). */
+export const LIBRARY_PAGE = 60;
+export const LIBRARY_MORE = 120;
+export const LIBRARY_MOST = 2000;
+
 /** The dates the Library filters by: since how long ago, in days. */
 export const SINCE = { today: 1, week: 7, month: 31, year: 366 } as const;
 export type LibrarySince = keyof typeof SINCE;

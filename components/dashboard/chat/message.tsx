@@ -2,7 +2,8 @@
 
 import { BrainIcon, CheckIcon, CircleAlertIcon, Clock3Icon, CopyIcon, FilePlusIcon, GitBranchIcon, PencilIcon, RefreshCwIcon, RotateCcwIcon, XIcon } from "lucide-react";
 import Link from "next/link";
-import { Fragment, memo, useMemo, type ReactNode } from "react";
+import { Fragment, memo, useLayoutEffect, useMemo, type ReactNode } from "react";
+import { useTypewriter } from "@/hooks/use-typewriter";
 import type { ChatAgent, ChatMessage as ServerMessage, MessageDelivery, QueuedTurn } from "@/convex/dashboard";
 import { STARTING } from "@/convex/lib/activity";
 import type { EngineKind } from "@/convex/lib/engines";
@@ -15,13 +16,14 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useCopy } from "../common";
 import { AttachmentList, type Attachment } from "./attachments";
 import { Markdown } from "./markdown";
-import { MediaGroup, skipWhileAway } from "./message-media";
+import { MediaGroup, skipFromStart, skipWhileAway } from "./message-media";
 import { QueueRemoveButton } from "./queue-remove-button";
 import { LiveWork, WorkSummary, type Turn } from "./work";
 import { WorkLogBlock, WorkLogRow } from "./work-log";
 import { ProviderIcon } from "../provider-icon";
 import { ReactionBadges, ReactionPicker } from "./reactions";
 import { BEFORE_START, MessageDeliveryStatus, deliveryText } from "./message-delivery";
+import { useLiveReply, type LiveSource } from "./use-live-reply";
 
 export type ChatMessage = { attachmentKey?: string; id: string; role: string; text: string; createdAt: number; attachments: Attachment[]; pending?: boolean; delivery?: ServerMessage["delivery"]; queued?: QueuedTurn; steer?: ServerMessage["steer"]; memories?: Array<{ id: string; text: string }>; reactions?: { owner?: string; perry?: string } };
 
@@ -84,53 +86,33 @@ export const MessageRow = memo(function MessageRow({ message, work, agents, assi
   onReact?: (message: ChatMessage, emoji: string) => Promise<void>;
 }) {
   "use memo";
-  const mine = message.role === "user";
+  if (message.role !== "user") return <ReplyRow message={message} work={work} agents={agents} assistant={assistant} latest={latest} canRegenerate={canRegenerate} canBranch={canBranch}
+    busy={busy} onRegenerate={onRegenerate} onBranch={onBranch} onSaveNote={onSaveNote} onReact={onReact} />;
   // Not in the history until its reply saves it, so there is nothing yet to edit or branch from.
   const saved = !message.pending;
   return (
-    <Message id={message.attachmentKey ? `message-${message.attachmentKey}` : undefined} data-message-id={message.id} align={mine ? "end" : "start"} data-role={mine ? "user" : "assistant"}>
+    <Message id={message.attachmentKey ? `message-${message.attachmentKey}` : undefined} data-message-id={message.id} align="end" data-role="user">
       <MediaGroup>
       <MessageContent className="gap-1">
-        <h3 className="sr-only">{mine ? "You said" : `${assistant} said`}</h3>
-        {mine ? (
-          <Bubble align="end" variant="muted" className="max-w-[85%]">
-            <BubbleContent className="rounded-3xl px-4 py-2.5 text-md [overflow-wrap:anywhere]">
-              <div data-cite-text data-message-text><Markdown text={message.text} skills={skills} /></div>
-              <AttachmentList attachments={message.attachments} align="end" />
-            </BubbleContent>
-          </Bubble>
-        ) : (
-          <div ref={skipWhileAway} className={cn("w-full min-w-0", REMEMBERED_HEIGHT)}>
-            {work && <WorkSummary work={work} state={work.status === "ok" ? "done" : "failed"} omitText={message.text} agents={agents} />}
-            <div data-cite-text data-message-text><Markdown text={message.text} /></div>
-            <AttachmentList attachments={message.attachments} />
-            {message.memories && message.memories.length > 0 && <FromMemory memories={message.memories} />}
-          </div>
-        )}
-        {mine && !replyingTo && <MessageDeliveryStatus delivery={message.delivery} />}
+        <h3 className="sr-only">You said</h3>
+        <Bubble align="end" variant="muted" className="max-w-[85%]">
+          <BubbleContent className="rounded-3xl px-4 py-2.5 text-md [overflow-wrap:anywhere]">
+            <div data-cite-text data-message-text><Markdown text={message.text} skills={skills} /></div>
+            <AttachmentList attachments={message.attachments} align="end" />
+          </BubbleContent>
+        </Bubble>
+        {!replyingTo && <MessageDeliveryStatus delivery={message.delivery} />}
         {/* Waiting in the queue it is under Up next (up-next.tsx); here only while it waits behind nothing (dashboard.QueuedTurn, now). */}
-        {mine && message.queued && <QueueRemoveButton queued={message.queued} />}
+        {message.queued && <QueueRemoveButton queued={message.queued} />}
         <MessageFooter className="flex-wrap gap-x-2 gap-y-1 px-0 font-normal">
-          <div className={cn(
-            "flex items-center gap-0.5 transition-opacity [@media(hover:hover)]:opacity-0 group-hover/message:opacity-100 group-focus-within/message:opacity-100",
-            !mine && "-ml-2", latest && !mine && "[@media(hover:hover)]:opacity-100",
-          )}>
-            {mine && (
-              <time className="nums mr-1 text-xs text-muted-foreground" dateTime={new Date(message.createdAt).toISOString()} title={fullDate(message.createdAt)}>
-                {timeOf(message.createdAt)}
-              </time>
-            )}
+          <div className="flex items-center gap-0.5 transition-opacity [@media(hover:hover)]:opacity-0 group-hover/message:opacity-100 group-focus-within/message:opacity-100">
+            <time className="nums mr-1 text-xs text-muted-foreground" dateTime={new Date(message.createdAt).toISOString()} title={fullDate(message.createdAt)}>
+              {timeOf(message.createdAt)}
+            </time>
             <CopyAction text={message.text} />
             {saved && onReact && <ReactionPicker current={message.reactions?.owner} onChange={(emoji) => onReact(message, emoji)} />}
-            {mine && canEdit && saved && <Action label="Edit and resend" disabled={busy} onClick={() => onEdit(message)}><PencilIcon /></Action>}
-            {!mine && canRegenerate && saved && <Action label="Regenerate reply" disabled={busy} onClick={() => onRegenerate(message)}><RefreshCwIcon /></Action>}
+            {canEdit && saved && <Action label="Edit and resend" disabled={busy} onClick={() => onEdit(message)}><PencilIcon /></Action>}
             {saved && canBranch && <Action label="Branch into a new chat" disabled={busy} onClick={() => onBranch(message)}><GitBranchIcon /></Action>}
-            {!mine && saved && onSaveNote && <Action label="Save as note" onClick={() => onSaveNote?.(message)}><FilePlusIcon /></Action>}
-            {!mine && (
-              <time className="nums ml-1 text-xs text-muted-foreground" dateTime={new Date(message.createdAt).toISOString()} title={fullDate(message.createdAt)}>
-                {timeOf(message.createdAt)}
-              </time>
-            )}
           </div>
           <ReactionBadges {...message.reactions} assistant={assistant} onChange={saved && onReact ? (emoji) => onReact(message, emoji) : undefined} />
         </MessageFooter>
@@ -228,13 +210,9 @@ function ReplyStage({ engine, label, detail, step, moving }: { engine?: EngineKi
   </div>;
 }
 
-/**
- * The reply on its way, from the moment its message is sent: "Working for 12s" (work.tsx, LiveWork) over where the
- * message is ("Connecting to Claude") until its engine's turn begins, then over the steps, every one a click away, so
- * none goes by unseen; then what has streamed of the words.
- */
-export function ReplyInProgress({ streaming, fullText = streaming, work, workFrom, agents = NO_AGENTS, approving = false, unresponsive = false, waitingForSlot = false, since, stage, engine }: {
-  streaming?: string; fullText?: string; work?: Turn; workFrom?: number; agents?: ChatAgent[]; approving?: boolean; unresponsive?: boolean;
+/** Where the reply on its way stands, as its working row shows it. */
+export type ReplyState = {
+  work?: Turn; workFrom?: number; agents?: ChatAgent[]; approving?: boolean; unresponsive?: boolean;
   /** Not started: held in Perry's queue until its computer has a free slot. */
   waitingForSlot?: boolean;
   /** When the reply began: its message sent, or a slot freed for it (a slot wait is not working time). */
@@ -243,38 +221,148 @@ export function ReplyInProgress({ streaming, fullText = streaming, work, workFro
   stage?: MessageDelivery;
   /** The chat's engine, for a stage that does not name one. */
   engine?: EngineKind;
-}) {
-  "use memo";
+};
+
+/**
+ * What the reply on its way shows above its words ("Working for 12s" and its steps, or its stage), and whether it has
+ * stopped writing for now (`held`). Nothing for a saved reply (`state` undefined).
+ */
+function useReplyActivity(state: ReplyState | undefined, writing: boolean, fullText: string | undefined) {
+  const { work, workFrom, agents = NO_AGENTS, approving = false, unresponsive = false, waitingForSlot = false, since, stage, engine } = state ?? {};
+  const live = state !== undefined;
   const before = stage && BEFORE_START.has(stage.stage) ? stage : undefined;
   // Waiting on something outside it: a free slot, or its engine's usage to reset.
   const paused = waitingForSlot || before?.stage === "held";
   // Over (its reply on its way to the page), held for the owner's approval, paused, or with its computer gone: not writing.
   const over = work?.finishedAt !== undefined;
-  const busy = unresponsive || over || approving || paused;
-  const writing = streaming !== undefined;
+  const held = unresponsive || over || approving || paused;
   // A typewriter tick changes only the words: the activity above them renders when it changes, not with each tick.
   const activity = useMemo(() => {
+    if (!live) return null;
     if (work && over) return <WorkSummary work={work} state={work.status === "ok" ? "done" : "failed"} omitText={fullText} from={workFrom} agents={agents} />;
     const [label, detail] = waitingForSlot ? FREE_SLOT : before ? deliveryText(before, engine, true) : [STARTING.label, ""];
     // Its stage until the turn begins; "Thinking" when it has begun with nothing to show yet.
     const status = waitingForSlot || before || (!work && !writing)
-      ? <ReplyStage engine={before?.engine ?? engine} label={label} detail={detail} moving={!busy}
+      ? <ReplyStage engine={before?.engine ?? engine} label={label} detail={detail} moving={!held}
         step={waitingForSlot ? "waiting-for-slot" : before ? before.stage : STARTING.label} />
       : undefined;
     return <LiveWork work={waitingForSlot ? undefined : work} state={unresponsive ? "unresponsive" : approving ? "waiting" : paused ? "paused" : "working"}
       omitText={fullText} from={workFrom} since={since} status={status} agents={agents} />;
-  }, [work, waitingForSlot, over, fullText, workFrom, agents, unresponsive, approving, since, before, engine, writing, busy, paused]);
+  }, [live, work, waitingForSlot, over, fullText, workFrom, agents, unresponsive, approving, since, before, engine, writing, held, paused]);
+  return { activity, held };
+}
+
+/** The cursor at the end of the words while they are being written. */
+const CURSOR = <span className="mt-1 inline-block h-4 w-1.5 animate-pulse rounded-sm bg-foreground/60 align-middle motion-reduce:animate-none" aria-hidden />;
+
+/**
+ * A reply's words. While it is written (`live`), they are revealed at a steady pace (useTypewriter) and the page follows
+ * them: a tick of that renders only this and the last block of the words, not the row around it.
+ */
+function ReplyText({ text, live, held }: { text?: string; live?: Pick<LiveSource, "conversationId" | "onContentChange">; held: boolean }) {
+  "use memo";
+  const shown = useTypewriter(live ? text ?? "" : "", live?.conversationId);
+  const onContentChange = live?.onContentChange;
+  // The page follows the reply as it is revealed, not as it lands: that is what the reader is reading.
+  useLayoutEffect(() => { onContentChange?.(); }, [shown, onContentChange]);
+  // No words yet: nothing, kept mounted so the first ones are revealed like the rest.
+  if (text === undefined) return null;
+  return <div data-cite-text data-message-text={live ? undefined : true}>
+    <Markdown text={live ? shown : text} streaming={Boolean(live)} />
+    {live && !held && CURSOR}
+  </div>;
+}
+
+/**
+ * The reply on its way, from the moment its message is sent: "Working for 12s" (work.tsx, LiveWork) over where the
+ * message is ("Connecting to Claude") until its engine's turn begins, then over the steps, every one a click away, so
+ * none goes by unseen; then what has streamed of the words.
+ */
+export function ReplyInProgress({ streaming, fullText = streaming, ...state }: ReplyState & { streaming?: string; fullText?: string }) {
+  "use memo";
+  const writing = streaming !== undefined;
+  const { activity, held } = useReplyActivity(state, writing, fullText);
   return (
-    <div className="min-w-0 space-y-2" data-role="assistant" {...(unresponsive ? { "data-unresponsive": true } : writing ? { "data-streaming": true } : { "data-thinking": true })}>
+    <div className="min-w-0 space-y-2" data-role="assistant" {...(state.unresponsive ? { "data-unresponsive": true } : writing ? { "data-streaming": true } : { "data-thinking": true })}>
       <MediaGroup>
       {activity}
       {writing && (
         <div>
           <div data-cite-text><Markdown text={streaming} streaming /></div>
-          {!busy && <span className="mt-1 inline-block h-4 w-1.5 animate-pulse rounded-sm bg-foreground/60 align-middle motion-reduce:animate-none" aria-hidden />}
+          {!held && CURSOR}
         </div>
       )}
       </MediaGroup>
     </div>
   );
 }
+
+/**
+ * One of the assistant's replies, from its first word to long after it is saved: `live` while it is being written,
+ * `message` once it is. The chat keeps the same row (the same key, chat-screen.tsx) as the one becomes the other, so
+ * what was drawn while it streamed stays: its blocks of words, highlighted code, pictures, and a picture open in the
+ * viewer. A new row in its place was a 100 to 250 ms frame at the end of a long reply (artifacts/t3-speed).
+ */
+export const ReplyRow = memo(function ReplyRow({ message, live, away = false, work, agents, assistant, latest = false, canRegenerate = false, canBranch = true, busy = false, onRegenerate, onBranch, onSaveNote, onReact }: {
+  /** The saved reply; while `live` is set it is not read. */
+  message?: ChatMessage;
+  /** Mounted out of view, above what is read: skipped from the start (skipFromStart). */
+  away?: boolean;
+  live?: ReplyState & LiveSource;
+  /** The run that wrote this reply, when it took steps: "Worked for 46s" above it. */
+  work?: Turn;
+  agents?: ChatAgent[];
+  assistant: string;
+  latest?: boolean;
+  canRegenerate?: boolean;
+  canBranch?: boolean;
+  busy?: boolean;
+  onRegenerate?: (message: ChatMessage) => void;
+  onBranch?: (message: ChatMessage) => void;
+  onSaveNote?: (message: ChatMessage) => void;
+  onReact?: (message: ChatMessage, emoji: string) => Promise<void>;
+}) {
+  "use memo";
+  const current = useLiveReply(live);
+  const writing = current !== undefined;
+  const { activity, held } = useReplyActivity(live, writing, current);
+  const saved = !live && message !== undefined ? message : undefined;
+  const text = live ? current : saved?.text;
+  return (
+    // Message's own box, but grouped as `reply`, not `message`: the page's `group-has-*/message` rules made each node
+    // added to a reply being written restyle all of it (a :has() over every descendant), 30 ms a block at 40,000 characters.
+    <div data-slot="message" data-align="start" className="group/reply relative flex w-full min-w-0 gap-2 text-sm"
+      id={saved?.attachmentKey ? `message-${saved.attachmentKey}` : undefined} data-message-id={saved?.id} data-role="assistant"
+      {...(live ? { "data-live-reply": live.conversationId, ...(live.unresponsive ? { "data-unresponsive": true } : writing ? { "data-streaming": true } : { "data-thinking": true }) } : undefined)}>
+      <MediaGroup>
+      <MessageContent className="gap-1">
+        <h3 className="sr-only">{`${assistant} said`}</h3>
+        {/* The same classes and the same children whether live or saved: a change to them at the hand-over restyled every
+            node of a long reply (a sibling's :last-child, a class with a child rule), 30 to 60 ms. */}
+        <div ref={saved ? away ? skipFromStart : skipWhileAway : undefined} className={cn("w-full min-w-0", REMEMBERED_HEIGHT)}>
+          {live ? activity : work && <WorkSummary work={work} state={work.status === "ok" ? "done" : "failed"} omitText={text} agents={agents} />}
+          <ReplyText text={text} live={live} held={held} />
+          {saved && <AttachmentList attachments={saved.attachments} />}
+          {saved?.memories && saved.memories.length > 0 && <FromMemory memories={saved.memories} />}
+        </div>
+        <MessageFooter className="flex-wrap gap-x-2 gap-y-1 px-0 font-normal" hidden={!saved}>
+          {saved && <><div className={cn(
+            "-ml-2 flex items-center gap-0.5 transition-opacity [@media(hover:hover)]:opacity-0 group-hover/reply:opacity-100 group-focus-within/reply:opacity-100",
+            latest && "[@media(hover:hover)]:opacity-100",
+          )}>
+            <CopyAction text={saved.text} />
+            {!saved.pending && onReact && <ReactionPicker current={saved.reactions?.owner} onChange={(emoji) => onReact(saved, emoji)} />}
+            {canRegenerate && !saved.pending && onRegenerate && <Action label="Regenerate reply" disabled={busy} onClick={() => onRegenerate(saved)}><RefreshCwIcon /></Action>}
+            {!saved.pending && canBranch && onBranch && <Action label="Branch into a new chat" disabled={busy} onClick={() => onBranch(saved)}><GitBranchIcon /></Action>}
+            {!saved.pending && onSaveNote && <Action label="Save as note" onClick={() => onSaveNote(saved)}><FilePlusIcon /></Action>}
+            <time className="nums ml-1 text-xs text-muted-foreground" dateTime={new Date(saved.createdAt).toISOString()} title={fullDate(saved.createdAt)}>
+              {timeOf(saved.createdAt)}
+            </time>
+          </div>
+          <ReactionBadges {...saved.reactions} assistant={assistant} onChange={!saved.pending && onReact ? (emoji) => onReact(saved, emoji) : undefined} /></>}
+        </MessageFooter>
+      </MessageContent>
+      </MediaGroup>
+    </div>
+  );
+});

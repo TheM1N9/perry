@@ -77,11 +77,21 @@ export type NoteView = NoteSummary & {
   riffProposal?: { content: string; title?: string; baseContent: string; instruction?: string; at: number };
 };
 
-const previewOf = (content: string) => {
-  // Each line's block marker (a heading's #s, a bullet, a checkbox, a quote) and emphasis go; the words stay as written.
-  const text = content.replace(/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/gm, "").replace(/^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)/gm, "").replace(/\*\*|`|\||(^|\W)_+|_+(?=\W|$)/g, "$1 ").replace(/\s+/g, " ").trim();
-  return text.length > PREVIEW ? `${text.slice(0, PREVIEW - 1).trimEnd()}…` : text;
+/** How much of a note its preview is first made from: far more than one shows, and a small part of a long note. */
+const PREVIEW_FROM = 2_000;
+const previewOf = (content: string): string => {
+  // A list makes one for every note, so a long note's end is not read: only its first whole lines (or words, of one very
+  // long line), unless they come to nothing much.
+  if (content.length > PREVIEW_FROM) {
+    const start = previewText(content.slice(0, (content.lastIndexOf("\n", PREVIEW_FROM) + 1) || content.lastIndexOf(" ", PREVIEW_FROM) + 1));
+    if (start.length > PREVIEW) return cut(start);
+  }
+  return cut(previewText(content));
 };
+const cut = (text: string) => text.length > PREVIEW ? `${text.slice(0, PREVIEW - 1).trimEnd()}…` : text;
+const previewText = (content: string) =>
+  // Each line's block marker (a heading's #s, a bullet, a checkbox, a quote) and emphasis go; the words stay as written.
+  content.replace(/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/gm, "").replace(/^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)/gm, "").replace(/\*\*|`|\||(^|\W)_+|_+(?=\W|$)/g, "$1 ").replace(/\s+/g, " ").trim();
 
 async function projectNames(ctx: Reader): Promise<Map<string, string>> {
   return new Map((await ctx.db.query("projects").collect()).map((project) => [project._id as string, project.name]));
@@ -223,8 +233,8 @@ export const listLive = query({
   handler: async (ctx, args): Promise<NoteSummary[]> => {
     assertDashboardKey(args.key);
     const names = await projectNames(ctx);
-    const documents = await ctx.db.query("notes").withIndex("by_live_chat")
-      .filter((q) => q.neq(q.field("liveChatId"), undefined)).collect();
+    // Above "": only the notes that have one, found by the index, so no other note is read.
+    const documents = await ctx.db.query("notes").withIndex("by_live_chat", (q) => q.gt("liveChatId", "" as Id<"conversations">)).collect();
     return documents.sort((a, b) => b.updatedAt - a.updatedAt).map((note) => summary(note, names));
   },
 });

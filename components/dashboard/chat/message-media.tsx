@@ -105,6 +105,15 @@ export function useMedia<T extends Element>(items: ViewerItem[]): { ref: RefObje
  * observer for the page; each element is let go the first time it leaves (it is never observed twice).
  */
 let awayObserver: IntersectionObserver | undefined;
+/**
+ * skipWhileAway for a row mounted out of view, above the row being read ("Load earlier messages"): skipped from the
+ * start, so mounting it costs no style, layout or paint until it comes near the view. It is out of view, so there is no
+ * blank frame to see; Chrome draws it before it scrolls in, and keeps the place of what is read as its height settles.
+ */
+export function skipFromStart(element: HTMLElement | null) {
+  if (element) element.style.contentVisibility = "auto";
+}
+
 export function skipWhileAway(element: HTMLElement | null) {
   if (!element || typeof IntersectionObserver === "undefined") return;
   awayObserver ??= new IntersectionObserver((entries) => {

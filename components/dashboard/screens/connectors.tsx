@@ -251,19 +251,31 @@ export function Connectors({ composioKey = "" }: { composioKey?: string } = {}) 
   const [returned, setReturned] = useState<{ slug: string; status: string | null; accountId: string | null } | null>(null);
   const [tokenApp, setTokenApp] = useState<{ slug: string; name: string } | null>(null);
 
-  const refresh = useCallback(async () => {
+  // `quick` first shows what Perry already knows, then reads the accounts afresh unless that was all there is to ask.
+  // An answer asked for before a newer one is dropped: it can still have an account disconnected since.
+  const asked = useRef(0);
+  const refresh = useCallback(async (quick = false) => {
+    const mine = ++asked.current;
     setRefreshing(true);
     try {
-      const read = await getAccounts({ key: dashboardKey });
+      let read = await getAccounts({ key: dashboardKey, ...(quick ? { quick } : {}) });
+      if (mine !== asked.current) return;
+      if (read.unchecked) {
+        setState((current) => current ?? read);
+        read = await getAccounts({ key: dashboardKey });
+        if (mine !== asked.current) return;
+      }
       kept = { key: keptFor, state: read, catalog: kept?.key === keptFor ? kept.catalog : null };
       setState(read);
     } catch (cause) {
-      setState((current) => ({ configured: current?.configured ?? false, accounts: current?.accounts ?? [], error: errorText(cause) }));
+      if (mine === asked.current) setState((current) => ({ configured: current?.configured ?? false, accounts: current?.accounts ?? [], error: errorText(cause) }));
     } finally {
-      setRefreshing(false);
+      if (mine === asked.current) setRefreshing(false);
     }
   }, [dashboardKey, keptFor, getAccounts]);
-  useEffect(() => { void refresh(); }, [refresh]);
+  // Back from a sign-in, only a full read will do.
+  const [startQuick] = useState(state === null && !returnedFromSignIn);
+  useEffect(() => { void refresh(startQuick); }, [refresh, startQuick]);
   // Asked once a visit, alongside the accounts rather than after them (Perry keeps it for hours, so it is quick), while
   // the one kept is shown. Without a Composio key Perry answers at once with none.
   const catalogAsked = useRef(false);
