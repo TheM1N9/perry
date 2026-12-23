@@ -6,10 +6,11 @@ import { Markdown } from "@tiptap/markdown";
 import { splitBlock } from "@tiptap/pm/commands";
 import { liftListItem, splitListItem } from "@tiptap/pm/schema-list";
 import { Plugin, Selection, TextSelection } from "@tiptap/pm/state";
-import type { EditorView } from "@tiptap/pm/view";
+import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import StarterKit from "@tiptap/starter-kit";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import { useEffect, useImperativeHandle, useRef, type Ref } from "react";
+import { between } from "@/components/notes/live-speech";
 
 /*
  * The composer's words in TipTap, formatted as they are typed, Notion's way: **bold**, _italic_, `code`, ~~strike~~,
@@ -40,13 +41,17 @@ function verbatim(editor: Editor) {
   (editor.markdown as unknown as { encodeTextForMarkdown: (text: string) => string }).encodeTextForMarkdown = (text) => text;
 }
 
-/** The caret's block, as text: a line break as a newline, anything else that is not text as nothing. */
+/** Part of a block as text: a line break as a newline, anything else that is not text as nothing. */
+const textIn = (block: EditorView["state"]["doc"], from: number, to: number) =>
+  block.textBetween(from, to, undefined, (leaf) => leaf.type.name === "hardBreak" ? "\n" : "");
+
+/** The caret's block, as text. */
 function around(view: EditorView) {
   const { $from } = view.state.selection;
   const block = $from.parent;
   return {
-    before: block.textBetween(0, $from.parentOffset, undefined, (leaf) => leaf.type.name === "hardBreak" ? "\n" : ""),
-    after: block.textBetween($from.parentOffset, block.content.size, undefined, (leaf) => leaf.type.name === "hardBreak" ? "\n" : ""),
+    before: textIn(block, 0, $from.parentOffset),
+    after: textIn(block, $from.parentOffset, block.content.size),
   };
 }
 
@@ -57,11 +62,13 @@ const inside = (view: EditorView, name: string) => {
 };
 
 export function PromptEditor({
-  ref, value, onChange, onCaret, onSubmit, onKeyDown, onFiles, placeholder, attributes, aria, disabled, autoFocus, className,
+  ref, value, ghost = "", onChange, onCaret, onSubmit, onKeyDown, onFiles, placeholder, attributes, aria, disabled, autoFocus, className,
 }: {
   ref?: Ref<PromptHandle>;
   /** Markdown. */
   value: string;
+  /** Words on their way, dimmed after the caret and no part of the value: what is being said (dictation.tsx). */
+  ghost?: string;
   onChange: (value: string) => void;
   /** The caret's block before the caret, as it changes: a $name is completed where it is typed. */
   onCaret?: (before: string) => void;
@@ -80,8 +87,8 @@ export function PromptEditor({
   className?: string;
 }) {
   // The editor is made once; what it calls back reads the latest props.
-  const latest = useRef({ onChange, onCaret, onSubmit, onKeyDown, onFiles, placeholder, aria });
-  latest.current = { onChange, onCaret, onSubmit, onKeyDown, onFiles, placeholder, aria };
+  const latest = useRef({ onChange, onCaret, onSubmit, onKeyDown, onFiles, placeholder, aria, ghost });
+  latest.current = { onChange, onCaret, onSubmit, onKeyDown, onFiles, placeholder, aria, ghost };
   // The Markdown last given or given back, so a draft written from outside replaces what is shown, and only then.
   const emitted = useRef(value);
 
@@ -96,6 +103,20 @@ export function PromptEditor({
       Markdown,
       Placeholder.configure({ placeholder: () => latest.current.placeholder }),
       // TipTap takes the editor's own attributes once, so what changes is said through a plugin's.
+      Extension.create({ name: "promptGhost", addProseMirrorPlugins: () => [new Plugin({ props: { decorations: (state) => {
+        const words = latest.current.ghost;
+        if (!words) return null;
+        const { $from } = state.selection;
+        const text = `${between(textIn($from.parent, 0, $from.parentOffset), words)}${words}`;
+        return DecorationSet.create(state.doc, [Decoration.widget($from.pos, () => {
+          const shown = document.createElement("span");
+          shown.textContent = text;
+          shown.className = "text-muted-foreground";
+          shown.dataset.dictationGhost = "";
+          shown.ariaHidden = "true";
+          return shown;
+        }, { side: 1, key: text })]);
+      } } })] }),
       Extension.create({ name: "promptAria", addProseMirrorPlugins: () => [new Plugin({ props: { attributes: () => defined(latest.current.aria) } })] }),
     ],
     content: value,
@@ -187,7 +208,9 @@ export function PromptEditor({
   const ariaKey = JSON.stringify(aria);
   useEffect(() => {
     if (editor && !editor.isDestroyed) editor.view.updateState(editor.view.state);
-  }, [editor, placeholder, ariaKey]);
+  }, [editor, placeholder, ariaKey, ghost]);
+  // A long box follows what is being said.
+  useEffect(() => { if (ghost && editor && !editor.isDestroyed) editor.view.dom.querySelector("[data-dictation-ghost]")?.scrollIntoView({ block: "nearest" }); }, [editor, ghost]);
 
   useImperativeHandle(ref, () => ({
     focus: (at) => { editor?.commands.focus(at); },

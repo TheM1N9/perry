@@ -45,7 +45,7 @@ const ENTRIES = [
   "scripts/worker-supervisor.ts",
 ];
 /** Files used as they are: started by path, or read from Perry's folder. */
-const AS_IS = ["runner/pty-host.cjs", "runner/engines/opencode-permissions", "skills", "server/embed-worker.mjs", "server/dictation-worker.mjs", "server/whatsapp-voice-worker.mjs", "server/meeting-piece-worker.mjs", "server/anywhere-worker.mjs", "scripts/windows-launcher.cs", "scripts/windows-browser-import.cs", "LICENSE", "NOTICE"];
+const AS_IS = ["runner/pty-host.cjs", "runner/engines/opencode-permissions", "skills", "server/embed-worker.mjs", "server/dictation-worker.mjs", "server/speech", "server/whatsapp-voice-worker.mjs", "server/meeting-piece-worker.mjs", "server/anywhere-worker.mjs", "scripts/windows-launcher.cs", "scripts/windows-browser-import.cs", "LICENSE", "NOTICE"];
 
 /**
  * The packages Next's server leaves external, each found by a hashed name in <dir>/.next/node_modules linked to the
@@ -180,6 +180,15 @@ for (const path of AS_IS) cpSync(join(ROOT, path), join(OUT, path), { recursive:
 
 // The iPhone app's update (desktop.yml's phone jobs), which this Perry serves as it is (server/phone-app.ts).
 if (process.env.PERRY_PHONE_APP) cpSync(process.env.PERRY_PHONE_APP, join(OUT, "phone-app"), { recursive: true });
+
+// Live dictation on a Mac (server/live-dictation.ts), signed with the app it goes in. Without it (tools older than
+// macOS 26's) Whisper writes dictation down, so the build goes on.
+if (process.platform === "darwin") {
+  step("Building the dictation helper");
+  const made = spawnSync("/usr/bin/xcrun", ["swiftc", "-parse-as-library", "-O", "-target", `${process.arch === "arm64" ? "arm64" : "x86_64"}-apple-macos26.0`,
+    join(ROOT, "server", "speech", "Speech.swift"), "-o", join(OUT, "server", "speech", "perry-speech")], { encoding: "utf8" });
+  if (made.status !== 0) console.log(`  not built, so dictation uses Whisper: ${(made.stderr || "no Swift compiler").trim().split("\n")[0]}`);
+}
 
 // --- This system only -------------------------------------------------------------
 
