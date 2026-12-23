@@ -99,7 +99,7 @@ export function stateOf(engine: BrainEngine | undefined): SetUpState | null {
   const updating = view.updating;
   if (updating?.install && (updating.status === "queued" || updating.status === "waiting" || updating.status === "running")) return { step: "installing", output: updating.output };
   if (!view.installed) {
-    if (updating?.install && updating.status === "error") return { step: "error", message: `${view.label} didn't install. Check this computer's internet and try again.` };
+    if (updating?.install && updating.status === "error") return { step: "error", message: updating.error?.replace(/\.+$/, "") || `${view.label} didn't install. Try again` };
     return null;
   }
   const request = view.request;

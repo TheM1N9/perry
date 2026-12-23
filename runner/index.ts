@@ -2,6 +2,7 @@
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { FILE_TRANSFER_LIMIT } from "../lib/media-limits";
+import { failureText, updateFailure } from "./update-errors";
 import { turnErrorCode, type TurnErrorCode } from "../lib/turn-errors";
 import { MachineHost, projectDirectory } from "./machine-host";
 import { createSteerDelivery, steerRunningTurn, type SteerDelivery } from "./task-steering";
@@ -1520,7 +1521,13 @@ ${text}` } : asked;
       const where = engine?.where?.();
       const plan = request.install ? installPlan(kind) : where ? updatePlan(kind, where) : undefined;
       if (!engine || !plan) throw new Error(`${label} can't be ${request.install ? "installed" : "updated"} from Perry on this computer.`);
+      // Prefixing a pipeline with sudo would only elevate the downloader.
+      const piped = process.platform !== "win32" && plan.command.includes("|");
       if (plan.locked.length) {
+        if (piped) {
+          await progress({ status: "error", error: `To update ${label}, check write access to ${plan.locked.join(" and ")} and try again.` });
+          return;
+        }
         console.log(yellow(`  ${label}'s update needs admin rights here (it writes to ${plan.locked.join(", ")}), so it was not run`));
         await progress({
           status: "elevate", command: plan.elevated,
@@ -1563,14 +1570,26 @@ ${text}` } : asked;
       released = true;
       await refreshEngines(true);
       const after = versionIn(statuses.get(kind)?.version);
-      if (ran.timedOut || ran.code !== 0) {
+      // An update that ended, or ended without changing the version, failed: why, from what it printed
+      // (update-errors.ts), else how it ended. The exit code stays in the details.
+      const failed = ran.timedOut || ran.code !== 0 || !after || after === before;
+      if (failed) {
         const limit = UPDATE_MS >= 120_000 ? `${Math.round(UPDATE_MS / 60_000)} minutes` : `${Math.round(UPDATE_MS / 1000)} seconds`;
-        const why = ran.timedOut ? `It didn't finish within ${limit}, so Perry stopped it.` : ran.code === null ? "It couldn't start." : `It stopped with exit code ${ran.code}.`;
-        console.log(yellow(`  ${label}'s update failed: ${why}`));
-        await progress({ status: "error", output: ran.output, error: why });
-      } else if (!after || after === before) {
-        console.log(yellow(`  ${label}'s update finished, but it is still ${after ?? "not answering"}`));
-        await progress({ status: "error", output: ran.output, error: after ? `It finished, but ${label} still says ${after}.` : `It finished, but ${label} doesn't answer now.` });
+        const doing = request.install ? "install" : "update";
+        const how = ran.timedOut ? `It didn't finish within ${limit}, so Perry stopped it.`
+          : ran.code === null ? `The ${doing} couldn't start.`
+          : ran.code !== 0 ? `The ${doing} stopped with exit code ${ran.code}.`
+          // `curl … | sh` ends as the shell does, so an installer that could not be fetched still ends with 0.
+          : after ? `It finished, but ${label} still says ${after}.` : `It finished, but ${label} doesn't answer now.`;
+        const failure = ran.timedOut ? undefined : updateFailure(ran.output);
+        const why = failure ? failureText(failure, label, request.install) : how;
+        const output = failure ? `${ran.output}\n\n${how}`.trim() : ran.output;
+        console.log(yellow(`  ${label}'s ${doing} failed: ${why}`));
+        // A write it was refused is the administrator step, as when its folders were seen to need it beforehand,
+        // where running it with sudo is what helps: not Homebrew (it refuses root), nor what Perry installs in his own folder.
+        if (failure?.kind === "permission" && failure.canElevate && !request.install && plan.elevated !== plan.command && !/^\s*brew\s/.test(plan.command) && !piped) {
+          await progress({ status: "elevate", command: plan.elevated, output, error: why });
+        } else await progress({ status: "error", output, error: why });
       } else {
         console.log(green(request.install ? `  installed ${label} ${after}` : `  updated ${label} from ${before ?? "?"} to ${after}`));
         await progress({ status: "done", output: ran.output, to: after });

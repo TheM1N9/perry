@@ -304,8 +304,9 @@ export function EngineRow({ runnerId, computer, online, engine, plan, now }: {
             ? (
               <div className="mt-2 rounded-lg bg-destructive/5 px-3 py-2" role="alert" data-engine-update="error">
                 <p className="text-sm font-medium text-destructive">{engine.label} didn&apos;t install</p>
-                <p className="mt-0.5 text-xs text-pretty text-muted-foreground">Check the computer&apos;s internet, then try again.</p>
-                {(updating.error || updating.output) && <Folded label="Technical details"><Printed output={[updating.error, updating.output].filter(Boolean).join("\n\n")} /></Folded>}
+                {/* Why, as the runner read it from what the install printed (runner/update-errors.ts). */}
+                <p className="mt-0.5 text-xs text-pretty text-muted-foreground">{updating.error || "Check the computer's internet, then try again."}</p>
+                {updating.output && <Folded label="Technical details"><Printed output={updating.output} /></Folded>}
               </div>
             )
           : offer && <UpdateSteps engine={engine.label} update={offer} tried={tried} elevate={elevate} />}
@@ -377,8 +378,9 @@ function UpdateSteps({ engine, update, tried, elevate }: { engine: string; updat
     <div className="mt-2" role={required || failed ? "alert" : elevate ? "status" : undefined} data-engine-update={tried?.status ?? "none"}>
       {required && <p className="text-sm text-pretty text-destructive">Update {engine} to keep using it. Perry needs {update.minimum} or newer.</p>}
       {elevate && <p className="text-sm text-pretty text-muted-foreground">Needs administrator rights. Run this in a terminal as administrator:</p>}
-      {failed && <p className="text-sm text-pretty text-destructive">The update couldn’t be installed. Try again.</p>}
-      {failed && (tried?.error || tried?.output) && <Folded label="Technical details"><Printed output={[tried?.error, tried?.output].filter(Boolean).join("\n\n")} /></Folded>}
+      {/* Why, as the runner read it from what the update printed (runner/update-errors.ts). */}
+      {failed && <p className="text-sm text-pretty text-destructive">{tried?.error || "The update couldn’t be installed. Try again."}</p>}
+      {(failed || elevate) && tried?.output && <Folded label="Technical details"><Printed output={tried.output} /></Folded>}
       {elevate
         ? <div className="mt-2 max-w-md"><CommandLine>{elevate}</CommandLine></div>
         : (
