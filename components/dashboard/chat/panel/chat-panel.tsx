@@ -83,6 +83,8 @@ export function useChatPanel(chatKey: string) {
       focus.current = "tab";
       update((was) => withTab(was, id));
     },
+    /** A surface shown for what Perry is doing, not for a click: focus stays where the owner is typing. */
+    reveal: (id: SurfaceId) => update((was) => was.open && was.active === id ? was : withTab(was, id)),
     /** An agent clicked in the chat, or in the panel itself: its tab, opened or only shown. */
     openAgent: (tab: AgentTab, from: HTMLElement) => {
       focus.current = "tab";
@@ -133,16 +135,28 @@ function returnTarget(panel: ChatPanelControl) {
   return (id && document.querySelector<HTMLElement>(`#content [data-agent-link="${CSS.escape(id)}"]`)) || document.querySelector<HTMLElement>("[data-chat-panel-toggle]");
 }
 
-export function ChatPanel({ panel, conversationId, project, details }: {
+export function ChatPanel({ panel, conversationId, project, details, browserRun }: {
   panel: ChatPanelControl;
   conversationId: Id<"conversations"> | null;
   project?: { id: Id<"projects">; name: string };
   details: ChatDetails;
+  /** The running reply that is using Perry's browser, if one is. */
+  browserRun?: string;
 }) {
   const mobile = useIsMobile();
   const roomy = useRoomy();
   const mode = mobile ? "sheet" : roomy === undefined ? null : roomy ? "docked" : "overlay";
   const { state } = panel;
+  // Perry started using the browser: show it, once for each reply, so closing it keeps it closed until the next one.
+  // Only beside the chat: a phone's sheet and a narrow window's floating panel would cover it.
+  const shown = useRef<string[]>([]);
+  const reveal = useEffectEvent(() => panel.reveal("browser"));
+  useEffect(() => {
+    if (!browserRun || !conversationId || mode !== "docked" || shown.current.includes(browserRun)) return;
+    // The last few replies, across the chats visited, so going back to one does not show it again.
+    shown.current = [...shown.current.slice(-19), browserRun];
+    reveal();
+  }, [browserRun, conversationId, mode]);
   const [menuOpen, setMenuOpen] = useState(false);
   if (!state.open && menuOpen) setMenuOpen(false);
   const unstarted = "Available once this chat has started.";

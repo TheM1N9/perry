@@ -15,6 +15,7 @@
 import { app, BrowserWindow, Notification, shell } from "electron";
 import { existsSync, mkdirSync } from "node:fs";
 import { extname, join } from "node:path";
+import { contextMenu } from "./context-menu.js";
 import { historyGestures, openedWindowOptions } from "./window.js";
 
 /** Download notifications kept clickable; the oldest is taken down for a newer one. */
@@ -53,6 +54,7 @@ export function dashboardPages({ base, icon, onError }) {
     child.once("closed", () => children.delete(child));
     historyGestures(child);
     const contents = child.webContents;
+    contextMenu(contents);
     contents.setWindowOpenHandler(({ url }) => {
       if (origin(url) === origin(base())) return { action: "allow", overrideBrowserWindowOptions: openedWindowOptions(icon) };
       external(url);

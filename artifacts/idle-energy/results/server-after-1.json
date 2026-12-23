@@ -1,0 +1,455 @@
+{
+  "label": "after-1",
+  "ranAt": "2026-12-22T13:25:53.433Z",
+  "commit": "241195e5",
+  "settleS": 150,
+  "idleS": 60,
+  "pet": false,
+  "window": {
+    "from": 1797945891678,
+    "to": 1797945951778
+  },
+  "loadAverage": {
+    "start": [
+      2.47,
+      3.18,
+      4.51
+    ],
+    "end": [
+      3.26,
+      3.29,
+      4.46
+    ]
+  },
+  "cpuByGroup": {
+    "server": {
+      "meanPct": 0.03,
+      "p50": 0,
+      "p95": 0,
+      "p99": 1,
+      "max": 1
+    },
+    "runner": {
+      "meanPct": 0.05,
+      "p50": 0,
+      "p95": 1,
+      "p99": 1,
+      "max": 1
+    }
+  },
+  "processes": [
+    {
+      "kind": "next-server",
+      "pid": 16255,
+      "cpuPct": 0.03,
+      "idleWakeupsPerS": 0.05,
+      "rssMb": 103.7,
+      "footprintMb": 98
+    },
+    {
+      "kind": "runner",
+      "pid": 16277,
+      "cpuPct": 0.05,
+      "idleWakeupsPerS": 0.02,
+      "rssMb": 65.8,
+      "footprintMb": 48
+    }
+  ],
+  "endedDuringWindow": [],
+  "totals": {
+    "cpuPct": 0.08,
+    "footprintMb": 146
+  },
+  "spawnedDuringWindow": {},
+  "perSecond": [
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 1,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 1,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 1,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 1,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 1,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    },
+    {
+      "server": 0,
+      "runner": 0,
+      "pet": 0
+    }
+  ],
+  "changeStream": {
+    "eventsPerMin": 2,
+    "byTable": {
+      "runners": 2,
+      "runners:scoped-write": 2
+    }
+  },
+  "embedWorker": [
+    {
+      "s": 11,
+      "running": true,
+      "footprintMb": 1583
+    },
+    {
+      "s": 21,
+      "running": true,
+      "footprintMb": 1583
+    },
+    {
+      "s": 31,
+      "running": true,
+      "footprintMb": 1583
+    },
+    {
+      "s": 41,
+      "running": true,
+      "footprintMb": 1583
+    },
+    {
+      "s": 51,
+      "running": true,
+      "footprintMb": 1583
+    },
+    {
+      "s": 61,
+      "running": true,
+      "footprintMb": 1583
+    },
+    {
+      "s": 71,
+      "running": false
+    },
+    {
+      "s": 81,
+      "running": false
+    },
+    {
+      "s": 91,
+      "running": false
+    },
+    {
+      "s": 101,
+      "running": false
+    },
+    {
+      "s": 111,
+      "running": false
+    },
+    {
+      "s": 121,
+      "running": false
+    },
+    {
+      "s": 131,
+      "running": false
+    },
+    {
+      "s": 141,
+      "running": false
+    },
+    {
+      "s": 152,
+      "running": false
+    },
+    {
+      "s": 162,
+      "running": false
+    },
+    {
+      "s": 172,
+      "running": false
+    },
+    {
+      "s": 182,
+      "running": false
+    },
+    {
+      "s": 192,
+      "running": false
+    },
+    {
+      "s": 202,
+      "running": false
+    },
+    {
+      "s": 214,
+      "running": false
+    }
+  ]
+}

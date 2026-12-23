@@ -355,6 +355,33 @@ export class Runtime {
     return this.registry.get(name)?.kind ?? null;
   }
 
+  /** Waiting for a table to change (whenChanged): one listener on `events`, there only while something waits. */
+  private readonly waiters = new Set<(tables: string[]) => void>();
+  private readonly toWaiters = (changed: string[]) => { for (const waiter of [...this.waiters]) waiter(changed); };
+
+  /**
+   * Resolves when a write here, or one synced in, touches one of `tables`; after `ms` at the latest; at once when
+   * `signal` aborts. Waiting starts when this is called, so a write made after it and before the caller awaits counts.
+   * For loops that wait on the data instead of asking it again every few seconds.
+   */
+  whenChanged(tables: readonly string[], ms: number, signal?: AbortSignal): Promise<void> {
+    return new Promise((resolve) => {
+      if (signal?.aborted) return resolve();
+      const finish = () => {
+        clearTimeout(timer);
+        this.waiters.delete(waiter);
+        if (!this.waiters.size) this.events.off("change", this.toWaiters);
+        signal?.removeEventListener("abort", finish);
+        resolve();
+      };
+      const waiter = (changed: string[]) => { if (changed.some((table) => tables.includes(table))) finish(); };
+      const timer = setTimeout(finish, ms);
+      if (!this.waiters.size) this.events.on("change", this.toWaiters);
+      this.waiters.add(waiter);
+      signal?.addEventListener("abort", finish, { once: true });
+    });
+  }
+
   async runHttp(path: string, request: Request): Promise<Response> {
     const found = this.options.http?.lookup(path, request.method);
     if (!found) return new Response("Not found", { status: 404 });

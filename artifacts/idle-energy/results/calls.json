@@ -1,0 +1,154 @@
+{
+  "ranAt": "2026-12-22T15:39:14.174Z",
+  "macOS": "27.3",
+  "passed": true,
+  "checks": [
+    {
+      "name": "first answer within 2 s, in the probe's shape",
+      "passed": true,
+      "detail": {
+        "ms": 543,
+        "holders": 0
+      }
+    },
+    {
+      "name": "\"p\" is answered at once",
+      "passed": true,
+      "detail": {
+        "ms": 9
+      }
+    },
+    {
+      "name": "same holders as the osascript probe",
+      "passed": true,
+      "detail": {
+        "helper": 0,
+        "osascript": 0
+      }
+    },
+    {
+      "name": "at rest for 30 s: no CPU to speak of",
+      "passed": true,
+      "detail": {
+        "answers": 4,
+        "cpuSeconds": 0.01,
+        "idleWakeups": 0,
+        "rssMb": 7.09375
+      }
+    },
+    {
+      "name": "an audio change is told without asking, within a second",
+      "passed": true,
+      "detail": {
+        "answers": 2,
+        "ms": 350
+      }
+    },
+    {
+      "name": "silence played out adds no microphone holder (no false positive)",
+      "passed": true,
+      "detail": [
+        2,
+        2
+      ]
+    },
+    {
+      "name": "stdin closing ends it",
+      "passed": true,
+      "detail": {
+        "code": 0,
+        "ms": 7
+      }
+    },
+    {
+      "name": "a calling app holding the microphone is a call once held 8 s (asked again every 10 s meanwhile)",
+      "passed": true,
+      "detail": {
+        "on": {
+          "at": 10375,
+          "active": true,
+          "app": "Zoom"
+        },
+        "asks": [
+          10374,
+          20376,
+          30379,
+          40380,
+          50382
+        ]
+      }
+    },
+    {
+      "name": "let go: the call ends after the 15 s gap, then nothing more is asked",
+      "passed": true,
+      "detail": {
+        "off": {
+          "at": 50383,
+          "active": false
+        },
+        "asks": [
+          10374,
+          20376,
+          30379,
+          40380,
+          50382
+        ]
+      }
+    },
+    {
+      "name": "a system service holding the microphone: no call, and nothing asked",
+      "passed": true,
+      "detail": {
+        "calls": [
+          {
+            "at": 368,
+            "active": false
+          }
+        ],
+        "asks": 0
+      }
+    },
+    {
+      "name": "older macOS (no process list): falls back to asking osascript every 10 s",
+      "passed": true,
+      "detail": [
+        {
+          "at": 656,
+          "active": false
+        }
+      ]
+    },
+    {
+      "name": "the helper dying, at start or mid-hold: falls back to asking osascript, and no call is made up",
+      "passed": true,
+      "detail": {
+        "crash": [
+          {
+            "at": 655,
+            "active": false
+          }
+        ],
+        "dies": [
+          {
+            "at": 369,
+            "active": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "fallbacks poll as before (one osascript run per fallback every 10 s)",
+      "passed": true,
+      "detail": {
+        "osascriptRuns": 20
+      }
+    },
+    {
+      "name": "no helper given: polls osascript every 10 s, as before",
+      "passed": true,
+      "detail": {
+        "osascriptRuns": 3
+      }
+    }
+  ]
+}

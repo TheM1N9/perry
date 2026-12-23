@@ -5,7 +5,7 @@ import { ACCESSES } from "../../convex/lib/commands";
 import type { LoginFlow, PerryTools } from "../engine";
 import { asNode, engineBin, engineDir, perryFile } from "../home";
 import { onPath } from "../versions";
-import type { ToolCall } from "@agentclientprotocol/sdk";
+import type { ToolCall } from "@agentclientprotocol/sdk/unstable";
 import type { AcpLaunch } from "./acp";
 import { CliAcpEngine, type Account, type Cli } from "./cli-acp";
 import { commandOf } from "./process";

@@ -1091,7 +1091,7 @@ const brain_propose = createTool({
     "journal up on a page of its own (the days stay); infer adds a fact the lines together imply. Never for anything " +
     "the owner did not say or that does not follow from what is written. To rearrange Brain: kind=move takes lines to a " +
     "better page (to, toSection); split takes some lines of a page to a new page of their own (title), leaving a link; " +
-    "mergePages merges page into to when both are about the same person or thing (all its lines move, it keeps a link); " +
+    "mergePages merges page into to when both are about the same person or thing, or are two journal pages for the same day, named by id since they share a title (all its lines move, it keeps a link); " +
     "topic makes a page (title) that says what lines from several pages add up to (with) and links to those pages. Lines " +
     "move as they are, with their ids, and never to a page other chats read; Undo puts them back.",
   inputSchema: z.object({
