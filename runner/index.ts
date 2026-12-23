@@ -1566,7 +1566,7 @@ ${text}` } : asked;
         console.log(yellow(`  ${label}'s ${doing} failed: ${why}`));
         // A write it was refused is the administrator step, as when its folders were seen to need it beforehand,
         // where running it with sudo is what helps: not Homebrew (it refuses root), nor what Perry installs in his own folder.
-        if (failure?.kind === "permission" && !request.install && plan.elevated !== plan.command && !/^\s*brew\s/.test(plan.command) && !piped) {
+        if (failure?.kind === "permission" && failure.canElevate && !request.install && plan.elevated !== plan.command && !/^\s*brew\s/.test(plan.command) && !piped) {
           await progress({ status: "elevate", command: plan.elevated, output, error: why });
         } else await progress({ status: "error", output, error: why });
       } else {

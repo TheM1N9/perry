@@ -4,7 +4,10 @@
  * what it printed stays under Technical details.
  */
 
-export type UpdateFailure = { kind: "permission" | "offline" | "missing" | "busy" | "space"; program?: string };
+export type UpdateFailure =
+  | { kind: "permission"; canElevate: boolean }
+  | { kind: "missing"; program: string }
+  | { kind: "offline" | "busy" | "space" };
 
 /** The programs updates run (versions.ts, OWN and perryInstall), for "not found" said by a shell or by Windows. */
 const PROGRAMS = "npm|pnpm|bun|brew|winget|curl|bash|powershell";
@@ -14,10 +17,13 @@ const MISSING = new RegExp(`(?:^|[\\s:'"])(${PROGRAMS})(?::|'?\\s)\\s*(?:command
 export function updateFailure(output: string, platform: NodeJS.Platform = process.platform): UpdateFailure | undefined {
   if (/\bENOSPC\b|no space left on device|not enough space on the disk/i.test(output)) return { kind: "space" };
   if (/\bEBUSY\b|resource busy or locked|being used by another process/i.test(output)) return { kind: "busy" };
+  if (/\bconnect EPERM\b/i.test(output)) return { kind: "offline" };
   // On Windows an open file can cause EPERM. Elsewhere EPERM alone doesn't tell us sudo will help.
-  if (platform === "win32" && /\bEPERM\b|operation not permitted/i.test(output)) return { kind: "busy" };
-  if (/\bEACCES\b|permission denied|access is denied/i.test(output)) return { kind: "permission" };
+  const notPermitted = /\bEPERM\b|operation not permitted/i.test(output);
+  if (platform === "win32" && notPermitted) return { kind: "busy" };
+  if (/\bEACCES\b|permission denied|access is denied/i.test(output)) return { kind: "permission", canElevate: true };
   if (/\bENOTFOUND\b|\bEAI_AGAIN\b|\bETIMEDOUT\b|\bECONNREFUSED\b|\bECONNRESET\b|\bENETUNREACH\b|getaddrinfo|could not resolve (?:host|proxy)|connection timed out|failed to connect to|network is unreachable/i.test(output)) return { kind: "offline" };
+  if (notPermitted) return { kind: "permission", canElevate: false };
   const missing = MISSING.exec(output);
   if (missing) return { kind: "missing", program: (missing[1] ?? missing[2] ?? missing[3]).toLowerCase() };
   return undefined;
