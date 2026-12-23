@@ -21,7 +21,8 @@ Failure inventory, written before the journey:
 - An escaped route ID throws during a second decode instead of showing the destination's empty state.
 - A read-only contact chat asks for owner-only data, or an unrelated chat detail failure replaces a healthy transcript and composer.
 - An old tab receiving an incompatible request error after a server build changes offers to retry the same obsolete request.
-- A refresh the page makes for another reason lands in the middle of a recovery and is counted as a second retry: the change stream's refresh of every query 250 ms after it opens (the fixture answers an injected failure only once the stream is open), or a mutation that wrote nothing, such as the unchanged timezone sent on every load, asking again for every query still loading (it now refreshes nothing).
+- A refresh can be counted as an extra retry. The fixture waits for the change stream to open before answering an injected failure. An unchanged timezone writes nothing and triggers no refresh.
+- On a slow load of `/brain`, a background `notes:list` can consume the injected failure before the screen mounts. The stream can invalidate that read and start another. The fixture opens `/brain?view=list` so the visible list makes the first read. This keeps the exact retry counts independent of speculative navigation.
 - The chat-history recovery is asserted by behaviour, not by a raw request count: the injected failure is served once, the read is asked again, and it is asked no more than the retry plus two refreshes (the mutation's own and the change stream's) per write the page made itself (opening a chat marks it seen, which refreshes every query reading `conversations`, and on a slow runner that lands after the retry).
 
 The chat-history recovery scenario opens only a newly created synthetic chat.
