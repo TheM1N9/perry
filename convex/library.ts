@@ -1,4 +1,5 @@
-import { readdirSync, rmSync, statSync } from "node:fs";
+import { rmSync, statSync } from "node:fs";
+import { readdir, stat } from "node:fs/promises";
 import { scheduler } from "node:timers/promises";
 import { fileHere, handle as anySyncHandle, sync as syncHandle } from "./lib/sync";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
@@ -7,8 +8,9 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { action, internalAction, internalMutation, internalQuery, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { assertDashboardKey } from "./lib/auth";
-import { kindOf, libraryFileUrl, previewOf, SINCE, type LibraryBy, type LibraryFrom, type LibraryHow, type LibraryKind, type LibrarySince } from "./lib/library";
+import { kindOf, LIBRARY_MOST, libraryFileUrl, previewOf, SINCE, type LibraryBy, type LibraryFrom, type LibraryHow, type LibraryKind, type LibrarySince } from "./lib/library";
 import { ABSOLUTE_PATH, describePath } from "./media";
+import { contains, countRows } from "./lib/rows";
 import { vLibraryFrom, vLibraryKind } from "./schema";
 import { HOME, PATHS, readRunnerConfig } from "../runner/home";
 import { associate, workspaceSafe } from "./lib/workspace";
@@ -29,8 +31,8 @@ import { associate, workspaceSafe } from "./lib/workspace";
  * Perry wrote into his folder without sharing it).
  *
  * It is kept up as files are attached (index, called where chatAttachments
- * rows are made), filled once from what was there before (backfill, when
- * Perry starts), and from the files folder (sync: at start, every ten
+ * rows are made), filled from what was there before (backfill, when Perry
+ * starts: once, then only what was made since), and from the files folder (sync: at start, every ten
  * minutes and when the Library is opened), which also lets go of files that
  * are no longer on this computer.
  *
@@ -281,15 +283,76 @@ export const add = internalMutation({
   handler: async (ctx, args) => await addLocal(ctx, args),
 });
 
-/** Every chat file from before the Library, indexed; what is indexed already is left as it is. Run when Perry starts. */
-export const backfill = internalMutation({
+/** Raised when the fill below reads or writes something new, so every chat file and item is read once more. */
+const FILL_VERSION = 1;
+/** Rows a batch reads: a few milliseconds, so whatever else is asked meanwhile is hardly held up. */
+const FILL_BATCH = 100;
+
+/**
+ * The next rows of a table in the order they were made, after `after` (-1: from the first), and where they end. Every
+ * row of the batch's last moment is in it, so none made at the same moment falls between two batches.
+ */
+async function rowsAfter<T extends "library" | "chatAttachments">(ctx: QueryCtx, table: T, after: number, size: number, unlinked = false): Promise<{ rows: Doc<T>[]; end: number; done: boolean }> {
+  type Range = { eq(field: string, value: unknown): Range; gt(field: string, value: unknown): Range };
+  type Rows = { withIndex(name: string, range: (q: Range) => Range): { take(n: number): Promise<Doc<T>[]>; collect(): Promise<Doc<T>[]> } };
+  const rowsWhere = (range: (q: Range) => Range) => (ctx.db as unknown as { query(table: string): Rows }).query(table)
+    .withIndex(unlinked ? "by_library" : "by_creation_time", (q) => range(unlinked ? q.eq("libraryId", undefined) : q));
+  const taken = await rowsWhere((q) => q.gt("_creationTime", after)).take(size);
+  const last = taken.at(-1)?._creationTime;
+  if (last === undefined || taken.length < size) return { rows: taken, end: last ?? after, done: true };
+  const ties = await rowsWhere((q) => q.eq("_creationTime", last)).collect();
+  return { rows: [...taken.filter((row) => row._creationTime < last), ...ties], end: last, done: false };
+}
+
+const vFill = v.object({ files: v.number(), items: v.number() });
+
+export const filled = internalQuery({
   args: {},
-  returns: v.number(),
+  returns: vFill,
   handler: async (ctx) => {
-    const before = (await ctx.db.query("library").collect()).length;
-    const looks = new Set((await ctx.db.query("screenLooks").collect()).flatMap((look) => look.path ? [look.path] : []));
-    for (const row of await ctx.db.query("chatAttachments").collect()) await index(ctx, row._id, {}, looks);
-    for (let item of await ctx.db.query("library").collect()) {
+    // Synced, another computer's files can arrive long after they were made, behind any mark: all are read, in the same small batches.
+    if (syncHandle()) return { files: -1, items: -1 };
+    const fill = (await ctx.db.query("installation").first())?.libraryFill;
+    return fill?.version === FILL_VERSION ? { files: fill.files, items: fill.items } : { files: -1, items: -1 };
+  },
+});
+
+export const setFilled = internalMutation({
+  args: { to: vFill },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const install = await ctx.db.query("installation").first();
+    if (install) await ctx.db.patch(install._id, { libraryFill: { version: FILL_VERSION, ...args.to } });
+    return null;
+  },
+});
+
+const vStep = v.object({ end: v.number(), done: v.boolean(), added: v.number() });
+
+/** A batch of the chats' files, indexed; `unlinked`, of those not in the Library alone. */
+export const fillFiles = internalMutation({
+  args: { after: v.number(), unlinked: v.optional(v.boolean()) },
+  returns: vStep,
+  handler: async (ctx, args) => {
+    const { rows, end, done } = await rowsAfter(ctx, "chatAttachments", args.after, FILL_BATCH, args.unlinked);
+    // What the pet looked at is only asked of a file that is not in the Library yet.
+    const looks = new Set<string>();
+    for (const { libraryId, localPath } of rows) {
+      if (!libraryId && localPath && await ctx.db.query("screenLooks").withIndex("by_path", (q) => q.eq("path", localPath)).first()) looks.add(localPath);
+    }
+    const before = await countRows(ctx.db.query("library"));
+    for (const row of rows) await index(ctx, row._id, {}, looks);
+    return { end, done, added: await countRows(ctx.db.query("library")) - before };
+  },
+});
+
+/** A batch of the Library's items: a kind that was not known when it was added, and the chat it belongs to. */
+export const fillItems = internalMutation({
+  args: { after: v.number() },
+  returns: vStep,
+  handler: async (ctx, args) => {
+    const { rows, end, done } = await rowsAfter(ctx, "library", args.after, FILL_BATCH);
+    for (let item of rows) {
       if (item.contentType === "application/octet-stream") {
         const { contentType } = describePath(item.localPath ?? item.originPath ?? item.name, item.name);
         if (contentType !== item.contentType) {
@@ -307,7 +370,36 @@ export const backfill = internalMutation({
         provenance: item.by === "owner" ? "uploaded" : "produced", messageKey: item.messageKey,
       });
     }
-    return (await ctx.db.query("library").collect()).length - before;
+    return { end, done, added: 0 };
+  },
+});
+
+/**
+ * Every chat file from before the Library, indexed; what is indexed already is left as it is. Run when Perry starts:
+ * the first time over everything, then over what was made since the last start (a file copied to another chat is only
+ * indexed here) and what is still not in the Library (a file that was away then may be back). In batches with a pause between, so the dashboard is never held up by it; where it got to is kept
+ * once it is through, so one cut short starts over, which changes nothing twice.
+ */
+export const backfill = internalAction({
+  args: {},
+  returns: v.number(),
+  handler: async (ctx): Promise<number> => {
+    const from: { files: number; items: number } = await ctx.runQuery(internal.library.filled, {});
+    let added = 0;
+    const through = async (after: number, batch: (after: number) => Promise<{ end: number; done: boolean; added: number }>) => {
+      for (;;) {
+        const step = await batch(after);
+        added += step.added;
+        after = step.end;
+        if (step.done) return after;
+        await scheduler.yield();
+      }
+    };
+    if (from.files >= 0) await through(-1, (after) => ctx.runMutation(internal.library.fillFiles, { after, unlinked: true }));
+    const files = await through(from.files, (after) => ctx.runMutation(internal.library.fillFiles, { after }));
+    const items = await through(from.items, (after) => ctx.runMutation(internal.library.fillItems, { after }));
+    if (files !== from.files || items !== from.items) await ctx.runMutation(internal.library.setFilled, { to: { files, items } });
+    return added;
   },
 });
 
@@ -332,12 +424,23 @@ export const addFound = internalMutation({
   },
 });
 
-/** The file locations to check outside a database transaction. */
+/** Items a page of the check below reads. */
+const SYNC_PAGE = 500;
+
+type SyncPage = { known: string[]; check: Array<{ id: Id<"library">; localPath: string }>; end: number; done: boolean };
+
+/** A page of the Library for the check below: `known`, the files of this computer in it (as byPath finds them), and `check`, the locations to look at outside a transaction. */
 export const syncItems = internalQuery({
-  args: {},
-  handler: async (ctx) => (await ctx.db.query("library").collect()).flatMap((item) =>
-    item.localPath && !item.storageId && ours(item.localPath) && ownFile(item._id)
-      ? [{ id: item._id, localPath: item.localPath }] : []),
+  args: { after: v.number() },
+  handler: async (ctx, args): Promise<SyncPage> => {
+    const { rows, end, done } = await rowsAfter(ctx, "library", args.after, SYNC_PAGE);
+    const runner = await localRunnerId(ctx);
+    return {
+      end, done,
+      known: rows.flatMap((item) => [...(item.localPath ? [item.localPath] : []), ...(item.originPath && runner && item.originRunnerId === runner ? [item.originPath] : [])]),
+      check: rows.flatMap((item) => item.localPath && !item.storageId && ours(item.localPath) && ownFile(item._id) ? [{ id: item._id, localPath: item.localPath }] : []),
+    };
+  },
 });
 
 /** Let go of library rows whose files sync found missing. */
@@ -362,21 +465,29 @@ export const dropMissing = internalMutation({
   },
 });
 
-/** The files in Perry's files folder, newest first: not its hidden folders, and no more than enough. */
-function walk(dir: string, depth = 0, found: Array<typeof vFound.type> = []): Array<typeof vFound.type> {
+/** How many files are asked about at once: the disk answers off this thread, and the answers come in small groups. */
+const STATS_AT_ONCE = 32;
+
+/** Each of `items` through `look`, a few at a time, with a pause between. */
+async function inGroups<T, R>(items: T[], look: (item: T) => Promise<R>): Promise<R[]> {
+  const found: R[] = [];
+  for (let at = 0; at < items.length; at += STATS_AT_ONCE) found.push(...await Promise.all(items.slice(at, at + STATS_AT_ONCE).map(look)));
+  return found;
+}
+
+/** Whether there is no file at `path` on this computer, asked without holding anything up. */
+const gone = (path: string) => stat(/*turbopackIgnore: true*/ path).then((info) => !info.isFile(), () => true);
+
+/** The files in Perry's files folder: not its hidden folders, and no more than enough. */
+async function walk(dir: string, depth = 0, found: string[] = []): Promise<string[]> {
   if (depth > 6 || found.length >= 5000) return found;
   let entries: import("node:fs").Dirent[];
-  try { entries = readdirSync(/*turbopackIgnore: true*/ dir, { withFileTypes: true }); } catch { return found; }
+  try { entries = await readdir(/*turbopackIgnore: true*/ dir, { withFileTypes: true }); } catch { return found; }
   for (const entry of entries) {
     if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
     const path = join(dir, entry.name);
-    if (entry.isDirectory()) walk(path, depth + 1, found);
-    else if (entry.isFile()) {
-      try {
-        const info = statSync(/*turbopackIgnore: true*/ path);
-        found.push({ path, size: info.size, at: Math.round(info.mtimeMs) });
-      } catch { /* gone between listing and stat */ }
-    }
+    if (entry.isDirectory()) await walk(path, depth + 1, found);
+    else if (entry.isFile()) found.push(path);
     if (found.length >= 5000) break;
   }
   return found;
@@ -391,17 +502,28 @@ export const sync = internalAction({
     // An early visit can replace the startup scan. Startup must not throttle
     // the first visit, which may discover files added since launch.
     if (args.startup && Date.now() - refreshedAt < 30_000) return { added: 0, dropped: 0 };
-    const files = walk(PATHS.files);
-    let added = 0;
-    for (let at = 0; at < files.length; at += 250) {
-      // Let pending dashboard requests run between transactions on a large folder.
-      if (at) await scheduler.yield();
-      added += await ctx.runMutation(internal.library.addFound, { files: files.slice(at, at + 250) });
+    // The Library's own list first, a page at a time: a folder with nothing new then asks the database nothing per file.
+    const known = new Set<string>();
+    let dropped = 0;
+    for (let after = -1, done = false; !done;) {
+      const page: SyncPage = await ctx.runQuery(internal.library.syncItems, { after });
+      for (const path of page.known) known.add(path);
+      // An external path or missing storage record can be a reference imported from another computer.
+      const looked = await inGroups(page.check, async ({ id, localPath }) => await gone(localPath) ? [{ id, localPath }] : []);
+      const missing = looked.flat();
+      if (missing.length) dropped += await ctx.runMutation(internal.library.dropMissing, { missing });
+      ({ end: after, done } = page);
+      // Let pending dashboard requests run between pages, also when no file was asked about.
+      await scheduler.yield();
     }
-    // An external path or missing storage record can be a reference imported from another computer.
-    const items: Array<{ id: Id<"library">; localPath: string }> = await ctx.runQuery(internal.library.syncItems, {});
-    const missing = items.filter(({ localPath }) => sizeHere(localPath) === null);
-    const dropped: number = await ctx.runMutation(internal.library.dropMissing, { missing });
+    const fresh = (await walk(PATHS.files)).filter((path) => !known.has(path));
+    let added = 0;
+    for (let at = 0; at < fresh.length; at += 100) {
+      if (at) await scheduler.yield();
+      const files = (await inGroups(fresh.slice(at, at + 100), (path) => stat(/*turbopackIgnore: true*/ path)
+        .then((info) => [{ path, size: info.size, at: Math.round(info.mtimeMs) }], () => []))).flat(); // gone between listing and stat
+      if (files.length) added += await ctx.runMutation(internal.library.addFound, { files });
+    }
     return { added, dropped };
   },
 });
@@ -456,13 +578,12 @@ const vFilter = {
 };
 type Filter = { kind?: LibraryKind; by?: LibraryBy; from?: LibraryFrom | "project" | Id<"projects">; since?: LibrarySince; query?: string };
 
-async function view(ctx: QueryCtx, item: Doc<"library">, names: Map<string, string | null>): Promise<LibraryItem> {
+async function view(ctx: QueryCtx, item: Doc<"library">, names: Map<string, string | null>, chat: Doc<"conversations"> | null): Promise<LibraryItem> {
   const name = async (id: string | undefined, read: () => Promise<string | null>) => {
     if (!id) return null;
     if (!names.has(id)) names.set(id, await read());
     return names.get(id) ?? null;
   };
-  const chat = item.conversationId ? await ctx.db.get(item.conversationId) : null;
   const job = await name(item.jobId, async () => (await ctx.db.get(item.jobId!))?.name ?? null);
   const task = await name(item.taskId, async () => (await ctx.db.get(item.taskId!))?.title ?? null);
   const project = await name(item.projectId, async () => (await ctx.db.get(item.projectId!))?.name ?? null);
@@ -476,24 +597,31 @@ async function view(ctx: QueryCtx, item: Doc<"library">, names: Map<string, stri
   };
 }
 
-/** The Library's items, newest first, as filtered; never anything of a chat with someone else. */
-async function listed(ctx: QueryCtx, filter: Filter, limit = 2000): Promise<LibraryItem[]> {
+/** The Library's items, newest first, as filtered; never anything of a chat with someone else. `more`: there are older ones. */
+async function listed(ctx: QueryCtx, filter: Filter, limit = LIBRARY_MOST): Promise<{ items: LibraryItem[]; more: boolean }> {
   const since = filter.since ? Date.now() - SINCE[filter.since] * 86_400_000 : 0;
   const words = (filter.query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
   const names = new Map<string, string | null>();
-  const found: LibraryItem[] = [];
-  for await (const item of ctx.db.query("library").withIndex("by_created").order("desc")) {
-    if (item.createdAt < since) break;
-    if (filter.kind && item.kind !== filter.kind) continue;
-    if (filter.by && item.by !== filter.by) continue;
-    if (filter.from === "project" ? !item.projectId : filter.from && filter.from in FROM_SET ? item.from !== filter.from : filter.from && item.projectId !== filter.from) continue;
-    if (words.some((word) => !item.search.includes(word))) continue;
+  // Many files come from one chat: each chat is read once.
+  const chats = new Map<string, Doc<"conversations"> | null>();
+  const items: LibraryItem[] = [];
+  const rows = ctx.db.query("library").withIndex("by_listing", (q) => q.gte("createdAt", since)).order("desc").filter((q) => q.and(
+    ...(filter.kind ? [q.eq(q.field("kind"), filter.kind)] : []),
+    ...(filter.by ? [q.eq(q.field("by"), filter.by)] : []),
+    ...(!filter.from ? [] : filter.from === "project" ? [contains(q, "projectId", "")] // any: SQLite then skips the ones without
+      : filter.from in FROM_SET ? [q.eq(q.field("from"), filter.from as LibraryFrom)] : [q.eq(q.field("projectId"), filter.from as Id<"projects">)]),
+    ...words.map((word) => contains(q, "search", word)),
+  ));
+  for await (const item of rows) {
+    const id = item.conversationId;
+    if (id && !chats.has(id)) chats.set(id, await ctx.db.get(id));
+    const chat = id ? chats.get(id) ?? null : null;
     // A chat with someone else never puts a file here; this keeps it so whatever wrote the row.
-    if (item.conversationId && (await ctx.db.get(item.conversationId))?.contactId) continue;
-    found.push(await view(ctx, item, names));
-    if (found.length >= limit) break;
+    if (chat?.contactId) continue;
+    if (items.length >= limit) return { items, more: true };
+    items.push(await view(ctx, item, names, chat));
   }
-  return found;
+  return { items, more: false };
 }
 const FROM_SET: Record<string, true> = { web: true, telegram: true, whatsapp: true, pet: true, job: true, task: true, folder: true };
 
@@ -501,8 +629,12 @@ const KIND_SET: Record<string, true> = { image: true, document: true, media: tru
 
 /** The Library page's items, by the filters in its address; one it does not know is left out, rather than refused. */
 export const list = query({
-  args: { key: v.string(), kind: v.optional(v.string()), by: v.optional(v.string()), from: v.optional(v.string()), since: v.optional(v.string()), query: v.optional(v.string()) },
-  handler: async (ctx, { key, ...asked }): Promise<{ items: LibraryItem[]; total: number; projects: Array<{ id: Id<"projects">; name: string }> }> => {
+  args: {
+    key: v.string(), kind: v.optional(v.string()), by: v.optional(v.string()), from: v.optional(v.string()), since: v.optional(v.string()), query: v.optional(v.string()),
+    /** How many, newest first; unset (the phone app, which filters what it has), as many as a list gives. */
+    limit: v.optional(v.number()),
+  },
+  handler: async (ctx, { key, limit, ...asked }): Promise<{ items: LibraryItem[]; more: boolean; total: number; projects: Array<{ id: Id<"projects">; name: string }> }> => {
     assertDashboardKey(key);
     const project = asked.from ? ctx.db.normalizeId("projects", asked.from) : null;
     const filter: Filter = {
@@ -512,11 +644,11 @@ export const list = query({
       ...(asked.since && asked.since in SINCE ? { since: asked.since as LibrarySince } : {}),
       ...(asked.query?.trim() ? { query: asked.query } : {}),
     };
-    const items = await listed(ctx, filter);
-    const total = (await ctx.db.query("library").collect()).length;
+    const { items, more } = await listed(ctx, filter, limit === undefined ? undefined : Math.min(Math.max(Math.floor(limit), 1), LIBRARY_MOST));
+    const total = await countRows(ctx.db.query("library"));
     const projects = (await ctx.db.query("projects").collect()).map((project) => ({ id: project._id, name: project.name }))
       .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
-    return { items, total, projects };
+    return { items, more, total, projects };
   },
 });
 
@@ -526,9 +658,10 @@ export const get = query({
     assertDashboardKey(args.key);
     const id = ctx.db.normalizeId("library", args.id);
     const item = id ? await ctx.db.get(id) : null;
-    if (!item || (item.conversationId && (await ctx.db.get(item.conversationId))?.contactId)) return null;
+    const chat = item?.conversationId ? await ctx.db.get(item.conversationId) : null;
+    if (!item || chat?.contactId) return null;
     return {
-      ...await view(ctx, item, new Map()),
+      ...await view(ctx, item, new Map(), chat),
       preview: previewOf(item.contentType, item.name),
       ...(item.localPath ? { path: item.localPath } : {}),
       deletes: !item.localPath || ours(item.localPath),
@@ -558,7 +691,7 @@ export const find = internalQuery({
   handler: async (ctx, { limit, conversationId, ...filter }): Promise<Array<LibraryItem & { path?: string }>> => {
     const chat = conversationId ? await ctx.db.get(conversationId) : null;
     if (chat?.contactId) return [];
-    const items = await listed(ctx, filter, Math.min(Math.max(limit ?? 20, 1), 100));
+    const { items } = await listed(ctx, filter, Math.min(Math.max(limit ?? 20, 1), 100));
     return await Promise.all(items.map(async (item) => {
       const row = await ctx.db.get(item.id);
       const path = row?.storageId ? join(HOME, "storage", row.storageId) : row?.localPath;

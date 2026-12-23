@@ -371,8 +371,13 @@ export default defineSchema({
     archiveAfterDays: v.optional(v.number()),
     /** When the archive began keeping when lines are used: no line counts as unused from before it (archive.run). */
     archiveSince: v.optional(v.number()),
-    /** Where the archive's pass through Brain's lines stopped, while it goes in batches. */
+    /** Older versions kept here where the archive's pass had stopped. Now a pass goes through in one go (archive.run). */
     archiveCursor: v.optional(v.number()),
+    /**
+     * How far the Library's fill from the chats has read (library.backfill): the creation times of the last chat file and
+     * the last Library item it read, by which version of it. Each start reads what was made since.
+     */
+    libraryFill: v.optional(v.object({ version: v.number(), files: v.number(), items: v.number() })),
     ownerChannel: v.optional(vChannel),
     ownerExternalId: v.optional(v.string()),
     ownerName: v.optional(v.string()),
@@ -717,7 +722,7 @@ export default defineSchema({
     /** The pet asked: one on another computer, or none for the one on Perry's own. */
     device: v.optional(v.id("petDevices")),
   }).index("by_status", ["status", "createdAt"]).index("by_turn", ["turnId"])
-    .index("by_capture", ["action", "kept", "path"]),
+    .index("by_capture", ["action", "kept", "path"]).index("by_path", ["path"]),
 
   /**
    * A row per desktop pet: when it last checked in, and when the owner last
@@ -1661,6 +1666,8 @@ export default defineSchema({
     role: v.optional(v.union(v.literal("input"), v.literal("output"), v.literal("working"))),
   })
     .index("by_created", ["createdAt"])
+    // Newest first with all the Library filters by, so what a filter or a search leaves out is told from the index alone.
+    .index("by_listing", ["createdAt", "kind", "by", "from", "projectId", "search"])
     .index("by_path", ["localPath"])
     .index("by_storage", ["storageId"])
     .index("by_origin", ["originRunnerId", "originPath"])

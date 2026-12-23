@@ -155,9 +155,9 @@ export async function updateBrainIndex(runtime: Runtime): Promise<boolean> {
     console.error(`[perry] could not back Brain up before embedding its lines again with ${EMBED_MODEL}, so they are not, until the next start; search by words works: ${String(error)}`);
   }
   await runtime.runMutation("pages:indexMentions", {}, { internal: true }).catch((error) => console.error(`[perry] could not read who Brain's lines mention: ${String(error)}`));
-  // Vectors from before the archive get their live key; then a pass of the archive (archive.ts), in batches.
+  // Vectors from before the archive get their live key; then a pass of the archive (archive.ts), in small steps.
   await runtime.runMutation("archive:keyVectors", {}, { internal: true }).catch((error) => console.error(`[perry] could not key Brain's vectors: ${String(error)}`));
-  await runtime.runMutation("archive:run", {}, { internal: true }).catch((error) => console.error(`[perry] could not archive Brain's unused lines: ${String(error)}`));
+  await runtime.runAction("archive:run", {}, { internal: true }).catch((error) => console.error(`[perry] could not archive Brain's unused lines: ${String(error)}`));
   return embedding;
 }
 
@@ -173,9 +173,9 @@ async function upkeep(runtime: Runtime) {
   // Every note's paragraphs as lines that search finds with the memories (pages.ts); nothing once done.
   await runtime.runMutation("pages:indexAll", {}, { internal: true });
   await runtime.runMutation("compaction:applyPendingUpkeep", {}, { internal: true });
-  // The Library (issue #216): every chat file from before it; nothing once done.
+  // The Library (issue #216): every chat file from before it, once; then those since the last start. In small batches.
   // Its failure does not hold up the steps after it, and upkeep is tried again for it.
-  const library = await runtime.runMutation("library:backfill", {}, { internal: true }).then(() => null, (error: unknown) => error);
+  const library = await runtime.runAction("library:backfill", {}, { internal: true }).then(() => null, (error: unknown) => error);
   // Held handoffs of chats that run on no computer yet; each computer resumes its own chats' as it starts.
   if (!mainHandoffsResumed) { await runtime.runMutation("tasks:resumeHandoffs", { on: "main" }, { internal: true }); mainHandoffsResumed = true; }
   // In the background, so years of Brain never hold up the dashboard: its index brought up to date, then the lines

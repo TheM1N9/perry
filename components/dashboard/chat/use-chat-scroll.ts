@@ -44,6 +44,12 @@ function writePlace(scope: string, place: Place) {
   } catch { /* storage full or blocked: the chat opens at its end next time */ }
 }
 
+/** Whether this chat was left somewhere in its history, so its row has to be on the page for it to open there. */
+export function leftInHistory(scope: string): boolean {
+  const place = readPlaces()[scope];
+  return Boolean(place && !place.following);
+}
+
 /**
  * Native anchoring keeps history steady; this only owns the intent to follow, and where each chat was left: coming
  * back to a chat (or reloading it) finds it where it was read, or at its end if the reader was following it.

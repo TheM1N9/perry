@@ -86,6 +86,7 @@ import * as lib_provenance from "../convex/lib/provenance";
 import * as lib_recall from "../convex/lib/recall";
 import * as lib_riffStyles from "../convex/lib/riffStyles";
 import * as lib_routing from "../convex/lib/routing";
+import * as lib_rows from "../convex/lib/rows";
 import * as lib_run_turn from "../convex/lib/run-turn";
 import * as lib_scroll_index from "../convex/lib/scroll/index";
 import * as lib_scroll_merge from "../convex/lib/scroll/merge";
@@ -265,6 +266,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "lib/recall": lib_recall,
   "lib/riffStyles": lib_riffStyles,
   "lib/routing": lib_routing,
+  "lib/rows": lib_rows,
   "lib/run-turn": lib_run_turn,
   "lib/scroll/index": lib_scroll_index,
   "lib/scroll/merge": lib_scroll_merge,
