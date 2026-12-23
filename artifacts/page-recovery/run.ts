@@ -27,9 +27,8 @@ const noteLink = () => page.getByRole("link", { name: title, exact: true });
 const retry = () => page.locator("main[role=alert]").getByRole("button", { name: "Try again", exact: true });
 const reload = () => page.locator("main[role=alert]").getByRole("button", { name: "Reload", exact: true });
 const library = () => page.getByRole("link", { name: "Library: files", exact: true });
-// Each page load opens the change stream, and 250 ms after it opens the page asks every query again (client/backend.ts
-// connect). An injected failure is answered once THAT load's stream is open, so the refresh meets the failed read
-// waiting to retry and is not counted as a second retry. The wait is armed here, before the navigation starts: a
+// Each page load opens the change stream and refreshes live queries (client/backend.ts, connect). Answer an injected
+// failure once that load's stream is open so its refresh doesn't land after the retry. Arm before navigation: a
 // request event for the stream can arrive after the route handler has run, and the handler would then wait on the
 // previous load's finished stream, answer at once, and let the retry finish before the refresh (a third request,
 // on the runners whose stream opens slowly: Windows).
@@ -38,7 +37,10 @@ const visit = async (url: string) => {
   streamOpened = page.waitForResponse((reply: any) => reply.url().endsWith("/api/backend/events"), { timeout: 5_000 }).catch(() => null);
   await page.goto(url);
 };
-const gotoBrain = () => visit(`${BASE}/brain`);
+// A bare /brain also warms notes:list before the page mounts. On a slow load the stream can invalidate that
+// speculative read and replace it. Request the list explicitly so the fault hits the visible page's subscription.
+const brainUrl = `${BASE}/brain?view=list`;
+const gotoBrain = () => visit(brainUrl);
 const recover = async (path: string, name: string) => {
   fault = undefined;
   const before = count(path), started = Date.now();
@@ -210,7 +212,7 @@ try {
       // timer patch below would then run in a document that the navigation is tearing down.
       let beforeLeave = 0;
       const arm = (frame: any) => {
-        if (frame !== page.mainFrame() || !frame.url().endsWith("/brain")) return;
+        if (frame !== page.mainFrame() || frame.url() !== brainUrl) return;
         page.off("framenavigated", arm);
         beforeLeave = count("notes:list");
         fault = { path: "notes:list", status: 500, error: "Synthetic failure before navigation", retryAfter: "2.137" };
