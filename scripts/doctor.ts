@@ -22,7 +22,7 @@ import { antigravityDirs } from "../runner/engines/antigravity";
 import { commandOf } from "../runner/engines/process";
 import { sandboxMode } from "../runner/codex";
 import { envFile, HOME, readRunnerConfig } from "../runner/home";
-import { latestVersionNow, updateCommand } from "../runner/versions";
+import { addEngineBins, latestVersionNow, updateCommand } from "../runner/versions";
 import { megabytes, processTree, type ProcessMemory } from "../lib/process-memory";
 import { dim, green, INSTALL_COMMANDS, red, run, runCodex, runOnPath, yellow } from "./lib";
 import { nodePath } from "./perry";
@@ -79,6 +79,7 @@ async function checkMachine() {
   };
 
   // Every engine is optional, and checked only where it is installed; Perry needs one of them.
+  addEngineBins();
   const codex = await runCodex(["--version"]);
   if (codex.code !== 0 || !versionIn(codex.output)) {
     note("codex", `not installed (optional). To use it: ${INSTALL_COMMANDS.codex}`);
