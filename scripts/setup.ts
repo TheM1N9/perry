@@ -28,7 +28,7 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { trackInstallation } from "./telemetry";
+import { installationTelemetryEnabled, trackInstallation } from "./telemetry";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { delimiter, dirname } from "node:path";
@@ -388,6 +388,10 @@ async function chooseHost(current: string | undefined): Promise<string | undefin
  */
 async function main() {
   say(bold("\nPerry setup"));
+  say(dim("  Manage dashboard usage diagnostics in Settings > Privacy. Messages and files stay out of diagnostics."));
+  if (installationTelemetryEnabled()) {
+    say(dim("  Perry reports install and setup counts to PostHog. To skip them, quit now and set PERRY_TELEMETRY_DISABLED=1 before restarting."));
+  }
   const env = readEnvFile();
 
   // --- Telegram bot, optional ---------------------------------------------
@@ -454,7 +458,6 @@ async function main() {
   }
 
   input.close();
-  say(dim("  Perry shares usage diagnostics, never messages or files. Turn off: Settings > Privacy. Install count: PERRY_TELEMETRY_DISABLED=1."));
   await trackInstallation("Setup configured");
   // `perry setup` goes on to start Perry, pair the bot and open the dashboard.
   if (process.argv.includes("--from-perry")) return;
