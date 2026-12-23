@@ -152,9 +152,9 @@ export async function sendMessage(
   token: string | null,
   chatId: string,
   text: string,
-  options: { markdown?: boolean; beforeSend?: () => Promise<void>; onSent?: (id: number, text: string) => Promise<void> } = {},
+  options: { markdown?: boolean; verbatim?: boolean; beforeSend?: () => Promise<void>; onSent?: (id: number, text: string) => Promise<void> } = {},
 ): Promise<void> {
-  const body = withoutVisuals(text).trim();
+  const body = (options.verbatim ? text : withoutVisuals(text)).trim();
   if (body.length === 0) return;
 
   const chunks = options.markdown ? balanceFences(chunkMessage(body)) : chunkMessage(body);
@@ -232,12 +232,18 @@ const keyboard = (buttons: Buttons) => ({
   inline_keyboard: buttons.map((row) => row.map((button) => ({ text: button.text, callback_data: button.data }))),
 });
 
+// Approval prompts contain commands and file contents. Keep them literal even if Telegram rejects the HTML.
+type ButtonOptions = { html?: string; verbatim?: boolean };
+
+function buttonText(text: string, verbatim = false): string {
+  return chunkMessage((verbatim ? text : withoutVisuals(text)).trim() || "…")[0]!;
+}
+
 /** A message with buttons under it, such as an approval request. Returns its id, for editing later. */
-/** html: the same message as Telegram HTML, sent in its place; the plain text goes if Telegram cannot parse it. */
-export async function sendButtons(token: string | null, chatId: string, text: string, buttons: Buttons, html?: string): Promise<number> {
+export async function sendButtons(token: string | null, chatId: string, text: string, buttons: Buttons, { html, verbatim }: ButtonOptions = {}): Promise<number> {
   const result = await withHtml((useHtml) => call(token, "sendMessage", {
     chat_id: chatId,
-    text: useHtml && html ? html : chunkMessage(text.trim())[0],
+    text: useHtml && html ? html : buttonText(text, verbatim),
     ...(useHtml && html ? { parse_mode: "HTML" } : {}),
     reply_markup: keyboard(buttons),
     link_preview_options: { is_disabled: true },
@@ -247,12 +253,12 @@ export async function sendButtons(token: string | null, chatId: string, text: st
 
 // Adapted from vercel/eve (Apache-2.0): packages/eve/src/public/channels/telegram/api.ts
 /** Rewrite a message and replace its buttons; no buttons removes them. */
-export async function editButtons(token: string | null, chatId: string, messageId: number, text: string, buttons: Buttons = [], html?: string): Promise<void> {
+export async function editButtons(token: string | null, chatId: string, messageId: number, text: string, buttons: Buttons = [], { html, verbatim }: ButtonOptions = {}): Promise<void> {
   try {
     await withHtml((useHtml) => call(token, "editMessageText", {
       chat_id: chatId,
       message_id: messageId,
-      text: useHtml && html ? html : chunkMessage(text.trim())[0],
+      text: useHtml && html ? html : buttonText(text, verbatim),
       ...(useHtml && html ? { parse_mode: "HTML" } : {}),
       reply_markup: keyboard(buttons),
       link_preview_options: { is_disabled: true },

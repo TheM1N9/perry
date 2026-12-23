@@ -22,7 +22,14 @@ const load = () => engine ??= (async () => {
   (globalThis as { Path2D?: unknown }).Path2D ??= Path2D;
   // Without it (a copy of Perry that has no source folder), the system's own sans-serif is used.
   GlobalFonts.registerFromPath(join(/*turbopackIgnore: true*/ process.cwd(), "app/fonts/inter-tight-latin-wght-normal.woff2"), FONT);
-  return { ...sayshape, createCanvas, FakeCanvas };
+  // SayShape.picture() needs a browser document. Use its table layout here too, since a PNG can't
+  // offer a working “Show all” button. Leave the shared component registry untouched.
+  const coreComponents = sayshape.coreComponents.map<import("sayshape").ComponentDef>((component) =>
+    component.type !== "table" ? component : {
+      ...component,
+      layout(box, ctx) { component.layout(box, { ...ctx, picture: true }); },
+    });
+  return { ...sayshape, coreComponents, createCanvas, FakeCanvas };
 })().catch((error: unknown) => { engine = undefined; throw error; });
 
 /** The picture, or null when the spec has nothing to draw. */
@@ -52,6 +59,16 @@ export async function drawVisual(spec: string, { width, dark }: { width: number;
     context.globalCompositeOperation = "destination-over";
     context.fillStyle = tokens.background;
     context.fillRect(0, 0, picture.width, picture.height);
+    if (ui.metrics.pixelHeight > picture.height) {
+      // The canvas cap can still cut off a very long report. Make that visible in the saved image.
+      context.globalCompositeOperation = "source-over";
+      context.fillRect(0, picture.height - 34 * SCALE, picture.width, 34 * SCALE);
+      context.fillStyle = tokens.text;
+      context.font = `${13 * SCALE}px "${FONT}", sans-serif`;
+      context.textAlign = "center";
+      context.textBaseline = "middle";
+      context.fillText("Partial image · Open in dashboard", picture.width / 2, picture.height - 17 * SCALE, picture.width - 16 * SCALE);
+    }
     return await picture.encode("png");
   } finally {
     ui.destroy();

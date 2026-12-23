@@ -3,6 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalAction, internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { withoutVisuals } from "../lib/visual";
 import { assertDashboardKey } from "./lib/auth";
 import { chunkWhatsApp, toWhatsApp, WHATSAPP_MESSAGE_LIMIT } from "./lib/whatsappFormat";
 import { callsBy, fullAccessSend, whatsappHandle } from "./contacts";
@@ -265,7 +266,9 @@ export async function queueProgress(ctx: MutationCtx, turnId: Id<"codexTurns">, 
   const turn = await ctx.db.get(turnId);
   const to = turn && await progressRecipient(ctx, turn);
   if (!turn || !to) return;
-  const body = progressText(toWhatsApp(progressText(hide(text, await savedValues(ctx)))));
+  // Replace the whole fence before the length limit can cut its opening line.
+  const plain = withoutVisuals(hide(text, await savedValues(ctx)));
+  const body = progressText(toWhatsApp(progressText(plain)));
   if (!body) return;
   const hash = createHash("sha256").update(body).digest("hex");
   const before = turn.whatsappProgress;
