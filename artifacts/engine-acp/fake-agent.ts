@@ -656,6 +656,17 @@ async function turn(client: AgentContext, session: Live, prompt: ContentBlock[],
     await stream([`Called ${outcomes.join("; ")}.`], 10);
     return done("end_turn");
   }
+  if (text.startsWith("BROWSE ")) {
+    // One browser step, reported as Perry's browser MCP tool call (artifacts/panel-auto-open), then quiet a while,
+    // so the reply is still running when the dashboard reacts to it.
+    const url = text.slice("BROWSE ".length).trim(), id = `browse-${Date.now()}`;
+    await tool(id, { title: "assistant__browser", kind: "fetch", status: "pending", rawInput: { action: "open", url } });
+    const outcome = await callTool(session, "browser", { action: "open", url }, true);
+    await tool(id, { status: outcome.startsWith("ok") ? "completed" : "failed", content: [{ type: "content", content: { type: "text", text: outcome } }] }, false);
+    await sleep(12_000);
+    await stream([`Opened ${url}: ${outcome}.`], 10);
+    return done("end_turn");
+  }
   if (text.startsWith("TOOL ")) {
     // What the tool answered goes to the log, not the reply, so the chat's history does not repeat it.
     const [, name, ...rest] = text.split(" ");
