@@ -380,7 +380,7 @@ function UpdateSteps({ engine, update, tried, elevate }: { engine: string; updat
       {elevate && <p className="text-sm text-pretty text-muted-foreground">Needs administrator rights. Run this in a terminal as administrator:</p>}
       {/* Why, as the runner read it from what the update printed (runner/update-errors.ts). */}
       {failed && <p className="text-sm text-pretty text-destructive">{tried?.error || "The update couldn’t be installed. Try again."}</p>}
-      {failed && tried?.output && <Folded label="Technical details"><Printed output={tried.output} /></Folded>}
+      {(failed || elevate) && tried?.output && <Folded label="Technical details"><Printed output={tried.output} /></Folded>}
       {elevate
         ? <div className="mt-2 max-w-md"><CommandLine>{elevate}</CommandLine></div>
         : (

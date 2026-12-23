@@ -1500,7 +1500,13 @@ ${text}` } : asked;
       const where = engine?.where?.();
       const plan = request.install ? installPlan(kind) : where ? updatePlan(kind, where) : undefined;
       if (!engine || !plan) throw new Error(`${label} can't be ${request.install ? "installed" : "updated"} from Perry on this computer.`);
+      // Prefixing a pipeline with sudo would only elevate the downloader.
+      const piped = process.platform !== "win32" && plan.command.includes("|");
       if (plan.locked.length) {
+        if (piped) {
+          await progress({ status: "error", error: `To update ${label}, check write access to ${plan.locked.join(" and ")} and try again.` });
+          return;
+        }
         console.log(yellow(`  ${label}'s update needs admin rights here (it writes to ${plan.locked.join(", ")}), so it was not run`));
         await progress({
           status: "elevate", command: plan.elevated,
@@ -1560,7 +1566,7 @@ ${text}` } : asked;
         console.log(yellow(`  ${label}'s ${doing} failed: ${why}`));
         // A write it was refused is the administrator step, as when its folders were seen to need it beforehand,
         // where running it with sudo is what helps: not Homebrew (it refuses root), nor what Perry installs in his own folder.
-        if (failure?.kind === "permission" && !request.install && plan.elevated !== plan.command && !/^\s*brew\s/.test(plan.command)) {
+        if (failure?.kind === "permission" && !request.install && plan.elevated !== plan.command && !/^\s*brew\s/.test(plan.command) && !piped) {
           await progress({ status: "elevate", command: plan.elevated, output, error: why });
         } else await progress({ status: "error", output, error: why });
       } else {
