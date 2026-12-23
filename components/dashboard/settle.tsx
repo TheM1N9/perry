@@ -113,20 +113,15 @@ export function SettleButton({ chat }: { chat: ChatSummary }) {
   );
 }
 
-/** Above a settled chat's messages: since when, when it goes, and the way back (T3's thread status line). */
+/** Above a settled chat's messages, in a line: since when, and when it goes. The way back is the header's Unsettle. */
 export function SettledNotice({ chat }: { chat: ChatSummary }) {
-  const { unsettle } = useSettle();
   if (chat.settledAt === undefined) return null;
   const by = chat.settledBy === "agent" ? " by Perry" : chat.settledBy === "auto" ? " after sitting idle" : "";
   return (
-    <div role="status" className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-border/60 px-3 py-2 text-sm text-muted-foreground" data-settled-notice>
-      <CheckCircle2Icon className="size-4 shrink-0" aria-hidden />
-      <span className="min-w-0 flex-1">
-        Settled{by} {new Date(chat.settledAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
-        {chat.deletesAt !== undefined && <> · {deletesIn(chat.deletesAt)}</>}
-      </span>
-      <Button variant="outline" size="sm" onClick={() => void unsettle(chat)}>Unsettle</Button>
-    </div>
+    <p role="status" className="mt-4 text-center text-xs text-muted-foreground" data-settled-notice>
+      Settled{by} {new Date(chat.settledAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
+      {chat.deletesAt !== undefined && <> · {deletesIn(chat.deletesAt)}</>}
+    </p>
   );
 }
 

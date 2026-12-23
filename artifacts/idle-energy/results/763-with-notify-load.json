@@ -1,0 +1,116 @@
+{
+ "before": {
+  "cpuPct": 0.099,
+  "per10s": {
+   "p50": 0.1,
+   "max": 0.1
+  },
+  "rssMb": 79.5,
+  "processCpuMs": 61.211,
+  "calls": {
+   "runQuery whatsapp:link": 4.43,
+   "call jobs:tick": 3.501,
+   "runMutation jobs:tick": 3.365,
+   "call updates:tick": 2.378,
+   "runAction updates:tick": 2.371,
+   "call recovery:sweep": 1.542,
+   "runMutation recovery:sweep": 1.47,
+   "runQuery updates:plan": 1.389,
+   "runQuery secrets:get": 1.377,
+   "call notify:releaseHeld": 0.598,
+   "runAction notify:releaseHeld": 0.58,
+   "call todos:tick": 0.404
+  },
+  "callCounts": {
+   "runQuery whatsapp:link": 20,
+   "runQuery secrets:get": 6,
+   "runQuery updates:plan": 2,
+   "call recovery:sweep": 2,
+   "runMutation recovery:sweep": 2,
+   "call media:sweepScreenshots": 2,
+   "runAction media:sweepScreenshots": 2,
+   "runMutation media:detachScreenshots": 2,
+   "runQuery jobs:listening": 2,
+   "call jobs:tick": 1,
+   "runMutation jobs:tick": 1,
+   "call todos:tick": 1
+  },
+  "changes": {}
+ },
+ "after": {
+  "cpuPct": 0.116,
+  "per10s": {
+   "p50": 0.1,
+   "max": 0.1
+  },
+  "rssMb": 108.1,
+  "processCpuMs": 60.667,
+  "calls": {
+   "runQuery whatsapp:link": 4.665,
+   "call updates:tick": 2.716,
+   "runAction updates:tick": 2.71,
+   "runQuery updates:plan": 2.362,
+   "runQuery secrets:get": 0.983,
+   "call recovery:sweep": 0.967,
+   "runMutation recovery:sweep": 0.926,
+   "runQuery wake:next": 0.669,
+   "call jobs:tick": 0.645,
+   "runMutation jobs:tick": 0.631,
+   "runQuery jobs:listening": 0.35,
+   "call media:sweepScreenshots": 0.278
+  },
+  "callCounts": {
+   "runQuery whatsapp:link": 20,
+   "runQuery secrets:get": 6,
+   "runQuery wake:next": 2,
+   "runQuery wake:busy": 2,
+   "runMutation wake:report": 2,
+   "call recovery:sweep": 2,
+   "runMutation recovery:sweep": 2,
+   "call media:sweepScreenshots": 2,
+   "runAction media:sweepScreenshots": 2,
+   "runMutation media:detachScreenshots": 2,
+   "runQuery jobs:listening": 2,
+   "runQuery updates:plan": 2
+  },
+  "changes": {}
+ },
+ "after+3min": {
+  "cpuPct": 0.066,
+  "per10s": {
+   "p50": 0.1,
+   "max": 0.1
+  },
+  "rssMb": 70.1,
+  "processCpuMs": 47.62,
+  "calls": {
+   "runQuery whatsapp:link": 5.335,
+   "call updates:tick": 3.685,
+   "runAction updates:tick": 3.68,
+   "runQuery updates:plan": 3.088,
+   "call recovery:sweep": 1.614,
+   "runMutation recovery:sweep": 1.523,
+   "runQuery secrets:get": 1.039,
+   "call jobs:tick": 0.97,
+   "runMutation jobs:tick": 0.957,
+   "call notify:releaseHeld": 0.374,
+   "runAction notify:releaseHeld": 0.367,
+   "runQuery jobs:listening": 0.336
+  },
+  "callCounts": {
+   "runQuery whatsapp:link": 20,
+   "runQuery secrets:get": 6,
+   "call recovery:sweep": 2,
+   "runMutation recovery:sweep": 2,
+   "call media:sweepScreenshots": 2,
+   "runAction media:sweepScreenshots": 2,
+   "runMutation media:detachScreenshots": 2,
+   "runQuery jobs:listening": 2,
+   "runQuery updates:plan": 2,
+   "call jobs:tick": 1,
+   "runMutation jobs:tick": 1,
+   "call todos:tick": 1
+  },
+  "changes": {}
+ }
+}

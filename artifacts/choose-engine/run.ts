@@ -359,9 +359,9 @@ async function dashboard() {
     const browser = await a.openBrowser();
     await browser.send("Page.navigate", { url: `${a.BASE}/chat/${early}` });
     await a.until(() => browser.evaluate(`document.body.innerText.includes("Choose the engine")`), "the chat to ask for an engine", 30);
-    const chatAsks = await browser.evaluate(`[...document.querySelectorAll('[role="alert"]')].map((el) => el.innerText).join("\\n")`) as string;
+    const chatAsks = await browser.evaluate(`document.querySelector('[data-composer-status="engine-choice"]')?.innerText ?? ""`) as string;
     await shoot(a, "chat-no-engine.png", "main");
-    check("chatAsksForEngine", chatAsks.includes("doesn't pick one for you") && chatAsks.includes("Choose") && earlyRun.error === NO_ENGINE, chatAsks);
+    check("chatAsksForEngine", chatAsks.includes("Choose the engine") && chatAsks.trimEnd().endsWith("Choose") && earlyRun.error === NO_ENGINE, chatAsks);
 
     await a.call("dashboard:setDefaultEngine", { key: a.KEY, engine: "codex" });
     await browser.send("Page.navigate", { url: `${a.BASE}/welcome` });

@@ -42,10 +42,12 @@ import { watchPower } from "./power.js";
 import { diagnostics } from "./diagnostics.js";
 import { listener, settingsPage } from "./listen.js";
 import { noticeCalls } from "./notice-calls.js";
+import { macHelper } from "./computer/helper.js";
 import { meetingNotice } from "./meeting-notice.js";
 import { trayImage } from "./tray-icon.js";
 import { createDesktop } from "./desktop/index.js";
 import { linkIn } from "./desktop/links.js";
+import { contextMenu } from "./desktop/context-menu.js";
 import { appDuties } from "./duties.js";
 import { desktopState, reachable, readSettings, settingsFile } from "./desktop/server.js";
 import { watchPath } from "./desktop/watch.js";
@@ -689,6 +691,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       },
     });
     win = self;
+    contextMenu(self.webContents);
     // A page that asks before it closes (notes with words not yet saved) must not hold up quitting or an update: it saves on the way out.
     self.webContents.on("will-prevent-unload", event => event.preventDefault());
     // An update closes his window itself (before-quit-for-update), without before-quit: it waits here for the notes.
@@ -1421,7 +1424,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       callNow = call.active === true;
       duties?.calling();
       sendToPet("pet:call-active", call.active);
-    });
+    }, undefined, { helper: () => macHelper(HOME, AbortSignal.timeout(60_000)) });
     const fromPet = event => ownPage(event) && event.senderFrame === event.sender.mainFrame
       && event.senderFrame.url.split(/[?#]/, 1)[0] === new URL("/pet", BASE).href;
     const cancelDesktop = (event, id) => { if (fromPet(event)) desktopActions.stop(id); };

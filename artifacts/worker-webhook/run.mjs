@@ -260,9 +260,12 @@ try {
     await patch(installation, { paused: undefined });
     await call("workers:resume", {});
     const event = (await rows("workerEvents")).find(row => row.eventId === "paused");
-    assert.equal(event.state, "queued"); assert.ok(event.turnId); assert.equal(event.prompt, undefined);
+    // Its prompt is kept until its run is answered, so a chat deleted before then can send it on (workers.reroute).
+    assert.equal(event.state, "queued"); assert.ok(event.turnId); assert.ok(event.runId); assert.ok(event.prompt);
     const again = await post(request, null, { "x-perry-key": process.env.DASHBOARD_KEY });
     assert.equal(again.status, 200); assert.equal(again.body.duplicate, true); assert.equal(again.body.turnId, event.turnId);
+    await call("runs:finish", { id: event.runId, status: "ok" });
+    assert.equal((await rows("workerEvents")).find(row => row.eventId === "paused").prompt, undefined);
   });
   await check("expired token and guest registrations are refused", async () => {
     const saved = (await rows("workers"))[0]; await patch(saved._id, { expiresAt: 0 });

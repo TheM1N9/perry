@@ -47,6 +47,15 @@ import * as lib_auth from "../convex/lib/auth";
 import * as lib_avatar from "../convex/lib/avatar";
 import * as lib_brief from "../convex/lib/brief";
 import * as lib_browser from "../convex/lib/browser";
+import * as lib_browser_cdp from "../convex/lib/browser-cdp";
+import * as lib_browser_chrome from "../convex/lib/browser-chrome";
+import * as lib_browser_frames from "../convex/lib/browser-frames";
+import * as lib_browser_launch from "../convex/lib/browser-launch";
+import * as lib_browser_page from "../convex/lib/browser-page";
+import * as lib_browser_paths from "../convex/lib/browser-paths";
+import * as lib_browser_reader from "../convex/lib/browser-reader";
+import * as lib_browser_state from "../convex/lib/browser-state";
+import * as lib_browser_tabs from "../convex/lib/browser-tabs";
 import * as lib_budget from "../convex/lib/budget";
 import * as lib_calendar from "../convex/lib/calendar";
 import * as lib_checkout from "../convex/lib/checkout";
@@ -217,6 +226,15 @@ export const modules: Record<string, Record<string, unknown>> = {
   "lib/avatar": lib_avatar,
   "lib/brief": lib_brief,
   "lib/browser": lib_browser,
+  "lib/browser-cdp": lib_browser_cdp,
+  "lib/browser-chrome": lib_browser_chrome,
+  "lib/browser-frames": lib_browser_frames,
+  "lib/browser-launch": lib_browser_launch,
+  "lib/browser-page": lib_browser_page,
+  "lib/browser-paths": lib_browser_paths,
+  "lib/browser-reader": lib_browser_reader,
+  "lib/browser-state": lib_browser_state,
+  "lib/browser-tabs": lib_browser_tabs,
   "lib/budget": lib_budget,
   "lib/calendar": lib_calendar,
   "lib/checkout": lib_checkout,

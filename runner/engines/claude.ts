@@ -1440,6 +1440,11 @@ export class ClaudeEngine implements Engine {
     return findClaude()?.file;
   }
 
+  /** Its version is asked again; sessions keep the Claude Code they started with until they end. */
+  forget(): void {
+    this.version = null;
+  }
+
   /** Chats' idle sessions end with the old Claude Code, and its version is asked again. */
   reload(): void {
     for (const live of [...this.live.values()]) if (!live.turn) this.close(live);

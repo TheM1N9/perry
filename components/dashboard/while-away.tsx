@@ -1,10 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useMutation, useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
-import type { AwayRef } from "@/convex/away";
+import type { AwayRef, AwaySummary } from "@/convex/away";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { visibleInterval } from "@/lib/visible-interval";
@@ -43,7 +43,7 @@ function useAwaySince(): [number | null, () => void] {
     // Hidden, it waits: shown again it looks at once, which is how a tab left open for days finds it was away.
     return visibleInterval(look, LOOK_MS);
   }, []);
-  return [since, () => { write(PENDING, null); setSince(null); }];
+  return [since, useCallback(() => { write(PENDING, null); setSince(null); }, [])];
 }
 
 const href = (ref: AwayRef): string => {
@@ -55,17 +55,30 @@ const href = (ref: AwayRef): string => {
   }
 };
 
-/** What happened since this browser last looked, once, after a few hours away. Each line goes to its thing. */
-export function WhileAway({ className }: { className?: string }) {
+type Away = { summary: AwaySummary | null; done: () => void };
+const AwayContext = createContext<Away>({ summary: null, done: () => {} });
+/** What happened since this browser last looked, once, after a few hours away, until it is dismissed. */
+export const useAway = () => useContext(AwayContext);
+
+/** Around every page, so a look at any of them counts; the news itself is on the Board (news.tsx). */
+export function AwayProvider({ children }: { children: ReactNode }) {
   const { dashboardKey } = useSession();
   const [since, dismiss] = useAwaySince();
   const summary = useOptionalQuery(api.away.summary, since === null ? "skip" : { key: dashboardKey, since }, { missingOk: true }).value;
   const seen = useMutation(api.away.seen);
-  const done = () => { dismiss(); void seen({ key: dashboardKey, at: Date.now() }).catch(() => {}); };
+  const done = useCallback(() => { dismiss(); void seen({ key: dashboardKey, at: Date.now() }).catch(() => {}); }, [dismiss, seen, dashboardKey]);
   // Another screen told the owner already, or nothing happened: no card, and nothing to keep.
   const empty = summary !== undefined && summary.sections.length === 0;
   useEffect(() => { if (empty) dismiss(); }, [empty]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (since === null || !summary || empty) return null;
+  const shown = since === null || !summary || empty ? null : summary;
+  const away = useMemo(() => ({ summary: shown, done }), [shown, done]);
+  return <AwayContext.Provider value={away}>{children}</AwayContext.Provider>;
+}
+
+/** The card, each line going to its thing. */
+export function WhileAway({ className }: { className?: string }) {
+  const { summary, done } = useAway();
+  if (!summary) return null;
   return (
     <Alert variant="quiet" className={className} role="region" aria-label="While you were away">
       <AlertTitle>While you were away</AlertTitle>

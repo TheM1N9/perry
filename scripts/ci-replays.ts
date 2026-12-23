@@ -70,6 +70,7 @@ const REPLAYS: Replay[] = [
   { name: "parallel-sessions", run: "node", script: "artifacts/parallel-sessions/run.ts", outEnv: true, seconds: 3 },
   { name: "security-client", run: "node-audit", script: "artifacts/security-audit-20261028/client-replay.mjs", seconds: 4 },
   { name: "automatic-brain", run: "node", script: "artifacts/memory-capture/automatic.mjs", out: true, seconds: 3 },
+  { name: "brain-diverted", run: "node", script: "artifacts/memory-capture/diverted.mjs", out: true, seconds: 3 },
   { name: "message-lifecycle", run: "node", script: "artifacts/message-lifecycle/run.ts", outEnv: true, seconds: 2 },
   { name: "stream-reconnect", run: "node", script: "artifacts/computer-control/stream-reconnect.mjs", out: true, only: "win32", seconds: 12 },
   { name: "full-access-approvals", run: "node", script: "artifacts/tool-approval-routing/full-access.ts", out: true, seconds: 2 },

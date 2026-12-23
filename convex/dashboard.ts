@@ -53,6 +53,7 @@ import { chooseComputer } from "./computers";
 import { petRunning } from "./lib/petLiveness";
 import { isVoiceNote, VOICE_HEARD } from "../lib/voice-note";
 import { deletesAt, isSettled, purgeChat, retention } from "./settle";
+import { redirected } from "./tasks";
 
 /**
  * Everything the web dashboard is allowed to do.
@@ -2517,7 +2518,7 @@ export type InboxItem = { revision?: string; system?: true } & (
   | { kind: "watch"; id: Id<"monitors">; title: string; text: string; at: number; url: string });
 
 /** Redirected: its parent was deleted, so the main chat got it. Otherwise it is held after three failed tries, or being tried again. */
-const handoffEscalation = (handoff: Doc<"taskHandoffs">, redirected: boolean) => redirected
+const handoffEscalation = (handoff: Doc<"taskHandoffs">, moved: boolean) => moved
   ? handoff.state === "answered" ? "The chat that queued it was deleted, so its report went to your main chat." : "The chat that queued it was deleted; its report is on its way to your main chat."
   : handoff.state === "waiting" ? "Its report could not reach the chat that queued it after three tries. Perry tries again when that chat is next used, or when Perry restarts."
     : "Its report could not reach the chat that queued it after three tries; Perry is trying again.";
@@ -2553,9 +2554,8 @@ export const getInbox = query({
     }
     for (const handoff of await ctx.db.query("taskHandoffs").withIndex("by_escalated", q => q.gt("escalatedAt", 0)).order("desc")
       .filter(q => q.and(q.eq(q.field("seenAt"), undefined), q.neq(q.field("state"), "superseded"))).take(50)) {
-      const task = await ctx.db.get(handoff.taskId);
-      const redirected = task?.origin !== undefined && task.origin !== handoff.conversationId;
-      if (handoff.escalatedAt && !handoff.seenAt) items.push({ kind: "child-report", id: handoff._id, title: handoff.label, text: handoffEscalation(handoff, redirected),
+      const moved = await redirected(ctx, await ctx.db.get(handoff.taskId));
+      if (handoff.escalatedAt && !handoff.seenAt) items.push({ kind: "child-report", id: handoff._id, title: handoff.label, text: handoffEscalation(handoff, moved),
         at: handoff.escalatedAt, revision: deliveryRevision(handoff.escalatedAt, handoff.state), chatId: handoff.conversationId });
     }
     for (const task of await ctx.db.query("tasks").withIndex("by_status", (q) => q.eq("status", "blocked")).collect()) {
