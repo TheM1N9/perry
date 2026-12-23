@@ -8,9 +8,12 @@ type Milestone = "Installation completed" | "Setup configured";
 type Receipt = { uuid: string; timestamp: string; sent?: boolean };
 type Ledger = { installationId: string; events: Partial<Record<Milestone, Receipt>> };
 
-/** Best effort, once per installation/milestone. No credentials or machine names. */
+/**
+ * Best effort, once per installation/milestone. No credentials or machine names. On unless
+ * PERRY_TELEMETRY_DISABLED=1. Never in CI, whose throwaway homes each counted as a new installation.
+ */
 export async function trackInstallation(event: Milestone): Promise<void> {
-  if (process.env.PERRY_TELEMETRY_ENABLED !== "1" || process.env.PERRY_TELEMETRY_DISABLED === "1" || process.env.NEXT_PUBLIC_POSTHOG_ENABLED === "false") return;
+  if (process.env.PERRY_TELEMETRY_DISABLED === "1" || process.env.CI || process.env.NEXT_PUBLIC_POSTHOG_ENABLED === "false") return;
   try {
     const file = join(HOME, "analytics.json");
     mkdirSync(HOME, { recursive: true, mode: 0o700 });

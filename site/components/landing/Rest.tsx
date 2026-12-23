@@ -61,7 +61,7 @@ export function Privacy() {
       <h2 id="privacy-title" className="serif mt-4 text-[44px] md:text-[60px]"><span className="rise block" style={d(60)}>No Perry servers.</span><i className="rise block" style={d(120)}>Your files stay on your disk.</i></h2>
       <p className="rise mx-auto mt-5 max-w-[620px] text-[18px] leading-relaxed text-ink-3" style={d(180)}>Your chats, memory and files live in one folder on your computer, and there’s no Perry cloud in between. Only what you ask about goes to the model you pick. Perry asks before it sends, publishes, deletes or spends anything, and shows every step it took.</p>
       <div className="rise mt-8 flex flex-wrap justify-center gap-2.5" style={d(240)}>
-        {["Open source, MIT", "Asks before it acts", "Nothing tracked by default"].map((t) => <span key={t} className="rounded-full bg-white px-4 py-2 text-[14px] font-medium shadow-[0_0_0_1px_var(--color-hair)]">{t}</span>)}
+        {["Open source, MIT", "Asks before it acts", "Usage stats you can turn off"].map((t) => <span key={t} className="rounded-full bg-white px-4 py-2 text-[14px] font-medium shadow-[0_0_0_1px_var(--color-hair)]">{t}</span>)}
       </div>
     </Seen>
   );

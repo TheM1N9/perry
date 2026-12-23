@@ -21,7 +21,8 @@ if (enabled && key) {
       capture_pageleave: true,
       person_profiles: "identified_only",
       respect_dnt: true,
-      loaded: instance => { if (dashboardAnalyticsAllowed()) instance.opt_in_capturing(); },
+      // Only after an earlier opt-out: opting in again on every load sent an event each time.
+      loaded: instance => { if (dashboardAnalyticsAllowed() && instance.has_opted_out_capturing()) instance.opt_in_capturing(); },
       autocapture: { dom_event_allowlist: ["click"], capture_copied_text: false },
       mask_all_text: true,
       mask_all_element_attributes: true,

@@ -270,7 +270,7 @@ export class BackendClient {
     this.droppedListeners.add(listener);
     return () => { this.droppedListeners.delete(listener); };
   };
-  /** Called when the change stream connects or drops, for anything that shows it. */
+  /** Called when the change stream connects or drops: once for each change, not for every failed retry. */
   onConnection?: (connected: boolean) => void;
   private petStream = false;
   private connection: "connecting" | "connected" | "disconnected" = "connecting";
@@ -287,8 +287,10 @@ export class BackendClient {
 
   private setConnection(connected: boolean) {
     if (!connected) this.discardIdleHistory();
-    this.connection = connected ? "connected" : "disconnected";
-    this.onConnection?.(connected);
+    const next = connected ? "connected" : "disconnected";
+    const changed = this.connection !== next;
+    this.connection = next;
+    if (changed) this.onConnection?.(connected);
     for (const listener of this.connectionListeners) listener();
   }
   /** Browser analytics receives only the operation name, outcome and duration. */

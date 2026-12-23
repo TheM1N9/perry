@@ -1,7 +1,8 @@
-const key = process.env.NEXT_PUBLIC_POSTHOG_KEY ?? "phc_qeCkb5s5b6x4T5adoyZWdCKsmwK27dKq3RginMwWAwqn";
-const enabled = process.env.NEXT_PUBLIC_POSTHOG_ENABLED === "true";
+import { posthogEnabled } from "./lib/analytics";
 
-if (enabled && key) {
+const key = process.env.NEXT_PUBLIC_POSTHOG_KEY ?? "phc_qeCkb5s5b6x4T5adoyZWdCKsmwK27dKq3RginMwWAwqn";
+
+if (posthogEnabled && key) {
   void import("posthog-js").then(({ default: posthog }) => {
     posthog.init(key, {
       api_host: "https://us.i.posthog.com",

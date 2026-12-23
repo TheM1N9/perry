@@ -231,7 +231,7 @@
     if ($env:PERRY_NO_SETUP -eq '1' -and $stopped) { & $perry start; Check 'perry start' }
     elseif ($env:PERRY_NO_SETUP -eq '1') { Write-Host "`n  Installed. Run 'perry setup' to finish." -ForegroundColor Green }
     else { & $perry setup; Check 'perry setup' }
-    # Optional install count: off unless PERRY_TELEMETRY_ENABLED=1; PERRY_TELEMETRY_DISABLED=1 overrides.
+    # Install count, without credentials or content. PERRY_TELEMETRY_DISABLED=1 turns it off.
     & (Join-Path $current 'node\node.exe') (Join-Path $current 'scripts\telemetry.mjs') 'Installation completed'
   }
 
@@ -309,7 +309,7 @@
         bun --cwd $dir (Join-Path $dir 'scripts\perry.ts') setup; Check 'perry setup'
         Refresh-Path
       }
-      # Optional install count: off unless PERRY_TELEMETRY_ENABLED=1; PERRY_TELEMETRY_DISABLED=1 overrides.
+      # Install count, without credentials or content. PERRY_TELEMETRY_DISABLED=1 turns it off.
       bun --cwd $dir (Join-Path $dir 'scripts\telemetry.ts') 'Installation completed'
     } finally { Pop-Location }
   } catch {
