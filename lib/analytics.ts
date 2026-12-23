@@ -2,11 +2,12 @@ import type { PostHog } from "posthog-js";
 
 const CONSENT_KEY = "perry.analytics.consent";
 /** On in a production build unless this browser or the installation turned it off (Settings > Privacy). */
-export function dashboardAnalyticsAllowed(): boolean {
+export function dashboardAnalyticsAllowed(requireExplicit = false): boolean {
   if (typeof window === "undefined" || process.env.NEXT_PUBLIC_POSTHOG_ENABLED === "false") return false;
   try {
     const saved = localStorage.getItem(CONSENT_KEY);
-    return saved === null ? process.env.NODE_ENV === "production" || process.env.NEXT_PUBLIC_POSTHOG_ENABLED === "true" : saved === "true";
+    if (saved !== null || requireExplicit) return saved === "true";
+    return process.env.NODE_ENV === "production" || process.env.NEXT_PUBLIC_POSTHOG_ENABLED === "true";
   } catch { return false; }
 }
 export function setDashboardAnalyticsConsent(enabled: boolean) {
