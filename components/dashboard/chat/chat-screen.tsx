@@ -14,6 +14,7 @@ import {
   SquarePenIcon, Trash2Icon,
 } from "lucide-react";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
+import { flushSync } from "react-dom";
 import { toast } from "sonner";
 import { useAction, useConnection, useMutation, useOptionalQuery, usePaginatedQuery, useQuery, useConvex } from "@/client/react";
 import { BackendError, WriteOutcomeUnknownError } from "@/client/backend";
