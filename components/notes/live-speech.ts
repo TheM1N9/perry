@@ -6,12 +6,18 @@ import { useAction } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import { useSession } from "@/lib/session";
 import { errorText } from "@/lib/format";
+import { streamSpeech, type SpeechStream } from "./stream-speech";
 
 /**
  * Riff's dictation, written down by Perry's own Whisper on his computer
  * (convex/speech.ts, dictate; server/dictation.ts), the one voice notes and the
  * pet use. Not the browser's speech recognition: in Chrome that streams the voice
  * to Google, and in the desktop app, which has no Google key, it always fails.
+ *
+ * Where that computer can write words down as they are said (a Mac's own speech
+ * recognition, server/live-dictation.ts), the microphone is sent as it is heard
+ * (stream-speech.ts): `interim` is what is being said, and words are given on
+ * once they have settled. Everywhere else, and in a conversation (`live`):
  *
  * The microphone is recorded in pieces (MediaRecorder), cut where the speaker
  * pauses, so each phrase is written down while the next is being said. Pieces
@@ -20,7 +26,12 @@ import { errorText } from "@/lib/format";
  * timers) is closed by `stop`, and by unmounting, mid-recording too.
  */
 
-export type DictationModel = { state: "ready" | "missing" | "downloading" | "failed"; progress?: number; error?: string; size: string };
+export type DictationModel = { state: "ready" | "missing" | "downloading" | "failed"; progress?: number; error?: string; size: string; live?: boolean };
+
+/** What goes between words already there and the next: nothing before punctuation that ends them ("…tomorrow" ". Then"). */
+export const between = (before: string, text: string) => (!before || /\s$/.test(before) || /^[.,!?;:…।]/.test(text) ? "" : " ");
+/** The browser's language, for its country: a Mac hears "en-IN" and "en-US" differently. */
+const spoken = () => navigator.language;
 export type SpeechPhase = "off" | "starting" | "listening" | "stopping";
 
 /** How often the meter is read to find pauses. */
@@ -46,7 +57,7 @@ const KEEP_FAILED_MS = 30 * 60_000;
 type Piece = { recorder: MediaRecorder; chunks: Blob[]; startedAt: number; speech: boolean; peak: number };
 type Session = {
   stream: MediaStream; context: AudioContext; analyser: AnalyserNode; timer: number;
-  piece: Piece | null; closed: boolean; cancelled: boolean;
+  piece: Piece | null; streaming: SpeechStream | null; closed: boolean; cancelled: boolean;
   noise: number; lastVoice: number;
 };
 
@@ -103,11 +114,14 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
 }) {
   const { dashboardKey: key } = useSession();
   const dictate = useAction(api.speech.dictate);
+  const dictateLive = useAction(api.speech.dictateLive, { refresh: false });
   const checkModel = useAction(api.speech.dictationModel);
   const fetchModel = useAction(api.speech.downloadDictationModel);
   const [supported, setSupported] = useState(false);
   const [phase, setPhase] = useState<SpeechPhase>("off");
   const [writing, setWriting] = useState(0);
+  const [interim, setInterim] = useState("");
+  const [streaming, setStreaming] = useState(false);
   const [error, setError] = useState("");
   const [model, setModel] = useState<DictationModel | null>(null);
   const [failed, setFailed] = useState(0);
@@ -142,8 +156,12 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
     const piece = current.piece;
     current.piece = null;
     if (piece) finish(piece, keep && piece.speech);
+    // Its last words are on their way: written down before anything said later.
+    // Asked for the last of the sound now, while its audio thread still runs, which ends with the context.
+    const last = current.streaming?.stop();
+    if (last) enqueue(async () => { await last; if (mounted.current) { setStreaming(false); setInterim(""); } });
     for (const track of current.stream.getTracks()) { track.onended = null; track.stop(); }
-    void current.context.close().catch(() => { /* already closed */ });
+    void Promise.resolve(last).then(() => current.context.close()).catch(() => { /* already closed */ });
     if (meter?.current) {
       meter.current.style.transform = "";
       meter.current.style.removeProperty("--voice-level");
@@ -173,7 +191,7 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
     if (tag !== epoch.current) return;
     if (kept.current.length) { keep(pcm); return; }
     try {
-      const result = await dictate({ key, audio: pcm });
+      const result = await dictate({ key, audio: pcm, spoken: spoken() });
       if (!mounted.current || tag !== epoch.current) return;
       if ("missing" in result) {
         keep(pcm);
@@ -237,6 +255,31 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
     return piece;
   };
 
+  /** Words as they are said, instead of pieces. False when this browser can't capture sound that way. */
+  const stream = async (current: Session, source: AudioNode): Promise<boolean> => {
+    const tag = epoch.current;
+    const wanted = () => mounted.current && tag === epoch.current;
+    try {
+      current.streaming = await streamSpeech(current.context, source,
+        ({ audio, ...piece }) => dictateLive({ key, ...piece, audio: base64(audio), spoken: spoken() }),
+        ({ finals, draft }) => {
+          if (!wanted()) return;
+          for (const text of finals) if (text.trim()) words.current(text.trim());
+          setInterim(draft.trim());
+        },
+        (audio) => {
+          // Not said yet: what was heard is written down as one piece first, which keeps it to try again if that fails too.
+          current.streaming = null;
+          if (mounted.current) { setStreaming(false); setInterim(""); }
+          if (audio.length >= SAMPLE_RATE / 2 && wanted()) enqueue(() => send(base64(audio), tag));
+          // Still speaking: the rest is recorded in pieces.
+          if (!current.closed && wanted()) current.piece = record(current.stream);
+        });
+      setStreaming(true);
+      return true;
+    } catch { return false; }
+  };
+
   /** The next piece starts before this one stops, so no word falls between them. */
   const cut = (current: Session, keepIt: boolean) => {
     const piece = current.piece;
@@ -252,6 +295,13 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
     if (live?.pauseCapture()) {
       if (current.piece) finish(current.piece, false);
       current.piece = null;
+      return;
+    }
+    if (current.streaming) {
+      if (meter?.current && current.context.state === "running") {
+        current.analyser.getFloatTimeDomainData(wave);
+        meter.current.style.transform = `scale(${1 + Math.min(0.35, rms(wave) * 6)})`;
+      }
       return;
     }
     if (!current.piece) current.piece = record(current.stream);
@@ -292,7 +342,7 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
     polling.current = window.setTimeout(async () => {
       polling.current = 0;
       try {
-        const next = await checkModel({ key });
+        const next = await checkModel({ key, spoken: spoken() });
         if (!mounted.current) return;
         if (next.state !== "downloading" || !hidden.current) setModel(next);
         if (next.state === "downloading") watchDownload();
@@ -333,7 +383,7 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
     opening.current = request;
     setError("");
     setPhase("starting");
-    let stream: MediaStream | undefined;
+    let microphone: MediaStream | undefined;
     // Made now, in the click or key press: a page may only start audio while the person's gesture is fresh, and the
     // checks below can outlast it. Its meter is what finds the pauses.
     let context: AudioContext;
@@ -345,34 +395,46 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
       return;
     }
     let opened = false;
+    let asSaid = false;
     try {
       if (!live?.onAudio) {
         // The model first: without it there is nothing to write the words down with. Asking also loads it, so the
         // first phrase need not wait.
-        const status = await checkModel({ key, warm: true });
+        const status = await checkModel({ key, warm: true, spoken: spoken() });
         if (request.cancelled || !mounted.current) return;
         hidden.current = false;
         setModel(status);
         if (status.state === "downloading") watchDownload();
         if (status.state !== "ready") return;
+        // In a conversation the pauses are what matter, so it keeps to pieces.
+        asSaid = Boolean(status.live) && !live;
         // What failed before is written down first, so the new words land after it.
         if (kept.current.length) retry();
       }
       // As voice.tsx does (from OpenWhispr): the browser's filters blur words, and Whisper copes with a room.
       // During a conversation the device is also playing replies. Remove those from the microphone input.
-      stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: Boolean(live), noiseSuppression: Boolean(live), autoGainControl: false } });
-      if (request.cancelled || !mounted.current) { for (const track of stream.getTracks()) track.stop(); return; }
+      microphone = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: Boolean(live), noiseSuppression: Boolean(live), autoGainControl: false } });
+      if (request.cancelled || !mounted.current) { for (const track of microphone.getTracks()) track.stop(); return; }
       const analyser = context.createAnalyser();
       analyser.fftSize = 1024;
-      context.createMediaStreamSource(stream).connect(analyser);
+      const source = context.createMediaStreamSource(microphone);
+      source.connect(analyser);
       if (context.state === "suspended") await context.resume().catch(() => { /* the meter only; the recorder still records */ });
-      if (request.cancelled || !mounted.current) { for (const track of stream.getTracks()) track.stop(); return; }
-      const current: Session = { stream, context, analyser, timer: 0, piece: null, closed: false, cancelled: false, noise: FLOOR / 2, lastVoice: performance.now() };
-      current.piece = record(stream);
+      if (request.cancelled || !mounted.current) { for (const track of microphone.getTracks()) track.stop(); return; }
+      const current: Session = { stream: microphone, context, analyser, timer: 0, piece: null, streaming: null, closed: false, cancelled: false, noise: FLOOR / 2, lastVoice: performance.now() };
+      if (!asSaid || context.state !== "running" || !await stream(current, source)) current.piece = record(microphone);
+      if (request.cancelled || !mounted.current) {
+        current.closed = true;
+        void current.streaming?.stop();
+        if (mounted.current) { setStreaming(false); setInterim(""); }
+        if (current.piece) finish(current.piece, false);
+        for (const track of microphone.getTracks()) track.stop();
+        return;
+      }
       const wave = new Float32Array(analyser.fftSize);
       current.timer = window.setInterval(() => tick(current, wave), TICK_MS);
       // The microphone ending on its own (unplugged, taken by the system) ends dictation, and says so.
-      for (const track of stream.getAudioTracks()) track.onended = () => {
+      for (const track of microphone.getAudioTracks()) track.onended = () => {
         if (current.closed) return;
         if (mounted.current) setError("The microphone was disconnected. Check it, then try again.");
         close(current, true);
@@ -381,7 +443,7 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
       opened = true;
       setPhase("listening");
     } catch (cause) {
-      if (stream) for (const track of stream.getTracks()) track.stop();
+      if (microphone) for (const track of microphone.getTracks()) track.stop();
       if (mounted.current && !request.cancelled) setError(cause instanceof DOMException ? cannotHear(cause) : `Couldn't start dictation: ${errorText(cause)}`);
     } finally {
       if (!opened) void context.close().catch(() => { /* never started */ });
@@ -403,13 +465,14 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
   const abandon = (forget = false) => {
     stop();
     epoch.current++;
+    setInterim("");
     if (forget) discard();
   };
 
   /** Ask for the speech model; dictation can start once it is in. */
   const download = async () => {
     try {
-      const next = await fetchModel({ key });
+      const next = await fetchModel({ key, spoken: spoken() });
       if (!mounted.current) return;
       hidden.current = false;
       setModel(next);
@@ -440,9 +503,16 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
     setError("");
   };
 
+  /** Stop, and wait for the last words. False when some could not be written down. */
+  const settled = async () => {
+    stop();
+    while (pending.current) await queue.current;
+    return !kept.current.length;
+  };
+
   /** Read at the moment of asking, not from the last render: a voice session steers between frames. */
   // A meter that never started counts every piece as speech, so it cannot tell.
   const talking = () => session.current?.context.state === "running" && Boolean(session.current.piece?.speech);
   const transcribing = () => pending.current > 0;
-  return { supported, phase, interim: "", writing: writing > 0, talking, transcribing, error, model, failed, start, stop, abandon, download, retry, discard, clearModel: () => { hidden.current = true; setModel(null); }, clearError: () => setError("") };
+  return { supported, phase, interim, streaming, settled, writing: writing > 0, talking, transcribing, error, model, failed, start, stop, abandon, download, retry, discard, clearModel: () => { hidden.current = true; setModel(null); }, clearError: () => setError("") };
 }
