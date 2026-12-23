@@ -1,6 +1,10 @@
 import { ACCESSES } from "../../convex/lib/commands";
+import { compareVersions } from "../../convex/lib/engines";
 import type { EngineModel, LoginFlow } from "../engine";
 import { CliAcpEngine, type Account, type Cli } from "./cli-acp";
+
+/** The first fx whose ACP server takes `/compact`. */
+const COMPACTS_FROM = "0.0.19";
 
 /**
  * fx, Vercel's coding agent CLI, over ACP (`fx acp`), as T3 Code drives it
@@ -16,6 +20,8 @@ import { CliAcpEngine, type Account, type Cli } from "./cli-acp";
  *   - `_meta.fx.profileMcpServers` keeps the MCP servers of the owner's fx
  *     profile alongside Perry's; a prompt sent mid-reply with
  *     `_meta.fx.steer` joins the running one (fx 0.0.18 and later).
+ *   - `/compact` as a prompt of its own compacts the session (fx 0.0.19 and
+ *     later; an older one would answer it as a message, so it is not offered).
  *   - It signs in with a Vercel account, ChatGPT or Grok (`fx login <way>`).
  *   - Installed with fx's own installer into Perry's folder (FX_INSTALL_DIR),
  *     on macOS and Linux; `fx upgrade` updates it.
@@ -30,7 +36,7 @@ export class FxEngine extends CliAcpEngine {
       capabilities: {
         steer: "concurrent-prompt", compaction: { type: "none" }, approvals: true,
         sandbox: { win32: ACCESSES, darwin: ACCESSES, linux: ACCESSES },
-        images: false, modelSwitchInSession: true, usage: "partial", quickTurns: false,
+        images: true, modelSwitchInSession: true, usage: "partial", quickTurns: false,
       },
       authMethods: [],
       modes: { supervised: ["ask"], auto: ["auto", "code", "ask"], full: ["full-access"] },
@@ -42,6 +48,13 @@ export class FxEngine extends CliAcpEngine {
       efforts: { levels: ["auto", "low", "medium", "high", "xhigh", "max"], default: "medium" },
       methods: [{ id: "vercel", label: "Sign in with Vercel" }, { id: "codex", label: "Sign in with ChatGPT" }, { id: "grok", label: "Sign in with Grok" }],
     }, warn);
+  }
+
+  /** What this fx can do goes by its version, looked for again after an update. */
+  protected async find() {
+    const found = await super.find();
+    this.capabilities.compaction = found && compareVersions(found.version, COMPACTS_FROM) >= 0 ? { type: "slash-command", command: "/compact" } : { type: "none" };
+    return found;
   }
 
   protected async account(cli: Cli): Promise<Account> {
