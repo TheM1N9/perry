@@ -309,7 +309,8 @@ try {
       await page.getByLabel("Dashboard key", { exact: true }).fill(KEY);
       await page.getByRole("button", { name: "Continue", exact: true }).click();
       await noteLink().waitFor();
-      assert.ok(count("dashboard:getStatus") > beforeUnlock);
+      // The page and the sidebar each ask for their own: the note can be up before the status is asked for.
+      await app.until(() => count("dashboard:getStatus") > beforeUnlock, "status read after unlocking", 15);
       // The key is handed to the server, never kept by the page (issue #404).
       assert.equal(await page.evaluate(() => localStorage.getItem("perry.dashboard.key")), null);
       assert.equal(await page.evaluate(() => fetch("/api/session").then(r => r.json()).then(b => b.unlocked)), true);
