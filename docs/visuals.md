@@ -24,5 +24,5 @@ so one scrolled more than a screen away is let go, keeping its height and values
 **Limits.** Values set in a visual last while the chat is open, not across a reload. The phone's picture can't be
 adjusted, and a block over about 9,000 characters is only named there. An ordinary block that can't be drawn shows as code.
 
-**Interactive answers** (`docs/interactive-answers.md`) remain for questions to the owner and for custom code. New
-calculators, tables and charts are visuals; ones made before still open and can be revised.
+Use [interactive answers](interactive-answers.md) for questions and for calculators, tables and charts that need
+saved inputs or server-verified source receipts. Reserve custom code for explainers that neither format supports.

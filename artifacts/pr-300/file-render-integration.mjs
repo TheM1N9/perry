@@ -11,6 +11,7 @@ const repo=resolve(import.meta.dirname,"../..");
 registerHooks({
   resolve(specifier, context, next) {
     if (specifier === "next/link") specifier="next/link.js";
+    if (specifier === "next/error") return {url:"fixture:next-error",shortCircuit:true};
     if (specifier === "@/lib/highlighter") return {url:"fixture:highlighter",shortCircuit:true};
     if (specifier.startsWith("@/")) specifier=pathToFileURL(resolve(repo,specifier.slice(2))).href;
     try {return next(specifier,context);} catch(error) {
@@ -20,6 +21,8 @@ registerHooks({
     }
   },
   load(url,context,next) {
+    // Next exposes catchError through a CommonJS getter that Node cannot detect as a named export.
+    if(url === "fixture:next-error") return {format:"module",shortCircuit:true,source:`import error from ${JSON.stringify(import.meta.resolve("next/error.js"))}; export const catchError = error.catchError;`};
     if(url === "fixture:highlighter") return {format:"module",shortCircuit:true,source:"export async function loadHighlighter(){return null;} export function readyHighlighter(){return null;}"};
     if(url.startsWith(pathToFileURL(repo).href) && !url.includes("node_modules") && [".ts",".tsx"].includes(extname(fileURLToPath(url)))) {
       return {format:"module",shortCircuit:true,source:ts.transpileModule(fs.readFileSync(new URL(url),"utf8"),{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText};

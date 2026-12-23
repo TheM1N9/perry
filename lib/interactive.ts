@@ -35,10 +35,6 @@ export const definitionSchema = z.object({
     z.object({ kind: z.literal("sandbox"), html: z.string().max(30_000), css: z.string().max(15_000).describe("Use host theme variables such as --foreground, --muted-foreground, --primary, --card and --border; keep the outer background transparent. Content height is automatic."), js: z.string().max(30_000).describe("Optional synchronous render(inputs) returning HTML or SVG. Runs in a worker with no DOM or network; declare interactive values in inputs. No document/window/event handlers.") }).strict(),
   ]),
 }).strict();
-/** What Perry makes now. A calculator, table or chart is a visual in the reply instead (lib/visual.ts); ones made before still open and are revised as they are. */
-export const newDefinitionSchema = definitionSchema.extend({
-  view: z.discriminatedUnion("kind", [definitionSchema.shape.view.options[0], definitionSchema.shape.view.options[3]]),
-});
 export type Definition = z.infer<typeof definitionSchema>;
 export type Values = z.infer<typeof valuesSchema>;
 export type Input = Definition["inputs"][number];

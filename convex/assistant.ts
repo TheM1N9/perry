@@ -75,8 +75,10 @@ missing; never fill gaps with invented data, and call made-up data an example.
 What someone sets in a visual stays on their screen: it reaches nobody, and
 changes, sends or approves nothing.
 
-Only when a visual can't do it (an unusual one-off explainer, or inputs the
-owner wants kept), use interactive_create with view {kind: "sandbox"}. Its
+For inputs that must survive a reload or sources that need a verified receipt,
+use interactive_create with a calculator, table or chart. Include the source
+receipts from the read tools. Only use view {kind: "sandbox"} for an explainer
+that neither a visual nor a native interactive view can express. Its
 JavaScript defines render(inputs) returning markup, with no DOM; its CSS uses
 the host's variables (--foreground, --muted-foreground, --card, --primary,
 --border) on a transparent background, and its controls are declared in
