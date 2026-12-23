@@ -22,7 +22,7 @@ export function updateFailure(output: string, platform: NodeJS.Platform = proces
   const notPermitted = /\bEPERM\b|operation not permitted/i.test(output);
   if (platform === "win32" && notPermitted) return { kind: "busy" };
   if (/\bEACCES\b|permission denied|access is denied/i.test(output)) return { kind: "permission", canElevate: true };
-  if (/\bENOTFOUND\b|\bEAI_AGAIN\b|\bETIMEDOUT\b|\bECONNREFUSED\b|\bECONNRESET\b|\bENETUNREACH\b|getaddrinfo|could not resolve (?:host|proxy)|connection timed out|failed to connect to|network is unreachable/i.test(output)) return { kind: "offline" };
+  if (/\bENOTFOUND\b|\bEAI_AGAIN\b|\bETIMEDOUT\b|\bECONNREFUSED\b|\bECONNRESET\b|\bENETUNREACH\b|\bConnectionRefused\b|getaddrinfo|could not resolve (?:host|proxy)|connection timed out|failed to connect to|network is unreachable/i.test(output)) return { kind: "offline" };
   if (notPermitted) return { kind: "permission", canElevate: false };
   const missing = MISSING.exec(output);
   if (missing) return { kind: "missing", program: (missing[1] ?? missing[2] ?? missing[3]).toLowerCase() };

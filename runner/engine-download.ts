@@ -139,10 +139,10 @@ try {
   sweep(`${dist}.old`);
   console.log(`Installed ${id} ${agent!.version ?? ""}`.trim());
 } catch (error) {
-  // Node's fetch reports "fetch failed" and puts the network code on its cause.
-  const code = error instanceof Error ? (error.cause as NodeJS.ErrnoException | undefined)?.code : undefined;
+  // Node's fetch sets the network code on the cause, Bun's on the error itself.
+  const code = error instanceof Error ? (error.cause as NodeJS.ErrnoException | undefined)?.code ?? (error as NodeJS.ErrnoException).code : undefined;
   const message = error instanceof Error ? error.message : String(error);
-  console.error(code ? `${message} (${code})` : message);
+  console.error(code && !message.includes(code) ? `${message} (${code})` : message);
   process.exitCode = 1;
 } finally {
   sweep(download);
