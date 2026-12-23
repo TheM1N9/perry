@@ -18,6 +18,10 @@ export async function GET(request: NextRequest) {
   const width = Math.round(Number(params.get("width")));
   if (!encoded || encoded.length > MAX_VISUAL_CHARS || !(width >= 240 && width <= 1000)) return new Response("Bad request", { status: 400 });
   const release = await requestSlotInLine("visual", request.signal);
+  if (request.signal.aborted) {
+    release?.();
+    return new Response(null, { status: 499 });
+  }
   if (!release) return busyResponse("visual");
   try {
     const picture = await drawVisual(Buffer.from(encoded, "base64url").toString("utf8"), { width, dark: params.get("dark") === "1" });
