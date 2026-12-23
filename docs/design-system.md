@@ -12,6 +12,7 @@ Use the existing Tailwind utilities and components. Do not add a second styling 
 
 - Keep Access in the composer; place model and thinking controls under Reply options. Explain immediate versus next-reply effects where each is chosen.
 - Keep the new-chat surface focused on the task: center the greeting and headline, then the composer, then the centered starter prompts. Leave optional personalization, desktop, voice and calendar setup in their existing welcome/settings screens.
+- Keep the top of every page for the page. Trouble goes in one line under the message box (the page's foot elsewhere), only the most blocking, with its one fix. News goes to the Board's Updates, with one line under the new chat's greeting. A decision goes to Needs you and its own chat.
 - Use Needs you for pending decisions, Tasks for executing work and Plan for a task's steps. Keep existing URL values stable.
 - Use Allow once for one request, Always allow this rule for persistent permission and Apply change for a reviewed Brain proposal. Keep the request visible until acknowledgement.
 - Blocking waits and failures need a complete reason and recovery action. Ordinary progress can stay quiet.

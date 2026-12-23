@@ -35,6 +35,12 @@ const scopeOfLine = (line: Pick<Line, "projectId" | "conversationId">) => `${lin
 const scopeOfPage = (page: Doc<"notes">) => `${linesProject(page) ?? ""}|${page.conversationId ?? ""}`;
 /** Pages whose lines are a day's or a few words Perry rewrites whole: never where lines are moved to, or merged. */
 const FIXED = (page: Doc<"notes">) => page.kind === "about" || page.kind === "journal" || page.kind === "journey" || Boolean(page.lately) || Boolean(page.rollup) || Boolean(page.mergedInto);
+/**
+ * Two journal pages for one day (issue #476: a day's page made twice) are one day: the one merged keeps nothing and
+ * passes on to the other (pages.findPage), as a person's page merged does. Weekly rollups and other days stay apart.
+ */
+const sameDay = (page: Doc<"notes">, target: Doc<"notes">) => page.kind === "journal" && target.kind === "journal" && page._id !== target._id
+  && Boolean(page.day) && page.day === target.day && !page.rollup && !target.rollup && !page.lately && !target.lately && !page.mergedInto && !target.mergedInto;
 
 /**
  * Lines moved to another page as the rows they are: each taken out of its
@@ -79,6 +85,7 @@ async function checkRearrange(ctx: MutationCtx, input: { kind: Kind; targetPageI
   const target = input.targetPageId ? await ctx.db.get(input.targetPageId) : null;
   if (!target) return { error: "Name the page the lines go to (to)." };
   if (target._id === page._id) return { error: "That is the page they are on." };
+  if (input.kind === "mergePages" && sameDay(page, target)) return scopeOfPage(page) === scopeOfPage(target) ? { target } : { error: "Those pages are read in different chats: they cannot be merged." };
   if (FIXED(target)) return { error: `Lines are not moved into "${target.title}".` };
   if (input.kind === "mergePages") {
     if (FIXED(page) || page.kind === "remember" || page.kind === "chat") return { error: `"${page.title}" cannot be merged into another page.` };
@@ -288,7 +295,7 @@ async function rearrange(ctx: MutationCtx, proposal: Proposal, lines: Line[], no
   const page = await ctx.db.get(proposal.pageId);
   const target = proposal.targetPageId ? await ctx.db.get(proposal.targetPageId) : null;
   const stale = async () => { await ctx.db.patch(proposal._id, { status: "stale", decidedAt: now }); };
-  if (!page || ((proposal.kind === "move" || proposal.kind === "mergePages") && (!target || FIXED(target)))) return await stale();
+  if (!page || ((proposal.kind === "move" || proposal.kind === "mergePages") && (!target || FIXED(target) && !(proposal.kind === "mergePages" && sameDay(page, target))))) return await stale();
   if (proposal.kind === "move") {
     const moved = await moveRows(ctx, lines, target!, () => proposal.targetSection);
     await ctx.db.patch(proposal._id, { status: "applied", decidedAt: now, appliedAt: now, moved });

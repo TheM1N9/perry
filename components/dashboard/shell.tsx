@@ -13,8 +13,7 @@ import { AppSidebar } from "./app-sidebar";
 import { ChatsAnnouncer } from "./chat-announcer";
 import { CommandPalette, PaletteContext } from "./command-palette";
 import { OfflineNotice } from "./offline-notice";
-import { Notices } from "./notices";
-import { WhileAway } from "./while-away";
+import { AwayProvider } from "./while-away";
 import { noteVisit } from "./recent";
 import { releaseScreen, startNavigation } from "./warm";
 import { navigationKey } from "./shortcuts-nav";
@@ -275,6 +274,7 @@ function Unlocked({ children }: { children: ReactNode }) {
 
   return (
     <PaletteContext.Provider value={palette}>
+      <AwayProvider>
       {/* Opened on the Board, the sidebar starts as its rail, rather than folding as the page appears (app-sidebar.tsx). */}
       <SidebarProvider defaultOpen={!pathname.startsWith("/board")}>
         <a href="#content" className="sr-only z-50 rounded-md bg-background px-3 py-2 text-sm focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:ring-2 focus:ring-ring">
@@ -283,14 +283,14 @@ function Unlocked({ children }: { children: ReactNode }) {
         <NavigationReads />
         <AppSidebar />
         <SidebarInset className="min-w-0">
-          <OfflineNotice banner={!pathname.startsWith("/chat")} />
-          <WhileAway className="mx-auto mt-3 w-[calc(100%-2rem)] max-w-3xl shrink-0" />
-          {pathname !== "/" && <Notices className="mx-auto mt-3 grid w-[calc(100%-2rem)] max-w-3xl shrink-0 gap-2" />}
+          {/* The top of a page is the page's own: news is on the Board (news.tsx), trouble at the foot. */}
           <PageErrorBoundary onLock={lock}>{children}</PageErrorBoundary>
+          <OfflineNotice banner={!pathname.startsWith("/chat")} />
         </SidebarInset>
         <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
         <ChatsAnnouncer openId={pathname.match(/^\/chat\/([^/]+)/)?.[1] ?? null} quiet={pathname.startsWith("/board")} />
       </SidebarProvider>
+      </AwayProvider>
     </PaletteContext.Provider>
   );
 }

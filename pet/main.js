@@ -42,6 +42,7 @@ import { watchPower } from "./power.js";
 import { diagnostics } from "./diagnostics.js";
 import { listener, settingsPage } from "./listen.js";
 import { noticeCalls } from "./notice-calls.js";
+import { macHelper } from "./computer/helper.js";
 import { meetingNotice } from "./meeting-notice.js";
 import { trayImage } from "./tray-icon.js";
 import { createDesktop } from "./desktop/index.js";
@@ -1421,7 +1422,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       callNow = call.active === true;
       duties?.calling();
       sendToPet("pet:call-active", call.active);
-    });
+    }, undefined, { helper: () => macHelper(HOME, AbortSignal.timeout(60_000)) });
     const fromPet = event => ownPage(event) && event.senderFrame === event.sender.mainFrame
       && event.senderFrame.url.split(/[?#]/, 1)[0] === new URL("/pet", BASE).href;
     const cancelDesktop = (event, id) => { if (fromPet(event)) desktopActions.stop(id); };

@@ -57,6 +57,8 @@ export const WORKER_REMOTE_STALE_MS = 30 * 60_000;
  * task's handoff, so 15 min is past every delay seen.
  */
 export const WORKER_ESCALATE_MS = 15 * 60_000;
+/** What a supervisor writes on its stdout once it has started its worker (scripts/worker-supervisor.ts), the one line `perry worker run` waits for. */
+export const SUPERVISOR_STARTED = "perry-worker-started";
 /** Where `perry worker run` keeps a worker's output and exit record: under Perry's home, never a path a client names. */
 export const workerDir = (home: string, eventId: string) => join(home, "workers", eventId.replace(/[^A-Za-z0-9_-]/g, "_"));
 

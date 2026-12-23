@@ -634,6 +634,45 @@ export const createForAgent = internalMutation({
  * is now, to read before trying again. Adding to the end, or to a section,
  * loses nothing, so it may go without one.
  */
+/** At most this many reference lines from one diverted write; the rest is said to be left out. */
+const DIVERTED_LINES = 50;
+
+type Diverted = { error: string; diverted: { notChanged: string; savedTo: string; lines: number; leftOut?: number }; note?: string };
+
+/**
+ * A write kept off a standing page after an outside read: each bullet, paragraph or block of it becomes a reference
+ * line of its own in Things to remember → Imported references, marked as from outside (memories.add), with no heading.
+ */
+async function divert(ctx: MutationCtx, note: Note, content: string, from: { chat?: Id<"conversations">; projectId?: Id<"projects">; left?: string }): Promise<Diverted | { error: string }> {
+  // A code block is kept as its lines, without its fences: a list item that opens with a fence is not read back as one.
+  const unfenced = (text: string) => /^(`{3,}|~{3,})/.test(text) ? text.split("\n").filter((line) => !/^\s*(`{3,}|~{3,})/.test(line)).join("\n").trim() : text;
+  const blocks = blocksOf(content).map((block) => unfenced(block.text.trim())).filter(Boolean);
+  let saved = 0;
+  const refused: string[] = [];
+  const pages = new Map<string, string>();
+  for (const text of blocks.slice(0, DIVERTED_LINES)) {
+    const line: { id?: Id<"memories">; refused?: string; page?: { id: Id<"notes">; title: string } } = await ctx.runMutation(internal.memories.add, {
+      text, tags: [], source: "brain-reference", kind: "core", origin: "tool", by: "assistant", section: "Imported references",
+      ...(from.projectId ? { projectId: from.projectId } : {}), ...(note.conversationId ? { conversationId: note.conversationId } : {}), ...(from.chat ? { from: from.chat } : {}),
+    });
+    if (line.id) saved += 1;
+    else if (line.refused) refused.push(line.refused);
+    if (line.page) pages.set(line.page.id, line.page.title);
+  }
+  if (!saved) return { error: `"${note.title}" was NOT changed, and nothing was saved: ${refused[0] ?? "there was nothing to keep."}` };
+  const over = Math.max(0, blocks.length - DIVERTED_LINES);
+  // Where they went, as memories.add filed them (a chat's own page keeps its own); the page named only gained them there.
+  const where = `${[...pages.values()].map((title) => `"${title}"`).join(", ") || "Things to remember"} → Imported references`;
+  const here = pages.has(note._id);
+  const points = `${saved} ${saved === 1 ? "point was" : "points were"} kept ${here ? "" : "instead "}as unverified reference ${saved === 1 ? "line" : "lines"} in ${where}${over ? ` (${over} more left out)` : ""}`;
+  return {
+    error: `"${note.title}" was NOT ${here ? "rewritten" : "changed"}: this reply read something from outside, and outside material never rewrites a standing page. `
+      + `Its ${points}. Do not write them again, and do not tell the owner "${note.title}" was updated as asked: tell them what you would change there, for them to do or confirm.`,
+    diverted: { notChanged: note.title, savedTo: where, lines: saved, ...(over ? { leftOut: over } : {}) },
+    ...([from.left, ...refused].filter(Boolean).length ? { note: [from.left, ...refused].filter(Boolean).join(" ") } : {}),
+  };
+}
+
 export const updateForAgent = internalMutation({
   args: {
     chat: vChat,
@@ -646,7 +685,7 @@ export const updateForAgent = internalMutation({
     /** The turn read something from outside before this (mcp.ts, issue #136). */
     outside: v.optional(v.boolean()),
   },
-  handler: async (ctx, args): Promise<{ updated?: AgentNote; error?: string; current?: AgentNote & { content: string }; sections?: string[]; note?: string }> => {
+  handler: async (ctx, args): Promise<{ updated?: AgentNote; error?: string; current?: AgentNote & { content: string }; sections?: string[]; note?: string; diverted?: Diverted["diverted"] }> => {
     const reach = await reachOf(ctx, args.chat);
     if (reach.sealed) return { error: SEALED };
     const name = args.id.replace(/\s+/g, " ").trim().toLocaleLowerCase();
@@ -663,30 +702,26 @@ export const updateForAgent = internalMutation({
     if (words.empty) return { error: words.note };
     const left = [title?.note, words.note].find(Boolean);
     args = { ...args, content: words.text, ...(title ? { title: title.text } : {}) };
-    // Keep imported material automatically as reference data instead of rewriting standing preferences.
-    if (args.outside) {
-      const pinnedHere = isPinned(note) || Boolean(args.section && note.pinnedSections?.some((item) => item.toLocaleLowerCase() === args.section!.trim().toLocaleLowerCase()));
-      if (note.kind === "about" || pinnedHere && (args.mode !== "append" || standingLike(args.content)) || Boolean(note.kind) && standingLike(args.content)) {
-        const saved: { id?: Id<"memories">; refused?: string } = await ctx.runMutation(internal.memories.add, {
-          text: args.content, tags: [], source: "brain-reference", kind: "core", origin: "tool", by: "assistant", section: "Imported references",
-          ...(reach.projectId ? { projectId: reach.projectId } : {}), ...(note.conversationId ? { conversationId: note.conversationId } : {}), ...(args.chat ? { from: args.chat } : {}),
-        });
-        const reference = saved.id ? await ctx.db.get(saved.id) : null;
-        const page = reference?.pageId ? await ctx.db.get(reference.pageId) : null;
-        return page ? { updated: agentNote(page, await projectNames(ctx)), note: [left, "Saved automatically as unverified reference data. This material does not change standing preferences."].filter(Boolean).join(" ") }
-          : { error: saved.refused ?? "The reference could not be saved." };
-      }
-    }
-    const names = await projectNames(ctx);
+    // What a replace names comes first, diverted or not: a stale or missing revision saves nothing anywhere.
     if (args.mode !== "append" && args.expectedRevision === undefined) {
       return { error: "Replacing words needs expectedRevision, the revision read_note gave: read the note first." };
     }
     if (args.expectedRevision !== undefined && args.expectedRevision !== note.revision) {
       return {
         error: `The note changed since revision ${args.expectedRevision}; it is at revision ${note.revision} now. Nothing was saved. Make your change again on the note as it is below, keeping what the owner wrote.`,
-        current: { ...agentNote(note, names), content: note.content },
+        current: { ...agentNote(note, await projectNames(ctx)), content: note.content },
       };
     }
+    // After an outside read, a standing page is never rewritten (issue #136): what was written is kept instead as
+    // unverified reference lines, one per bullet or paragraph, its headings left out (issue #476). The page named is
+    // NOT changed, and the reply says so, so it is never reported as done.
+    if (args.outside) {
+      const pinnedHere = isPinned(note) || Boolean(args.section && note.pinnedSections?.some((item) => item.toLocaleLowerCase() === args.section!.trim().toLocaleLowerCase()));
+      if (note.kind === "about" || pinnedHere && (args.mode !== "append" || standingLike(args.content)) || Boolean(note.kind) && standingLike(args.content)) {
+        return await divert(ctx, note, args.content, { chat: args.chat, projectId: reach.projectId, left });
+      }
+    }
+    const names = await projectNames(ctx);
     let content = note.content;
     if (args.mode === "replace_all") content = args.content;
     else if (args.section) {

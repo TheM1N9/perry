@@ -24,12 +24,17 @@ const withPet = args.includes("--pet");
 const IDLE_S = flag("--idle-s", 60);
 const SETTLE_S = flag("--settle-s", 150);
 const WATCH_S = flag("--watch-s", 0);
+// --cpu-prof <dir>: next-server (and any Node process it or the runner starts) writes a V8 CPU profile there when it
+// stops; the window's start and end are in the result, to cut the profile to it.
+const profileArg = args.includes("--cpu-prof") ? args[args.indexOf("--cpu-prof") + 1] : undefined;
+if (args.includes("--cpu-prof") && (!profileArg || profileArg.startsWith("--"))) throw new Error("--cpu-prof needs a directory");
+const profileDir = profileArg ? resolve(profileArg) : null;
 mkdirSync(outDir, { recursive: true });
 
 const app = await perry({
   name: "idle-energy", outDir: join(outDir, `${label}-harness`), engine: "codex",
   runnerEnv: (home) => ({ CODEX_HOME: join(home, "empty-codex"), CLAUDE_CONFIG_DIR: join(home, "empty-claude") }),
-  env: { PERRY_WAKE_DISABLED: "1", TELEGRAM_BOT_TOKEN: "", COMPOSIO_API_KEY: "", OPENAI_API_KEY: "", ANTHROPIC_API_KEY: "", GEMINI_API_KEY: "", GOOGLE_API_KEY: "", GROQ_API_KEY: "" },
+  env: { ...(profileDir ? { NODE_OPTIONS: `--cpu-prof --cpu-prof-dir=${JSON.stringify(profileDir)}` } : {}), PERRY_WAKE_DISABLED: "1", TELEGRAM_BOT_TOKEN: "", COMPOSIO_API_KEY: "", OPENAI_API_KEY: "", ANTHROPIC_API_KEY: "", GEMINI_API_KEY: "", GOOGLE_API_KEY: "", GROQ_API_KEY: "" },
 });
 const { BASE, KEY, home, call, until } = app;
 
@@ -252,7 +257,7 @@ const byTable: Record<string, number> = {};
 for (const event of windowEvents) for (const name of event.tables) byTable[name] = (byTable[name] ?? 0) + 1;
 const result = {
   label, ranAt: new Date().toISOString(), commit: spawnSync("git", ["rev-parse", "--short", "HEAD"], { encoding: "utf8", cwd: REPO }).stdout.trim(),
-  settleS: SETTLE_S, idleS: round(seconds, 0), pet: withPet,
+  settleS: SETTLE_S, idleS: round(seconds, 0), pet: withPet, window: { from: windowStart, to: windowStart + Math.round(seconds * 1000) },
   loadAverage: { start: loadAtStart, end: loadAtEnd },
   cpuByGroup, processes, endedDuringWindow: gone,
   totals: { cpuPct: round(Object.values(cpuByGroup).reduce((sum, group) => sum + group.meanPct, 0), 2), footprintMb: round(processes.reduce((s, p) => s + (p.footprintMb ?? 0), 0)) },

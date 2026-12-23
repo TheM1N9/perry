@@ -1,0 +1,78 @@
+{
+  "ranAt": "2026-12-22T12:09:59.937Z",
+  "checks": {
+    "contactTask_waiting: its report went to the main chat, failed three tries and is in Needs you": true,
+    "contactTask_waitingText: Needs you does not say the contact's chat was deleted": true,
+    "noSupervisor_cli: perry worker run says the worker did not start": true,
+    "noSupervisor_reported: its chat is told at once the worker failed, and the worker is not left running": true,
+    "contactTask_answered: answered in the main chat, where a contact's task reports, it leaves Needs you": true,
+    "deletedQueued_delivered: deleting the busy parent sends the waiting report to the main chat": true,
+    "deletedQueued_needsYou: and Needs you says its chat was deleted": true
+  },
+  "notes": {
+    "contactTask_waiting": {
+      "state": "waiting",
+      "tries": 3,
+      "toMainChat": true,
+      "inbox": "Its report could not reach the chat that queued it after three tries. Perry tries again when that chat is next used, or when Perry restarts."
+    },
+    "noSupervisor": {
+      "exit": 1,
+      "cliMs": 120,
+      "said": [
+        "Worker not started: Could not start the supervisor; its chat was told the worker failed. Use perry worker run --name <worker> --result <file> [--chat <id>] [--ask <text>] [--engine <name>] -- <command…>",
+        "  or perry worker run --completion <from register_worker> -- <command…>"
+      ],
+      "worker": {
+        "state": "failed"
+      },
+      "event": {
+        "outcome": "failed",
+        "state": "queued",
+        "chat": true,
+        "receivedBeforeCliExitMs": 5
+      }
+    },
+    "contactTask_answered": {
+      "state": "answered",
+      "escalated": false
+    },
+    "deletedQueued_before": {
+      "state": "queued",
+      "turnStatus": "(a steer)",
+      "inChat": true
+    },
+    "deletedQueued_after": {
+      "state": "queued",
+      "toMainChat": true,
+      "mainTurn": {
+        "hidden": true,
+        "mentions": true
+      },
+      "inbox": "Its chat was deleted, so the report went to your main chat."
+    },
+    "stoppedProcesses": 4,
+    "runnerLog": [
+      "\u001b[2mSkills updated: scroll, workers\u001b[0m",
+      "\u001b[1mAssistant runner\u001b[0m",
+      "\u001b[2m  machine    THIS-PC (darwin)\u001b[0m",
+      "\u001b[2m  directory  /Users/owner/.t3/worktrees/perry/t3-3785cd1c-d5a15ab3d93d4f64\u001b[0m",
+      "\u001b[2m  access     set per chat: Ask, Auto or Full access, from the chat or Settings\u001b[0m",
+      "\u001b[2m  connection outbound only, nothing is listening here\u001b[0m",
+      "\u001b[2m",
+      "  `pnpm run service stop` takes Assistant's hands away.",
+      "\u001b[0m",
+      "\u001b[32m  connected.",
+      "\u001b[0m",
+      "\u001b[2m  saved turn 28f1rhksqj1jvdgttzrt7r8zq7\u001b[0m",
+      "\u001b[33m  stopping the Grok Build turn, as asked\u001b[0m",
+      "\u001b[33m  Grok Build did not stop; ending it. The chat's session resumes with the next message.\u001b[0m",
+      "\u001b[2m  saved turn wzqrbzb27vskz63dy5wk10c9e7\u001b[0m",
+      "\u001b[2m",
+      "  runner stopped. Assistant has no hands here now.",
+      "\u001b[0m"
+    ],
+    "tempHomeRemoved": true
+  },
+  "passed": true
+}

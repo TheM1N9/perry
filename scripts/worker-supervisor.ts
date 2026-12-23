@@ -6,7 +6,7 @@
  * Kept to Node built-ins, with no Perry module loaded: one of these lives as long as its worker.
  */
 import { spawn } from "node:child_process";
-import { closeSync, fstatSync, mkdirSync, openSync, readSync, renameSync, writeFileSync } from "node:fs";
+import { closeSync, fstatSync, mkdirSync, openSync, readSync, renameSync, writeFileSync, writeSync } from "node:fs";
 import { hostname } from "node:os";
 import { basename, join } from "node:path";
 
@@ -35,6 +35,9 @@ const child = spawn(windows ? process.env.COMSPEC || "cmd.exe" : config.command[
     cwd: config.cwd, env: process.env, stdio: ["ignore", log, log], detached: !windows, windowsHide: true, windowsVerbatimArguments: windows,
   });
 closeSync(log);
+// Started: the one line `perry worker run` waits for (SUPERVISOR_STARTED; this file loads no Perry module). Nothing is
+// written to stdout after it, so a pipe closed since is never written to.
+try { writeSync(1, "perry-worker-started\n"); } catch { /* started some other way, with no one waiting */ }
 
 let stopping = false;
 let finished = false;

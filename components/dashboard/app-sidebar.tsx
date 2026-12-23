@@ -40,6 +40,7 @@ import { ChannelIcon, PerryMark } from "./common";
 import { HistoryButtons } from "./history-buttons";
 import { StatusIndicator, statusLabel } from "./status-indicator";
 import { useNeedsYouCount } from "./needs-you-count";
+import { useNews } from "./news";
 import { UpdateControl } from "./updates";
 import { PauseMenuItem, PauseNotice, usePause } from "./pause";
 import { PerryHead } from "./perry-image";
@@ -63,7 +64,8 @@ export function AppSidebar() {
   // At / the app is still choosing a destination. Leave room on the connection for that
   // page before asking for badge counts, pet state and update notices.
   const opening = pathname === "/";
-  const count = useNeedsYouCount(!opening);
+  // With the news only the owner can settle, which the Board's Updates hold. The pet counts notices itself (pet.tsx).
+  const count = useNeedsYouCount(!opening) + useNews(!opening).needsYou;
   const peek = useBoardRail(pathname.startsWith("/board"));
 
   // On a phone the sidebar is a sheet; going somewhere closes it.
