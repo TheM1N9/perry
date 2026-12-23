@@ -70,6 +70,7 @@
     "react-markdown": "^10.1.0",
     "remark-breaks": "^4.0.0",
     "remark-gfm": "^4.0.1",
+    "sayshape": "1.2.0",
     "shiki": "^4.6.1",
     "sonner": "^2.0.8",
     "turndown": "^7.2.5",

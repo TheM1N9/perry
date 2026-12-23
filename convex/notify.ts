@@ -11,6 +11,7 @@ import { questionWaiting } from "./questions";
 import { inCall, runningPets } from "./todos";
 import { isQuiet, collapseOf, NOTICE, noticeLive, noticeSaid, PUSH, noticeOn, NOTICE_TITLE, topicName, URGENT, vNoticeActions, vNoticeClass, vRecap, type NoticeClass } from "./lib/notices";
 import { hide, savedValues } from "./vault";
+import { withoutVisuals } from "../lib/visual";
 import type { PushMessage } from "../server/push";
 import { loadConversation } from "./brain";
 import { targetOf, type Target } from "./channels";
@@ -699,7 +700,7 @@ type PushItem = {
 
 /** The start of something, on one line, without saved secrets. */
 function preview(text: string, secrets: string[]): string {
-  const line = hide(text, secrets).replace(/<!--[\s\S]*?-->/g, " ").replace(/```[^\n]*|[*_`#>]+/g, " ").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\s+/g, " ").trim();
+  const line = withoutVisuals(hide(text, secrets)).replace(/<!--[\s\S]*?-->/g, " ").replace(/```[^\n]*|[*_`#>]+/g, " ").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\s+/g, " ").trim();
   return line.length > PREVIEW_CHARS ? `${line.slice(0, PREVIEW_CHARS - 1).trimEnd()}…` : line;
 }
 

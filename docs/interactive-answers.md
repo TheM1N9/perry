@@ -1,5 +1,8 @@
 # Interactive answers (issue #282)
 
+New calculators, tables and charts are visuals in the reply (`docs/visuals.md`). `interactive_create` makes questions and
+sandboxed tools; the native views below remain for answers made before.
+
 Merge-regression inventory before fixture migration: every claimed turn must use its own fresh MCP grant and stopped/finished grants must stay refused; synthetic connector discovery must provide the native selected account metadata; operation approval, concurrent retries and lost acknowledgments must still send at most once. Keep the existing real browser draft, Stop/resume, exact interactive-question, sandbox and persistence invariants. Use only the isolated fake provider and normal home/browser teardown.
 
 ## Decision

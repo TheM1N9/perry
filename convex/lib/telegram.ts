@@ -7,6 +7,7 @@ import { setTimeout as waitForRetry } from "node:timers/promises";
  */
 
 import { readCapped } from "./avatar";
+import { withoutVisuals } from "../../lib/visual";
 import { balanceFences, toTelegramHtml } from "./telegramFormat";
 
 /**
@@ -153,7 +154,7 @@ export async function sendMessage(
   text: string,
   options: { markdown?: boolean; beforeSend?: () => Promise<void>; onSent?: (id: number, text: string) => Promise<void> } = {},
 ): Promise<void> {
-  const body = text.trim();
+  const body = withoutVisuals(text).trim();
   if (body.length === 0) return;
 
   const chunks = options.markdown ? balanceFences(chunkMessage(body)) : chunkMessage(body);
@@ -176,7 +177,7 @@ export async function sendMessage(
 export async function sendDraft(token: string | null, chatId: string, text: string): Promise<number> {
   const result = await call(token, "sendMessage", {
     chat_id: chatId,
-    text: chunkMessage(text.trim() || "…")[0],
+    text: chunkMessage(withoutVisuals(text).trim() || "…")[0],
     link_preview_options: { is_disabled: true },
   }, AbortSignal.timeout(15_000)) as { message_id: number };
   return result.message_id;
@@ -187,7 +188,7 @@ export async function editDraft(token: string | null, chatId: string, messageId:
     await call(token, "editMessageText", {
       chat_id: chatId,
       message_id: messageId,
-      text: chunkMessage(text.trim() || "…")[0],
+      text: chunkMessage(withoutVisuals(text).trim() || "…")[0],
       link_preview_options: { is_disabled: true },
     }, AbortSignal.timeout(15_000));
   } catch (error) {
@@ -201,7 +202,7 @@ export async function editDraft(token: string | null, chatId: string, messageId:
  * chunk formatted, and the rest follow as new messages.
  */
 export async function finishDraft(token: string | null, chatId: string, messageId: number, text: string, onSent?: (id: number, text: string) => Promise<void>): Promise<void> {
-  const [first, ...rest] = balanceFences(chunkMessage(text.trim() || "…"));
+  const [first, ...rest] = balanceFences(chunkMessage(withoutVisuals(text).trim() || "…"));
   await withHtml(async (html) => {
     try {
       await call(token, "editMessageText", {

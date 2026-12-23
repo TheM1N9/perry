@@ -17,7 +17,7 @@ import type { VaultEntry } from "./vault";
 import type { ContactView } from "./contacts";
 import type { LibraryItem } from "./library";
 import { libraryHref } from "./lib/library";
-import { definitionSchema } from "../lib/interactive";
+import { definitionSchema, newDefinitionSchema } from "../lib/interactive";
 import type { Artifact } from "./interactive";
 import { fetchPage, fetchPublic } from "./web";
 import { internetRead, recheckInternetConnections } from "./composio";
@@ -2031,9 +2031,28 @@ const library_add = createTool({
   },
 });
 
+const visual_guide = createTool({
+  description: "How to write a sayshape block (a visual in a web chat's reply) beyond the report and calculator you already know. Name everything the visual needs in one call: capabilities, elements, or both. It only returns the guide; the visual is what you then write in your reply.",
+  inputSchema: z.object({
+    capabilities: z.array(z.enum(["lists", "calculations", "forms", "layout", "content", "data", "navigation", "feedback"])).max(4).optional().describe("data: every chart kind, tables, stats, meters, comparisons, boards, trees, flows, schedules. calculations: values worked out from inputs. lists: repeat, filter, sort and group records. layout: cards, grids, timelines. navigation: tabs and screens."),
+    elements: z.array(z.string().max(40)).max(12).optional().describe("Elements by name, when you know them: chart, compare, timeline, flow, tree, board, schedule, meter, details, table, tabs, slider, stepper, segmented, select, callout. Shorter than a capability."),
+  }),
+  execute: async (_ctx, input): Promise<string> => {
+    const names = [...input.capabilities ?? [], ...input.elements ?? []];
+    if (!names.length) return "Name the capabilities or elements the visual needs.";
+    // Loaded when first asked for: the engine is the dashboard's, and most chats never need its guide here.
+    const { assembleGuide, coreComponents, Registry } = await import("sayshape");
+    const guide = assembleGuide(new Registry(coreComponents), names, { presets: true });
+    return [
+      "Write it in a fenced block marked sayshape, inside your reply. emit: does nothing here (to ask the owner something, use interactive_create), pictures from the web are not loaded, and sources go in the text under the block.",
+      ...guide.problems.map((problem) => problem.message),
+      ...guide.sections.filter((section) => section.name !== "intro").map((section) => section.text),
+    ].join("\n\n");
+  },
+});
 const interactive_create = createTool({
-  description: "Create a durable interactive answer when controls help compare, calculate or understand, or ask the owner for clarification with view {kind:\"question\"}. Question inputs render as a form: select inputs become choice cards (initial:\"\" for no preselection); text inputs allow free-form answers. The owner must explicitly Send answer to continue this same chat. Ask one focused question at a time, provide a useful text fallback, then end your reply and wait. Never collect secrets or use questions to approve external actions. Prefer native calculator/table/chart; sandbox only for unusual tools. Never for a direct factual answer. Inputs calculate locally. Use a stable requestId on retries. Mark examples illustrative; retrieved provenance.sources must copy sourceReceipt (receipt, label, fetchedAt, url) returned by successful read_page/internet_read/read-only run_action in this conversation, with period, units, assumptions and missing fields. Sandbox js defines synchronous render(inputs) returning HTML; it runs in a worker with no DOM/network and a 1-second limit. html is used when js is empty. Inputs belong to declared controls; table cells can reference {input:id}; a text input named filter filters rows locally. No secrets/external actions. Always send a useful summary in chat too. Available by default; the owner can disable with PERRY_INTERACTIVE_ANSWERS=0.",
-  inputSchema: z.object({ requestId: z.string().min(1).max(80), definition: definitionSchema }),
+  description: "Ask the owner for clarification with view {kind:\"question\"}, or make an unusual tool in custom code with view {kind:\"sandbox\"}. For a chart, table, dashboard or calculator write a sayshape block in the reply instead (visual_guide). Question inputs render as a form: select inputs become choice cards (initial:\"\" for no preselection); text inputs allow free-form answers. The owner must explicitly Send answer to continue this same chat. Ask one focused question at a time, provide a useful text fallback, then end your reply and wait. Never collect secrets or use questions to approve external actions. Never for a direct factual answer. Inputs calculate locally. Use a stable requestId on retries. Mark examples illustrative; retrieved provenance.sources must copy sourceReceipt (receipt, label, fetchedAt, url) returned by successful read_page/internet_read/read-only run_action in this conversation, with period, units, assumptions and missing fields. Sandbox js defines synchronous render(inputs) returning HTML; it runs in a worker with no DOM/network and a 1-second limit. html is used when js is empty. Inputs belong to declared controls. No secrets/external actions. Always send a useful summary in chat too. Available by default; the owner can disable with PERRY_INTERACTIVE_ANSWERS=0.",
+  inputSchema: z.object({ requestId: z.string().min(1).max(80), definition: newDefinitionSchema }),
   execute: async (ctx, input): Promise<Artifact> => {
     if (!ctx.conversationId || !ctx.turnId) throw new Error("Interactive answers need a running conversation turn.");
     return await ctx.runMutation(internal.interactive.create, { conversationId: ctx.conversationId, turnId: ctx.turnId, requestId: input.requestId, definition: JSON.stringify(input.definition) });
@@ -2077,6 +2096,7 @@ export const ALL_TOOLS = {
       return await uploadManifest(input.manifestPath, { stateDir: join(HOME, "file-transfers"), scope: ctx.conversationId, signal: ctx.signal });
     },
   }),
+  visual_guide,
   interactive_create,
   interactive_read,
   interactive_update,

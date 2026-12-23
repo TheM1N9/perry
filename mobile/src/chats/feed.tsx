@@ -5,13 +5,14 @@
  * what is on screen stays put as they come in.
  */
 import { createContext, memo, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Keyboard, Linking, Platform, Pressable, useWindowDimensions, View, type GestureResponderEvent } from "react-native";
+import { Alert, Keyboard, Linking, Platform, Pressable, useColorScheme, useWindowDimensions, View, type GestureResponderEvent } from "react-native";
 import type { SharedValue } from "react-native-reanimated";
 import { useConnection, useMutation, useOptionalQuery, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { ChatAgent, ChatMessage, Work } from "@/convex/dashboard";
 import { turnErrorCopy } from "@/lib/turn-errors";
+import { hasVisual, splitVisuals, visualTitle } from "@/lib/visual";
 import { serverNow } from "~/perry/clock";
 import { SymbolView } from "~/t3/components/ui/AppSymbol";
 import { AppText as Text } from "~/t3/components/ui/AppText";
@@ -26,6 +27,7 @@ import { useUniwindTheme } from "~/t3/lib/useUniwindTheme";
 import { AudioChip, Collage, DocChip, openDocument, RemovedChip } from "~/media/collage";
 import { chatItem, openMedia, phoneItem, type MediaItem } from "~/media/media";
 import { splitReply, resolveHref, type ChatFile, type Reply } from "~/media/reply";
+import { Picture } from "~/ui/picture";
 import { FeedList, type FeedListRef } from "./feed-list";
 import { deliveryLabel, outgoingLabel, useThrottled, when } from "./labels";
 import { isWaiting, type Outgoing } from "./outbox";
@@ -336,7 +338,8 @@ function ReplyRow({ message, terminal, still, server, markdownStyles, sorted }: 
   message: ChatMessage; terminal: boolean; still: boolean; server: Server; markdownStyles: MarkdownStyleSets; sorted: Sorted;
 }) {
   const files = useContext(ChatFiles);
-  const reply = useMemo(() => splitReply(message.text, files, server), [message.text, files, server]);
+  const dark = useColorScheme() === "dark";
+  const reply = useMemo(() => splitReply(message.text, files, server, dark), [message.text, files, server, dark]);
   const all = useMemo(() => {
     const list = [...(reply?.media ?? [])];
     for (const item of sorted.media) if (!list.some((had) => had.key === item.key)) list.push(item);
@@ -369,9 +372,23 @@ function ReplyBody({ reply, files, server, markdownStyles, onOpen }: {
           case "media": return <Collage key={index} items={part.items} width={COLLAGE_WIDTH} onOpen={(item) => onOpen(item)} />;
           case "audio": return <AudioChip key={index} item={part.item} mine={false} />;
           case "doc": return <DocChip key={index} item={part.item} mine={false} />;
+          case "visual": return <VisualPicture key={index} title={part.title} item={part.item} onOpen={onOpen} />;
         }
       })}
     </View>
+  );
+}
+
+/** A chart, table or calculator in a reply, as Perry's picture of it; a tap opens it full screen. */
+function VisualPicture({ title, item, onOpen }: { title: string; item: MediaItem | null; onOpen: (item: MediaItem) => void }) {
+  const [ratio, setRatio] = useState(1.2);
+  const [failed, setFailed] = useState(false);
+  if (!item || failed) return <Text className="text-sm text-foreground-muted">{`${title}: open this chat on your computer to see it.`}</Text>;
+  return (
+    <Pressable testID="visual" accessibilityRole="imagebutton" accessibilityLabel={`${title}. Opens full screen`} onPress={() => onOpen(item)} className="active:opacity-80">
+      <Picture source={item.source} recyclingKey={item.key} contentFit="contain" className="w-full overflow-hidden rounded-[14px]" style={{ aspectRatio: ratio }}
+        onLoad={({ source }) => { if (source.width > 0 && source.height > 0) setRatio(source.width / source.height); }} onError={() => setFailed(true)} />
+    </Pressable>
   );
 }
 
@@ -467,7 +484,7 @@ function LiveReply({ server, id, since, after, markdownStyles }: { server: Serve
       {step || !text ? <ThreadThinkingRow rowSizing={rowSizing} iconSubtleColor={iconColor} label={step ?? "Thinking"} testID="live-step" /> : null}
       {text ? (
         <View testID="live-text" className="px-1">
-          <MobileEnrichedMarkdownText markdown={text} textStyle={markdownStyles.assistant.nativeTextStyle} streaming />
+          <MobileEnrichedMarkdownText markdown={hasVisual(text) ? splitVisuals(text).map((piece) => piece.type === "text" ? piece.text : `*Drawing ${visualTitle(piece.spec)}…*`).join("\n\n") : text} textStyle={markdownStyles.assistant.nativeTextStyle} streaming />
         </View>
       ) : null}
       {capped ? <Text className="px-1 text-sm text-foreground-muted">This reply is too long to show as it is written. It appears in full when it is done.</Text> : null}

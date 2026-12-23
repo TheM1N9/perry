@@ -1,3 +1,4 @@
+import { withoutVisuals } from "../../lib/visual";
 import { tablesToBlocks } from "./telegramFormat";
 
 /**
@@ -51,7 +52,7 @@ function text(input: string): string {
 }
 
 export function toWhatsApp(markdown: string): string {
-  return segments(tablesToBlocks(markdown)).map((part) => (part.kind === "code" ? code(part.text) : text(part.text))).join("").trim();
+  return segments(tablesToBlocks(withoutVisuals(markdown))).map((part) => (part.kind === "code" ? code(part.text) : text(part.text))).join("").trim();
 }
 
 /** Split on paragraphs, then lines, then hard, never inside a code block when it can be helped. */
