@@ -25,9 +25,9 @@
  *   enabled skill a `skill` item or a "$name" in its text names, as Codex
  *   does, logging each with the first line of its body.
  *   claude --version, claude auth status --json and claude auth login.
- *   npm install -g @openai/codex writes a codex shim beside the npm one, as
- *   npm would, signed out; npm prefix -g names that folder. Any other install
- *   is refused.
+ *   npm install --prefix <engine folder> … @openai/codex@latest writes a
+ *   signed-out codex shim in that fixture's node_modules/.bin. Other installs
+ *   are refused.
  *   installer: what the powershell, curl and bash shims run; it refuses, so a
  *   real installer is never reached.
  */
@@ -53,10 +53,11 @@ if (cli === "installer") {
 }
 
 if (cli === "npm") {
-  const bin = process.env.FAKE_CLI_BIN ?? dirname(process.argv[1]);
-  if (args[0] === "prefix" && args[1] === "-g") { console.log(bin); process.exit(0); }
-  if (args[0] === "install" && args.includes("-g") && args.includes("@openai/codex")) {
-    // As npm installs a CLI: a shim in its global folder. This one runs the stand-in, signed out.
+  const prefix = process.env.FAKE_CODEX_PREFIX;
+  if (prefix && args[0] === "install" && args[1] === "--prefix" && args[2] === prefix
+    && !args.includes("-g") && !args.includes("--global") && args.includes("@openai/codex@latest")) {
+    const bin = join(prefix, "node_modules", ".bin");
+    mkdirSync(bin, { recursive: true });
     const fake = process.argv[1];
     if (process.platform === "win32") writeFileSync(join(bin, "codex.cmd"), `@"${process.execPath}" "${fake}" codex %*\r\n`);
     else { writeFileSync(join(bin, "codex"), `#!/bin/sh\nexec "${process.execPath}" "${fake}" codex "$@"\n`); chmodSync(join(bin, "codex"), 0o755); }
