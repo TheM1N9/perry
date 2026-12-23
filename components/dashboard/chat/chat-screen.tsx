@@ -238,6 +238,9 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
   const runQuery = useOptionalQuery(api.dashboard.getChatRuns, chatArgs);
   const answerQuery = useOptionalQuery(api.interactive.list, selectedId && ownerChatReady ? { key: dashboardKey, conversationId: selectedId } : "skip");
   const workQuery = runQuery.value;
+  // The newest running reply that used Perry's browser; read from the end, with nothing copied, as the chat re-renders often.
+  let browserRun: string | undefined;
+  for (let index = (workQuery?.length ?? 0) - 1; index >= 0 && !browserRun; index--) if (workQuery![index].status === "running" && workQuery![index].browser) browserRun = workQuery![index].runId;
   const artifacts = answerQuery.value;
   // Sent and next in line, but not taken by its computer: held in Perry's queue while every slot is busy (its run is
   // listed as running from the moment it was sent, so the runs cannot tell). Said as "Waiting for a free slot" once it
@@ -1563,7 +1566,7 @@ export function ChatScreen({ embed }: { embed?: ChatEmbed } = {}) {
       </div>
 
     </div>
-      {!embed && (!selectedId || ownerChatReady) && <ChatPanel panel={panel} conversationId={selectedId} project={project}
+      {!embed && (!selectedId || ownerChatReady) && <ChatPanel panel={panel} conversationId={selectedId} project={project} browserRun={browserRun}
         details={{ engine, model, effort, access, status: summary?.status, project, context: chat?.context, usage: engineUsage }} />}
       {summary && <RenameDialog chat={renaming ? summary : null} onClose={() => setRenaming(false)} />}
       {summary && <DeleteDialog chat={removing ? summary : null} onClose={() => setRemoving(false)} />}

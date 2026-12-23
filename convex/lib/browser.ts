@@ -13,9 +13,9 @@ import { setTimeout as delay } from "node:timers/promises";
 /**
  * Perry's own browser (issue #105): a Chrome (or Edge, or Chromium) with a
  * profile of its own in Perry's home by default, driven over the
- * DevTools protocol the way OpenClaw drives one. Interactive chats use a
- * desktop window where available; public reads and hosts without a desktop
- * stay headless. PERRY_BROWSER_HEADED explicitly selects either mode.
+ * DevTools protocol the way OpenClaw drives one. It runs without a window and
+ * the dashboard's browser panel shows it; a local owner can open a desktop
+ * window instead. PERRY_BROWSER_HEADED=1 makes the window the default.
  * Cookies and sign-ins stay in that profile. A local owner can instead
  * explicitly connect running Chrome through its native debugging bridge.
  *
@@ -311,6 +311,105 @@ export function findBrowser(): string | null {
   return candidates.find((path) => existsSync(path)) ?? null;
 }
 
+/**
+ * Headless Chrome calls itself HeadlessChrome in every request, and Google answers that with its
+ * "unusual traffic" page. It is the same Chrome, so it starts with the user agent it has with a window
+ * (--user-agent covers every request, the ones the browser itself makes included) and a screen larger
+ * than its window, as a computer has, instead of headless's 800x600. --user-agent blanks the detailed
+ * client hints (full version, architecture...), so every tab, popup, frame and worker gets them back
+ * over CDP before it runs. Chrome only tells these once running, so they are saved per browser
+ * version and the first start of a new version runs once more.
+ */
+const HEADLESS_SCREEN = "1920x1080";
+const USER_AGENT_FILE = join(PROFILE, "user-agent.json");
+const HINTS = ["architecture", "bitness", "formFactors", "fullVersionList", "model", "platformVersion", "wow64"];
+// Headless builds that name themselves in the brands too are given Chrome's name there as well.
+const brandList = z.array(z.object({ brand: z.string().max(100).transform(brand => brand.replace("HeadlessChrome", "Chrome")), version: z.string().max(50) })).max(10);
+const userAgentMetadata = z.object({ brands: brandList, fullVersionList: brandList.optional(), platform: z.string().max(50), platformVersion: z.string().max(50).default(""), architecture: z.string().max(50).default(""), model: z.string().max(100).default(""), mobile: z.boolean(), bitness: z.string().max(10).optional(), wow64: z.boolean().optional(), formFactors: z.array(z.string().max(50)).max(10).optional() });
+// `executable`: Chrome and Chromium of one version say the same `browser`, but not the same brands.
+const savedAgent = z.object({ browser: z.string().max(200), executable: z.string().max(4096), userAgent: z.string().regex(/^[\x20-\x7e]{1,300}$/), metadata: userAgentMetadata.optional() });
+type SavedAgent = z.infer<typeof savedAgent>;
+/** What was saved for this browser, if it was saved for this one. */
+function savedUserAgent(executable: string) {
+  try {
+    const saved = savedAgent.parse(JSON.parse(readFileSync(USER_AGENT_FILE, "utf8")));
+    return saved.executable === executable ? saved : null;
+  } catch { return null; }
+}
+/**
+ * The client hints of a headless browser started without --user-agent; a loopback page is a secure
+ * context, which they need. Null when this browser does not tell them: it then has the user agent only.
+ */
+async function learnClientHints(pageUrl: string, port: number): Promise<SavedAgent["metadata"] | null> {
+  let page: Session | null = null;
+  try {
+    page = await connect(pageUrl);
+    await send(page, "Page.navigate", { url: `http://127.0.0.1:${port}/json/version` });
+    // The page is ready within a few frames; the hints resolve as soon as it is a secure context.
+    for (let attempt = 0; attempt < 30; attempt++) {
+      const hints = await evaluate<unknown>(page, `navigator.userAgentData?.getHighEntropyValues(${JSON.stringify(HINTS)}) ?? null`).catch(() => null);
+      if (hints) return userAgentMetadata.safeParse(hints).data ?? null;
+      await delay(100);
+    }
+    return null;
+  } catch { return null; }
+  finally { page?.ws.close(); }
+}
+/** Tabs, popups, frames and workers start paused until they have the client hints, so their first request has them. */
+function restoreClientHints(root: Session, agent: SavedAgent & { metadata: NonNullable<SavedAgent["metadata"]> }) {
+  const command = (sessionId: string | undefined, method: string, params: object = {}) => {
+    try { root.ws.send(JSON.stringify({ id: ++root.next, method, params, ...(sessionId ? { sessionId } : {}) })); } catch { /* the browser closed */ }
+  };
+  // Each attached page or frame, with the sessions attached under it, so a detach forgets the whole subtree.
+  const inside = new Map<string, Set<string>>(), parentOf = new Map<string, string>();
+  const forget = (id: string) => {
+    root.children?.delete(id);
+    for (const inner of inside.get(id) ?? []) forget(inner);
+    inside.delete(id);
+    const parent = parentOf.get(id);
+    if (parent) inside.get(parent)?.delete(id);
+    parentOf.delete(id);
+  };
+  const watch = (session: Session) => session.listeners.add((method, params) => {
+    const id = params.sessionId ? String(params.sessionId) : "";
+    if (method === "Target.detachedFromTarget" && id) forget(id);
+    if (method !== "Target.attachedToTarget" || !id) return;
+    command(id, "Network.setUserAgentOverride", { userAgent: agent.userAgent, userAgentMetadata: agent.metadata });
+    const type = params.targetInfo?.type;
+    if (type === "page" || type === "iframe") {
+      const child: Session = { ws: root.ws, parent: root, sessionId: id, next: 0, pending: root.pending, listeners: new Set() };
+      (root.children ??= new Map()).set(id, child);
+      if (session.sessionId) {
+        parentOf.set(id, session.sessionId);
+        let siblings = inside.get(session.sessionId);
+        if (!siblings) inside.set(session.sessionId, siblings = new Set());
+        siblings.add(id);
+      }
+      watch(child);
+      command(id, "Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true });
+    }
+    command(id, "Runtime.runIfWaitingForDebugger");
+  });
+  watch(root);
+  command(undefined, "Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true });
+}
+
+/** Ends a browser started only to be started again, and waits for its exit, killing it after 5 s; false if it is still running after 10. */
+async function stopped(child: ChildProcess): Promise<boolean> {
+  const exited = () => child.exitCode !== null || child.signalCode !== null;
+  if (exited()) return true;
+  const exit = new Promise<void>(resolve => child.once("exit", () => resolve()));
+  const within = async (ms: number) => {
+    const cancel = new AbortController();
+    try { return await Promise.race([exit.then(() => true), delay(ms, false, { signal: cancel.signal })]); }
+    finally { cancel.abort(); }
+  };
+  child.kill();
+  if (await within(5000)) return true;
+  child.kill("SIGKILL");
+  return await within(5000);
+}
+
 async function launch(): Promise<Tab> {
   if (profileTransfers.has(profileDirectory(control().scope)) || closingProfiles.has(profileDirectory(control().scope))) throw new Error("This browser profile is closing or moving to another chat. Try again shortly.");
   const state = control();
@@ -326,42 +425,72 @@ async function launch(): Promise<Tab> {
     const profile = profileDirectory(state.scope);
     (await import("../../server/browser-import")).recoverNativeImport(profile);
     const runtime = await import("../../server/browser-runtime");
-    state.nativeWindow ??= process.env.PERRY_BROWSER_HEADED === "1" || (process.env.PERRY_BROWSER_HEADED !== "0" && state.scope !== "public-reader" && runtime.nativeBrowserAvailable());
+    state.nativeWindow ??= process.env.PERRY_BROWSER_HEADED === "1";
     const path = await runtime.browserExecutable();
     ensureCurrent();
     mkdirSync(profile, { recursive: true, mode: 0o700 });
     rmSync(join(profile, "DevToolsActivePort"), { force: true });
     let extensions: string[] = [];
     try { extensions = z.array(z.string().regex(/^Default\/PerryExtensions\/[a-p]{32}\/[\d._]+$/)).parse(JSON.parse(readFileSync(join(profile, "perry-extensions.json"), "utf8"))).map(path => join(profile, path)); } catch { /* none installed yet, or an unreadable list: start without extensions */ }
-    // Let the OS choose an available port before launching regular Chrome.
-    const port = await new Promise<number>((resolve, reject) => {
-      const probe = createServer().once("error", reject).listen(0, "127.0.0.1", () => {
-        const address = probe.address();
-        if (!address || typeof address === "string") { probe.close(); reject(new Error("The browser port is unavailable.")); return; }
-        probe.close(error => error ? reject(error) : resolve(address.port));
-      });
-    });
-    ensureCurrent();
-    child = spawn(/*turbopackIgnore: true*/ path, [
-      `--user-data-dir=${profile}`, `--remote-debugging-port=${port}`, "--no-first-run", "--no-default-browser-check",
-      "--window-size=1280,900", ...(extensions.length ? [`--load-extension=${extensions.join(",")}`] : []), ...((state.nativeWindow ?? process.env.PERRY_BROWSER_HEADED === "1") ? [] : ["--headless=new"]), "about:blank",
-    ], { stdio: "ignore", windowsHide: true });
-    child.on("error", () => {});
-    let targets: Array<{ id: string; type: string; webSocketDebuggerUrl: string }> = [];
-    const deadline = Date.now() + STARTUP_MS;
+    const headless = !state.nativeWindow;
+    let agent = headless ? savedUserAgent(path) : null;
     const signal = context.getStore()?.signal;
-    while (Date.now() < deadline && !targets.some(target => target.type === "page")) {
-      await delay(Math.min(150, deadline - Date.now()), undefined, { signal });
+    let port = 0;
+    let targets: Array<{ id: string; type: string; webSocketDebuggerUrl: string }> = [];
+    for (let attempt = 0; ; attempt++) {
+      // Let the OS choose an available port before launching regular Chrome.
+      port = await new Promise<number>((resolve, reject) => {
+        const probe = createServer().once("error", reject).listen(0, "127.0.0.1", () => {
+          const address = probe.address();
+          if (!address || typeof address === "string") { probe.close(); reject(new Error("The browser port is unavailable.")); return; }
+          probe.close(error => error ? reject(error) : resolve(address.port));
+        });
+      });
       ensureCurrent();
-      const remaining = deadline - Date.now();
-      if (remaining <= 0) break;
-      const pollSignal = AbortSignal.any([AbortSignal.timeout(Math.min(500, remaining)), ...(signal ? [signal] : [])]);
-      try { targets = await (await fetch(`http://127.0.0.1:${port}/json/list`, { signal: pollSignal })).json() as typeof targets; } catch { /* DevTools is not listening yet: poll again */ }
+      const started = child = spawn(/*turbopackIgnore: true*/ path, [
+        `--user-data-dir=${profile}`, `--remote-debugging-port=${port}`, "--no-first-run", "--no-default-browser-check",
+        "--window-size=1280,900", ...(extensions.length ? [`--load-extension=${extensions.join(",")}`] : []),
+        ...(headless ? ["--headless=new", `--screen-info={${HEADLESS_SCREEN}}`, ...(agent ? [`--user-agent=${agent.userAgent}`] : [])] : []), "about:blank",
+      ], { stdio: "ignore", windowsHide: true });
+      started.on("error", () => {});
+      targets = [];
+      const deadline = Date.now() + STARTUP_MS;
+      while (Date.now() < deadline && !targets.some(target => target.type === "page")) {
+        await delay(Math.min(150, deadline - Date.now()), undefined, { signal });
+        ensureCurrent();
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) break;
+        const pollSignal = AbortSignal.any([AbortSignal.timeout(Math.min(500, remaining)), ...(signal ? [signal] : [])]);
+        try { targets = await (await fetch(`http://127.0.0.1:${port}/json/list`, { signal: pollSignal })).json() as typeof targets; } catch { /* DevTools is not listening yet: poll again */ }
+        ensureCurrent();
+        if (!started.pid || started.exitCode !== null || started.signalCode !== null) throw new Error("Perry's browser did not start. Check that the browser is installed and allowed to run.");
+      }
+      if (!targets.some(target => target.type === "page")) { started.kill(); throw new Error("Perry's browser did not open a tab within 60 seconds. Close it and try again."); }
+      if (!headless) break;
+      const version = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.any([AbortSignal.timeout(3000), ...(signal ? [signal] : [])]) }).then(answer => answer.json()).catch(() => null);
       ensureCurrent();
-      if (!child.pid || child.exitCode !== null || child.signalCode !== null) throw new Error("Perry's browser did not start. Check that the browser is installed and allowed to run.");
+      const running = z.object({ Browser: z.string(), "User-Agent": z.string() }).safeParse(version).data;
+      // A browser that no longer calls itself headless needs nothing saved: what was saved would only start it twice each time.
+      if (running && !agent && !running["User-Agent"].includes("HeadlessChrome")) rmSync(USER_AGENT_FILE, { force: true });
+      // Started with what was saved for this version, it does not call itself headless, or it cannot say: use it as it is.
+      if (!running || attempt === 2 || agent?.browser === running.Browser || (!agent && !running["User-Agent"].includes("HeadlessChrome"))) break;
+      // A new browser version (an update) starts once without the saved one, to learn its own.
+      if (agent) agent = null;
+      else {
+        const metadata = await learnClientHints(targets.find(target => target.type === "page")!.webSocketDebuggerUrl, port);
+        ensureCurrent();
+        agent = savedAgent.parse({ browser: running.Browser, executable: path, userAgent: running["User-Agent"].replace("HeadlessChrome", "Chrome"), ...(metadata ? { metadata } : {}) });
+        try {
+          const temporary = `${USER_AGENT_FILE}.${process.pid}.tmp`;
+          writeFileSync(temporary, JSON.stringify(agent), { mode: 0o600 });
+          renameSync(temporary, USER_AGENT_FILE);
+        } catch { /* not saved: learnt again at the next start */ }
+      }
+      // The next start uses the same profile, which this one holds until it has exited.
+      if (!await stopped(started)) throw new Error("Perry's browser did not restart. Close it and try again.");
+      ensureCurrent();
     }
-    const page = targets.find((target) => target.type === "page");
-    if (!page) { child.kill(); throw new Error("Perry's browser did not open a tab within 60 seconds. Close it and try again."); }
+    const page = targets.find((target) => target.type === "page")!;
     ensureCurrent();
     session = await connect(page.webSocketDebuggerUrl);
     ensureCurrent();
@@ -370,6 +499,7 @@ async function launch(): Promise<Tab> {
     const gone = () => {
       if (state.current?.child !== ownedChild) return;
       state.promise = null; state.current = null; state.revision++; state.epoch++; state.controller = "owner"; saveBrowserControl(state.scope); state.error = "Browser host disconnected. Reopen it; previous tabs were lost.";
+      state.nativeWindow = undefined;
       for (const session of state.connections.values()) { session.ws.close(); for (const waiting of session.pending.values()) waiting.reject(new Error("Perry's browser closed.")); }
       state.connections.clear(); state.root?.ws.close(); state.root = null;
     };
@@ -385,6 +515,7 @@ async function launch(): Promise<Tab> {
     ensureCurrent();
     state.root = root;
     root.ws.addEventListener("close", gone);
+    if (agent?.metadata) restoreClientHints(root, { ...agent, metadata: agent.metadata });
     const downloadHost = root;
     root.listeners.add((method, params) => {
       if (state.root !== downloadHost) return;
@@ -413,6 +544,7 @@ async function launch(): Promise<Tab> {
     if (state.epoch === epoch) {
       state.current = null; state.root = null; state.connections.clear();
       state.downloads.clear(); state.loading = false; state.dialog = null; state.upload = null;
+      state.nativeWindow = undefined;
     }
     throw error;
   }
@@ -660,6 +792,8 @@ export function closeBrowser() {
   state.ownerPointer = undefined;
   for (const open of connections) { if (open.idle) clearTimeout(open.idle); open.focusHolds = 0; }
   state.connections.clear(); state.root = null; state.ownedTargets.clear(); state.source = "perry";
+  // A desktop window, chosen by the owner or by connecting Chrome, lasts until this browser closes.
+  state.nativeWindow = undefined;
   state.downloads.clear(); state.dialog = null; state.upload = null; state.loading = false;
   const closing = owned && current ? withBrowserView(state.scope, async () => {
     try {
@@ -779,12 +913,13 @@ export async function connectChrome(): Promise<void> {
         for (const open of state.connections.values()) { if (open.idle) clearTimeout(open.idle); open.focusHolds = 0; }
         root.children?.clear();
         state.promise = null; state.current = null; state.root = null; state.connections.clear(); state.ownedTargets.clear(); state.epoch++; state.revision++; state.controller = "owner"; state.error = "Chrome disconnected. Connect again.";
+        state.nativeWindow = undefined;
       });
       return tab;
     } catch (error) {
       if (created) await send(root, "Target.closeTarget", { targetId: created }).catch(() => {});
       root.ws.close();
-      if (state.root === root) { state.root = null; state.connections.clear(); state.ownedTargets.clear(); state.source = "perry"; }
+      if (state.root === root) { state.root = null; state.connections.clear(); state.ownedTargets.clear(); state.source = "perry"; state.nativeWindow = undefined; }
       throw error;
     }
   })().catch(error => { if (state.epoch === epoch) state.promise = null; throw error; });
@@ -1606,11 +1741,9 @@ export async function render(url: string, options: { guard: Guard; timeoutMs: nu
       await send(open, "Network.enable");
       // A service worker's own fetches would pass the checks by, so the page asks the network directly.
       await send(open, "Network.setBypassServiceWorker", { bypass: true });
-      if (process.env.PERRY_BROWSER_HEADED !== "1") {
-        // Headless Chrome calls itself HeadlessChrome, which bot checks turn away on sight. It is Chrome.
-        const agent = await evaluate<string>(open, "navigator.userAgent");
-        await send(open, "Network.setUserAgentOverride", { userAgent: agent.replace("HeadlessChrome", "Chrome"), acceptLanguage: "en-US,en;q=0.9" });
-      }
+      // A browser started without Chrome's own user agent, which could not be learnt (launch): it still says Chrome here.
+      const agent = await evaluate<string>(open, "navigator.userAgent");
+      if (agent.includes("HeadlessChrome")) await send(open, "Network.setUserAgentOverride", { userAgent: agent.replace("HeadlessChrome", "Chrome") });
       await send(open, "Fetch.enable", { patterns: [{ urlPattern: "*" }] });
       const navigated = await send(open, "Page.navigate", { url }) as { errorText?: string };
       if (refused) throw refused;
