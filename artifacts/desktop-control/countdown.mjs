@@ -53,7 +53,15 @@ export async function countdownReplay({ call, rpc, key, chat, other, store, unti
       assert.equal(await decide("now", other), null);
       assert.equal(await decide("elapsed"), null);
       assert.equal(await call("screen:claim", { key, id, canCountDown: true }), null);
-      if (decision === "elapsed") await wait(seconds * 1000, undefined, { signal });
+      if (decision === "elapsed") {
+        // A Node timer can wake before the server's wall-clock deadline. Send "elapsed" only once.
+        const deadline = Date.now() + seconds * 1000;
+        let remaining = seconds * 1000;
+        while (remaining > 0) {
+          await wait(remaining, undefined, { signal });
+          remaining = deadline - Date.now();
+        }
+      }
       if (decision === "revoke") {
         await call("screen:setSetting", { key, enabled: false });
         await call("screen:setSetting", { key, enabled: true });
