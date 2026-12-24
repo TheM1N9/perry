@@ -3,6 +3,7 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalAction, internalMutation, internalQuery, type MutationCtx } from "./_generated/server";
 import { readActivity, titleOf } from "./dashboard";
+import { withoutVisuals } from "../lib/visual";
 import { activityPushConfigured, sendActivityPush } from "../server/live-activity";
 
 /**
@@ -31,7 +32,7 @@ export type End = { state: "done" | "failed" | "stopped" | "gone"; step: string 
 
 /** A text's first line in plain words, as the phone shows it (mobile/src/chats/live-activity-watch.tsx). */
 export function lineOf(text: string | undefined): string {
-  const line = (text ?? "").split("\n").map((part) => part.replace(/^[\s>#*\-•]+|^\d+[.)]\s+/g, "").replace(/[*_`~]+/g, "").trim()).find(Boolean) ?? "";
+  const line = withoutVisuals(text ?? "").split("\n").map((part) => part.replace(/^[\s>#*\-•]+|^\d+[.)]\s+/g, "").replace(/[*_`~]+/g, "").trim()).find(Boolean) ?? "";
   return line.length > 110 ? `${line.slice(0, 109).trimEnd()}…` : line;
 }
 

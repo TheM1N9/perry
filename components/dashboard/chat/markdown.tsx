@@ -7,6 +7,7 @@ import ReactMarkdown, { defaultUrlTransform, type Components, type ExtraProps, t
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
 import { SKILL_MENTION } from "@/convex/lib/commands";
+import { VISUAL } from "@/lib/visual";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Checkbox } from "@/components/ui/checkbox";
 import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton, CodeBlockHeader, CodeBlockLine, CodeBlockTitle } from "@/components/ui/code-block";
@@ -15,6 +16,7 @@ import { readyHighlighter } from "@/lib/highlighter";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { streamingMarkdown } from "./streaming-markdown";
 import { growMarkdownBlocks, splitMarkdownBlocks, type BlockCache } from "./markdown-blocks";
+import { DrawnVisual, Visual } from "./visual";
 import { pictureSite, WebPicture } from "./web-picture";
 import { mediaRuns, runPieces, textOf as hastText, type HastNode } from "./media-runs";
 import { chatMedia, Chip, InMediaGroup, isAudio, isPicture, isVideo, mediaKey, Tiles, useMedia, type ChatMedia } from "./message-media";
@@ -171,6 +173,14 @@ function Code({ children }: { children: ReactNode }) {
   );
 }
 
+/** A fenced block: a visual drawn (visual.tsx), or code. */
+function Fence({ children }: { children: ReactNode }) {
+  const { streaming = false } = useContext(Options);
+  const code = <Code>{children}</Code>;
+  if (languageOf(children) !== VISUAL) return code;
+  return <Visual fallback={code}><DrawnVisual spec={textOf(children).replace(/\n$/, "")} streaming={streaming} fallback={code} /></Visual>;
+}
+
 /**
  * The files a chat can open, by where they are on this computer
  * (dashboard.getChatFiles): a reply's link to one opens it, and a link to any
@@ -243,7 +253,7 @@ type MarkdownOptions = {
   /** Where a note's link goes instead, in a window that is not the dashboard's (the pet's). */
   openNote?: (href: string) => void;
 };
-const Options = createContext<MarkdownOptions>({});
+const Options = createContext<MarkdownOptions & { streaming?: boolean }>({});
 
 /**
  * A link: a skill's mention, one of the owner's notes, a file on this computer, a page of Perry's, or the web. Defined
@@ -276,7 +286,7 @@ const COMPONENTS: Components = {
   img: ({ node: _node, src, alt }) => typeof src === "string" && src ? <ChatImage src={src} alt={alt} /> : null,
   // Only media-runs.ts makes a div: Markdown here has no raw HTML.
   div: ({ node, ...props }) => node?.properties?.dataMediaRun !== undefined ? <InMediaGroup><MediaRun node={node as HastNode} /></InMediaGroup> : <div {...props} />,
-  pre: ({ node: _node, children }) => <Code>{children}</Code>,
+  pre: ({ node: _node, children }) => <Fence>{children}</Fence>,
   table: ({ node: _node, ...props }) => <div className="overflow-hidden rounded-lg border"><Table {...props} /></div>,
   thead: ({ node: _node, ...props }) => <TableHeader className="bg-muted/50" {...props} />,
   tbody: ({ node: _node, ...props }) => <TableBody {...props} />,
@@ -373,7 +383,7 @@ type MarkdownProps = MarkdownOptions & {
 
 /** One run of Markdown through the parser: the whole message, or one block of a streamed one. */
 export const MarkdownSource = memo(function MarkdownSource({ text, openNote, skills, streaming = false }: MarkdownProps) {
-  const options = useMemo(() => ({ skills, openNote }), [skills, openNote]);
+  const options = useMemo(() => ({ skills, openNote, streaming }), [skills, openNote, streaming]);
   const used = mentioned(text, skills);
   // Only the live block is repaired, and it changes on every tick: it is the one never kept.
   return <Options.Provider value={options}>{streaming ? parse(text, used, true) : cachedParse(text, used)}</Options.Provider>;

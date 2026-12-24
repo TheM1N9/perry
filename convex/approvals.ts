@@ -762,8 +762,8 @@ export const promptOnTelegram = internalAction({
     try {
       const token: string | null = await ctx.runQuery(internal.secrets.get, { name: "TELEGRAM_BOT_TOKEN" });
       const chunks = chunkMessage(promptText(row), 3000);
-      for (const chunk of chunks.slice(0, -1)) await sendMessage(token, install.ownerExternalId, chunk);
-      const messageId = await sendButtons(token, install.ownerExternalId, chunks.at(-1)!, buttonsFor(row), chunks.length === 1 ? promptHtml(row) : undefined);
+      for (const chunk of chunks.slice(0, -1)) await sendMessage(token, install.ownerExternalId, chunk, { verbatim: true });
+      const messageId = await sendButtons(token, install.ownerExternalId, chunks.at(-1)!, buttonsFor(row), { verbatim: true, html: chunks.length === 1 ? promptHtml(row) : undefined });
       await ctx.runMutation(internal.approvals.promptSent, { id: args.id, chatId: install.ownerExternalId, messageId });
     } catch (error) {
       console.error(`could not ask on Telegram: ${String(error)}`);
@@ -795,7 +795,7 @@ export const showOutcomeOnTelegram = internalAction({
     try {
       const token: string | null = await ctx.runQuery(internal.secrets.get, { name: "TELEGRAM_BOT_TOKEN" });
       const chunks = chunkMessage(promptText(row), 3000);
-      await editButtons(token, row.telegramChatId, row.telegramMessageId, `${chunks.at(-1)}\n\n${outcomeText(row)}`, [], chunks.length === 1 ? promptHtml(row, outcomeText(row)) : undefined);
+      await editButtons(token, row.telegramChatId, row.telegramMessageId, `${chunks.at(-1)}\n\n${outcomeText(row)}`, [], { verbatim: true, html: chunks.length === 1 ? promptHtml(row, outcomeText(row)) : undefined });
     } catch (error) {
       console.error(`could not update the Telegram prompt: ${String(error)}`);
     }

@@ -8,14 +8,17 @@
  * chat's files stays a path.
  */
 import type { Server } from "~/library/files";
-import { chatItem, type MediaItem } from "./media";
+import { hasVisual, splitVisuals, visualTitle } from "@/lib/visual";
+import { chatItem, visualItem, type MediaItem } from "./media";
 
 export type ChatFile = { path: string; url: string };
 export type ReplyPart =
   | { type: "text"; markdown: string }
   | { type: "media"; items: MediaItem[] }
   | { type: "audio"; item: MediaItem }
-  | { type: "doc"; item: MediaItem };
+  | { type: "doc"; item: MediaItem }
+  /** A chart or calculator Perry drew: its picture, or only its title when it is too long to ask for. */
+  | { type: "visual"; title: string; item: MediaItem | null };
 export type Reply = { parts: ReplyPart[]; media: MediaItem[]; byHref: Map<string, MediaItem> };
 
 /** Perry's own pages: a link to one is no file. */
@@ -77,8 +80,27 @@ const BARE_LINE = /^\s*(?:[-*+]\s+)?`?((?:file:\/\/|~\/|\.{1,2}\/|\/|[a-zA-Z]:[\
 const FENCE = /^\s*(```|~~~)/;
 const VIEWABLE = new Set(["image", "video", "audio"]);
 
-/** The reply cut into words and Perry's media, and that media in reading order. Null when it has none: the words as they are. */
-export function splitReply(markdown: string, files: readonly ChatFile[], server: Server): Reply | null {
+/** The reply cut into words, visuals and Perry's media, and that media in reading order. Null when it has none: the words as they are. */
+export function splitReply(markdown: string, files: readonly ChatFile[], server: Server, dark: boolean): Reply | null {
+  if (!hasVisual(markdown)) return splitMedia(markdown, files, server);
+  const reply: Reply = { parts: [], media: [], byHref: new Map() };
+  for (const piece of splitVisuals(markdown)) {
+    if (piece.type === "visual") {
+      const item = visualItem(server, piece.spec, dark);
+      reply.parts.push({ type: "visual", title: visualTitle(piece.spec), item });
+      if (item && !reply.media.some((had) => had.key === item.key)) reply.media.push(item);
+      continue;
+    }
+    const words = splitMedia(piece.text, files, server);
+    if (!words) { reply.parts.push({ type: "text", markdown: piece.text }); continue; }
+    reply.parts.push(...words.parts);
+    for (const item of words.media) if (!reply.media.some((had) => had.key === item.key)) reply.media.push(item);
+    for (const [href, item] of words.byHref) reply.byHref.set(href, item);
+  }
+  return reply;
+}
+
+function splitMedia(markdown: string, files: readonly ChatFile[], server: Server): Reply | null {
   if (!/\]\(|\/|\\/.test(markdown)) return null;
   const parts: ReplyPart[] = [];
   const media: MediaItem[] = [];

@@ -6,6 +6,7 @@
  */
 import { useSyncExternalStore } from "react";
 import { previewOf } from "@/convex/lib/library";
+import { encodeVisual, visualTitle } from "@/lib/visual";
 import { fetchFile, imageSource, keptFile, type Server } from "~/library/files";
 
 export type MediaKind = "image" | "video" | "audio" | "document";
@@ -53,6 +54,26 @@ export function chatItem(server: Server, file: { url: string; name: string; cont
     // Seen or shared before: the copy on the phone, which plays offline too.
     source: keptFile(id) ? { uri: keptFile(id)! } : { uri, headers: { authorization: `Bearer ${server.key}` } },
     local: (signal) => fetchFile(server, ref, signal),
+  };
+}
+
+/** A short name for a text, the same each time (FNV-1a, twice over). */
+function nameOf(text: string): string {
+  let a = 0x811c9dc5, b = 0x1000193;
+  for (let i = 0; i < text.length; i++) { a = Math.imul(a ^ text.charCodeAt(i), 0x01000193); b = Math.imul(b ^ text.charCodeAt(i), 0x5bd1e995); }
+  return `${(a >>> 0).toString(36)}${(b >>> 0).toString(36)}`;
+}
+
+/** A reply's visual (lib/visual.ts), as the picture Perry draws of it; null when it is too long to ask for. */
+export function visualItem(server: Server, spec: string, dark: boolean): MediaItem | null {
+  const encoded = encodeVisual(spec);
+  if (!encoded) return null;
+  const url = `${server.url.replace(/\/+$/, "")}/api/media/visual?width=390&dark=${dark ? 1 : 0}&spec=${encoded}`;
+  const ref = { id: `visual-${nameOf(url)}`, name: `${visualTitle(spec)}.png`, contentType: "image/png", url };
+  const kept = keptFile(ref.id);
+  return {
+    key: ref.id, name: ref.name, contentType: ref.contentType, kind: "image",
+    source: kept ? { uri: kept } : { uri: url, headers: { authorization: `Bearer ${server.key}` } }, local: (signal) => fetchFile(server, ref, signal),
   };
 }
 

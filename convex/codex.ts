@@ -41,6 +41,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { isInteractiveInput } from "../lib/interactive";
 import { HANDOFF_WORDS_HELD, HELD_FOR_OWNER } from "./lib/provenance";
 import { citedMemories } from "../lib/reply-text";
+import { withoutVisuals } from "../lib/visual";
 import { keptDigest } from "./lib/told";
 
 const ATTACHMENTS_MARKER = /\s*<!-- attachments:[^>]+ -->\s*$/;
@@ -1475,6 +1476,7 @@ export const sharedFiles = query({
 async function deliverToTelegram(
   ctx: ActionCtx, token: string | null, chatId: string, text: string, draftId: number | undefined, files: TurnFile[],
 ): Promise<void> {
+  text = withoutVisuals(text);
   const onSent = async (id: number, body: string) => { await ctx.runMutation(internal.reactions.record, { channel: "telegram", externalId: chatId, messageId: String(id), text: body, isPerry: true }); };
   const send = async (file: TurnFile, caption?: string) => {
     if (!file.storageId) {

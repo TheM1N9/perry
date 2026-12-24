@@ -8,6 +8,7 @@ const budgets = {
   mcp: { active: 0, window: 0, count: 0, concurrent: 8, perMinute: 600, rejectedAt: 0 },
   call: { active: 0, window: 0, count: 0, concurrent: 16, perMinute: 3000, rejectedAt: 0 },
   upload: { active: 0, window: 0, count: 0, concurrent: 2, perMinute: 30, rejectedAt: 0 },
+  visual: { active: 0, window: 0, count: 0, concurrent: 2, perMinute: 120, rejectedAt: 0 },
   // Other synced computers: a long-poll each, files, and room for a few at once.
   sync: { active: 0, window: 0, count: 0, concurrent: 12, perMinute: 6000, rejectedAt: 0 },
 };
@@ -21,7 +22,7 @@ type Kind = keyof typeof budgets;
  */
 const WAITING = 512;
 const WAIT_MS = 15_000;
-const lines: Record<Kind, Array<() => void>> = { export: [], mcp: [], call: [], upload: [], sync: [] };
+const lines: Record<Kind, Array<() => void>> = { export: [], mcp: [], call: [], upload: [], visual: [], sync: [] };
 
 /** Let go of a slot; `shared` gives back its place in the minute's budget, for a call answered without running anything. */
 export type Release = (outcome?: { shared?: boolean }) => void;

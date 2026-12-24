@@ -11,8 +11,9 @@ const config = {
   // at 127.0.0.1, and from other devices over Tailscale by its 100.x address or
   // its ts.net name.
   allowedDevOrigins: ["127.0.0.1", "100.*.*.*", "**.ts.net"],
-  // WhatsApp's client (server/whatsapp.ts) is loaded by Node as it ships, not bundled.
-  serverExternalPackages: ["baileys", "qrcode"],
+  // WhatsApp's client (server/whatsapp.ts) and the canvas visuals are drawn on for the phone (server/visual.ts, native
+  // code) are loaded by Node as they ship, not bundled.
+  serverExternalPackages: ["baileys", "qrcode", "@napi-rs/canvas"],
   poweredByHeader: false,
   // The React Compiler runs only on files that opt in with "use memo" (components/dashboard/chat/ so far), not on the
   // whole app: its closures are measured there first (artifacts/render-census) because a compiled long-lived

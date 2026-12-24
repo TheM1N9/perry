@@ -49,7 +49,7 @@ export const CODEX_TOOLS: readonly ToolName[] = [
   "upload_files",
   "register_worker",
   "list_meetings", "read_meeting_transcript",
-  "interactive_create", "interactive_read", "interactive_update",
+  "visual_guide", "interactive_create", "interactive_read", "interactive_update",
 ];
 
 /**
