@@ -39,7 +39,9 @@ let site; site = createServer((q, s) => {
   if (q.url === "/frame") { s.setHeader("content-type", "text/html"); return s.end("<script>navigator.userAgentData.getHighEntropyValues(['fullVersionList','architecture']).then(v => parent.postMessage({ hints: v, ua: navigator.userAgent }, '*'))</script>"); }
   if (q.url === "/sw.js") { s.setHeader("content-type", "text/javascript"); return s.end("self.addEventListener('install', e => e.waitUntil(fetch('/from-sw')));"); }
   s.setHeader("content-type", "text/html");
-  s.end(q.url === "/" ? "<title>Fixture</title><a id=a target=_blank href=/blank-link>new tab</a><button id=b onclick=\"window.open('/popup')\">popup</button><iframe src='http://127.0.0.1:PORT/frame'></iframe><script>addEventListener('message', e => window.frameHints = e.data); navigator.serviceWorker.register('/sw.js')</script>".replace("PORT", site.address().port) : `<title>${q.url}</title><p>ok</p>`);
+  // Only the reader check needs a particular title. Never put request text in the page.
+  if (q.url !== "/") return s.end(q.url === "/reader" ? "<title>/reader</title><p>ok</p>" : "<title>Fixture</title><p>ok</p>");
+  s.end("<title>Fixture</title><a id=a target=_blank href=/blank-link>new tab</a><button id=b onclick=\"window.open('/popup')\">popup</button><iframe src='http://127.0.0.1:PORT/frame'></iframe><script>addEventListener('message', e => window.frameHints = e.data); navigator.serviceWorker.register('/sw.js')</script>".replace("PORT", site.address().port));
 }).listen(0, "127.0.0.1");
 await new Promise(r => site.once("listening", r));
 const base = `http://localhost:${site.address().port}`;
@@ -82,7 +84,9 @@ try {
   const pages = (await web.withBrowserView(chat, () => web.hostTargets())).length, attached = web.browserControl(chat).root.children?.size ?? 0;
   check("3 detached frames are forgotten (only open pages stay attached)", attached === pages, { attached, pages });
   const chatStatus = await host.controlBrowser(chat, { action: "status" }, true);
-  check("8 desktop window offered only with a display", chatStatus.windowAvailable === Boolean(process.env.DISPLAY), chatStatus.windowAvailable);
+  // DISPLAY is an X11 setting. Native macOS and Windows browsers don't require it.
+  const hasDisplay = ["darwin", "win32"].includes(process.platform) || Boolean(process.env.DISPLAY || process.env.WAYLAND_DISPLAY);
+  check("8 desktop window offered only with a display", chatStatus.windowAvailable === hasDisplay, chatStatus.windowAvailable);
   check("3 Sec-CH-UA-Full-Version-List sent when a site asks", seen.filter(i => i.path === "/again").every(i => i.full?.includes("Google Chrome")), seen.filter(i => i.path === "/again").map(i => i.full));
   await close(chat); await sleep(800);
   check("5 closing ends Chrome", running() === 0, running());

@@ -40,7 +40,7 @@ import { findClaude } from "../runner/engines/claude";
 import { commandOf } from "../runner/engines/process";
 import { engineDir, ensureHome, envFile, isPrebuilt, PATHS } from "../runner/home";
 import { installPlan, latestVersionNow, runUpdate, updateCommand } from "../runner/versions";
-import { bold, callPerry, dim, done, INSTALL_COMMANDS, run, runOnPath, runShell, spinner, yellow, type Ran } from "./lib";
+import { bold, callPerry, dim, done, INSTALL_COMMANDS, runOnPath, runShell, spinner, yellow, type Ran } from "./lib";
 
 const ENV_FILE = envFile();
 
@@ -223,7 +223,11 @@ async function signIn(kind: EngineKind): Promise<boolean> {
     const claude = findClaude();
     if (!claude) return false;
     say(dim("  Signing in to Claude Code with its own sign-in.\n"));
-    await run(claude.command, [...claude.prefix, "auth", "login"], { quiet: false });
+    // Use the launcher by name, even when the native installer put it outside PATH.
+    // The directory goes into the child environment, never into cmd.exe's command line.
+    const pathKey = Object.keys(process.env).find((name) => name.toUpperCase() === "PATH") ?? "PATH";
+    const env = { ...process.env, [pathKey]: `${dirname(claude.file)}${delimiter}${process.env[pathKey] ?? ""}`, NoDefaultCurrentDirectoryInExePath: "1" };
+    await runOnPath("claude", ["auth", "login"], { quiet: false, env });
     return true;
   }
   if (kind === "grok") {
@@ -253,7 +257,8 @@ async function chooseEngine(): Promise<{ engine: EngineKind; chosen: boolean; li
   const status = await callPerry<{ defaultEngine?: EngineKind }>("installation:status");
   let pending: EngineKind | undefined;
   try { pending = existsSync(PATHS.engineChoice) ? engineNamed(String(JSON.parse(readFileSync(PATHS.engineChoice, "utf8")).engine ?? "")) : undefined; } catch { /* unreadable: ask again */ }
-  const current = status?.value.defaultEngine ?? pending;
+  // A running server can suggest an engine, but only a known local name can reach an installer.
+  const current = RUNNABLE_ENGINES.find((kind) => kind === status?.value.defaultEngine) ?? pending;
 
   const looking = await spinner("Looking for engines on this computer…");
   const engines = createEngines({ warn: () => {} });

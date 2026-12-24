@@ -163,6 +163,11 @@ const OWN: Partial<Record<EngineKind, Partial<Record<Installer, string>>>> = {
   pi: { own: "pi update self" },
 };
 
+/** One path or URL inside double quotes. POSIX shells still expand $, backticks and backslashes there. */
+function quoted(value: string): string {
+  return '"' + (process.platform === "win32" ? value : value.replace(/["\\$`]/g, "\\$&")) + '"';
+}
+
 /**
  * The npm that installs engines for Perry: the one beside the Node.js an earlier desktop app's setup kept for him
  * (pet/desktop/runtime.js), or the one beside the Node a release runs on (the perry command's, and the desktop app's),
@@ -172,13 +177,13 @@ function perryNpm(): { command: string; folder?: string } {
   const windows = process.platform === "win32";
   for (const folder of [join(PATHS.runtime, "node", windows ? "" : "bin"), ...(process.versions.bun || process.versions.electron ? [] : [dirname(process.execPath)])]) {
     const own = join(folder, windows ? "npm.cmd" : "npm");
-    if (existsSync(own)) return { command: `"${own}"`, folder };
+    if (existsSync(own)) return { command: quoted(own), folder };
   }
   return { command: "npm" };
 }
 
 /** The runtime that runs Perry's own scripts, such as the download below: the runner's own (Bun, or Node prebuilt). */
-const runtime = () => `"${process.execPath}"`;
+const runtime = () => quoted(process.execPath);
 const DOWNLOAD = perryFile("runner", "engine-download");
 
 /**
@@ -190,15 +195,15 @@ const perryInstall = (kind: EngineKind): string | undefined => {
   const source = CLI_SOURCES[kind];
   if (source?.type === "npm") {
     // PERRY_NPM_REGISTRY: another registry, as for the newest releases above (tests serve their own).
-    const registry = process.env.PERRY_NPM_REGISTRY ? ` --registry "${process.env.PERRY_NPM_REGISTRY}"` : "";
+    const registry = process.env.PERRY_NPM_REGISTRY ? ` --registry ${quoted(process.env.PERRY_NPM_REGISTRY)}` : "";
     const packages = [source.package, ...source.with ?? []].map((pkg) => `${pkg}@latest`).join(" ");
-    return `${perryNpm().command} install --prefix "${engineDir(kind)}" --no-audit --no-fund --loglevel=error${registry} ${packages}`;
+    return `${perryNpm().command} install --prefix ${quoted(engineDir(kind))} --no-audit --no-fund --loglevel=error${registry} ${packages}`;
   }
-  if (source?.type === "registry") return `${runtime()} "${DOWNLOAD}" ${kind} ${source.id}`;
+  if (source?.type === "registry") return `${runtime()} ${quoted(DOWNLOAD)} ${kind} ${source.id}`;
   if (source?.type === "script") {
     // PERRY_SCRIPT_<KIND>: another installer (tests serve their own), fetched the same way.
     const url = process.env[`PERRY_SCRIPT_${kind.toUpperCase()}`] || source.url;
-    return `curl -fsSL "${url}" | ${source.dirVariable}="${engineOwnBin(kind)}" bash`;
+    return `curl -fsSL ${quoted(url)} | ${source.dirVariable}=${quoted(engineOwnBin(kind))} bash`;
   }
   return undefined;
 };
@@ -250,13 +255,16 @@ function commandFor(kind: EngineKind, pkg: string | undefined, by: Installer, fi
   if (by === "npm") {
     const target = file && real ? npmPrefix(file, real, pkg) : undefined;
     const npm = npmFor(file && dirname(file)).command;
-    return target ? `${npm} install -g --prefix "${target.prefix}" --no-audit --no-fund ${pkg}@latest` : `${npm} install -g ${pkg}@latest`;
+    return target ? `${npm} install -g --prefix ${quoted(target.prefix)} --no-audit --no-fund ${pkg}@latest` : `${npm} install -g ${pkg}@latest`;
   }
   if (by === "pnpm") return `pnpm add -g ${pkg}@latest`;
   if (by === "bun") return `bun add -g ${pkg}@latest`;
-  // A Homebrew formula with no command of its own here: upgraded by its name in the Cellar, never npm beside it.
+  const fixed = OWN[kind]?.[by];
+  if (fixed) return fixed;
+  // A Homebrew formula without a fixed command uses its Cellar name. Reject flags and shell syntax.
   const formula = by === "brew" && real ? /[\\/]Cellar[\\/]([^\\/]+)[\\/]/i.exec(real)?.[1] : undefined;
-  return OWN[kind]?.[by] ?? (formula ? `brew upgrade ${formula}` : undefined) ?? OWN[kind]?.own ?? `npm install -g ${pkg}@latest`;
+  if (formula) return /^[a-zA-Z0-9][a-zA-Z0-9+_.@-]*$/.test(formula) ? `brew upgrade ${formula}` : undefined;
+  return OWN[kind]?.own ?? `npm install -g ${pkg}@latest`;
 }
 
 /** The command that updates an engine's CLI on this computer, for the way it was installed here. */
@@ -316,7 +324,7 @@ export function updatePlan(kind: EngineKind, command: string = kind): UpdatePlan
   const npm = by === "npm" ? npmFor(file && dirname(file)).file : undefined;
   // npm is a `#!/usr/bin/env node` script: its folder, where its node is, goes on sudo's PATH with it.
   const elevated = process.platform === "win32" ? shown
-    : `sudo ${npm && shown.startsWith("npm ") ? `env "PATH=${dirname(npm)}:/usr/bin:/bin" npm${shown.slice(3)}` : shown}`;
+    : `sudo ${npm && shown.startsWith("npm ") ? `env ${quoted(`PATH=${dirname(npm)}:/usr/bin:/bin`)} npm${shown.slice(3)}` : shown}`;
   return {
     command: shown,
     run: by === "winget" ? `${shown} --exact --silent --accept-source-agreements --accept-package-agreements --disable-interactivity` : shown,
