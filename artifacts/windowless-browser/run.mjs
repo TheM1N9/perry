@@ -131,7 +131,7 @@ try {
   const status = await host.controlBrowser(owner, { action: "start" }, true);
   check("1 owner Open browser has no window", !status.nativeWindow && !headed(spawns.at(-1)), { nativeWindow: status.nativeWindow, window: headed(spawns.at(-1)) });
   await close(owner); await sleep(500);
-  if (process.env.DISPLAY) {
+  if (hasDisplay) {
     before = spawns.length;
     const desktop = await host.controlBrowser(owner, { action: "start", nativeWindow: true }, true);
     check("8 Open in a desktop window opens a window", desktop.nativeWindow && headed(spawns.at(-1)), { nativeWindow: desktop.nativeWindow });
