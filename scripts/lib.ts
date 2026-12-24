@@ -93,7 +93,7 @@ export function openUrl(url: string): Promise<boolean> {
  * which only a shell can start, so it goes through cmd.exe there, as the
  * runner does; the arguments are this repo's own, never user text.
  */
-export function runOnPath(command: string, args: string[], options?: { quiet?: boolean }): Promise<Ran> {
+export function runOnPath(command: string, args: string[], options?: { quiet?: boolean; env?: NodeJS.ProcessEnv }): Promise<Ran> {
   return process.platform === "win32"
     ? run(process.env.COMSPEC || "cmd.exe", ["/d", "/s", "/c", [command, ...args].join(" ")], options)
     : run(command, args, options);

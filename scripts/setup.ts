@@ -84,6 +84,7 @@ async function confirm(question: string, alone: boolean): Promise<boolean> {
 
 /** A command that takes the terminal for a while (a sign-in): what is typed goes to it, not to these questions. */
 async function handOver<T>(work: () => Promise<T>): Promise<T> {
+  if (ended) return work(); // Piped answers may have already closed readline.
   input.pause();
   try { return await work(); } finally { input.resume(); }
 }
@@ -223,7 +224,16 @@ async function signIn(kind: EngineKind): Promise<boolean> {
     const claude = findClaude();
     if (!claude) return false;
     say(dim("  Signing in to Claude Code with its own sign-in.\n"));
-    await run(claude.command, [...claude.prefix, "auth", "login"], { quiet: false });
+    // A JavaScript target may have no execute bit. Pass it to the runtime as a file argument.
+    if (claude.command === process.execPath && claude.prefix.length === 1) {
+      await run(process.execPath, [...claude.prefix, "auth", "login"], { quiet: false });
+      return true;
+    }
+    // Use the launcher by name, even when the native installer put it outside PATH.
+    // The directory goes into the child environment, never into cmd.exe's command line.
+    const pathKey = Object.keys(process.env).find((name) => name.toUpperCase() === "PATH") ?? "PATH";
+    const env = { ...process.env, [pathKey]: `${dirname(claude.file)}${delimiter}${process.env[pathKey] ?? ""}`, NoDefaultCurrentDirectoryInExePath: "1" };
+    await runOnPath("claude", ["auth", "login"], { quiet: false, env });
     return true;
   }
   if (kind === "grok") {
@@ -250,10 +260,12 @@ async function chooseEngine(): Promise<{ engine: EngineKind; chosen: boolean; li
     process.exit(1);
   }
   // What is chosen already: on the running server, else what an earlier setup left for it.
-  const status = await callPerry<{ defaultEngine?: EngineKind }>("installation:status");
+  const status = await callPerry<{ defaultEngine?: unknown }>("installation:status");
+  const serverChoice = status?.value?.defaultEngine;
   let pending: EngineKind | undefined;
   try { pending = existsSync(PATHS.engineChoice) ? engineNamed(String(JSON.parse(readFileSync(PATHS.engineChoice, "utf8")).engine ?? "")) : undefined; } catch { /* unreadable: ask again */ }
-  const current = status?.value.defaultEngine ?? pending;
+  // A running server can suggest an engine, but only a known local name can reach an installer.
+  const current = RUNNABLE_ENGINES.find((kind) => kind === serverChoice) ?? pending;
 
   const looking = await spinner("Looking for engines on this computer…");
   const engines = createEngines({ warn: () => {} });
@@ -347,7 +359,7 @@ async function chooseEngine(): Promise<{ engine: EngineKind; chosen: boolean; li
     say(yellow(`  ${label} isn't signed in, so Perry can't answer yet. Sign in from the dashboard's Settings → Engines.`));
   }
   // live: the running server already has it, so nothing needs to wait for it.
-  return { engine, chosen: engine !== current, live: status?.value.defaultEngine === engine };
+  return { engine, chosen: engine !== (status ? serverChoice : pending), live: serverChoice === engine };
 }
 
 // --- Who can open the dashboard ------------------------------------------------
