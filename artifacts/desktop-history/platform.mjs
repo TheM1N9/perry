@@ -57,8 +57,13 @@ const win = new BrowserWindow({
   webPreferences: { preload: PRELOAD, partition: "perry-history-e2e", contextIsolation: true, sandbox: true },
 });
 historyGestures(win);
-// A window with a title bar of its own, as window.js answers the preload for one.
-ipcMain.on("desktop:frame", (event) => { event.returnValue = null; });
+// Answer both synchronous preload requests, including on reload and in the child window.
+const onFrame = (event) => { event.returnValue = null; };
+const onVersion = (event) => {
+  event.returnValue = event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame ? "development" : null;
+};
+ipcMain.on("desktop:frame", onFrame);
+ipcMain.on("desktop:version", onVersion);
 const children = [];
 win.webContents.setWindowOpenHandler(() => ({ action: "allow", overrideBrowserWindowOptions: openedWindowOptions(undefined) }));
 win.webContents.on("did-create-window", (child) => { children.push(child); historyGestures(child); });
@@ -231,6 +236,9 @@ try {
   check("childForwardGesture", now.path === "/one", now);
 } catch (error) {
   check("ranToTheEnd", false, String(error?.stack ?? error));
+} finally {
+  ipcMain.off("desktop:frame", onFrame);
+  ipcMain.off("desktop:version", onVersion);
 }
 
 mkdirSync(outDir, { recursive: true });
