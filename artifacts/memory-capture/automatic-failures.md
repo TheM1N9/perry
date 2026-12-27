@@ -72,3 +72,5 @@ CI retains `result.json` alongside the Full-access approval replay on each OS.
 - A preference about flights, food or family is mistaken for a global tone
   or language. Natural requests about future replies are missed or a tool
   implies an unsupported request was saved.
+- A message in a project silently changes the owner's defaults in unrelated
+  chats. A project or attachment opt-out turns off all subsequent learning.

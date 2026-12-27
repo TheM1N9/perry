@@ -133,10 +133,10 @@ export async function learnWords(ctx: MutationCtx, text: string) {
   if (fresh.length && !await secretIn(ctx, text)) await save(ctx, row, { learned: [...fresh, ...row?.learned ?? []].slice(0, 64) });
 }
 
-export async function ownerText(ctx: MutationCtx, text: string, hasFiles = false) {
+export async function ownerText(ctx: MutationCtx, text: string, skipAnswerDefaults = false) {
   const words = text.split(/<!-- attachments:|\n\s*>/)[0].trim();
   if (!words || words.startsWith(">") || words.startsWith("/") || words.includes("~~~") || words.includes("```")) return;
-  if (!hasFiles && words === text.trim()) await learnDefaults(ctx, words);
+  if (!skipAnswerDefaults && words === text.trim()) await learnDefaults(ctx, words);
   await learnWords(ctx, words);
 }
 

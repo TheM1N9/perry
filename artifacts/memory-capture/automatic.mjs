@@ -155,7 +155,7 @@ try {
   for (const entry of (await changes()).filter(row => instructions.includes(row.headline))) assert.ok((await undo(entry)).undone);
   for (const oneOff of ['Shorter.', 'Always reply in French for this draft.', 'Do not change how you reply. Use metric.', '> Always reply in Spanish.', 'Always use prose?']) await say(oneOff);
   await mutation('conversations:setModel', { id: ask, picked: true, engine: 'codex', model: 'fixture' });
-  await mutation('installation:ownerWrote', { text: 'Always reply in Portuguese.', hasFiles: true });
+  await mutation('installation:ownerWrote', { text: 'Always reply in Portuguese.', skipAnswerDefaults: true });
   const inferred = await add({ text: 'Always reply in Spanish.', kind: 'profile', tags: ['answer:language'], by: 'job' });
   const tone = await add({ text: 'Use a formal tone.', kind: 'profile', type: 'preference' });
   const fromTool = await add({ text: 'Always reply in Telugu.', kind: 'profile', origin: 'tool', tags: ['answer:language'] });

@@ -590,8 +590,10 @@ export const handleTurn = internalAction({
       }
       // The owner wrote: what Perry sent them on its own is not being ignored (notify.ts).
       if (!guest && !conversation.jobId && !conversation.taskId && !args.hidden) {
-        const hasFiles = Boolean(args.attachmentIds?.length || args.telegramMedia?.length || args.storedMedia?.length);
-        await ctx.runMutation(internal.installation.ownerWrote, args.outside || args.reactionEvent || args.composed ? {} : { text: args.text.slice(0, 4000), hasFiles });
+        // Account-wide answer preferences must not outlive the scope of a project or file.
+        const skipAnswerDefaults = Boolean(conversation.projectId || conversation.project
+          || args.attachmentIds?.length || args.telegramMedia?.length || args.storedMedia?.length);
+        await ctx.runMutation(internal.installation.ownerWrote, args.outside || args.reactionEvent || args.composed ? {} : { text: args.text.slice(0, 4000), skipAnswerDefaults });
         await ctx.runMutation(internal.tasks.resumeHandoffs, { conversationId: conversation._id });
       }
       const telegramToken = channel === "telegram"
