@@ -77,22 +77,21 @@ function requestOf(text: string) {
     .replace(/\b(short|brief|concise)(?:(?:, | and | & )(?:short|brief|concise))+\b/gi, "$1")
     .replace(/^i(?:['’]d| would) like (?=.*\b(?:answers|replies|responses)\b)/i, "I prefer ")
     .replace(/^(?:from now on|going forward|in (?:the )?future|by default),? /i, "Always ")
-    .replace(/^(.+?),? (?:from now on|going forward|by default)$/i, "Always $1");
+    .replace(/^(.+?),? (?:from now on|going forward|by default)$/i, "Always $1")
+    .replace(/ (?:(?:in|for) (?:your )?(?:answers|replies|responses)|when (?:answering|responding|replying))$/i, "");
 }
 
 /** A tool cannot supply an answer default, even without the old consolidation tag.
  * Leave unrelated profile facts such as "Prefers replies over WhatsApp" alone. */
 export function isAnswerPreference(text: string, tags: string[], preference: boolean) {
   if (tags.some(tag => /^answer:(length|format|language|units|tone|engine-[a-z]{2,24})$/.test(tag))) return true;
-  if (!preference) return false;
-  // Models sometimes paraphrase a style as an observation. Require both the
-  // subject and a style cue so ordinary channel or profile facts still save.
-  const words = requestOf(text.slice(0, 320)).replace(/^(?:(?:the )?(?:owner|user) )?(?:prefers?|wants|likes) /i, "I prefer ");
-  if (/\b(?:answers?|replies|responses?) (?:from|by) (?!you\b|perry\b)/i.test(words)) return false;
-  if (/^(?:i prefer|always|use|avoid|give|keep|make|write|answer|reply|respond|be) /i.test(words)
-    && /\b(?:answers?|answering|repl(?:y|ies|ying)|responses?|respond(?:ing)?)\b/i.test(words)
-    && /\b(?:short(?:er)?|brief|concise|detailed|verbose|length|bullets?|bulleted|prose|paragraphs?|tone|format|language|units)\b/i.test(words)) return true;
-  return text.length <= 320 && explicit(words).size > 0;
+  if (!preference || text.length > 320) return false;
+  // Normalize third-person guesses, then require the same complete clauses
+  // as a direct request. Email and audience qualifiers carry their own scope.
+  const words = requestOf(text)
+    .replace(/^(?:(?:the )?(?:owner|user) )?(?:prefers?|wants|likes) /i, "I prefer ")
+    .replace(/^(?:perry|the assistant) should /i, "");
+  return explicit(words).size > 0;
 }
 
 function enginePreference(engine: EngineKind, task: string, model?: string) {

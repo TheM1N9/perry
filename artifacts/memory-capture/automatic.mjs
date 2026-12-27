@@ -112,12 +112,16 @@ try {
   for (const text of [
     'Prefers replies over WhatsApp.', 'Uses a scale model for planning.', 'Studies tone in poetry.',
     'I prefer French toast.', 'Native language is Telugu; replies to family in Telugu.',
-    'Owner wants detailed responses from contractors.',
+    'Owner wants detailed responses from contractors.', 'Keep email replies to clients short.',
+    'Use a friendly tone in replies to clients.', 'Prefer short replies in WhatsApp.',
   ]) {
     const fact = await add({ text, kind: 'profile' });
     assert.equal(runtime.store.get(fact.id)?.text, text);
   }
-  for (const text of ['The owner prefers short replies.', 'Owner wants concise replies.', 'Use bullet points in replies.', 'Use a friendly tone when answering.']) {
+  for (const text of [
+    'The owner prefers short replies.', 'Owner wants concise replies.', 'Use bullet points in replies.',
+    'Use a friendly tone when answering.', 'Perry should keep answers brief.', 'The user prefers concise answers.',
+  ]) {
     const guessed = await add({ text, kind: 'profile', type: 'preference' });
     assert.equal(guessed.id, undefined);
     assert.match(guessed.refused, /not saved/i);

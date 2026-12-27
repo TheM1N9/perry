@@ -79,3 +79,5 @@ CI retains `result.json` alongside the Full-access approval replay on each OS.
   about Perry's replies.
 - Synonymous modifiers in one request cancel a clear default, or the parser
   accidentally accepts mixed or conflicting clauses while combining them.
+- A drafting preference for email or a particular audience is filtered as
+  a global answer default because it shares a verb, a noun and an adjective.
