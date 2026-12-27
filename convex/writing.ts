@@ -73,6 +73,8 @@ function explicit(text: string) {
 function requestOf(text: string) {
   return compact(text).replace(/[.!]+$/, "").replace(/[,!. ]+(?:please|thanks|thank you)$/i, "")
     .replace(/^please,? /i, "")
+    // "Short and concise" is one length cue. Keep unrelated clauses separate.
+    .replace(/\b(short|brief|concise)(?:(?:, | and | & )(?:short|brief|concise))+\b/gi, "$1")
     .replace(/^i(?:['’]d| would) like (?=.*\b(?:answers|replies|responses)\b)/i, "I prefer ")
     .replace(/^(?:from now on|going forward|in (?:the )?future|by default),? /i, "Always ")
     .replace(/^(.+?),? (?:from now on|going forward|by default)$/i, "Always $1");

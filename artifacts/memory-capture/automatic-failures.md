@@ -77,3 +77,5 @@ CI retains `result.json` alongside the Full-access approval replay on each OS.
 - "Give short answers" and "give detailed answers" work inconsistently.
   A preference about responses from another person is mistaken for a rule
   about Perry's replies.
+- Synonymous modifiers in one request cancel a clear default, or the parser
+  accidentally accepts mixed or conflicting clauses while combining them.

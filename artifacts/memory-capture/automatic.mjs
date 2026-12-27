@@ -131,11 +131,17 @@ try {
   const metric = (await preferences()).includes('Use metric units.');
   check('unpairedOwnerDefaultSaves', () => assert.ok(metric));
   const runnerId = runtime.store.insert('runners', { name: 'Test Mac', token: 'brain-fixture', createdAt: Date.now() });
-  for (const instruction of ['Always give short answers.', 'Going forward, write shorter replies.', "I'd like shorter answers."]) {
+  for (const instruction of [
+    'Always give short answers.', 'Going forward, write shorter replies.', "I'd like shorter answers.",
+    'Always keep your answers short and concise.', 'I prefer brief and concise answers.',
+  ]) {
     await say(instruction);
     assert.ok((await preferences()).includes('Keep answers short.'));
     assert.ok((await undo((await changes()).find(row => row.headline === 'Keep answers short.'))).undone);
   }
+  await say('Always keep answers short and give detailed answers.');
+  await say('Always keep answers short and draft this email.');
+  assert.deepEqual(await preferences(), ['Use metric units.']);
   await say('Always give concise answers.');
   await say('I prefer replies in English and a friendly tone.');
   for (const ambiguous of ['I prefer Italian.', 'I prefer direct.', 'I prefer warm.', 'I prefer miles.', 'Use French for this one.']) await say(ambiguous);
