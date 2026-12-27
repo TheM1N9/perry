@@ -31,8 +31,8 @@ async function answers(ctx: QueryCtx) {
 
 // Only recognize direct requests. Do not quote the message, paste or attachment into Brain.
 const cues: Array<[string, RegExp, string]> = [
-  ["length", /^(?:shorter|too (?:long|verbose)|more concise|(?:(?:keep|make) (?:it|(?:your )?(?:answers|replies|responses))|be) (?:short(?:er)?|brief|concise)|(?:(?:i prefer|write|give me) )?(?:short(?:er)?|concise|brief) (?:answers|replies|responses))$/i, "Keep answers short."],
-  ["length", /^(?:more detail(?:ed)?|too (?:short|brief)|give detailed answers|(?:give me |include |add )more detail|(?:be|make it) (?:more )?detailed|(?:(?:i prefer|write|give me) )?(?:detailed|longer) (?:answers|replies|responses))$/i, "Give detailed answers."],
+  ["length", /^(?:shorter|too (?:long|verbose)|more concise|(?:(?:keep|make) (?:it|(?:your )?(?:answers|replies|responses))|be) (?:short(?:er)?|brief|concise)|(?:(?:i prefer|write|give(?: me)?) )?(?:short(?:er)?|concise|brief) (?:answers|replies|responses))$/i, "Keep answers short."],
+  ["length", /^(?:more detail(?:ed)?|too (?:short|brief)|(?:give(?: me)?|include|add) more detail|(?:be|make it) (?:more )?detailed|(?:(?:i prefer|write|give(?: me)?) )?(?:detailed|longer) (?:answers|replies|responses))$/i, "Give detailed answers."],
   ["format", /^(?:(?:use|prefer|i prefer|write in|answer in|respond in|reply in) )?(?:bullet points?|bullets?|bulleted lists?)$/i, "Use bullet points."],
   ["format", /^(?:(?:no|(?:don['’]t|do not) use) (?:bullets?|bullet points?)|(?:(?:use|i prefer|write in|answer in) )?(?:prose|paragraphs))$/i, "Write in prose."],
   ["units", /^(?:(?:use|i prefer|switch to) )?metric(?: units?)?$/i, "Use metric units."],
@@ -86,6 +86,7 @@ export function isAnswerPreference(text: string, tags: string[], preference: boo
   // Models sometimes paraphrase a style as an observation. Require both the
   // subject and a style cue so ordinary channel or profile facts still save.
   const words = requestOf(text.slice(0, 320)).replace(/^(?:(?:the )?(?:owner|user) )?(?:prefers?|wants|likes) /i, "I prefer ");
+  if (/\b(?:answers?|replies|responses?) (?:from|by) (?!you\b|perry\b)/i.test(words)) return false;
   if (/^(?:i prefer|always|use|avoid|give|keep|make|write|answer|reply|respond|be) /i.test(words)
     && /\b(?:answers?|answering|repl(?:y|ies|ying)|responses?|respond(?:ing)?)\b/i.test(words)
     && /\b(?:short(?:er)?|brief|concise|detailed|verbose|length|bullets?|bulleted|prose|paragraphs?|tone|format|language|units)\b/i.test(words)) return true;

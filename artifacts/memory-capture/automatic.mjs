@@ -109,7 +109,11 @@ try {
   const preferences = async () => (await settings()).answers.map(item => item.text).sort();
   const changes = () => query('compaction:list', { key });
   const undo = change => mutation('compaction:undo', { key, id: change.id });
-  for (const text of ['Prefers replies over WhatsApp.', 'Uses a scale model for planning.', 'Studies tone in poetry.', 'I prefer French toast.', 'Native language is Telugu; replies to family in Telugu.']) {
+  for (const text of [
+    'Prefers replies over WhatsApp.', 'Uses a scale model for planning.', 'Studies tone in poetry.',
+    'I prefer French toast.', 'Native language is Telugu; replies to family in Telugu.',
+    'Owner wants detailed responses from contractors.',
+  ]) {
     const fact = await add({ text, kind: 'profile' });
     assert.equal(runtime.store.get(fact.id)?.text, text);
   }
@@ -127,8 +131,12 @@ try {
   const metric = (await preferences()).includes('Use metric units.');
   check('unpairedOwnerDefaultSaves', () => assert.ok(metric));
   const runnerId = runtime.store.insert('runners', { name: 'Test Mac', token: 'brain-fixture', createdAt: Date.now() });
-  await say('Going forward, write shorter replies.');
-  await say("I'd like shorter answers.");
+  for (const instruction of ['Always give short answers.', 'Going forward, write shorter replies.', "I'd like shorter answers."]) {
+    await say(instruction);
+    assert.ok((await preferences()).includes('Keep answers short.'));
+    assert.ok((await undo((await changes()).find(row => row.headline === 'Keep answers short.'))).undone);
+  }
+  await say('Always give concise answers.');
   await say('I prefer replies in English and a friendly tone.');
   for (const ambiguous of ['I prefer Italian.', 'I prefer direct.', 'I prefer warm.', 'I prefer miles.', 'Use French for this one.']) await say(ambiguous);
   const lasting = await preferences();

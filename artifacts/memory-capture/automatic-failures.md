@@ -74,3 +74,6 @@ CI retains `result.json` alongside the Full-access approval replay on each OS.
   implies an unsupported request was saved.
 - A message in a project silently changes the owner's defaults in unrelated
   chats. A project or attachment opt-out turns off all subsequent learning.
+- "Give short answers" and "give detailed answers" work inconsistently.
+  A preference about responses from another person is mistaken for a rule
+  about Perry's replies.
