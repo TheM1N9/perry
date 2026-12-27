@@ -82,14 +82,26 @@ function requestOf(text: string) {
     .replace(/ (?:(?:in|for) (?:your )?(?:answers|replies|responses)|when (?:answering|responding|replying))$/i, "");
 }
 
-/** A tool cannot supply an answer default, even without the old consolidation tag.
- * Leave unrelated profile facts such as "Prefers replies over WhatsApp" alone. */
+// Model summaries can combine several adjectives before the noun, e.g.
+// "Prefers concise, direct answers". Keep the sentence intact for this check.
+// A channel or another audience gives the preference a different scope.
+function describesAnswerStyle(sentence: string) {
+  if (!/\b(?:answers?|answering|repl(?:y|ies|ying)|responses?|respond(?:ing)?)\b/i.test(sentence)) return false;
+  if (!/\b(?:short(?:er)?|long(?:er)?|brief|concise|detailed|length|verbose|direct|formal|casual|friendly|warm|professional|neutral|playful|conversational|informal|bullets?|bulleted|prose|paragraphs?|tone|format|language|units|metric|imperial)\b/i.test(sentence)) return false;
+  if (/\b(?:e-?mails?|drafts?|texts?|sms|whatsapp|telegram|slack)\b/i.test(sentence)) return false;
+  return !/\b(?:answers?|replies|responses?|reply) (?:from|by|to|for) (?!you\b|perry\b|me\b|the (?:owner|assistant)\b)/i.test(sentence);
+}
+
+/** Only the owner's message can write a structured default. Also keep tagged
+ * guesses and recognizable paraphrases out of the general About me page. */
 export function isAnswerPreference(text: string, tags: string[], preference: boolean) {
   if (tags.some(tag => /^answer:(length|format|language|units|tone|engine-[a-z]{2,24})$/.test(tag))) return true;
   if (!preference) return false;
   // Owner instructions must match in full. A tool writes the entire line to
   // About me, so even one answer default mixed into other facts matters.
-  return clauses(text.replace(/[^\S\n]+/g, " ")).some(part => {
+  const line = text.replace(/[^\S\n]+/g, " ");
+  if (line.split(/[;!?\n]|\.(?!\d)/).some(describesAnswerStyle)) return true;
+  return clauses(line).some(part => {
     if (!part.trim() || part.length > 320) return false;
     const words = part.trim()
       .replace(/^(?:(?:the )?(?:owner|user) )?(?:generally )?(?:prefers?|wants|likes) /i, "I prefer ")

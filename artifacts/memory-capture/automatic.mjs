@@ -115,6 +115,8 @@ try {
     'Owner wants detailed responses from contractors.', 'Keep email replies to clients short.',
     'Use a friendly tone in replies to clients.', 'Prefer short replies in WhatsApp.',
     'Prefers replies over WhatsApp and lives in Berlin.', 'Prefers short email replies in general.',
+    'Prefers concise, direct answers from the support team.', 'Prefers concise replies from clients.',
+    'Prefers concise, direct replies on WhatsApp.', 'Keep email replies brief and clear.',
   ]) {
     const fact = await add({ text, kind: 'profile' });
     assert.equal(runtime.store.get(fact.id)?.text, text);
@@ -124,6 +126,9 @@ try {
     'Use a friendly tone when answering.', 'Perry should keep answers brief.', 'The user prefers concise answers.',
     'Owner prefers metric units, lives in Berlin.', 'Owner prefers concise answers in general.',
     'Lives in Berlin and the owner prefers short answers.', 'Loves music. Perry should use bullet points.',
+    'Prefers concise, direct answers.', 'Prefers concise, straightforward answers.',
+    'The user likes responses that are short and clear.', 'Answers should use bullet points.',
+    'Prefers warm responses from Perry.', 'Keep answers in compact paragraphs by default.',
   ]) {
     const guessed = await add({ text, kind: 'profile', type: 'preference' });
     assert.equal(guessed.id, undefined);
@@ -255,7 +260,7 @@ try {
   for (let i = 0; i < 24; i++) await say(i % 2 ? 'Always reply in French.' : 'Always reply in English.');
   const recent = await changes();
   check('supersededAnswersLeaveRoomForOlderUndo', () => {
-    assert.equal(recent.filter(row => /^Reply in /.test(row.headline)).length, 1);
+    assert.equal(recent.filter(row => row.headline.startsWith('Reply in ')).length, 1);
     assert.ok(recent.some(row => row.headline === 'Use metric units.'));
     assert.ok(recent.length <= 20);
   });
