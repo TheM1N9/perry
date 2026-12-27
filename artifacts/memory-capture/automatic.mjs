@@ -117,6 +117,9 @@ try {
     'Prefers replies over WhatsApp and lives in Berlin.', 'Prefers short email replies in general.',
     'Prefers concise, direct answers from the support team.', 'Prefers concise replies from clients.',
     'Prefers concise, direct replies on WhatsApp.', 'Keep email replies brief and clear.',
+    'Use a friendly tone when responding to clients.', 'Be concise when replying to my team.',
+    'Keep a formal tone when answering for customers.', "Owner's manager prefers short replies.",
+    'Aditi prefers concise, direct answers.', 'Keep a friendly tone when you respond to guests.',
   ]) {
     const fact = await add({ text, kind: 'profile' });
     assert.equal(runtime.store.get(fact.id)?.text, text);
@@ -129,6 +132,7 @@ try {
     'Prefers concise, direct answers.', 'Prefers concise, straightforward answers.',
     'The user likes responses that are short and clear.', 'Answers should use bullet points.',
     'Prefers warm responses from Perry.', 'Keep answers in compact paragraphs by default.',
+    'Use a friendly tone when replying to me.', 'The owner prefers direct answers from the assistant.',
   ]) {
     const guessed = await add({ text, kind: 'profile', type: 'preference' });
     assert.equal(guessed.id, undefined);
@@ -154,7 +158,8 @@ try {
   await say('Always keep answers short and give detailed answers.');
   await say('Always keep answers short and draft this email.');
   assert.deepEqual(await preferences(), ['Use metric units.']);
-  await say('Always give concise answers.');
+  await say('Always give concise answers and keep answers short and use metric units.');
+  assert.deepEqual(await preferences(), ['Keep answers short.', 'Use metric units.']);
   await say('I prefer replies in English and a friendly tone.');
   for (const ambiguous of ['I prefer Italian.', 'I prefer direct.', 'I prefer warm.', 'I prefer miles.', 'Use French for this one.']) await say(ambiguous);
   const lasting = await preferences();

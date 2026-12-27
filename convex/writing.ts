@@ -39,34 +39,40 @@ const cues: Array<[string, RegExp, string]> = [
   ["units", /^(?:(?:use|i prefer|switch to) )?imperial(?: units?)?$/i, "Use imperial units."],
 ];
 const clauses = (text: string) => text.split(/[,;!?\n]|\.(?!\d)| and /i);
+function answerCue(part: string): [string, string] | undefined {
+  const words = part.trim().replace(/^(?:(?:please|always|from now on) )+/i, "");
+  for (const [slot, pattern, answer] of cues) if (pattern.test(words)) return [slot, answer];
+  const language = /^(?:(?:answer|respond|reply|write|speak)(?: to me)? in|i prefer (?:answers|replies|responses) in|use|switch to) (english|spanish|french|german|italian|telugu|hindi|tamil|kannada|marathi|bengali|malayalam|chinese|mandarin|japanese|portuguese|korean|arabic|dutch|russian|polish|turkish|urdu|swedish|indonesian)$/i.exec(words)?.[1];
+  if (language) return ["language", "Reply in " + language[0].toUpperCase() + language.slice(1).toLowerCase() + "."];
+  const units = /^(?:use|i prefer measurements in|switch to) (celsius|fahrenheit|kilomet(?:er|re)s|miles|kilograms|pounds)$/i.exec(words)?.[1];
+  if (units) return ["units", "Use " + (/celsius|fahrenheit/i.test(units) ? units[0].toUpperCase() + units.slice(1).toLowerCase() : units.toLowerCase()) + "."];
+  const engine = /^(?:use|switch to|(?:i )?prefer) (.+?) for (.+)$/i.exec(words);
+  if (engine) {
+    const task = taskOf(engine[2]);
+    const pick = engine[1].toLowerCase();
+    const kind = ENGINES.find(k => [k, ENGINE_LABELS[k].toLowerCase()].some(label => pick === label || pick.startsWith(label + " ")));
+    if (task && kind) {
+      const name = ENGINE_LABELS[kind];
+      const model = engine[1].slice(pick.startsWith(name.toLowerCase()) ? name.length : kind.length).trim().replace(/^\((.+)\)$/, "$1");
+      if (!model || /^[a-z0-9._/-]{1,50}$/i.test(model)) return ["engine-" + task, enginePreference(kind, task, model)];
+    }
+  }
+  const tone = /^(?:(?:be|sound|keep it|make it|use|i prefer) )?(?:an? )?(?:more )?(formal|casual|direct|friendly|warm|professional|neutral|playful|conversational|informal)(?: tone)?(?: please)?$/i.exec(words)?.[1];
+  if (tone && (/\btone$/i.test(words) || /^(?:be|sound|keep it|make it) /i.test(words))) return ["tone", (/^[aeiou]/i.test(tone) ? "Use an " : "Use a ") + tone.toLowerCase() + " tone."];
+}
+
 // Require complete clauses so "I prefer French toast" stays a profile fact.
+// Repetition is harmless. A conflict or unknown clause cancels the whole request.
 function explicit(text: string) {
   const found = new Map<string, string>();
   const parts = clauses(text).filter(part => part.trim());
   if (parts.length > 10) return found;
   for (const part of parts) {
-    const words = part.trim().replace(/^(?:(?:please|always|from now on) )+/i, "");
-    const size = found.size;
-    for (const [slot, pattern, answer] of cues) if (pattern.test(words)) found.set(slot, answer);
-    const language = /^(?:(?:answer|respond|reply|write|speak)(?: to me)? in|i prefer (?:answers|replies|responses) in|use|switch to) (english|spanish|french|german|italian|telugu|hindi|tamil|kannada|marathi|bengali|malayalam|chinese|mandarin|japanese|portuguese|korean|arabic|dutch|russian|polish|turkish|urdu|swedish|indonesian)$/i.exec(words)?.[1];
-    if (language) found.set("language", "Reply in " + language[0].toUpperCase() + language.slice(1).toLowerCase() + ".");
-    const units = /^(?:use|i prefer measurements in|switch to) (celsius|fahrenheit|kilomet(?:er|re)s|miles|kilograms|pounds)$/i.exec(words)?.[1];
-    if (units) found.set("units", "Use " + (/celsius|fahrenheit/i.test(units) ? units[0].toUpperCase() + units.slice(1).toLowerCase() : units.toLowerCase()) + ".");
-    const engine = /^(?:use|switch to|(?:i )?prefer) (.+?) for (.+)$/i.exec(words);
-    if (engine) {
-      const task = taskOf(engine[2]);
-      const pick = engine[1].toLowerCase();
-      const kind = ENGINES.find(k => [k, ENGINE_LABELS[k].toLowerCase()].some(label => pick === label || pick.startsWith(label + " ")));
-      if (task && kind) {
-        const name = ENGINE_LABELS[kind];
-        const model = engine[1].slice(pick.startsWith(name.toLowerCase()) ? name.length : kind.length).trim().replace(/^\((.+)\)$/, "$1");
-        if (!model || /^[a-z0-9._/-]{1,50}$/i.test(model)) found.set("engine-" + task, enginePreference(kind, task, model));
-      }
-    }
-    const tone = /^(?:(?:be|sound|keep it|make it|use|i prefer) )?(?:an? )?(?:more )?(formal|casual|direct|friendly|warm|professional|neutral|playful|conversational|informal)(?: tone)?(?: please)?$/i.exec(words)?.[1];
-    if (tone && (/\btone$/i.test(words) || /^(?:be|sound|keep it|make it) /i.test(words))) found.set("tone", (/^[aeiou]/i.test(tone) ? "Use an " : "Use a ") + tone.toLowerCase() + " tone.");
-    // Unrecognised or conflicting clause. Do not turn part of a request into a default.
-    if (found.size === size) return new Map<string, string>();
+    const cue = answerCue(part);
+    if (!cue) return new Map<string, string>();
+    const [slot, answer] = cue;
+    if (found.has(slot) && found.get(slot) !== answer) return new Map<string, string>();
+    found.set(slot, answer);
   }
   return found;
 }
@@ -86,10 +92,14 @@ function requestOf(text: string) {
 // "Prefers concise, direct answers". Keep the sentence intact for this check.
 // A channel or another audience gives the preference a different scope.
 function describesAnswerStyle(sentence: string) {
-  if (!/\b(?:answers?|answering|repl(?:y|ies|ying)|responses?|respond(?:ing)?)\b/i.test(sentence)) return false;
+  const answer = /\b(?:answers?|answering|repl(?:y|ies|ying)|responses?|respond(?:ing)?)\b/i.exec(sentence);
+  if (!answer) return false;
   if (!/\b(?:short(?:er)?|long(?:er)?|brief|concise|detailed|length|verbose|direct|formal|casual|friendly|warm|professional|neutral|playful|conversational|informal|bullets?|bulleted|prose|paragraphs?|tone|format|language|units|metric|imperial)\b/i.test(sentence)) return false;
   if (/\b(?:e-?mails?|drafts?|texts?|sms|whatsapp|telegram|slack)\b/i.test(sentence)) return false;
-  return !/\b(?:answers?|replies|responses?|reply) (?:from|by|to|for) (?!you\b|perry\b|me\b|the (?:owner|assistant)\b)/i.test(sentence);
+  const subject = /^(.+?) (?:generally )?(?:prefers?|wants?|likes?) /i.exec(sentence.trim())?.[1];
+  if (subject && !/^(?:i|(?:the )?(?:owner|user))$/i.test(subject)) return false;
+  const rest = sentence.slice(answer.index + answer[0].length);
+  return !/^ (?:from|by|to|for) (?!you\b|perry\b|me\b|the (?:owner|assistant)\b)/i.test(rest);
 }
 
 /** Only the owner's message can write a structured default. Also keep tagged
@@ -107,7 +117,7 @@ export function isAnswerPreference(text: string, tags: string[], preference: boo
       .replace(/^(?:(?:the )?(?:owner|user) )?(?:generally )?(?:prefers?|wants|likes) /i, "I prefer ")
       .replace(/^(?:perry|the assistant) should /i, "")
       .replace(/ (?:in general|generally)$/i, "");
-    return explicit(requestOf(words)).size > 0;
+    return !!answerCue(requestOf(words));
   });
 }
 
