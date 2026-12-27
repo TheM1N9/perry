@@ -94,7 +94,13 @@ function requestOf(text: string) {
 function describesAnswerStyle(sentence: string) {
   const answer = /\b(?:answers?|answering|repl(?:y|ies|ying)|responses?|respond(?:ing)?)\b/i.exec(sentence);
   if (!answer) return false;
-  if (!/\b(?:short(?:er)?|long(?:er)?|brief|concise|detailed|length|verbose|direct|formal|casual|friendly|warm|professional|neutral|playful|conversational|informal|bullets?|bulleted|prose|paragraphs?|tone|format|language|units|metric|imperial)\b/i.test(sentence)) return false;
+  const style = /\b(?:short(?:er)?|long(?:er)?|brief|concise|detailed|length|verbose|direct|formal|casual|friendly|warm|professional|neutral|playful|conversational|informal|bullets?|bulleted|prose|paragraphs?|tone|format|language|units|metric|imperial)\b/i.exec(sentence);
+  if (!style) return false;
+  // For separated words require an actual preference or direction. A person
+  // who "works long hours and rarely answers the phone" is stating a fact.
+  const adjacent = style.index + style[0].length + 1 === answer.index;
+  if (!adjacent && !/\b(?:prefers?|preferred|preference|wants?|likes?|should|always|by default)\b/i.test(sentence)
+    && !/^(?:please )?(?:keep|make|use|avoid|write|give|be|answer|respond|reply) /i.test(sentence.trim())) return false;
   if (/\b(?:e-?mails?|drafts?|texts?|sms|whatsapp|telegram|slack)\b/i.test(sentence)) return false;
   const subject = /^(.+?) (?:generally )?(?:prefers?|wants?|likes?) /i.exec(sentence.trim())?.[1];
   if (subject && !/^(?:i|(?:the )?(?:owner|user))$/i.test(subject)) return false;

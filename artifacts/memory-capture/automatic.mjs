@@ -120,6 +120,8 @@ try {
     'Use a friendly tone when responding to clients.', 'Be concise when replying to my team.',
     'Keep a formal tone when answering for customers.', "Owner's manager prefers short replies.",
     'Aditi prefers concise, direct answers.', 'Keep a friendly tone when you respond to guests.',
+    'Works long hours and rarely answers the phone.', 'Gave a brief talk and answered questions.',
+    'Works a long shift before the replies arrive.', 'Studies the tone of responses in surveys.',
   ]) {
     const fact = await add({ text, kind: 'profile' });
     assert.equal(runtime.store.get(fact.id)?.text, text);
