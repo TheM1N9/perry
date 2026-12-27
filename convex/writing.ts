@@ -38,10 +38,11 @@ const cues: Array<[string, RegExp, string]> = [
   ["units", /^(?:(?:use|i prefer|switch to) )?metric(?: units?)?$/i, "Use metric units."],
   ["units", /^(?:(?:use|i prefer|switch to) )?imperial(?: units?)?$/i, "Use imperial units."],
 ];
+const clauses = (text: string) => text.split(/[,;!?\n]|\.(?!\d)| and /i);
 // Require complete clauses so "I prefer French toast" stays a profile fact.
 function explicit(text: string) {
   const found = new Map<string, string>();
-  const parts = text.split(/[,;!?\n]|\.(?!\d)|\s+and\s+/i).filter(part => part.trim());
+  const parts = clauses(text).filter(part => part.trim());
   if (parts.length > 10) return found;
   for (const part of parts) {
     const words = part.trim().replace(/^(?:(?:please|always|from now on) )+/i, "");
@@ -85,13 +86,17 @@ function requestOf(text: string) {
  * Leave unrelated profile facts such as "Prefers replies over WhatsApp" alone. */
 export function isAnswerPreference(text: string, tags: string[], preference: boolean) {
   if (tags.some(tag => /^answer:(length|format|language|units|tone|engine-[a-z]{2,24})$/.test(tag))) return true;
-  if (!preference || text.length > 320) return false;
-  // Normalize third-person guesses, then require the same complete clauses
-  // as a direct request. Email and audience qualifiers carry their own scope.
-  const words = requestOf(text)
-    .replace(/^(?:(?:the )?(?:owner|user) )?(?:prefers?|wants|likes) /i, "I prefer ")
-    .replace(/^(?:perry|the assistant) should /i, "");
-  return explicit(words).size > 0;
+  if (!preference) return false;
+  // Owner instructions must match in full. A tool writes the entire line to
+  // About me, so even one answer default mixed into other facts matters.
+  return clauses(text.replace(/[^\S\n]+/g, " ")).some(part => {
+    if (!part.trim() || part.length > 320) return false;
+    const words = part.trim()
+      .replace(/^(?:(?:the )?(?:owner|user) )?(?:generally )?(?:prefers?|wants|likes) /i, "I prefer ")
+      .replace(/^(?:perry|the assistant) should /i, "")
+      .replace(/ (?:in general|generally)$/i, "");
+    return explicit(requestOf(words)).size > 0;
+  });
 }
 
 function enginePreference(engine: EngineKind, task: string, model?: string) {

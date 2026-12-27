@@ -652,9 +652,12 @@ export const list = query({
   args: { key: v.string() },
   handler: async (ctx, args): Promise<ProposalView[]> => {
     assertDashboardKey(args.key);
-    const rows = await ctx.db.query("brainProposals").withIndex("by_status", (q) => q.eq("status", "applied")).order("desc").take(20);
+    const rows = ctx.db.query("brainProposals").withIndex("by_status", (q) => q.eq("status", "applied")).order("desc");
     const views: ProposalView[] = [];
-    for (const row of rows) {
+    // Skip superseded answers without letting a long history force a full scan.
+    let scanned = 0;
+    for await (const row of rows) {
+      if (++scanned > 100) break;
       if (row.answerSlot && !await currentAnswer(ctx, row)) continue;
       const page = await ctx.db.get(row.rollupPageId ?? row.pageId);
       const target = await ctx.db.get(row.targetPageId ?? row.madePageId ?? row.pageId);
@@ -665,6 +668,7 @@ export const list = query({
         summary: row.summary, before: row.before.map((line) => line.text), after: row.after, ...(row.edited ? { edited: true } : {}),
         createdAt: row.createdAt, ...(row.appliedAt ? { appliedAt: row.appliedAt } : {}), ...(row.approvalId ? { approvalId: row.approvalId } : {}),
       });
+      if (views.length === 20) break;
     }
     return views;
   },

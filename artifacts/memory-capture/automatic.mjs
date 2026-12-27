@@ -114,6 +114,7 @@ try {
     'I prefer French toast.', 'Native language is Telugu; replies to family in Telugu.',
     'Owner wants detailed responses from contractors.', 'Keep email replies to clients short.',
     'Use a friendly tone in replies to clients.', 'Prefer short replies in WhatsApp.',
+    'Prefers replies over WhatsApp and lives in Berlin.', 'Prefers short email replies in general.',
   ]) {
     const fact = await add({ text, kind: 'profile' });
     assert.equal(runtime.store.get(fact.id)?.text, text);
@@ -121,6 +122,8 @@ try {
   for (const text of [
     'The owner prefers short replies.', 'Owner wants concise replies.', 'Use bullet points in replies.',
     'Use a friendly tone when answering.', 'Perry should keep answers brief.', 'The user prefers concise answers.',
+    'Owner prefers metric units, lives in Berlin.', 'Owner prefers concise answers in general.',
+    'Lives in Berlin and the owner prefers short answers.', 'Loves music. Perry should use bullet points.',
   ]) {
     const guessed = await add({ text, kind: 'profile', type: 'preference' });
     assert.equal(guessed.id, undefined);
@@ -179,6 +182,8 @@ try {
   const fromTool = await add({ text: 'Always reply in Telugu.', kind: 'profile', origin: 'tool', tags: ['answer:language'] });
   await mutation('writing:learning', { key, kind: 'learnAnswers', enabled: false });
   await say('Always use prose.');
+  const combined = await add({ by: 'job', kind: 'profile', text: 'Lives in Berlin; owner prefers imperial units.' });
+  assert.match(combined.refused, /not saved/i);
   await mutation('writing:learning', { key, kind: 'learnAnswers', enabled: true });
   const unchanged = await preferences();
   check('guessesSourcesAndOneOffsDoNotChangeDefaults', () => {
@@ -246,6 +251,13 @@ try {
     assert.ok(rows('approvals').filter(row => row.kind === 'brain').every(row => row.status === 'expired'));
     assert.deepEqual(requests.map(row => row.id), [tool]);
     assert.ok(!runtime.store.get(pageId).content.includes('Never silently apply this.'));
+  });
+  for (let i = 0; i < 24; i++) await say(i % 2 ? 'Always reply in French.' : 'Always reply in English.');
+  const recent = await changes();
+  check('supersededAnswersLeaveRoomForOlderUndo', () => {
+    assert.equal(recent.filter(row => /^Reply in /.test(row.headline)).length, 1);
+    assert.ok(recent.some(row => row.headline === 'Use metric units.'));
+    assert.ok(recent.length <= 20);
   });
 } catch (error) { checks.completed = false; notes.error = String(error); console.error(String(error)); }
 finally {

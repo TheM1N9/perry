@@ -1012,7 +1012,7 @@ export const decide = mutation({
   args: {
     key: v.string(), id: v.id("approvals"), approved: v.boolean(), always: v.optional(v.boolean()),
     device: v.optional(v.id("petDevices")),
-    /** A change to Brain approved with the owner's own words for what the lines become. */
+    /** Old clients may retry an edit approved before the upgrade. Used only to verify the receipt. */
     edited: v.optional(v.array(v.string())),
   },
   returns: v.boolean(),
