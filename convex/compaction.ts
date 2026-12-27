@@ -3,16 +3,13 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { assertDashboardKey } from "./lib/auth";
-import { appended, cleanTitle, editSection, noteHref } from "./lib/notes";
+import { appended, cleanTitle, editSection, MEMORY_PAGE_LIMIT, noteHref, tooLong } from "./lib/notes";
 import { blockMarkdown, blocksOf, itemOf, journalTitle, removeLine, replaceLines, sameKey } from "./lib/pages";
 import { timezoneOf } from "./jobs";
 import { seenFrom } from "./memories";
 import { isPinned, linesOf, linesProject, removePage, scrubbed, secretIn, setPinned, writePage, insertPage, type Author } from "./pages";
 
-/** Brain upkeep applies immediately and keeps a reversible record of every change.
- * Rows of kind "outside" (lines read from outside, kept for the owner's yes) are no longer made since #382; one
- * still pending waits for the owner's answer (decided), and applies and undoes as an inferred fact's would.
- */
+/** Brain upkeep applies immediately and keeps a reversible record of every change. */
 
 type Proposal = Doc<"brainProposals">;
 type Line = Doc<"memories">;
@@ -96,7 +93,7 @@ async function checkRearrange(ctx: MutationCtx, input: { kind: Kind; targetPageI
 }
 
 /**
- * A proposal, asked of the owner: the lines it would change, each current and
+ * A reversible change records the lines it replaces, each current and
  * on the page named (a rollup's from that week's journal), and what would
  * stand instead. Refused when its lines moved on, when the same was proposed
  * and is waiting or was declined lately, or when the new words hold a secret.
@@ -160,35 +157,25 @@ export async function propose(ctx: MutationCtx, input: {
   return { id, ...(note ? { note } : {}) };
 }
 
-/** The owner's answer, from wherever they gave it (approvals.settleRow): applied, or left as it was. */
-export const decided = internalMutation({
-  args: { id: v.id("brainProposals"), approved: v.boolean(), expired: v.optional(v.boolean()) },
-  returns: v.null(),
-  handler: async (ctx, args) => {
-    const proposal = await ctx.db.get(args.id);
-    if (!proposal || proposal.status !== "pending") return null;
-    if (!args.approved) {
-      await ctx.db.patch(proposal._id, { status: args.expired ? "expired" : "declined", decidedAt: Date.now() });
-      return null;
-    }
-    await apply(ctx, proposal);
-    return null;
-  },
-});
-
 async function applyUpkeep(ctx: MutationCtx, proposal: Proposal) {
-  if (proposal.answerSlot) return;
-  await apply(ctx, proposal);
+  // Older versions queued guesses and outside text for review. Neither is an
+  // owner instruction. Retire those requests without promoting their contents.
+  const retire = Boolean(proposal.answerSlot) || proposal.kind === "outside";
+  if (retire) await ctx.db.patch(proposal._id, { status: "expired", decidedAt: Date.now() });
+  else await apply(ctx, proposal);
   const approval = proposal.approvalId ? await ctx.db.get(proposal.approvalId) : null;
-  if (approval?.status === "pending") await ctx.db.patch(approval._id, { status: "auto", decidedBy: "trust", decidedAt: Date.now() });
+  if (approval?.kind === "brain" && approval.proposalId === proposal._id && approval.status === "pending") {
+    await ctx.db.patch(approval._id, retire
+      ? { status: "expired", decidedAt: Date.now() }
+      : { status: "auto", decidedBy: "trust", decidedAt: Date.now() });
+  }
 }
 
 /** Existing upkeep requests follow the same policy after an upgrade. */
 export const applyPendingUpkeep = internalMutation({
   args: {},
   handler: async (ctx) => {
-    const pending = (await ctx.db.query("brainProposals").withIndex("by_status", (q) => q.eq("status", "pending")).collect())
-      .filter((proposal) => proposal.kind !== "outside" && !proposal.answerSlot);
+    const pending = await ctx.db.query("brainProposals").withIndex("by_status", (q) => q.eq("status", "pending")).take(101);
     for (const proposal of pending.slice(0, 100)) await applyUpkeep(ctx, proposal);
     if (pending.length > 100) await ctx.scheduler.runAfter(0, internal.compaction.applyPendingUpkeep, {});
     return null;
@@ -198,25 +185,35 @@ export const applyPendingUpkeep = internalMutation({
 /** The owner's edited lines as they are kept: without list marks, each on one line, the empty ones gone. */
 export const editedLines = (after: string[]) => after.map((text) => text.replace(/^\s*[-*]\s+/, "").replace(/\s+/g, " ").trim()).filter(Boolean);
 
-/** The owner edited what the lines become before approving (the dashboard). */
-export async function editProposal(ctx: MutationCtx, id: Id<"brainProposals">, after: string[]): Promise<boolean> {
-  const proposal = await ctx.db.get(id);
-  const lines = editedLines(after);
-  // Lines that move keep their words: there is nothing to edit.
-  if (!proposal || proposal.status !== "pending" || !lines.length || MOVES.includes(proposal.kind)) return false;
-  if (proposal.answerSlot && (lines.length !== 1 || lines[0].length > 160)) return false;
-  if (await secretIn(ctx, lines.join("\n"))) return false;
-  await ctx.db.patch(id, { after: lines, edited: true });
-  return true;
-}
-
 /** Who what it writes is by: from outside, it is Perry's, marked so, and never the owner's word. */
 const authorOf = (proposal: Proposal, by: "owner" | "job" = "owner"): Author => (proposal.outside ? { by: by === "job" ? "job" : "assistant", outside: true } : { by });
 
+/** Direct owner defaults use the same history and undo as routine upkeep.
+ * Insert and apply inside the owner's mutation. No approval is staged. */
+export async function saveAnswer(ctx: MutationCtx, page: Doc<"notes">, slot: string, text: string, previous?: Line) {
+  // Reuse only an exact, unambiguous owner line. It predates this change, so
+  // undo must keep it. Never relabel an imported line or another setting.
+  const key = sameKey(text);
+  let existing: Line | undefined;
+  if (blocksOf(page.content).some(block => sameKey(block.text) === key)) {
+    const matches = (await linesOf(ctx, page._id)).filter(line => sameKey(line.text) === key);
+    if (matches.length !== 1) return;
+    existing = matches[0];
+    if (existing.origin !== "owner" || existing.archivedAt || existing.answerSlot || existing.projectId || existing.conversationId) return;
+  }
+  const change = {
+    key: "answer:" + slot, answerSlot: slot, pageId: page._id, section: "Answer preferences",
+    kind: previous ? "condense" as const : "infer" as const, before: previous ? [{ id: previous._id, text: previous.text }] : [],
+    ...(existing ? { existingAnswerId: existing._id } : {}),
+    after: [existing?.text ?? text], by: "assistant" as const, summary: "How you like answers", status: "pending" as const, createdAt: Date.now(),
+  };
+  const id = await ctx.db.insert("brainProposals", change);
+  await apply(ctx, { _id: id, _creationTime: change.createdAt, ...change });
+}
+
 async function apply(ctx: MutationCtx, proposal: Proposal) {
   const now = Date.now();
-  // A suggestion can be approved on another device after a sync. Downrank a
-  // conflicting insertion to stale instead of silently adding a second default.
+  // Never insert a second live value for the same answer preference.
   if (proposal.answerSlot && !proposal.before.length) {
     const existing = await ctx.db.query("memories").withIndex("by_answer", q => q.eq("answerSlot", proposal.answerSlot)).collect();
     if (existing.some(line => line.pageId && !line.supersededBy && !line.archivedAt)) {
@@ -259,13 +256,15 @@ async function apply(ctx: MutationCtx, proposal: Proposal) {
     return;
   }
   // An inferred fact, or what the owner let in from outside, is added; the rest replace their lines where the first one stood.
-  const content = proposal.kind === "infer" || proposal.kind === "outside"
+  const content = proposal.existingAnswerId
+    ? lines.length ? removeLine(page.content, lines[0].text) : page.content
+    : proposal.kind === "infer" || proposal.kind === "outside"
     ? (() => {
       const placed = proposal.section ? editSection(page.content, proposal.section, proposal.after.map(itemOf).join("\n"), "append") : null;
       return placed && "content" in placed ? placed.content : appended(page.content, proposal.after.map(itemOf).join("\n"));
     })()
     : replaceLines(page.content, lines.map((line) => line.text), proposal.after);
-  if (content === null) {
+  if (content === null || (proposal.answerSlot && tooLong(content, MEMORY_PAGE_LIMIT))) {
     await ctx.db.patch(proposal._id, { status: "stale", decidedAt: now });
     return;
   }
@@ -282,11 +281,12 @@ async function apply(ctx: MutationCtx, proposal: Proposal) {
   const made = await writePage(ctx, (await ctx.db.get(page._id))!, { content }, authorOf(proposal));
   const wanted = new Set(proposal.after.map(sameKey));
   const added = [...made].filter(([key]) => wanted.has(key)).map(([, id]) => id);
+  if (proposal.existingAnswerId) await ctx.db.patch(proposal.existingAnswerId, { answerSlot: proposal.answerSlot });
   if (proposal.answerSlot) for (const id of added) {
     await ctx.db.patch(id, { answerSlot: proposal.answerSlot, type: "preference", confirmedAt: now });
   }
   if (lines.length) for (const id of added) await ctx.db.patch(id, { basedOn: lines.map((line) => line._id), relation: { to: lines[0]._id, how: proposal.kind === "infer" ? "derives" as const : "updates" as const } });
-  if (proposal.kind !== "infer" && proposal.kind !== "outside") for (const line of lines) await ctx.db.patch(line._id, { supersededBy: added[0] ?? line._id });
+  if (proposal.kind !== "infer" && proposal.kind !== "outside") for (const line of lines) await ctx.db.patch(line._id, { supersededBy: proposal.existingAnswerId ?? added[0] ?? line._id });
   await ctx.db.patch(proposal._id, { status: "applied", decidedAt: now, appliedAt: now, added });
 }
 
@@ -392,6 +392,7 @@ export const undo = mutation({
 export async function undoProposal(ctx: MutationCtx, id: Id<"brainProposals">): Promise<{ undone: boolean; error?: string }> {
   const proposal = await ctx.db.get(id);
   if (!proposal || proposal.status !== "applied") return { undone: false, error: "There is nothing to undo." };
+  if (proposal.answerSlot && !await currentAnswer(ctx, proposal)) return { undone: false, error: "That preference has since changed." };
   if (MOVES.includes(proposal.kind) || proposal.kind === "topic") {
     const done = await unarrange(ctx, proposal);
     if (done.error) return { undone: false, error: done.error };
@@ -405,6 +406,7 @@ export async function undoProposal(ctx: MutationCtx, id: Id<"brainProposals">): 
   }
   const page = await ctx.db.get(proposal.pageId);
   if (!page) return { undone: false, error: "The page was deleted." };
+  if (proposal.existingAnswerId) await ctx.db.patch(proposal.existingAnswerId, { answerSlot: undefined });
   let content = page.content;
   // The lines it added go, as far as they are still on the page in its words.
   for (const added of proposal.added ?? []) {
@@ -426,7 +428,7 @@ export async function undoProposal(ctx: MutationCtx, id: Id<"brainProposals">): 
       await ctx.db.patch(line._id, { pageId: page._id, order: Number.MAX_SAFE_INTEGER, ...(from?.section ? { section: from.section } : {}), supersededBy: undefined, compactedBy: undefined, compactedFrom: undefined });
     }
   }
-  await writePage(ctx, (await ctx.db.get(page._id))!, { content: `${content.replace(/\n{3,}/g, "\n\n").trim()}\n` }, { by: "owner" });
+  if (content !== page.content) await writePage(ctx, (await ctx.db.get(page._id))!, { content: `${content.replace(/\n{3,}/g, "\n\n").trim()}\n` }, { by: "owner" });
   for (const added of proposal.added ?? []) {
     const line = await ctx.db.get(added);
     if (line && line.pageId === page._id && !content.includes(line.text)) await ctx.db.delete(added);
@@ -637,17 +639,23 @@ function headline(row: Proposal, page: { title: string } | null, target: { title
   }
 }
 
-/** Changes to Brain: those waiting for the owner, and the last ones applied, which can be undone. */
+/** Never offer to undo an obsolete default over a later correction or manual edit. */
+async function currentAnswer(ctx: QueryCtx, row: Proposal) {
+  const id = row.existingAnswerId ?? row.added?.[0];
+  const line = id && await ctx.db.get(id);
+  return !!line && line.pageId === row.pageId && !line.supersededBy && !line.archivedAt
+    && line.answerSlot === row.answerSlot && line.text === row.after[0];
+}
+
+/** Recently applied changes that can still be undone. */
 export const list = query({
   args: { key: v.string() },
   handler: async (ctx, args): Promise<ProposalView[]> => {
     assertDashboardKey(args.key);
-    const rows = [
-      ...await ctx.db.query("brainProposals").withIndex("by_status", (q) => q.eq("status", "pending")).order("desc").take(50),
-      ...await ctx.db.query("brainProposals").withIndex("by_status", (q) => q.eq("status", "applied")).order("desc").take(20),
-    ];
+    const rows = await ctx.db.query("brainProposals").withIndex("by_status", (q) => q.eq("status", "applied")).order("desc").take(20);
     const views: ProposalView[] = [];
     for (const row of rows) {
+      if (row.answerSlot && !await currentAnswer(ctx, row)) continue;
       const page = await ctx.db.get(row.rollupPageId ?? row.pageId);
       const target = await ctx.db.get(row.targetPageId ?? row.madePageId ?? row.pageId);
       const to = row.targetPageId || row.madePageId ? target : null;

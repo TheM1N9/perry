@@ -12,14 +12,12 @@ import { ActionButton, attempt, ListSkeleton, Section, SettingRow, SettingRows }
 
 type ItemProps = {
   text?: string;
-  before?: string;
-  suggestion?: boolean;
   add?: string;
   save: (value: string) => Promise<unknown>;
   remove?: () => Promise<unknown>;
 };
 
-function Item({ text, before, suggestion, add, save, remove }: ItemProps) {
+function Item({ text, add, save, remove }: ItemProps) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
@@ -34,20 +32,16 @@ function Item({ text, before, suggestion, add, save, remove }: ItemProps) {
     }}>
       <Input autoFocus aria-label={add ?? "Edit entry"} value={draft} maxLength={160} className="min-w-40 flex-1"
         onKeyDown={event => { if (event.key === "Escape") setEditing(false); }} onChange={event => setDraft(event.target.value)} />
-      <Button type="submit" size="sm" disabled={saving || !draft.trim()}>{suggestion ? "Confirm" : "Save"}</Button>
+      <Button type="submit" size="sm" disabled={saving || !draft.trim()}>Save</Button>
       <Button type="button" size="sm" variant="ghost" disabled={saving} onClick={() => setEditing(false)}>Cancel</Button>
     </form>
   );
   if (add) return <Button className="mt-2 -ml-2" size="sm" variant="ghost" onClick={edit}><PlusIcon />{add}</Button>;
   return (
     <div className="flex items-center gap-1 py-1.5 text-sm">
-      <div className="min-w-0 flex-1 wrap-anywhere">
-        {suggestion && <p className="text-xs text-muted-foreground">{before ? "Replaces “" + before + "”" : "Suggested"}</p>}
-        {text}
-      </div>
-      {suggestion && text && <ActionButton size="sm" variant="outline" action={() => save(text)}>Confirm</ActionButton>}
+      <div className="min-w-0 flex-1 wrap-anywhere">{text}</div>
       <Button variant="ghost" size="icon-sm" aria-label={"Edit " + text} onClick={edit}><PencilIcon /></Button>
-      {remove && <ActionButton variant="ghost" size="icon-sm" aria-label={(suggestion ? "Decline " : "Remove ") + text} action={remove}><XIcon /></ActionButton>}
+      {remove && <ActionButton variant="ghost" size="icon-sm" aria-label={"Remove " + text} action={remove}><XIcon /></ActionButton>}
     </div>
   );
 }
@@ -56,7 +50,6 @@ export function Writing() {
   const { dashboardKey: key } = useSession();
   const settings = useQuery(api.writing.settings, { key });
   const learn = useMutation(api.writing.learning);
-  const decide = useMutation(api.writing.decide);
   const change = useMutation(api.writing.change);
   if (!settings) return <div aria-busy data-section-loading><ListSkeleton rows={4} /></div>;
   const toggle = (kind: "learnWords" | "learnAnswers" | "consent", label: string, description: string) =>
@@ -76,12 +69,9 @@ export function Writing() {
   return <>
     <Section title="Answer preferences">
       <SettingRows>
-        {toggle("learnAnswers", "Suggest preferences", "Perry learns from your corrections, reactions and model choices. Only confirmed suggestions go into Brain.")}
-        {settings.pending.map(({ id, text, before }) => <Item key={id} text={text} before={before} suggestion
-          save={async value => {
-            const error = await decide({ key, id, approved: true, text: value });
-            if (error) throw new Error(error);
-          }} remove={() => decide({ key, id, approved: false })} />)}
+        {toggle("learnAnswers", "Remember answer preferences", settings.learnAnswers
+          ? "Tell Perry “Always keep answers short” to save a default. Edit or remove it here, or undo recent changes in Brain."
+          : "Perry won’t save new answer preferences. Saved preferences still apply until you edit or remove them.")}
         {settings.answers.map(({ id, text: old }) => <Item key={id} text={old}
           save={text => change({ key, kind: "answer", id, old, text })} remove={() => change({ key, kind: "answer", id, old })} />)}
       </SettingRows>

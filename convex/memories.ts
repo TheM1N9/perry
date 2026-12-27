@@ -1,4 +1,4 @@
-import { answerSlot, proposeAnswer } from "./writing";
+import { isAnswerPreference } from "./writing";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -156,12 +156,10 @@ export const add = internalMutation({
   returns: v.object({
     id: v.optional(v.id("memories")), duplicate: v.boolean(), superseded: v.number(), linked: v.optional(v.boolean()),
     page: v.optional(v.object({ id: v.id("notes"), title: v.string() })), section: v.optional(v.string()),
-    /** Why it was not saved: only a secret (pages.scrubbed), or no project by the name given. */
+    /** Why it was not saved, including protected owner preferences and secrets. */
     refused: v.optional(v.string()),
     /** Saved with secrets left out: what was left out, for Perry to tell the owner (issue #137). */
     leftOut: v.optional(v.string()),
-    /** An answer preference awaiting owner confirmation. */
-    proposed: v.optional(v.id("brainProposals")),
     /** It went in a project's Journey, which every chat of the owner's reads. */
     journey: v.optional(v.boolean()),
   }),
@@ -182,11 +180,9 @@ export const add = internalMutation({
     const sources = [...(args.basedOn ?? []), ...(args.by === "job" ? args.supersedes ?? [] : [])].flatMap((raw) => { const id = ctx.db.normalizeId("memories", raw); return id ? [id] : []; });
     const fromOutside = args.by !== "owner" && (args.origin === "tool" || theirs || (await Promise.all(sources.map((id) => ctx.db.get(id)))).some((line) => line?.origin === "tool"));
     const origin = fromOutside ? "tool" as const : args.origin;
-    const slot = args.by !== "owner" && !fromOutside && !args.projectId && !args.conversationId
-      ? answerSlot(text, args.tags, kind === "profile" || args.type === "preference") : undefined;
-    if (slot) {
-      const proposed = await proposeAnswer(ctx, slot, text, args.by === "job" ? "job" : "assistant");
-      return { proposed, duplicate: !proposed, superseded: 0, refused: proposed ? undefined : "No new answer preference was proposed." };
+    if (args.by !== "owner" && !fromOutside && !args.projectId && !args.conversationId
+      && isAnswerPreference(text, args.tags, kind === "profile" || args.type === "preference")) {
+      return { duplicate: false, superseded: 0, refused: "Not saved by this tool. Check Current writing preferences. If the owner asked to save a missing default, say it was not saved and give a direct example like ‘Always reply in English’. Do not retry or ask for a review." };
     }
     // Imported instructions are saved as reference data, never as the owner's standing preferences.
     if (fromOutside && !theirs && (kind === "profile" || args.type === "preference" || /^preferences?$/i.test(args.section?.trim() ?? "") || standingLike(text))) {

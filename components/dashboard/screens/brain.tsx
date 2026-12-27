@@ -24,7 +24,6 @@ import { BrainMap } from "../brain-map/brain-map";
 import { EmptyState, List, ListSkeleton, Page } from "../common";
 import { MemoryPages, OlderMemories } from "./memory";
 import { NoteRows } from "./notes";
-import { boardLink, NEEDS_YOU } from "@/lib/board-links";
 
 /**
  * Brain (issue #210): everything Perry knows and everything you write, as
@@ -146,7 +145,7 @@ function Reembedding() {
 }
 
 /**
- * Changes to Brain (compaction.ts), newest first, each with Undo; and how many wait in Needs you.
+ * Changes to Brain (compaction.ts), newest first, each with Undo.
  */
 function BrainChanges() {
   const { dashboardKey } = useSession();
@@ -154,7 +153,6 @@ function BrainChanges() {
   const undo = useMutation(api.compaction.undo);
   const [undoing, setUndoing] = useState<string | null>(null);
   if (!changes?.length) return null;
-  const waiting = changes.filter((change) => change.status === "pending").length;
   const applied = changes.filter((change) => change.status === "applied").slice(0, 8);
   const run = async (id: ProposalView["id"]) => {
     setUndoing(id);
@@ -171,7 +169,6 @@ function BrainChanges() {
   return (
     <section aria-label="Recent changes" className="space-y-1">
       <h2 className="text-sm font-medium text-muted-foreground">Recent changes</h2>
-      {waiting > 0 && <p className="text-sm text-muted-foreground"><Link href={boardLink({ tab: NEEDS_YOU })} className="underline-offset-2 hover:underline">{waiting} waiting on you</Link></p>}
       {applied.length > 0 && (
         <List label="Recent changes">
           {applied.map((change) => (
@@ -179,7 +176,7 @@ function BrainChanges() {
               <SparklesIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
               <div className="min-w-0 flex-1">
                 <p className="truncate text-md">{change.headline}</p>
-                <p className="truncate text-xs text-muted-foreground">{change.before.length} {change.before.length === 1 ? "line" : "lines"}{change.target ? ` · ${change.target.title}` : change.page ? ` · ${change.page.title}` : ""}</p>
+                <p className="truncate text-xs text-muted-foreground">{change.section === "Answer preferences" ? "Answer preferences" : change.before.length === 1 ? "1 line" : `${change.before.length} lines`}{change.target ? ` · ${change.target.title}` : change.page ? ` · ${change.page.title}` : ""}</p>
               </div>
               <Button variant="ghost" size="sm" disabled={undoing !== null} onClick={() => void run(change.id)}>{undoing === change.id && <Spinner />}Undo</Button>
             </li>

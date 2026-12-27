@@ -45,3 +45,30 @@ pnpm exec node --experimental-transform-types --import ./artifacts/secrets-at-re
 ```
 
 CI retains `result.json` alongside the Full-access approval replay on each OS.
+
+## Quiet answer preferences (#836)
+
+- A clear, lasting owner preference creates a review on a paired computer or
+  stays pending on an unpaired install. A single message with two preferences
+  creates two requests. A retry duplicates a line or a history entry.
+- A one-off instruction, forwarded text, quotation, attachment, reaction, model
+  switch, consolidation guess, tool argument or secret becomes a lasting rule.
+  A job or an imported source can overwrite an owner preference.
+- A correction replaces a different preference. Undo of an older save clobbers
+  a later change, duplicates the old value or revives a removed line. Edit,
+  remove, restart or the learning switch loses its effect.
+- Upgrade treats an old suggestion as consent, leaves a stale request in
+  Settings, Brain or the approval queue, or clears unrelated tool approvals.
+  A second startup reapplies it or a large backlog never finishes.
+- The new flow breaks ordinary saves, unverified references, explicit document
+  review, mail consent, vocabulary learning or the existing undo history.
+- A normal profile note about how someone replies, their model or tone is
+  mistaken for a preference. A tool claims an unsupported default was saved.
+  A lasting request with a polite ending fails to save, or a stale review
+  surfaces or can be answered before the upgrade batch runs.
+- An untagged paraphrase of a model guess becomes a profile instruction.
+  An existing owner line with identical words blocks a correction, gets
+  duplicated or disappears on Undo. A full About me page prevents a turn.
+- A preference about flights, food or family is mistaken for a global tone
+  or language. Natural requests about future replies are missed or a tool
+  implies an unsupported request was saved.

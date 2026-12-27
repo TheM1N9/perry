@@ -7,7 +7,7 @@ import { describeStep } from "./lib/activity";
 import { ENGINES, type EngineKind } from "./lib/engines";
 import { turnHealth } from "./lib/turn-health";
 import { citedMemories } from "../lib/reply-text";
-import { BRAIN_TTL_MS, isPendingForOwner } from "./approvals";
+import { APPROVAL_TTL_MS, isPendingForOwner } from "./approvals";
 import { STOPPED } from "./codex";
 import { QUIET } from "./jobs";
 import { boardLink } from "../lib/board-links";
@@ -258,7 +258,7 @@ function loader(ctx: QueryCtx, now: number) {
   const allRunners = () => runners ??= ctx.db.query("runners").collect().then((rows) => new Map(rows.map((row) => [row._id, row])));
   /** Approvals still waiting for the owner, as Needs you lists them. */
   const pending = () => asking ??= ctx.db.query("approvals")
-    .withIndex("by_status", (q) => q.eq("status", "pending").gt("createdAt", now - BRAIN_TTL_MS))
+    .withIndex("by_status", (q) => q.eq("status", "pending").gt("createdAt", now - APPROVAL_TTL_MS))
     .collect()
     .then(async (rows) => {
       const valid = await Promise.all(rows.map(row => isPendingForOwner(ctx, row)));

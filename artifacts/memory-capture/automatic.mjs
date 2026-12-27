@@ -102,11 +102,133 @@ try {
   const guest = chat('full'); runtime.store.patch(guest, { contactId });
   const foreign = await mutation('notes:createForAgent', { chat: guest, title: 'Guest access', content: 'Guest must not write owner Brain.' });
   check('guestCannotUseOwnerBrainAutosave', () => { assert.ok(foreign.error); assert.equal(foreign.created, undefined); });
+  // The same intake used by web and phone, with and without a paired computer (#836).
+  const key = process.env.DASHBOARD_KEY;
+  const say = text => mutation('installation:ownerWrote', { text });
+  const settings = () => query('writing:settings', { key });
+  const preferences = async () => (await settings()).answers.map(item => item.text).sort();
+  const changes = () => query('compaction:list', { key });
+  const undo = change => mutation('compaction:undo', { key, id: change.id });
+  for (const text of ['Prefers replies over WhatsApp.', 'Uses a scale model for planning.', 'Studies tone in poetry.', 'I prefer French toast.', 'Native language is Telugu; replies to family in Telugu.']) {
+    const fact = await add({ text, kind: 'profile' });
+    assert.equal(runtime.store.get(fact.id)?.text, text);
+  }
+  for (const text of ['The owner prefers short replies.', 'Owner wants concise replies.', 'Use bullet points in replies.', 'Use a friendly tone when answering.']) {
+    const guessed = await add({ text, kind: 'profile', type: 'preference' });
+    assert.equal(guessed.id, undefined);
+    assert.match(guessed.refused, /not saved/i);
+  }
+  const profile = await query('pages:standing', { chat: full });
+  check('ordinaryProfilesSurviveButModelGuessesDoNot', () => {
+    assert.ok(profile.about.includes('Prefers replies over WhatsApp.'));
+    assert.ok(!profile.about.includes('Owner wants concise replies.'));
+  });
+  await say('I prefer metric units.');
+  const metric = (await preferences()).includes('Use metric units.');
+  check('unpairedOwnerDefaultSaves', () => assert.ok(metric));
+  const runnerId = runtime.store.insert('runners', { name: 'Test Mac', token: 'brain-fixture', createdAt: Date.now() });
+  await say('Going forward, write shorter replies.');
+  await say("I'd like shorter answers.");
+  await say('I prefer replies in English and a friendly tone.');
+  for (const ambiguous of ['I prefer Italian.', 'I prefer direct.', 'I prefer warm.', 'I prefer miles.', 'Use French for this one.']) await say(ambiguous);
+  const lasting = await preferences();
+  check('onlyUnambiguousAnswerPreferencesPersist', () => {
+    assert.deepEqual(lasting, ['Keep answers short.', 'Reply in English.', 'Use a friendly tone.', 'Use metric units.']);
+  });
+  for (const entry of (await changes()).filter(row => row.headline !== 'Use metric units.')) assert.ok((await undo(entry)).undone);
+  const request = 'Please always keep answers short and use bullet points.';
+  await say(request);
+  await say(request);
+  const saved = await preferences();
+  const history = await changes();
+  const pending = await query('approvals:pendingCount', { key });
+  check('directPreferencesAreSavedOnceWithoutReviews', () => {
+    assert.deepEqual(saved, ['Keep answers short.', 'Use bullet points.', 'Use metric units.']);
+    assert.equal(pending, 0);
+    assert.equal(history.filter(row => row.headline === 'Use bullet points.' && row.status === 'applied').length, 1);
+    assert.equal(rows('approvals').filter(row => row.kind === 'brain').length, 0);
+  });
+  await say('Always use Codex for code and use a friendly tone.');
+  const instructions = ['Prefer Codex for coding.', 'Use a friendly tone.'];
+  const withEngine = await preferences();
+  check('onlyDirectEngineAndTonePreferencesPersist', () => assert.deepEqual(withEngine, [...saved, ...instructions].sort()));
+  for (const entry of (await changes()).filter(row => instructions.includes(row.headline))) assert.ok((await undo(entry)).undone);
+  for (const oneOff of ['Shorter.', 'Always reply in French for this draft.', 'Do not change how you reply. Use metric.', '> Always reply in Spanish.', 'Always use prose?']) await say(oneOff);
+  await mutation('conversations:setModel', { id: ask, picked: true, engine: 'codex', model: 'fixture' });
+  await mutation('installation:ownerWrote', { text: 'Always reply in Portuguese.', hasFiles: true });
+  const inferred = await add({ text: 'Always reply in Spanish.', kind: 'profile', tags: ['answer:language'], by: 'job' });
+  const tone = await add({ text: 'Use a formal tone.', kind: 'profile', type: 'preference' });
+  const fromTool = await add({ text: 'Always reply in Telugu.', kind: 'profile', origin: 'tool', tags: ['answer:language'] });
+  await mutation('writing:learning', { key, kind: 'learnAnswers', enabled: false });
+  await say('Always use prose.');
+  await mutation('writing:learning', { key, kind: 'learnAnswers', enabled: true });
+  const unchanged = await preferences();
+  check('guessesSourcesAndOneOffsDoNotChangeDefaults', () => {
+    assert.deepEqual(unchanged, saved);
+    assert.ok(inferred.refused && tone.refused);
+    assert.equal(runtime.store.get(fromTool.id)?.origin, 'tool');
+    assert.equal(rows('brainProposals').some(row => row.status === 'pending'), false);
+  });
+  await say('From now on use prose.');
+  const newer = (await changes()).find(row => row.headline === 'Write in prose.');
+  const older = history.find(row => row.headline === 'Use bullet points.');
+  assert.equal((await undo(older)).undone, false);
+  assert.equal((await undo(newer)).undone, true);
+  assert.deepEqual(await preferences(), saved);
+  // The owner had already written the same words by hand on About me.
+  const aboutPage = rows('notes').find(row => row.kind === 'about');
+  const edit = await mutation('notes:save', { key, id: aboutPage._id, expectedRevision: aboutPage.revision, content: aboutPage.content + '\n- Write in prose.\n' });
+  assert.ok(edit.ok);
+  const matching = () => rows('memories').filter(row => row.pageId === aboutPage._id && row.text === 'Write in prose.');
+  const manual = matching()[0]._id;
+  await say('Use prose from now on, thanks.');
+  const corrected = await preferences();
+  check('explicitCorrectionReusesExistingOwnerLine', () => {
+    assert.deepEqual(corrected, ['Keep answers short.', 'Use metric units.', 'Write in prose.']);
+    assert.equal(matching().length, 1);
+    assert.equal(matching()[0]._id, manual);
+  });
+  assert.ok((await undo((await changes()).find(row => row.headline === 'Write in prose.'))).undone);
+  assert.deepEqual(await preferences(), saved);
+  assert.equal(matching()[0]._id, manual);
+  assert.equal(matching()[0].answerSlot, undefined);
+  const length = (await settings()).answers.find(row => row.text === 'Keep answers short.');
+  await mutation('writing:change', { key, kind: 'answer', id: length.id, old: length.text, text: 'Keep answers under 80 words.' });
+  const staleUndo = await undo(history.find(row => row.headline === length.text));
+  check('undoProtectsLaterEdits', () => assert.equal(staleUndo.undone, false));
+  const format = (await settings()).answers.find(row => row.text === 'Use bullet points.');
+  await mutation('writing:change', { key, kind: 'answer', id: format.id, old: format.text });
+  assert.equal((await undo(older)).undone, false);
+  const keep = await preferences();
+  assert.deepEqual(keep, ['Keep answers under 80 words.', 'Use metric units.']);
+  // Simulate an older database with both kinds of unanswered reviews and an unrelated tool request.
+  const pageId = runtime.store.get(length.id).pageId;
+  const createdAt = Date.now();
+  const waiting = { runnerId, title: 'Fixture request', status: 'pending', createdAt };
+  const tool = runtime.store.insert('approvals', { ...waiting, kind: 'tool' });
+  for (const fields of [{ kind: 'infer', answerSlot: 'language' }, { kind: 'outside' }]) {
+    const proposalId = runtime.store.insert('brainProposals', { ...fields, pageId, key: fields.kind, before: [], after: ['Never silently apply this.'], by: 'assistant', status: 'pending', summary: 'Legacy', createdAt });
+    const approvalId = runtime.store.insert('approvals', { ...waiting, kind: 'brain', proposalId });
+    runtime.store.patch(proposalId, { approvalId });
+    assert.equal(await mutation('approvals:decide', { key, id: approvalId, approved: true }), false);
+  }
+  assert.deepEqual((await query('approvals:pending', { key })).map(row => row.id), [tool]);
   await runtime.stop(); db.close();
   db = new DatabaseSync(join(home, 'perry.sqlite'));
   runtime = new Runtime(db, schema, modules, { storageDir: join(home, 'storage') });
   await runtime.stop();
   check('automaticSavesSurviveRestart', () => { assert.ok(rows('memories').find(row => row._id === imported.id)); assert.equal(rows('notes').find(row => row._id === id).content, 'Updated owner draft.'); });
+  await mutation('compaction:applyPendingUpkeep', {});
+  await mutation('compaction:applyPendingUpkeep', {});
+  const after = await preferences();
+  const requests = await query('approvals:pending', { key });
+  check('upgradeRetiresReviewsWithoutConsentOrLosingToolDecisions', () => {
+    assert.deepEqual(after, keep);
+    assert.equal(rows('brainProposals').some(row => row.status === 'pending'), false);
+    assert.ok(rows('approvals').filter(row => row.kind === 'brain').every(row => row.status === 'expired'));
+    assert.deepEqual(requests.map(row => row.id), [tool]);
+    assert.ok(!runtime.store.get(pageId).content.includes('Never silently apply this.'));
+  });
 } catch (error) { checks.completed = false; notes.error = String(error); console.error(String(error)); }
 finally {
   await runtime?.stop(); db?.close();

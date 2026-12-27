@@ -8,7 +8,7 @@ import { assertDashboardKey } from "./lib/auth";
 import { previewOf } from "./lib/library";
 import { associate, workspaceSafe } from "./lib/workspace";
 import { HOME } from "../runner/home";
-import { APPROVAL_TTL_MS, BRAIN_TTL_MS } from "./approvals";
+import { APPROVAL_TTL_MS } from "./approvals";
 import { describeStep } from "./lib/activity";
 import { vLibraryKind } from "./schema";
 import { describePath } from "./media";
@@ -188,7 +188,7 @@ export const work = query({
   handler: async (ctx, args): Promise<WorkspaceWork[]> => {
     const { chat } = await scopeOf(ctx, args);
     const approvals = await ctx.db.query("approvals").withIndex("by_status", (q) => q.eq("status", "pending")).take(100);
-    const waitingIn = (id: Id<"conversations">) => approvals.some((approval) => approval.conversationId === id && approval.createdAt + (approval.kind === "brain" ? BRAIN_TTL_MS : APPROVAL_TTL_MS) > Date.now());
+    const waitingIn = (id: Id<"conversations">) => approvals.some((approval) => approval.kind !== "brain" && approval.conversationId === id && approval.createdAt + APPROVAL_TTL_MS > Date.now());
     const outputs = async (rows: Doc<"workspaceFiles">[]): Promise<WorkspaceWork["outputs"]> => {
       const result: WorkspaceWork["outputs"] = [];
       for (const id of new Set(rows.filter((row) => row.role === "output").map((row) => row.libraryId))) {
