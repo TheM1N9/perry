@@ -94,8 +94,9 @@ export function answerCategory(text: string) {
   return text.length <= 160 ? answerCue(requestOf(text))?.[0] : undefined;
 }
 
-// Ignore just the call, never the rest of a line that might also set a default.
-const takingCall = /\banswer(?:s|ing)? (?:(?:the|a|an|my|our|his|her|their|your) )?(?:(?:short|brief|long|incoming|mobile|cell|work) )?(?:phones?|calls?)\b/gi;
+// Ignore just the call. A singular phone or call needs a determiner or
+// modifier so "keep answers phone-friendly" still describes replies.
+const takingCall = /\banswer(?:s|ing)? (?:(?:(?:the|an?|my|our|his|her|their|your|short|brief|long|incoming|mobile|cell|work) ){1,2}(?:phones?|calls?)|(?:phone )?calls|phones)\b(?![-‐‑])/gi;
 
 // Model summaries can combine several adjectives before the noun, e.g.
 // "Prefers concise, direct answers". Keep the sentence intact for this check.
@@ -136,7 +137,7 @@ export function isAnswerPreference(text: string, tags: string[], preference: boo
     if (rest === sentence) return false;
     const owner = /^(?:i|(?:the )?(?:owner|user)) /i;
     // A polite or recurring direction can still have an implied subject.
-    const subject = requestOf(sentence).replace(/^(?:(?:always|please),? )+/i, "");
+    const subject = requestOf(sentence).replace(/^(?:(?:please|always|generally|usually|often|sometimes|rarely|never|normally),? )+/i, "");
     const aboutOwner = owner.test(subject) || /^(?:prefers?|wants?|likes?) /i.test(subject) || subject.search(takingCall) === 0;
     return rest.split(/,? (?:and|but) (?:then )?|, (?:then )?(?=(?:prefers?|wants?|likes?|keep|use|make|give|write|reply|respond|answer) )/i)
       .some(part => (aboutOwner || owner.test(part.trim())) && describesAnswerStyle(part));

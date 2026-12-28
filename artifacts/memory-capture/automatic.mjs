@@ -125,6 +125,8 @@ try {
     'I prefer to answer phone calls with a brief hello.',
     'Aditi answers the phone and prefers concise, direct answers.',
     "The owner's friend answers the phone and prefers concise, direct answers.",
+    'Lily answers the phone and prefers concise, direct answers.',
+    'I prefer to answer incoming phone calls after a short pause.',
     'The owner always answers incoming calls with a short greeting.',
     'Works a long shift before the replies arrive.', 'Studies the tone of responses in surveys.',
   ]) {
@@ -154,6 +156,9 @@ try {
     'Please answer the phone first, then make replies detailed.',
     'Answer the phone if it rings while keeping replies detailed.',
     'Prefers to answer the phone first and then prefers concise, direct answers.',
+    'Keep answers phone-friendly and short.', 'Make answers phone friendly and short.',
+    'Keep answers call-ready and concise.',
+    'Usually answers the phone and prefers concise, direct answers.',
     'Answer the phone, keep replies detailed.', 'Answer the phone and always use short replies.',
     'Always answer the phone for short calls. Perry should keep replies brief.',
   ]) {
