@@ -113,17 +113,35 @@ export function carriedNewer(home, bundle) {
 /**
  * The carried Perry copied into <home>/runtime/versions/<version>, unless that release is there already (the perry
  * command's, or an earlier setup's). Through <version>.partial, so a folder named for a version is always whole.
- * Resolves { version, target, previous, fresh }, `previous` being the release in use before, if another; null if
- * `signal` ended it first.
+ * Resolves { version, target, previous, fresh }, `previous` being the release in use before, if another;
+ * { needs } when a newer release needs repair, or null if `signal` ended it first.
  */
 export async function copyRelease({ bundle, home, signal }) {
   const version = releaseVersion(bundle);
   if (!version) throw new Error(`${bundle} names no version`);
-  const target = join(releasesDir(home), version);
+  const versions = releasesDir(home);
   const inUse = await releaseInUse(home);
+  // Setup can be retried after another installer has changed current. Apply the same protection on every
+  // unpack and repair. Only search other folders if the link is gone: a rollback can leave a newer one.
+  let installed = inUse && (releaseVersion(inUse) ?? basename(inUse));
+  if (!inUse && existsSync(versions)) {
+    for (const entry of await readdir(versions, { withFileTypes: true })) {
+      if (entry.isDirectory() && !entry.name.endsWith(".partial") && compareVersions(entry.name, installed ?? version) === 1) {
+        installed = entry.name;
+      }
+    }
+  }
+  if (compareVersions(installed, version) === 1) {
+    const newer = inUse ?? join(versions, installed);
+    if (releaseVersion(newer) === installed && completeRelease(newer)) {
+      return { version: installed, target: newer, previous: null, fresh: false };
+    }
+    return { needs: `Perry ${installed} is missing startup files. Install Perry ${installed} or later, then try again.` };
+  }
+  const target = join(versions, version);
   const previous = inUse && inUse !== target ? inUse : null;
   if (completeRelease(target)) return { version, target, previous, fresh: false };
-  await mkdir(releasesDir(home), { recursive: true });
+  await mkdir(versions, { recursive: true });
   const partial = `${target}.partial`;
   await rm(partial, { recursive: true, force: true });
   await cp(bundle, partial, { recursive: true, verbatimSymlinks: true });
@@ -138,35 +156,14 @@ export async function copyRelease({ bundle, home, signal }) {
 }
 
 /**
- * Restore an incomplete release or a lost current link without running setup again. Only search other versions
- * when the link is gone. After a rollback the newest folder can be the release that failed to start.
+ * Restore an incomplete release or a lost current link without running setup again.
  * Return what the owner needs to install if the only repair would take their data back to an older Perry.
  */
 export async function restoreRelease({ home, bundle, signal }) {
   const current = currentDir(home);
   if (!bundle || completeRelease(current)) return;
-  // The link can survive a missing manifest. With no link, any finished release folder might have been in use.
-  const inUse = await releaseInUse(home);
-  let installed = inUse && (releaseVersion(inUse) ?? basename(inUse));
-  let best = bundle;
-  let version = releaseVersion(best);
-  const versions = releasesDir(home);
-  if (!inUse && existsSync(versions)) {
-    for (const entry of await readdir(versions, { withFileTypes: true })) {
-      const { name } = entry;
-      if (!entry.isDirectory() || name.endsWith(".partial") || compareVersions(name, version) !== 1) continue;
-      if (!installed || compareVersions(name, installed) === 1) installed = name;
-      const dir = join(versions, name);
-      if (releaseVersion(dir) === name && completeRelease(dir)) {
-        best = dir;
-        version = name;
-      }
-    }
-  }
-  if (compareVersions(installed, version) === 1) {
-    return `Perry ${installed} is missing startup files. Install Perry ${installed} or later, then try again.`;
-  }
-  const copied = await copyRelease({ home, bundle: best, signal });
+  const copied = await copyRelease({ home, bundle, signal });
+  if (copied?.needs) return copied.needs;
   if (!copied || signal?.aborted || completeRelease(current)) return;
   await useRelease({ home, target: copied.target, previous: null });
 }

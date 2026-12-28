@@ -310,6 +310,7 @@ export function setupFlow({ fetch, home, bundled = null, execPath = process.exec
       // A downloaded release is in Perry's folder already, and found there.
       const copied = await copyRelease({ bundle, home, signal });
       if (!copied || signal.aborted) return;
+      if (copied.needs) throw new SetupError(copied.needs);
       // The Perry running before stops, so the one set up now is the one that starts: an earlier release, or what this
       // app's setup left before it carried Perry (his source in <home>/app, on Bun).
       const old = oldSetup(home);

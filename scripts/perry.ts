@@ -1542,11 +1542,7 @@ async function quit(): Promise<boolean> {
     }
   }
   // A terminal, an older Windows launcher, or another service manager can leave descendants behind.
-  let now = snapshotFor(recorded);
-  const supervisor = found(owner, now);
-  const roots = found(recorded, now);
-  const his = new Map(roots.map((root) => [root.pid, root]));
-  grown(his, now);
+  const before = snapshotFor(recorded);
   if (ctx.platform === "win32") {
     endServiceProcess();
     // One run in a terminal.
@@ -1555,12 +1551,16 @@ async function quit(): Promise<boolean> {
   } else {
     // systemctl stop returns only once he is gone, which may be never: not waited for.
     for (const { argv } of stop) spawn(argv[0], argv.slice(1), { stdio: "ignore", windowsHide: true }).on("error", () => { /* no service manager: he is asked below */ }).unref();
-    for (const { pid } of supervisor.length ? supervisor : roots) killTree(pid);
   }
-  // If the initial listing failed, the task can still have stopped everything. Verify again after its stop.
-  if (!now) {
-    now = snapshotFor(recorded);
-    for (const root of found(recorded, now)) his.set(root.pid, root);
+  // Retry a failed listing after asking the service to stop. Either way, give a foreground supervisor
+  // the same chance to shut down its children before forcing any survivors to exit.
+  const now = before ?? snapshotFor(recorded);
+  const roots = found(recorded, now);
+  const his = new Map(roots.map((root) => [root.pid, root]));
+  grown(his, now);
+  if (ctx.platform !== "win32") {
+    const supervisor = found(owner, now);
+    for (const { pid } of supervisor.length ? supervisor : roots) killTree(pid);
   }
   const stopped = now !== null && await finishStopping(his);
   // Nothing is due that this computer should wake for (a task on Windows, set from WSL too).
