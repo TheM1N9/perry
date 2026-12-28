@@ -13,6 +13,10 @@
   dependencies or executable are missing, leaks a child, or claims a
   dashboard build failed when only the pet failed. Retrying the pet
   alone must not touch a healthy dashboard.
+- The command can start but exit unsuccessfully before accepting a
+  reload or restart. Verify failure on both update and pet-only retry,
+  and distinguish the short command from the replacement app, which
+  can run for days. A stuck hand-off must have a deadline.
 - A failed pull, dependency install or build proceeds to refresh. A
   successful update changes settings, loses a note, launches a second
   service, starts a stopped service or clears a deliberate Quit.

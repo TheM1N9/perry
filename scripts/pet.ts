@@ -132,20 +132,19 @@ export function launch(program: string, args: string[] = [], app = PET) {
   spawnPet(program, args, app).unref();
 }
 
-function spawnPet(program: string, args: string[], app: string) {
+function spawnPet(program: string, args: string[], app: string, timeout?: number) {
   const env: NodeJS.ProcessEnv = { ...process.env, PERRY_PORT: String(PORT) };
   // Set, Electron would run as plain Node and never open a window.
   delete env.ELECTRON_RUN_AS_NODE;
+  const options = { cwd: app, env, detached: true, stdio: "ignore", timeout, killSignal: "SIGKILL", windowsHide: true } as const;
   const bundle = program.match(/^(.*\.app)\/Contents\/MacOS\//)?.[1];
   if (process.platform === "darwin" && bundle && (!args.length || args.includes("--restart") || args.includes("--desktop"))) {
     const passed = Object.entries(env).filter(([name, value]) => value !== undefined && (name.startsWith("PERRY_") || name === "DASHBOARD_KEY"));
     // -n: a new one even while another app on this Electron runs; -g: without taking the focus.
     const opening = ["-n", "-g", "-a", bundle, ...passed.flatMap(([name, value]) => ["--env", `${name}=${value}`]), "--args", app, ...args];
-    // Only refresh waits for open. Bound that hand-off without putting a
-    // lifetime limit on Electron or holding up the other launch paths.
-    return spawn("open", opening, { cwd: app, env, detached: true, stdio: "ignore", timeout: args.includes("--restart") ? 30_000 : undefined });
+    return spawn("open", opening, options);
   }
-  return spawn(program, [app, ...args], { cwd: app, env, detached: true, stdio: "ignore", windowsHide: true });
+  return spawn(program, [app, ...args], options);
 }
 
 /**
@@ -325,15 +324,13 @@ export async function refresh({ restart = false }: { restart?: boolean } = {}) {
   installMacPetLauncher(PET, program.path, OWN_HOME);
   // --quit is what every version of him obeys; --restart has the new one take his place (pet/main.js).
   try {
-    const child = spawnPet(program.path, restart ? ["--quit", "--restart"] : ["--reload"], PET);
-    // macOS open exits once it hands off to the app. Electron itself can
-    // stay up for days, so only wait for it to start.
-    if (child.spawnfile === "open") {
-      const [code] = await once(child, "close");
-      if (code !== 0) throw new Error("macOS could not open the app.");
-    } else {
-      await once(child, "spawn");
-      child.unref();
+    // Both commands exit after handing off. On restart, pet/main.js uses
+    // app.relaunch for the long-lived replacement. Only bound the command.
+    const child = spawnPet(program.path, restart ? ["--quit", "--restart"] : ["--reload"], PET, 30_000);
+    const [code, signal] = await once(child, "close");
+    if (code !== 0) {
+      if (child.spawnfile === "open") throw new Error("macOS could not open the app.");
+      throw new Error("Desktop command exited with " + (signal ?? code) + ".");
     }
   } catch (error) {
     updating.fail(yellow(`Could not launch the desktop pet: ${error instanceof Error ? error.message : String(error)}`));

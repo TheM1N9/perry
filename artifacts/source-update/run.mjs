@@ -4,7 +4,6 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 
 if (process.platform === "win32") throw Error("This replay uses POSIX service and desktop stand-ins.");
 const out = resolve(process.argv[2] ?? "node_modules/.cache/source-update");
@@ -28,15 +27,11 @@ const file = (path, data, mode = 0o600) => {
 const shim = (name, body) => file(join(bin, name), "#!/bin/sh\n" + body + "\n", 0o700);
 const events = () => readFileSync(trace, "utf8").trim().split("\n").filter(Boolean);
 
-async function replay(name, expected, { args = ["update"], fail = "", message, script, exit = fail ? 1 : 0 } = {}) {
+function replay(name, expected, { args = ["update"], fail = "", message, script, exit = fail ? 1 : 0 } = {}) {
   file(trace, "");
   const run = spawnSync("bun", script ? ["-e", script] : ["scripts/perry.ts", ...args], {
     cwd: repo, env: { ...env, FAIL: fail }, encoding: "utf8", timeout: 30000,
   });
-  // The pet receives its command in a detached process.
-  if (expected.some(event => event.startsWith("--"))) {
-    for (let i = 0; run.status === 0 && i < 100 && events().length < expected.length; i++) await delay(20);
-  }
   const log = run.stdout + run.stderr;
   const actual = events();
   checks.push({ name, exit: run.status, events: actual });
@@ -57,7 +52,7 @@ try {
   // Keep the Git pull and CLI real. Stand in for the slow package installs,
   // Next build and GUI, recording exactly how often each one ran.
   shim("pnpm", 'case "$*" in\n  "install --dir pet --frozen-lockfile") step=pet;;\n  "install --frozen-lockfile") step=packages;;\n  *) exit 2;;\nesac\necho "$step" >> "$PERRY_HOME/trace"\ntest "$FAIL" != "$step"');
-  shim("fixture-pet", 'shift\necho "$*" >> "$PERRY_HOME/trace"');
+  shim("fixture-pet", 'shift\necho "$*" >> "$PERRY_HOME/trace"\nif [ "$FAIL" = "handoff" ]; then exit 7; fi');
   file(join(bin, "not-executable"), "#!/bin/sh\nexit 1\n");
   if (process.platform === "darwin") {
     // The disposable home cannot create an Applications entry. Keep the
@@ -96,7 +91,7 @@ try {
   appendFileSync(join(remote, "pet/desktop/release.js"), "\nexport const newServerApi = true;\n");
   appendFileSync(join(remote, "pet/desktop/server.js"), '\nimport { newServerApi } from "./release.js";\nif (!newServerApi) throw Error("stale server module");\n');
   git(remote, "commit", "-qam", "new desktop server API");
-  await replay("the previous updater can refresh on the first upgrade", ["pet", "--quit --restart"], {
+  replay("the previous updater can refresh on the first upgrade", ["pet", "--quit --restart"], {
     script: [
       'import "./pet/desktop/release.js";',
       'import { execFileSync } from "node:child_process";',
@@ -113,16 +108,22 @@ try {
   appendFileSync(join(remote, "scripts/pet.ts"), '\nimport { newDesktopApi } from "../pet/desktop/release.js";\nif (!newDesktopApi) throw Error("stale desktop module");\n');
   git(remote, "commit", "-qam", "new desktop API");
   const built = ["packages", "build"];
-  await replay("upgraded pet restarts once", [...built, "pet", "--quit --restart"]);
-  await replay("unchanged pet only reloads", [...built, "pet", "--reload"]);
+  replay("upgraded pet restarts once", [...built, "pet", "--quit --restart"]);
+  replay("unchanged pet only reloads", [...built, "pet", "--reload"]);
   git(repo, "remote", "set-url", "origin", join(root, "missing"));
-  await replay("a failed pull stops before install", [], { fail: "pull", message: /git pull failed/i });
+  replay("a failed pull stops before install", [], { fail: "pull", message: /git pull failed/i });
   git(repo, "remote", "set-url", "origin", remote);
-  await replay("a failed root install stops before the build", ["packages"], { fail: "packages", message: /pnpm install failed/i });
-  await replay("a failed build never refreshes", built, { fail: "build", message: /dashboard build failed/i });
+  replay("a failed root install stops before the build", ["packages"], { fail: "packages", message: /pnpm install failed/i });
+  replay("a failed build never refreshes", built, { fail: "build", message: /dashboard build failed/i });
   for (const fail of ["pet", "electron", "launch"]) {
-    await replay("desktop failure after a successful build: " + fail, [...built, "pet"], { fail, message: /perry pet refresh/i });
+    replay("desktop failure after a successful build: " + fail, [...built, "pet"], { fail, message: /perry pet refresh/i });
   }
+  replay("reload exits before accepting the command", [...built, "pet", "--reload"], {
+    fail: "handoff", message: /perry pet refresh/i,
+  });
+  replay("a failed restart also fails a pet-only retry", ["pet", "--quit --restart"], {
+    args: ["pet", "refresh"], fail: "handoff", message: /could not launch.*7/i,
+  });
   // The app uses the exit status to bring Perry back, and the final line as
   // the notification. A pet warning must not strand the updated dashboard.
   const app = `
@@ -131,18 +132,18 @@ try {
     console.log(result.output.split("\\n").at(-1));
     process.exitCode = result.ok ? 0 : 1;
   `;
-  await replay("the app distinguishes a pet warning from a failed update", [...built, "pet"], {
+  replay("the app distinguishes a pet warning from a failed update", [...built, "pet"], {
     script: app, fail: "pet", exit: 0, message: /^Perry updated, but the desktop pet could not refresh\.\s*$/,
   });
-  await replay("the app still reports a failed build", built, { script: app, fail: "build", message: /dashboard build failed/i });
+  replay("the app still reports a failed build", built, { script: app, fail: "build", message: /dashboard build failed/i });
   if (process.platform === "darwin") {
-    await replay("a failed macOS hand-off is reported", ["pet", "open"], { args: ["pet", "refresh"], fail: "open", message: /macOS could not open/ });
+    replay("a failed macOS hand-off is reported", ["pet", "open"], { args: ["pet", "refresh"], fail: "open", message: /macOS could not open/ });
   }
-  await replay("retry only the pet", ["pet", "--quit --restart"], { args: ["pet", "refresh"] });
-  await replay("reject a revision that could be a Git flag", [], { args: ["pet", "refresh", "--help"], fail: "usage", message: /perry pet refresh/i });
+  replay("retry only the pet", ["pet", "--quit --restart"], { args: ["pet", "refresh"] });
+  replay("reject a revision that could be a Git flag", [], { args: ["pet", "refresh", "--help"], fail: "usage", message: /perry pet refresh/i });
   rmSync(electron, { recursive: true });
   appendFileSync(join(repo, "scripts/pet.ts"), '\nthrow Error("an uninstalled pet should never load");\n');
-  await replay("no pet stays uninstalled", built);
+  replay("no pet stays uninstalled", built);
   assert.ok(!existsSync(electron));
   passed = true;
 } finally {
