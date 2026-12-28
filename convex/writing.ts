@@ -134,11 +134,11 @@ export function isAnswerPreference(text: string, tags: string[], preference: boo
     // Check the second predicate without splitting up its adjectives or
     // attributing someone else's preference to the owner.
     if (rest === sentence) return false;
-    const owner = /^(?:i|(?:the )?(?:owner|user))\b/i;
+    const owner = /^(?:i|(?:the )?(?:owner|user)) /i;
     // A polite or recurring direction can still have an implied subject.
     const subject = requestOf(sentence).replace(/^(?:(?:always|please),? )+/i, "");
-    const aboutOwner = owner.test(subject) || subject.search(takingCall) === 0;
-    return rest.split(/,? (?:and|but) |, (?=(?:prefers?|wants?|likes?|keep|use|make|give|write|reply|respond|answer) )/i)
+    const aboutOwner = owner.test(subject) || /^(?:prefers?|wants?|likes?) /i.test(subject) || subject.search(takingCall) === 0;
+    return rest.split(/,? (?:and|but) (?:then )?|, (?:then )?(?=(?:prefers?|wants?|likes?|keep|use|make|give|write|reply|respond|answer) )/i)
       .some(part => (aboutOwner || owner.test(part.trim())) && describesAnswerStyle(part));
   })) return true;
   return clauses(line).some(part => {
