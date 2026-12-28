@@ -329,8 +329,8 @@ export function blockForLine(blocks: Block[], line: PageLine) {
   return block?.text === line.text && block.section === line.section ? block : null;
 }
 
-/** The page with one line's words changed where it stands, its list marker kept. */
-export function replaceLine(content: string, line: PageLine, newText: string): string | null {
+/** The updated page and the exact Markdown inserted in place of one line. */
+export function replaceLine(content: string, line: PageLine, newText: string) {
   const block = blockForLine(blocksOf(content), line);
   if (!block) return null;
   const lines = splitLines(content);
@@ -339,7 +339,7 @@ export function replaceLine(content: string, line: PageLine, newText: string): s
   const indent = marker ? " ".repeat(marker.length) : "";
   const fresh = [`${marker ?? ""}${first}`, ...under(rest, indent)];
   lines.splice(block.start, block.end - block.start + 1, ...fresh);
-  return tidy(lines);
+  return { content: tidy(lines), replacement: fresh };
 }
 
 /**

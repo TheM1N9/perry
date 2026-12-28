@@ -349,6 +349,31 @@ try {
     assert.deepEqual((await settings()).answers, [saved]);
     check('ordinaryCopyKeepsDefaultOn' + action, () => assert.deepEqual(runtime.store.get(first._id), first));
   }
+  for (const style of ['Checked', 'Unchecked', 'Paragraph']) {
+    await writeAbout(original.content);
+    await setMetric();
+    const [saved] = (await settings()).answers;
+    const marker = style === 'Paragraph' ? '' : '- ';
+    const box = style === 'Unchecked' ? '[ ] ' : '[x] ';
+    const page = value => {
+      const travel = '## Travel\n' + marker + value + '\n';
+      return style === 'Unchecked' ? travel + defaultText : defaultText + travel;
+    };
+    await writeAbout(page(units));
+    const copy = metricLines().find(row => row.section === 'Travel');
+    for (const invalid of [box + 'Pack bags.\n\nSecond note.', '<!-- empty -->', ...(marker ? [] : ['## A new heading'])]) {
+      await assert.rejects(editMemory(copy, invalid), { name: 'ArgumentError' });
+      assert.equal(pageContent(), page(units));
+    }
+    assert.ok((await editMemory(copy, box + 'Pack bags.')).saved);
+    assert.equal(pageContent(), page(box + 'Pack bags.'));
+    assert.equal(runtime.store.get(copy._id).text, marker ? 'Pack bags.' : box + 'Pack bags.');
+    assert.ok((await editMemory(copy, marker ? units : box + units)).saved);
+    assert.equal(pageContent(), page(box + units));
+    assert.equal(runtime.store.get(copy._id).text, marker ? units : box + units);
+    assert.deepEqual((await settings()).answers, [saved]);
+    check('memoryCheckbox' + style, () => assert.equal(runtime.store.get(copy._id).answerSlot, undefined));
+  }
   for (const action of ['Forget', 'Supersede', 'Move']) {
     await writeAbout(original.content);
     await setMetric();

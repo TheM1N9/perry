@@ -113,6 +113,12 @@ CI retains `result.json` alongside the Full-access approval replay on each OS.
   drops the intended row or writes text that no longer matches the page.
   A stale operation in a batch must not partially apply. Check again
   after restarting SQLite, with no new reviews or background activity.
+- A valid single-item edit starting with a checked or unchecked box is
+  mistaken for a split. The checkbox belongs to the Markdown marker.
+  Check that the selected row keeps its ID and parsed words, including
+  when they match an existing setting, in either order. A plain paragraph
+  keeps a literal checkbox prefix. A checkbox followed by a second block,
+  an empty replacement or a new heading must still roll back the edit.
 - Indented continuation lines lose their indentation when Markdown is
   parsed. A valid one-block edit should keep its ID and the parsed words.
   IDs already superseded are missing from a Forget request and must not

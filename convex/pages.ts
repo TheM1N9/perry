@@ -431,7 +431,7 @@ type LineMeta = Partial<Pick<Line, "kind" | "tags" | "source" | "origin" | "day"
 export async function putLine(ctx: Writer, page: Note, input: { text: string; section?: string; replacing?: Line[] }, author: Author, meta: LineMeta): Promise<Id<"memories">> {
   const text = input.text.trim();
   const replacing = input.replacing ?? [];
-  let content = replacing.length === 1 ? replaceLine(page.content, replacing[0], text)
+  let content = replacing.length === 1 ? replaceLine(page.content, replacing[0], text)?.content ?? null
     : replacing.length ? replaceLines(page.content, replacing, [text]) : null;
   if (replacing.length && content === null) throw new ArgumentError("That memory has changed.");
   if (content === null) {
@@ -485,13 +485,15 @@ export async function dropLines(ctx: Writer, lines: Line[], author: Author): Pro
 /** A line's words changed where it stands, keeping its row (an edit, a to-do's news). */
 export async function rewordLine(ctx: Writer, line: Line, text: string, author: Author): Promise<void> {
   const page = await pageForLines(ctx, [line]);
-  const content = replaceLine(page.content, line, text);
-  if (content === null) throw changedLine(line);
-  await writePage(ctx, page, { content }, author, { hints: new Map([[sameKey(text), line._id]]) });
-  // Markdown strips continuation indentation. Keep its parsed words, but
-  // reject an edit that splits the line or sends it to a different position.
+  const edit = replaceLine(page.content, line, text);
+  if (!edit) throw changedLine(line);
+  // Match the words the page will store. A checkbox belongs to a list
+  // marker, while the same characters in a paragraph are literal text.
+  const [block, extra] = blocksOf(edit.replacement.join("\n"));
+  if (!block || extra || block.start !== 0 || block.end !== edit.replacement.length - 1) throw new ArgumentError("Edit one memory at a time.");
+  await writePage(ctx, page, { content: edit.content }, author, { hints: new Map([[sameKey(block.text), line._id]]) });
   const saved = await ctx.db.get(line._id);
-  if (!saved || saved.order !== line.order || sameKey(saved.text) !== sameKey(text)) throw new ArgumentError("Edit one memory at a time.");
+  if (!saved || saved.order !== line.order || saved.section !== line.section || saved.text !== block.text) throw new ArgumentError("Edit one memory at a time.");
 }
 
 /**

@@ -272,7 +272,7 @@ async function apply(ctx: MutationCtx, proposal: Proposal) {
   if (proposal.existingAnswerId) {
     content = previous ? removeLine(page.content, previous) : page.content;
   } else if (proposal.answerSlot && previous) {
-    content = replaceLine(page.content, previous, proposal.after[0]);
+    content = replaceLine(page.content, previous, proposal.after[0])?.content ?? null;
   } else if (proposal.kind === "infer" || proposal.kind === "outside") {
     const text = proposal.after.map(itemOf).join("\n");
     const placed = proposal.section ? editSection(page.content, proposal.section, text, "append") : null;
