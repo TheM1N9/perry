@@ -140,16 +140,19 @@ export function isAnswerPreference(text: string, tags: string[], preference: boo
       if (/^answers /i.test(phrase) && !afterCall.test(sentence.slice(at + phrase.length))) return phrase;
       return !lead || beforeVerb.test(lead) || /^answering /i.test(phrase) ? "" : phrase;
     });
-    if (describesAnswerStyle(rest, sentence)) return true;
+    // Excluding a call can disprove an existing match. It must not create
+    // one by exposing "brief replies" in "I answer calls with brief replies".
+    if (describesAnswerStyle(sentence) && describesAnswerStyle(rest, sentence)) return true;
     // "The owner answers the phone and prefers concise, direct answers."
     // Check the second predicate without splitting up its adjectives or
     // attributing someone else's preference to the owner.
+    const [, ...later] = rest.split(nextPredicate);
+    if (!later.length) return false;
     const owner = /^(?:i|(?:the )?(?:owner|user)) /i;
     // A polite or recurring direction can still have an implied subject.
     const subject = requestOf(sentence).replace(/^(?:(?:please|always|generally|usually|often|sometimes|rarely|never|normally),? )+/i, "");
     const aboutOwner = owner.test(subject) || /^(?:prefers?|wants?|likes?) /i.test(subject) || subject.search(takingCall) === 0;
-    return rest.split(nextPredicate)
-      .some(part => (aboutOwner || owner.test(part.trim())) && describesAnswerStyle(part));
+    return later.some(part => (aboutOwner || owner.test(part.trim())) && describesAnswerStyle(part));
   })) return true;
   return clauses(line).some(part => {
     if (!part.trim() || part.length > 320) return false;
