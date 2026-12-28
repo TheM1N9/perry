@@ -50,11 +50,12 @@ export async function fixture() {
     if (path.endsWith("/connected_accounts")) {
       const events = req.url.toLowerCase().includes("googlecalendar");
       const accounts = events ? [calendar] : control.accounts;
-      return send({ items: accounts.map(id => ({
+      const from = Number(url.searchParams.get("cursor") || 0);
+      return send({ items: accounts.slice(from, from + 100).map(id => ({
         id, status: control.disabled || (events && control.calendarRevoked) ? "REVOKED" : "ACTIVE", toolkit: { slug: events ? "googlecalendar" : "gmail" },
         status_reason: null, auth_config: { id: "ac-test", is_composio_managed: true, is_disabled: false },
         is_disabled: false, created_at: "2026-10-01", updated_at: "2026-10-01", data: {},
-      })), next_cursor: null, total_pages: 1 });
+      })), next_cursor: accounts.length > from + 100 ? String(from + 100) : null, total_pages: Math.ceil(accounts.length / 100) });
     }
     if (path.endsWith("/tool_router/session")) return send({ session_id: "fixture", config: { user_id: "owner", execute: {}, search: {}, preload: { tools: [] } }, config_version: 1, mcp: { type: "http", url: "http://fixture.invalid/mcp" } });
     const slug = path.split("/").at(-1);
@@ -78,6 +79,8 @@ export async function fixture() {
   let providerError;
   const provider = createServer((req, res) => {
     void serve(req, res).catch(error => {
+      // Report the first cause even if removing the replay home also fails.
+      if (!providerError) console.error("Replay provider failed", error);
       providerError ??= error;
       if (res.headersSent) return res.destroy();
       res.writeHead(500).end("Fixture failed");

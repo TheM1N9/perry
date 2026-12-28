@@ -163,8 +163,10 @@ function Setup({ data, item, back, saved }: { data: View; item?: Item; back?: ()
       <div className={footer}>
         <Button variant="ghost" onClick={() => setPreview(undefined)}>Edit</Button>
         <ActionButton disabled={!data.available} action={async () => {
-          const id = await save({ key, ...(plan ? { id: plan._id, version: plan.version } : {}), ...preview, now });
-          saved(id);
+          // Leave the editor before its own version change reaches the list.
+          const id = await save({ key, ...(plan ? { id: plan._id, version: plan.version } : {}), ...preview, now },
+            plan ? { onWritten: () => saved(plan._id) } : undefined);
+          if (!plan) saved(id);
         }}><CheckIcon />{plan ? "Save changes" : "Enable weekly drafts"}</ActionButton>
       </div>
     </>}

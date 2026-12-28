@@ -1970,10 +1970,10 @@ export default defineSchema({
     version: v.number(), started: v.number(), nextAt: v.optional(v.number()), lastDue: v.optional(v.number()),
     current: v.optional(v.id("autopilotRuns")),
     status: v.union(v.literal("active"), v.literal("paused"), v.literal("revoked"), v.literal("ended")),
-  }).index("by_executor_due", ["executor", "status", "nextAt"]).index("by_end", ["status", "endsAt"]),
+  }).index("by_executor_due", ["executor", "status", "nextAt"]).index("by_executor_end", ["executor", "status", "endsAt"]),
 
   autopilotRuns: defineTable({
-    planId: v.id("autopilots"), version: v.number(), due: v.number(), month: v.string(), revision: v.number(),
+    planId: v.id("autopilots"), executor: v.string(), version: v.number(), due: v.number(), month: v.string(), revision: v.number(),
     state: v.union(v.literal("preparing"), v.literal("reading"), v.literal("review"), v.literal("approved"), v.literal("dispatching"),
       v.literal("sent"), v.literal("uncertain"), v.literal("failed"), v.literal("declined"), v.literal("cancelled"), v.literal("skipped")),
     deadline: v.optional(v.number()), subject: v.string(), recipient: v.string(), mailAccount: v.string(), body: v.optional(v.string()),
@@ -1981,7 +1981,8 @@ export default defineSchema({
     usage: v.object({ runs: v.number(), tokens: v.number(), minor: v.number(), heldTokens: v.number(), heldMinor: v.number(), currency: v.string() }),
     steps: v.array(v.object({ step: v.string(), tokens: v.number(), minor: v.number(),
       state: v.union(v.literal("held"), v.literal("finished"), v.literal("failed")) })),
-  }).index("by_plan", ["planId", "due"]).index("by_month", ["planId", "month"]).index("by_deadline", ["deadline"]).index("by_state", ["state"]),
+  }).index("by_plan", ["planId", "due"]).index("by_month", ["planId", "month"])
+    .index("by_executor_deadline", ["executor", "deadline"]).index("by_executor_state", ["executor", "state"]),
 
   /** Scheduled prompts, run as Codex turns. See jobs.ts. */
   jobs: defineTable({

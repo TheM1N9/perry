@@ -18,7 +18,7 @@ const GRACE = 60 * 60_000;
 const IN_FLIGHT = 5 * 60_000;
 const runArg = { runId: v.id("autopilotRuns") };
 const beginArgs = { id: v.id("autopilots"), version: v.number(), due: v.number() };
-const device = () => handle()?.device();
+const device = () => handle()?.device() ?? "";
 const primary = () => !handle()?.enabled() || !!handle()?.primary();
 
 function following(plan: Pick<Policy, "clock" | "weekday" | "endsAt">, zone: string, after: number) {
@@ -33,7 +33,7 @@ async function live(ctx: QueryCtx, runId: Id<"autopilotRuns">, state: Occurrence
   if (!run || run.state !== state || !run.deadline || run.deadline <= Date.now()) return null;
   const plan = await ctx.db.get(run.planId);
   if (!plan || plan.status !== "active" || plan.current !== run._id || plan.version !== run.version || plan.started > plan.maxRuns ||
-    plan.executor !== device() || !primary() || plan.endsAt <= Date.now() || plan.mailAccount !== run.mailAccount ||
+    plan.executor !== device() || run.executor !== plan.executor || !primary() || plan.endsAt <= Date.now() || plan.mailAccount !== run.mailAccount ||
     plan.recipient !== run.recipient || plan.purpose !== run.subject || await pausedAt(ctx)) return null;
   return { plan, run };
 }
@@ -118,7 +118,7 @@ export const save = mutation({
 
 function receipt(plan: Plan, due: number, event: string, counted: boolean) {
   return {
-    planId: plan._id, version: plan.version, due, month: monthOf(plan.zone), revision: 1, subject: plan.purpose,
+    planId: plan._id, executor: plan.executor, version: plan.version, due, month: monthOf(plan.zone), revision: 1, subject: plan.purpose,
     recipient: plan.recipient, mailAccount: plan.mailAccount, history: [{ at: Date.now(), event }], steps: [],
     usage: { runs: Number(counted), tokens: 0, minor: 0, heldTokens: 0, heldMinor: 0, currency: plan.currency },
   };
@@ -161,7 +161,7 @@ export const control = mutation({
 export const stopPending = internalMutation({
   args: {},
   handler: async ctx => {
-    const plans = await ctx.db.query("autopilots").withIndex("by_end", q => q.eq("status", "active")).take(MAX_PLANS);
+    const plans = await schedules(ctx, "active").take(MAX_PLANS);
     for (const plan of plans) await cancel(ctx, plan, "Perry paused");
   },
 });
@@ -195,20 +195,23 @@ export const tick = internalMutation({
   args: {},
   handler: async ctx => {
     const now = Date.now();
-    const stale = await ctx.db.query("autopilotRuns").withIndex("by_deadline", q => q.gt("deadline", 0).lte("deadline", now)).take(MAX_PLANS);
+    const executor = device();
+    if (!executor) return;
+    const stale = await ctx.db.query("autopilotRuns").withIndex("by_executor_deadline", q =>
+      q.eq("executor", executor).gt("deadline", 0).lte("deadline", now)).take(MAX_PLANS);
     for (const run of stale) {
       if (run.state === "dispatching") await close(ctx, run, "uncertain", "No receipt · check Sent before taking any action. No retry.");
       else await close(ctx, run, "cancelled", "Window expired · nothing sent");
     }
     for (const status of ["active", "paused"] as const) {
-      const ended = await ctx.db.query("autopilots").withIndex("by_end", q => q.eq("status", status).lte("endsAt", now)).take(MAX_PLANS);
+      const ended = await ctx.db.query("autopilots").withIndex("by_executor_end", q =>
+        q.eq("executor", executor).eq("status", status).lte("endsAt", now)).take(MAX_PLANS);
       for (const plan of ended) {
         await cancel(ctx, plan, "End date reached");
         await ctx.db.patch(plan._id, { status: "ended", nextAt: undefined, current: undefined });
       }
     }
-    const executor = device();
-    if (!executor || !primary()) return;
+    if (!primary()) return;
     const plans = await ctx.db.query("autopilots").withIndex("by_executor_due", q =>
       q.eq("executor", executor).eq("status", "active").gt("nextAt", 0).lte("nextAt", now)).take(8);
     for (const plan of plans) if (plan.nextAt) await start(ctx, plan._id, plan.version, plan.nextAt);
@@ -370,9 +373,12 @@ export const deliver = internalAction({
   },
 });
 
+function schedules(ctx: QueryCtx, status: Plan["status"]) {
+  return ctx.db.query("autopilots").withIndex("by_executor_end", q => q.eq("executor", device()).eq("status", status));
+}
+
 async function enabled(ctx: QueryCtx) {
-  const byStatus = async (status: Plan["status"]) => ctx.db.query("autopilots").withIndex("by_end", q => q.eq("status", status)).take(MAX_PLANS);
-  return [...await byStatus("active"), ...await byStatus("paused")];
+  return [...await schedules(ctx, "active").take(MAX_PLANS), ...await schedules(ctx, "paused").take(MAX_PLANS)];
 }
 
 export const list = query({
@@ -381,7 +387,7 @@ export const list = query({
     assertDashboardKey(key);
     const plans = await enabled(ctx);
     for (const status of ["ended", "revoked"] as const) {
-      plans.push(...await ctx.db.query("autopilots").withIndex("by_end", q => q.eq("status", status)).order("desc").take(5));
+      plans.push(...await schedules(ctx, status).order("desc").take(5));
     }
     const items = await Promise.all(plans.map(async plan => {
       const runs = await ctx.db.query("autopilotRuns").withIndex("by_plan", q => q.eq("planId", plan._id)).order("desc").take(8);

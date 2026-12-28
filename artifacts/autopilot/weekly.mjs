@@ -244,8 +244,11 @@ try {
   const limitedRuns = await save({ maxRuns: 1 });
   // Even restored foreign rows due earlier must not occupy our whole batch.
   const { _id, _creationTime, ...due } = f.store.get(limitedRuns);
-  const stale = Array.from({ length: 8 }, () =>
+  const stale = Array.from({ length: 20 }, () =>
     f.store.insert("autopilots", { ...due, executor: "another-peer", nextAt: due.nextAt - 60_000 }));
+  const extra = await save({ maxRuns: 1 });
+  assert.ok(await control(extra, "stop"));
+  assert.ok((await f.query("autopilot:list", { key })).items.every(item => item.plan.executor === f.device));
   await Promise.all([f.mut("autopilot:tick"), f.mut("autopilot:tick")]);
   const one = f.store.get(limitedRuns);
   assert.ok(stale.every(id => f.store.get(id).started === 0));

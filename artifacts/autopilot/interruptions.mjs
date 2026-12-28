@@ -32,10 +32,12 @@ async function pair(access, order, before, concurrent = false, slug) {
   let decisions = 0;
   const step = async id => {
     let complete = false;
-    const work = call(chat, mark(id, "target-" + id, slug)).finally(() => { complete = true; });
-    const row = await checkSoon(() => complete || f.rows("approvals").find(r => r.turnId === chat.turnId && r.status === "pending" && r.connectedAction?.requestId === "target-" + id));
-    if (row !== true) { decisions++; assert.ok(await f.decide(row._id, true)); }
-    const reply = await work;
+    const requestId = "target-" + id;
+    const answer = async () => {
+      const row = await checkSoon(() => complete || f.rows("approvals").find(r => r.turnId === chat.turnId && r.status === "pending" && r.connectedAction?.requestId === requestId));
+      if (row !== true) { decisions++; assert.ok(await f.decide(row._id, true)); }
+    };
+    const [reply] = await Promise.all([call(chat, mark(id, requestId, slug)).finally(() => { complete = true; }), answer()]);
     assert.ok(reply?.ok, JSON.stringify(reply));
   };
   if (concurrent) await Promise.all(order.map(step));
@@ -147,6 +149,7 @@ try {
     const cleanJob = { ...job, name: "Owner reminder" };
     const oversized = { ...cleanJob, prompt: "x".repeat(4001) };
     for (let i = 0; i < 2; i++) assert.match((await owner.mcp("create_job", oversized)).error, /4,000/);
+    assert.ok((await owner.mcp("create_job", { ...cleanJob, name: "x".repeat(81) })).error);
     assert.equal(f.rows("jobs").length, 1);
     const created = await owner.mcp("create_job", cleanJob);
     assert.ok(created.id);
@@ -217,6 +220,8 @@ try {
       await work.finish();
       return { work, id: held.id };
     };
+    const previousAccounts = f.control.accounts;
+    f.control.accounts = [...Array.from({ length: 100 }, (_, i) => "ca-old-" + i), account];
     const done = await prepareMark();
     await f.restart();
     const resume = id => f.act("composio:resumeMark", { id });
@@ -224,6 +229,8 @@ try {
     await Promise.all([resume(done.id), resume(done.id)]);
     assert.equal(f.store.get(done.id).connectedAction.state, "done");
     assert.equal(f.calls.length, before + 1);
+    assert.equal(f.calls.at(-1).account, account);
+    f.control.accounts = previousAccounts;
     const stopped = await prepareMark();
     await stopped.work.stop();
     assert.equal(await f.decide(stopped.id, true), false);

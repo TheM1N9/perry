@@ -677,6 +677,24 @@ export const search = internalAction({
   },
 });
 
+/** Discover the same live account at proposal and dispatch. A pinned ID may
+ * be on a later page. An implicit choice needs proof there is just one. */
+async function operationAccount(composio: AccountClient, toolkit: string, id?: string) {
+  let cursor: string | undefined;
+  for (let page = 0; page < 5; page++) {
+    const { items, nextCursor } = await composio.connectedAccounts.list({
+      userIds: [USER_ID], toolkitSlugs: [toolkit], limit: 100, ...(cursor ? { cursor } : {}),
+    });
+    const account = id ? items.find(item => item.id === id) : items[0];
+    if (account || !id || !nextCursor) {
+      const complete = page === 0 && !nextCursor;
+      return { account, single: complete && items.length === 1, empty: complete && !items.length };
+    }
+    cursor = nextCursor;
+  }
+  return { account: undefined, single: false, empty: false };
+}
+
 /** Bounded preparation calls fail closed unless provider metadata identifies the exact operation as read-only. */
 export const execute = internalAction({
   args: { slug: v.string(), calendarRefresh: v.optional(v.boolean()), args: v.optional(v.any()), accountId: v.optional(v.string()), readOnly: v.optional(v.boolean()), firstOutside: v.optional(v.boolean()), conversationId: v.optional(v.id("conversations")), turnId: v.optional(v.id("codexTurns")), requestId: v.optional(v.string()) },
@@ -726,19 +744,12 @@ export const execute = internalAction({
       if (!toolkit) return { ok: false, error: "No verified toolkit metadata for this operation. Use find_action to select a standalone app tool." };
       if (toolkit) {
         stage = "account_selection";
-        const accounts = [];
-        let cursor: string | undefined;
-        do {
-          const page = await composio.connectedAccounts.list({ userIds: [USER_ID], toolkitSlugs: [toolkit], limit: 100, ...(cursor ? { cursor } : {}) });
-          accounts.push(...page.items);
-          cursor = page.nextCursor ?? undefined;
-        } while (cursor && accounts.length < 500);
-        const accountless = tool?.isNoAuth === true && !accounts.length && !cursor && !input.accountId;
-        if (!accountless && !input.accountId && (accounts.length !== 1 || cursor)) return { ok: false, error: "Select an explicit connected account id with list_connectors. Perry will not guess between accounts." };
-        const account = accounts.find(item => input.accountId ? item.id === input.accountId : true);
+        const { account, single, empty } = await operationAccount(composio, toolkit, input.accountId);
+        const accountless = tool.isNoAuth === true && empty && !input.accountId;
+        if (!accountless && !input.accountId && !single) return { ok: false, error: "Select an explicit connected account id with list_connectors. Perry will not guess between accounts." };
         if (!account && !accountless) return { ok: false, error: "That connected account does not belong to this owner and toolkit." };
         if (account) selected = { accountId: account.id, toolkit };
-        singleAccount = accounts.length === 1 && !cursor;
+        singleAccount = single;
         canMark = !!account && account.status === "ACTIVE" && !account.isDisabled && !account.authConfig.isDisabled && account.toolkit.slug === "gmail";
         if (account && ["EXPIRED", "REVOKED"].includes(account.status)) {
           await ctx.runMutation(internal.connectorHealth.observe, { ...selected!, startedAt, expired: true }).catch(() => null);
@@ -831,10 +842,9 @@ async function verifyFixed(composio: AccountClient, slug: string, accountId: str
   } else if (slug === "GMAIL_SEND_EMAIL") {
     if (tool.tags.includes("readOnlyHint") || !tool.tags.some(tag => ["createHint", "updateHint"].includes(tag))) return false;
   } else if (!isMarkUpdate(tool.tags)) return false;
-  const page = await composio.connectedAccounts.list({ userIds: [USER_ID], toolkitSlugs: [toolkit], limit: 100 });
-  if (onlyAccount && (page.items.length !== 1 || page.nextCursor)) return false;
-  return page.items.some(item => item.id === accountId && item.toolkit.slug === toolkit && item.status === "ACTIVE"
-    && !item.isDisabled && !item.authConfig.isDisabled);
+  const { account, single } = await operationAccount(composio, toolkit, accountId);
+  return (!onlyAccount || single) && account?.toolkit.slug === toolkit && account.status === "ACTIVE"
+    && !account.isDisabled && !account.authConfig.isDisabled;
 }
 
 export async function weeklyConnection(ctx: ActionCtx, plan: { calendarAccount: string; mailAccount: string }, send: boolean) {
