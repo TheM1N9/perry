@@ -941,12 +941,7 @@ async function selfUpdate({ pause, resume, note }: { pause: () => Promise<unknow
   if (!outcome.ok) return;
   // The desktop pet, when there is one, is its own install, and shows the page just rebuilt.
   await waitFor(dashboardUp, 120, true);
-  try {
-    const pet = await import("./pet");
-    await pet.refresh({ restart: pet.changedSince(from) });
-  } catch (error) {
-    note(`could not update the desktop pet: ${error instanceof Error ? error.message : String(error)}`);
-  }
+  await refreshUpdatedPet(from, note);
 }
 
 // --- The launcher on PATH ----------------------------------------------------
@@ -1803,14 +1798,27 @@ async function updateRelease() {
 
 const serviceStateNow = async () => (await import("./service")).serviceState();
 
+// The CLI and the supervisor still have the previous checkout's modules in
+// memory. Start only the pet step from the new checkout, keeping the old HEAD
+// so an unchanged pet can just reload. Never rerun the install or build.
+async function refreshUpdatedPet(from: string | undefined, report: (line: string) => void) {
+  const result = await runIn(perryScript("perry", ["pet", "refresh", ...(from ? [from] : [])]));
+  if (result.output.trim()) report(tail(result.output, 6));
+  if (result.code === 0) return true;
+  report("Perry updated, but the desktop pet could not refresh. Run perry pet refresh to retry without rebuilding the dashboard.");
+  return false;
+}
+
 async function update() {
   say(`\n${bold("Updating Perry")}`);
   if (PREBUILT) return updateRelease();
   // Before anything changes: without it the new dashboard can't be built.
   if (!hasNode()) process.exit(1);
   // Where it was, to tell afterwards whether the desktop pet's own files changed.
-  const from = existsSync(join(REPO, ".git")) ? exec(tool("git", ["rev-parse", "HEAD"]), { quiet: true }).output?.trim() : undefined;
+  let from: string | undefined;
   if (existsSync(join(REPO, ".git"))) {
+    const head = exec(tool("git", ["rev-parse", "--verify", "HEAD"]), { quiet: true });
+    if (head.code === 0) from = head.output.trim();
     const pulling = await spinner("Getting the latest Perry…");
     const pulled = await runIn(tool("git", ["pull", "--ff-only"]));
     if (pulled.code !== 0) {
@@ -1838,11 +1846,10 @@ async function update() {
     if (!(await build())) process.exit(1);
     if (wasRunning && stoppedBy() === null && !(await start({ pet: false }))) process.exit(1);
   });
-  // The desktop pet, when there is one, is its own install, and shows the page just rebuilt, or starts again on his new files.
-  const pet = await import("./pet");
-  await pet.refresh({ restart: pet.changedSince(from) });
+  const refreshed = await refreshUpdatedPet(from, say);
   if (!wasRunning) say(dim(`  Perry was not running; ${bold("perry start")} starts it.`));
   say("");
+  if (!refreshed) process.exit(1);
 }
 
 const HELP = `
