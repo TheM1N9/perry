@@ -74,6 +74,8 @@ const REPLAYS: Replay[] = [
   { name: "message-lifecycle", run: "node", script: "artifacts/message-lifecycle/run.ts", outEnv: true, seconds: 2 },
   { name: "stream-reconnect", run: "node", script: "artifacts/computer-control/stream-reconnect.mjs", out: true, only: "win32", seconds: 12 },
   { name: "full-access-approvals", run: "node", script: "artifacts/tool-approval-routing/full-access.ts", out: true, seconds: 2 },
+  { name: "bounded-interruptions", run: "node", script: "artifacts/autopilot/interruptions.mjs", out: true, seconds: 4 },
+  { name: "weekly-drafts", run: "node", script: "artifacts/autopilot/weekly.mjs", out: true, seconds: 4 },
   { name: "stream-integration", run: "node-strip", script: "artifacts/pr-300/stream-integration.mjs", seconds: 1 },
   { name: "file-render-integration", run: "node-plain", script: "artifacts/pr-300/file-render-integration.mjs", seconds: 2 },
   { name: "progress-adapters", run: "node", script: "artifacts/whatsapp-progress/adapters.mjs", out: true, e2eDir: true, seconds: 1 },

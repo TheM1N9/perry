@@ -728,9 +728,9 @@ async function pushItem(ctx: QueryCtx, kind: PushKind, id: string, askedAt: numb
       title: "Approval needed", hidden: "Open Perry to review it.",
       shown: { title: "Approval needed", body: preview(`${who} wants to ${row.kind === "command" ? "run a command" : ASK[row.kind]}.`, secrets) },
       // Phone approvals stay inside Perry, so no messenger prompt can replace this push.
-      onMessenger: row.phoneInput === undefined && (on === "whatsapp" || on === "telegram" && owner?.telegramApprovals !== false),
-      // A connected app's write too long to read on a phone is reviewed in the app first, as on Telegram.
-      ...(row.phoneInput !== undefined || row.connectedAction && (row.detail?.length ?? 0) > 800 ? {} : { categoryId: APPROVAL_CATEGORY }),
+      onMessenger: !row.followUp && row.phoneInput === undefined && (on === "whatsapp" || on === "telegram" && owner?.telegramApprovals !== false),
+      // The push cannot show the exact instruction or account. Open the full card before deciding.
+      ...(row.followUp || row.phoneInput !== undefined || row.connectedAction && (row.detail?.length ?? 0) > 800 ? {} : { categoryId: APPROVAL_CATEGORY }),
       urgent: true, ttl: Math.max(1, Math.round((row.createdAt + (row.kind === "brain" ? BRAIN_TTL_MS : APPROVAL_TTL_MS) - Date.now()) / 1000)),
     };
   }

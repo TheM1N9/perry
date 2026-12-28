@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { ChevronRightIcon, Columns3Icon, EllipsisIcon, FolderIcon, HeartPulseIcon, ListFilterIcon, ListIcon, SearchIcon, SlidersHorizontalIcon, XIcon } from "lucide-react";
+import dynamic from "next/dynamic";
+import { CalendarClockIcon, ChevronRightIcon, Columns3Icon, EllipsisIcon, FolderIcon, HeartPulseIcon, ListFilterIcon, ListIcon, SearchIcon, SlidersHorizontalIcon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { toast } from "sonner";
@@ -48,6 +49,7 @@ import { StatusRing } from "./board-status";
  */
 
 /** Cards a column draws at a time, and rows a list's section does; the rest are a click away. */
+const WeeklyUpdates = dynamic(() => import("./weekly-updates"));
 const PAGE = { kanban: 20, list: 60 };
 const ACTIVITY = 60;
 const NO_THREADS: BoardThread[] = [];
@@ -168,6 +170,7 @@ export function Board() {
   const [dragging, setDragging] = useState<Dragging | null>(null);
   const [finding, setFinding] = useState(false);
   const [keys, setKeys] = useState(false);
+  const [weekly, setWeekly] = useState(false);
   const filterKey = [place.channel, tab, computer, q].join("|");
   useEffect(() => { setToggled({}); setSelected(new Set()); setWriting(null); }, [filterKey, place.view]);
   // A card that leaves the board mid-drag (the work moved on its own) never gets its dragend: the page's ends it.
@@ -441,9 +444,18 @@ export function Board() {
           <ChannelOptions channel={onWork ? channel?.id : undefined} />
           {board && <Upkeep threads={threads} health={health} hrefOf={(thread) => chatOf(thread) ?? itemHref(thread.id)} seeAll={() => place.go({ view: "tasks", channel: "health", tab: "all", q: null, computer: null, look: null })} />}
           <BoardPause active={busy} />
+          <Button variant="ghost" size="sm" className="text-muted-foreground" aria-label="Weekly updates" title="Weekly updates" onClick={() => setWeekly(true)}>
+            <CalendarClockIcon /><span className="hidden @[62rem]:inline">Weekly updates</span>
+          </Button>
           <ChannelActions channel={channel?.id} onCreated={(id) => place.go({ view: "tasks", tab: "all", channel: channel?.id === "tasks" || channel?.group === "Projects" ? channel.id : null, q: null, computer: null, look: `task:${id}` })} />
         </div>
       </header>
+      {weekly && <WeeklyUpdates onClose={() => setWeekly(false)} />}
+      {!!board?.weeklyReviews && <button type="button" className="flex shrink-0 items-center gap-2 border-b bg-accent/50 px-4 py-2.5 text-left text-sm hover:bg-accent" onClick={() => setWeekly(true)}>
+        <CalendarClockIcon className="size-4" />
+        <span className="font-medium">{board.weeklyReviews === 1 ? "One weekly draft needs your review" : `${board.weeklyReviews} weekly drafts need your review`}</span>
+        <span className="ml-auto inline-flex items-center gap-1">Review<ChevronRightIcon className="size-3.5" /></span>
+      </button>}
       <div className="relative flex min-h-0 flex-1 flex-col">
       <CardClock><DeckContext.Provider value={deck}>
         {place.view === "activity" ? <Activity board={board} threads={threads} place={place} channel={channel} onSeen={mark} />

@@ -165,6 +165,7 @@ export function RecentRequests() {
                     <RelativeTime at={item.createdAt} />
                     {item.decidedBy && <span>{BY[item.decidedBy] ?? item.decidedBy}</span>}
                   </p>
+                  {item.effect && <p className="mt-1 text-xs text-pretty text-muted-foreground">{item.effect}</p>}
                   {item.review && <p className="mt-1 text-xs text-pretty text-muted-foreground">Reviewer: {item.review.verdict}. {item.review.reason}</p>}
                 </div>
                 <StatusBadge tone={status.tone}>{status.label}</StatusBadge>

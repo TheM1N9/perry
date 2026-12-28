@@ -15,6 +15,7 @@ import { turnErrorCode, turnErrorDetail, turnErrorText } from "../lib/turn-error
 import { ConvexError, v, type Infer } from "convex/values";
 import { markUsed } from "./archive";
 import { TAKE_LONGER_MAX_MIN } from "./lib/turnLimits";
+import { readPlan } from "./lib/approvalLearning";
 import { settleRunSpans } from "./lib/settle-traces";
 import { completionResult, settleHandoffs, settleTrackedTasks } from "./tasks";
 import { internalAction, internalMutation, internalQuery, mutation, query, type ActionCtx, type MutationCtx, type QueryCtx } from "./_generated/server";
@@ -376,6 +377,11 @@ export const enqueueTurn = internalMutation({
       createdAt: preparing?.createdAt ?? Date.now(),
     };
     if (running?.status === "running" && isSteering(args.policy, running, engine)) {
+      // A competing instruction must not execute the earlier selection
+      // while the runner is deciding whether it can apply the steer.
+      if (running.readPlan && (args.prompt !== running.prompt || args.outside || args.attachments?.length)) {
+        await ctx.db.patch(running._id, { readPlan: { ...running.readPlan, until: 0 } });
+      }
       if (args.outside || args.attachments?.length) await ctx.db.patch(running._id, { outsideAt: running.outsideAt ?? Date.now() });
       // The running turn already carries recalled memory; a steer adds only the message.
       const { recalled: _recalled, recallDigest: _digest, projectDigest: _project, flush: _flush, checkpoint: _checkpoint, guest: _guest, guestMessage: _message, ...steer } = message;
@@ -624,6 +630,7 @@ export const requestStop = internalMutation({
 
 /** /stop for one chat, and Pause Perry for every chat (pause.ts). How many turns it stopped. */
 export async function stopTurns(ctx: MutationCtx, conversationId: Id<"conversations">): Promise<number> {
+  await ctx.runMutation(internal.approvals.stopPrepared, { conversationId });
   let stopped = await discardPending(ctx, conversationId);
   for (const status of ["running", "queued", "error"] as const) {
     const turns = await ctx.db.query("codexTurns")
@@ -754,7 +761,8 @@ export const claimTurn = mutation({
     const resumeCursor = resumeOf(conversation, engine)?.cursor;
     const mcpGrant = args.grant && CHAT_GRANT.test(args.grant) ? args.grant : randomBytes(32).toString("hex");
     const ownerTasks = ownersMessage(job, conversation) ? await answerable(ctx, conversation._id) : undefined;
-    await ctx.db.patch(job._id, { status: "running", startedAt: now, lastHeartbeatAt: now, unresponsiveAt: undefined, sessionCursor: resumeCursor, mcpGrantHash: createHash("sha256").update(mcpGrant).digest("hex"), ownerTasks });
+    const selected = ownerTasks && !job.attachments?.length ? await readPlan(ctx, job.prompt, runner._id, now) : undefined;
+    await ctx.db.patch(job._id, { status: "running", startedAt: now, lastHeartbeatAt: now, unresponsiveAt: undefined, sessionCursor: resumeCursor, mcpGrantHash: createHash("sha256").update(mcpGrant).digest("hex"), ownerTasks, readPlan: selected });
     // Perry acknowledges the owner's message itself, so the engine spends no step on it; settled as the turn ends (finalizeTurn).
     if (!job.hidden && !job.reactionEvent && !job.checkpoint && !job.flush && !job.guest && !job.preparation && !job.webReaction
       && !await ctx.runMutation(internal.reactions.reactWeb, { turnId: job._id, emoji: ACK })
@@ -1219,7 +1227,7 @@ export const finishTurn = mutation({
     const job = await ctx.db.get(args.id);
     if (!job || job.runnerId !== runner._id || job.status !== "running") return null;
     // Stop owns the terminal outcome even if the engine races it with a success/error.
-    await ctx.runMutation(internal.approvals.cancelForTurn, { turnId: job._id });
+    await ctx.runMutation(internal.approvals.cancelForTurn, { turnId: job._id, finished: !job.stopRequested && !args.stopped && !args.error });
     if (job.stopRequested) { args.stopped = true; args.error = undefined; args.errorCode = undefined; }
     const finishedAt = Date.now();
     // share_file may already have attached files to this turn.
@@ -1959,8 +1967,8 @@ export const heldHandOff = internalQuery({
 /** Record outside evidence for memory provenance and standing-instruction protections (mcp.ts). */
 export const markOutside = internalMutation({
   args: { turnId: v.id("codexTurns") },
-  // Only the call which atomically marked a clean owner turn can use a
-  // learned rule. Its own result still taints every subsequent call (#351).
+  // General rules need the first clean call. A finite owner selection is
+  // checked separately and never clears provenance for other tools.
   returns: v.boolean(),
   handler: async (ctx, args) => {
     const turn = await ctx.db.get(args.turnId);

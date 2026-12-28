@@ -16,6 +16,9 @@ import { readPersona } from "./persona";
 import { posix, win32 } from "node:path";
 import { pausedAt } from "./pause";
 import { touchActivity } from "./liveActivity";
+import { handle } from "./lib/sync";
+import { cappedAccess, formatRun, timezoneOf } from "./jobs";
+import { ACCESS_LABELS } from "./lib/commands";
 
 /**
  * Approvals for what a runner is asked to do on the owner's machine: a command
@@ -307,10 +310,27 @@ export const decision = query({
  * the outcome, whichever side answered.
  */
 async function settleRow(ctx: MutationCtx, row: Doc<"approvals">, answer: { approved: boolean; by: Person; always?: boolean; followUp?: boolean; device?: Id<"petDevices">; name?: string }) {
+  if (row.followUp && !["dashboard", "phone", "timeout"].includes(answer.by)) return;
   if (!await activeRequest(ctx, row)) answer = { approved: false, by: "timeout", followUp: false };
   if (answer.approved && row.connectedAction && (answer.by === "telegram" || answer.by === "whatsapp") && (row.detail?.length ?? 0) > 800) return;
   const now = Date.now();
   const offer = answer.approved && answer.always && answer.by !== "timeout" ? row.alwaysAllow : undefined;
+  if (answer.approved && row.followUp) {
+    const step = row.followUp;
+    if (step.kind === "schedule") {
+      // Creation and the decision commit together. Never run an agent with the
+      // original outside data again to reconstruct what the owner approved.
+      const scheduled = await ctx.runMutation(internal.jobs.create, {
+        name: step.name, prompt: step.prompt, at: new Date(step.at).toISOString(), origin: row.conversationId,
+      });
+      if (!scheduled.id) throw new Error(scheduled.error ?? "The job could not be scheduled.");
+      const chat = row.conversationId && await ctx.db.get(row.conversationId);
+      await ctx.db.patch(scheduled.id, { approvalAccess: cappedAccess(chat?.access, step.access) });
+      await ctx.db.patch(row._id, { followUp: { ...step, job: scheduled.id } });
+    } else {
+      await ctx.scheduler.runAfter(0, internal.composio.resumeMark, { id: row._id });
+    }
+  }
   // An approved send only becomes evidence of a known recipient after the
   // provider succeeds. Count denials immediately, including for first sends.
   const waitForSend = answer.approved && row.learnable?.action.startsWith("GMAIL_SEND_EMAIL to ");
@@ -337,7 +357,7 @@ async function settleRow(ctx: MutationCtx, row: Doc<"approvals">, answer: { appr
     ...(answer.device ? { decidedDevice: answer.device, decidedByName: answer.name } : {}),
     ...(ruleId ? { ruleId } : {}),
   });
-  if (answer.by === "timeout" && answer.followUp !== false) await ctx.runMutation(internal.taskDecisions.expiredApproval, { id: row._id });
+  if (answer.by === "timeout" && answer.followUp !== false && !row.followUp) await ctx.runMutation(internal.taskDecisions.expiredApproval, { id: row._id });
   // A change to Brain, made or not (compaction.ts).
   if (row.kind === "brain" && row.proposalId) {
     await ctx.runMutation(internal.compaction.decided, { id: row.proposalId, approved: answer.approved && answer.by !== "timeout", ...(answer.by === "timeout" ? { expired: true } : {}) });
@@ -370,7 +390,7 @@ export async function accessChanged(ctx: MutationCtx, conversationId: Id<"conver
   const pending = await ctx.db.query("approvals").withIndex("by_status", (q) => q.eq("status", "pending")).take(200);
   const now = Date.now();
   for (const row of pending) {
-    if (row.phoneInput || row.connectedAction?.requiresConfirmation || row.conversationId !== conversationId || !await activeRequest(ctx, row)) continue;
+    if (row.followUp || row.phoneInput || row.connectedAction?.requiresConfirmation || row.conversationId !== conversationId || !await activeRequest(ctx, row)) continue;
     await ctx.db.patch(row._id, { status: "auto", decidedBy: "trust", decidedAt: now, ...(row.desktop ? { detail: undefined } : {}) });
     if (row.telegramMessageId) await ctx.scheduler.runAfter(0, internal.approvals.showOutcomeOnTelegram, { id: row._id });
   }
@@ -379,10 +399,18 @@ export async function accessChanged(ctx: MutationCtx, conversationId: Id<"conver
 const answerable = (row: Doc<"approvals">) =>
   row.status === "pending" && row.createdAt >= Date.now() - ttlOf(row);
 
-async function activeRequest(ctx: QueryCtx, row: Pick<Doc<"approvals">, "turnId" | "runnerId" | "conversationId" | "kind">): Promise<boolean> {
+async function activeRequest(ctx: QueryCtx, row: Pick<Doc<"approvals">, "turnId" | "runnerId" | "conversationId" | "kind" | "followUp">): Promise<boolean> {
   if (!row.turnId) return !row.conversationId || ["brain", "contact", "message"].includes(row.kind);
   const turn = await ctx.db.get(row.turnId);
-  return Boolean(turn && turn.status === "running" && !turn.stopRequested && !turn.stopped && turn.runnerId === row.runnerId && turn.conversationId === row.conversationId);
+  if (!turn || turn.stopRequested || turn.stopped || turn.runnerId !== row.runnerId || turn.conversationId !== row.conversationId) return false;
+  const step = row.followUp;
+  if (!step) return turn.status === "running";
+  if (!turn.ownerTasks || !["running", "done"].includes(turn.status) || step.executor !== (handle()?.device() ?? "") || await pausedAt(ctx)) return false;
+  const runner = await ctx.db.get(row.runnerId);
+  const chat = await ctx.db.get(turn.conversationId);
+  if (!runner || runner.revoked || !chat || chat.contactId || chat.taskId || chat.jobId) return false;
+  return step.kind === "schedule" ? step.at > Date.now() && step.zone === await timezoneOf(ctx)
+    : !!turn.readPlan && turn.readPlan.until > Date.now() && turn.readPlan.executor === step.executor;
 }
 
 /** Every owner attention surface uses the same deadline and exact live producer. */
@@ -410,36 +438,155 @@ export const settle = mutation({
   },
 });
 
+/** A one-off job is a new instruction even in Full access. After an outside
+ * read, let only an explicit decision create it. A retry observes the same
+ * decision, including after a steer, a finished reply or a restart. */
+export const planSchedule = internalMutation({
+  args: { turnId: v.id("codexTurns"), name: v.string(), at: v.string(), prompt: v.string() },
+  handler: async (ctx, args): Promise<{
+    id?: Id<"jobs">; nextRun?: string; state?: string; error?: string; message?: string;
+  } | null> => {
+    const turn = await ctx.db.get(args.turnId);
+    if (!turn?.ownerTasks || !turn.runnerId) return null;
+    if (turn.readPlan) return { state: "scope_changed", error: "This request only covers the selected Gmail messages. No job was created." };
+    const { runnerId, conversationId } = turn;
+    const chat = await ctx.db.get(conversationId);
+    const runner = await ctx.db.get(runnerId);
+    if (!chat || chat.contactId || chat.jobId || chat.taskId || !runner || runner.revoked ||
+      turn.status !== "running" || turn.stopped || turn.stopRequested || await pausedAt(ctx)) return { state: "stopped", error: "This reply has stopped." };
+    const name = args.name.trim();
+    const prompt = args.prompt.trim();
+    const at = Date.parse(args.at);
+    const now = Date.now();
+    const zone = await timezoneOf(ctx);
+    if (!Number.isFinite(at)) return { error: "Choose a valid one-time date and time." };
+    const prior = await ctx.db.query("jobs").withIndex("by_origin_once", q =>
+      q.eq("origin", conversationId).eq("runAt", at).eq("name", name)).first();
+    if (prior && prior.prompt === prompt && !prior.pick && !prior.noteId) {
+      return prior.enabled ? { id: prior._id, nextRun: formatRun(at, zone) } :
+        { state: "stopped", error: "That job already ran or was disabled. It was not created again." };
+    }
+    const latest = await ctx.db.query("approvals").withIndex("by_follow_up", q =>
+      q.eq("conversationId", conversationId).eq("followUp.name", name)).order("desc").first();
+    const step = latest?.followUp;
+    const pending = { state: "pending", message: "One decision is in Needs you. It is not scheduled yet. Continue independent work. Do not ask again, recreate it or wait." };
+    if (step?.kind === "schedule" && latest && step.prompt === prompt && step.at === at) {
+      if (step.job) return { state: "changed", error: "The approved job has since changed or was removed. It was not recreated." };
+      if (latest.status === "declined") return { state: "declined", error: "The owner declined. Do not retry." };
+      if (await isPendingForOwner(ctx, latest)) return pending;
+      return { state: "expired", error: "That decision is no longer available. Nothing was scheduled." };
+    }
+    // Clean requests retain the ordinary path. A pending change can never
+    // be bypassed just by repeating the operation from a new, clean turn.
+    if (turn.outsideAt === undefined && !step) return await ctx.runMutation(internal.jobs.create, { name, prompt, at: args.at, origin: conversationId });
+    if (at <= now || name.length < 2 || name.length > 80 || prompt.length < 10 || prompt.length > 4000
+      || /[\r\n]/.test(name) || /[\u0000-\u0008\u000b-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/.test(name + prompt)) {
+      return { error: "Choose a future time and a plain, complete prompt of at most 4,000 characters." };
+    }
+    if (latest?.status === "pending") await settleRow(ctx, latest, { approved: false, by: "timeout", followUp: false });
+    const access = chat.access ?? "supervised";
+    const id = await ctx.db.insert("approvals", {
+      kind: "tool", title: `Schedule “${name}” once?`, status: "pending", runnerId, conversationId, turnId: turn._id,
+      createdAt: now, followUp: { kind: "schedule", executor: handle()?.device() ?? "", name, prompt, at, zone, access },
+      detail: `${formatRun(at, zone)} · ${new Date(at).toISOString()}\n\nPerry read outside content. This instruction will run once and report back to this chat. Access is capped at ${ACCESS_LABELS[access]}.\n\n${prompt}`,
+    });
+    await ask(ctx, id);
+    return pending;
+  },
+});
+
+/** Stop also covers decisions waiting after a successful text reply. */
+export const stopPrepared = internalMutation({
+  args: { conversationId: v.optional(v.id("conversations")) },
+  handler: async (ctx, args) => {
+    for (const kind of ["schedule", "mark"] as const) {
+      const rows = await ctx.db.query("approvals").withIndex("by_prepared", q => q.eq("followUp.kind", kind).eq("status", "pending")).collect();
+      for (const row of rows) {
+        if (!args.conversationId || row.conversationId === args.conversationId) await settleRow(ctx, row, { approved: false, by: "timeout", followUp: false });
+      }
+    }
+    const ready = await ctx.db.query("approvals").withIndex("by_prepared", q =>
+      q.eq("followUp.kind", "mark").eq("status", "approved").gte("createdAt", Date.now() - APPROVAL_TTL_MS)).collect();
+    for (const row of ready) {
+      if (row.connectedAction?.state === "ready" && (!args.conversationId || row.conversationId === args.conversationId)) {
+        await ctx.db.patch(row._id, { status: "expired" });
+      }
+    }
+  },
+});
+
 // --- Perry's browser ---------------------------------------------------
 
 /** Reserve a reviewable operation before any provider execution. The request id is scoped to its chat. */
 export const connected = internalMutation({
-  args: { conversationId: v.id("conversations"), turnId: v.id("codexTurns"), requestId: v.string(), scope: v.string(), slug: v.string(), learnable: v.optional(vLearnable) },
+  args: { conversationId: v.id("conversations"), turnId: v.id("codexTurns"), requestId: v.string(), scope: v.string(), slug: v.string(), learnable: v.optional(vLearnable),
+    firstOutside: v.optional(v.boolean()), target: v.optional(v.string()), singleAccount: v.optional(v.boolean()) },
   handler: async (ctx, args) => {
     const turn = await ctx.db.get(args.turnId);
     const chat = await ctx.db.get(args.conversationId);
     if (!turn || turn.conversationId !== args.conversationId || !chat || chat.contactId || !turn.runnerId
       || turn.status !== "running" || turn.stopRequested || turn.stopped || turn.preparation || await pausedAt(ctx)) throw new Error("Connected writes need an active owner reply.");
     if (args.scope.length > 12_000 || args.requestId.length > 160) throw new Error("This operation is too large to review. Prepare a smaller operation.");
+    const now = Date.now();
+    const plan = turn.readPlan;
+    if (plan) {
+      const runner = await ctx.db.get(turn.runnerId);
+      const account = args.learnable?.where;
+      if (!runner || runner.revoked || !turn.ownerTasks || plan.executor !== (handle()?.device() ?? "") || plan.until <= now ||
+        !args.target || !plan.messages.includes(args.target) || args.learnable?.action !== "GMAIL_MARK_AS_READ" ||
+        !account || (plan.account && plan.account !== account) || (!plan.explicit && !args.singleAccount)) {
+        return { error: "This reply is limited to marking the owner's selected messages as read on the same account. Nothing was changed." };
+      }
+      if (!plan.account) await ctx.db.patch(turn._id, { readPlan: { ...plan, account } });
+      const prior = await ctx.db.query("approvals").withIndex("by_mark", q =>
+        q.eq("turnId", args.turnId).eq("connectedAction.message", args.target)).first();
+      if (prior && prior.connectedAction?.requestId !== args.requestId) return { error: "This message already has a receipt. Keep the original requestId." };
+    }
     const existing = await ctx.db.query("approvals").withIndex("by_connected_request", q => q.eq("conversationId", args.conversationId).eq("connectedAction.requestId", args.requestId)).unique();
     if (existing) {
       if (existing.connectedAction?.scope !== args.scope) return { error: "The account or arguments changed after this operation was prepared. Review a new operation with a new requestId; nothing was sent." };
-      return { id: existing._id };
+      return { id: existing._id, prepared: !!existing.followUp, bounded: !!plan };
     }
-    const now = Date.now();
     // Sending mail is never approved by full access: the owner sees this account, the recipients and the exact message.
     // A scoped rule the owner chose for this recipient still applies, and they can revoke it in Settings.
     const requiresConfirmation = /^(?:GMAIL|OUTLOOK)_(?:SEND|REPLY|FORWARD)(?:_|$)/i.test(args.slug);
-    const learnable = turn.ownerTasks ? args.learnable : undefined;
-    const grant = chat.access === "full" && !requiresConfirmation ? { status: "auto" as const, decidedBy: "trust" as const, decidedAt: now }
-      : await learnedRule(ctx, turn.runnerId, learnable);
+    const learnable = turn.ownerTasks && (args.firstOutside || plan) ? args.learnable : undefined;
+    const grant = chat.access === "full" && !requiresConfirmation && (!plan || plan.explicit) ? { status: "auto" as const, decidedBy: "trust" as const, decidedAt: now }
+      : !plan || plan.rule ? await learnedRule(ctx, turn.runnerId, learnable, plan?.rule) : undefined;
+    const prepared = !!plan && !grant;
     const id = await ctx.db.insert("approvals", {
-      runnerId: turn.runnerId, turnId: args.turnId, conversationId: args.conversationId, kind: "tool", title: `Run ${args.slug}`,
-      detail: args.scope, createdAt: now, learnable, status: "pending", ...grant,
-      connectedAction: { requestId: args.requestId, scope: args.scope, turnId: args.turnId, state: "ready", requiresConfirmation },
+      runnerId: turn.runnerId, turnId: args.turnId, conversationId: args.conversationId, kind: "tool",
+      title: plan ? `Mark Gmail message ${args.target} as read?` : `Run ${args.slug}`,
+      detail: plan ? `Account ${learnable?.where} · Remove only the Unread label from message ${args.target}.` : args.scope,
+      createdAt: now, learnable, status: "pending", ...grant,
+      ...(plan && prepared ? { followUp: { kind: "mark" as const, executor: plan.executor } } : {}),
+      connectedAction: { requestId: args.requestId, scope: args.scope, turnId: args.turnId, state: "ready", requiresConfirmation,
+        ...(plan ? { message: args.target } : {}) },
     });
     if (!grant) await ask(ctx, id);
-    return { id };
+    return { id, prepared, bounded: !!plan };
+  },
+});
+
+/** A callback carries only a receipt ID. It cannot supply provider arguments. */
+export const approvedMark = internalQuery({
+  args: { id: v.id("approvals") },
+  handler: async (ctx, args) => {
+    const row = await ctx.db.get(args.id);
+    if (row?.followUp?.kind !== "mark" || row.status !== "approved" || row.createdAt + APPROVAL_TTL_MS <= Date.now()
+      || row.connectedAction?.state !== "ready" || !await activeRequest(ctx, row)) return null;
+    const turn = await ctx.db.get(row.connectedAction.turnId);
+    return { ...row.connectedAction, singleAccount: !turn?.readPlan?.explicit };
+  },
+});
+
+export const markUnavailable = internalMutation({
+  args: { id: v.id("approvals") },
+  handler: async (ctx, { id }) => {
+    const row = await ctx.db.get(id);
+    if (row?.followUp?.kind === "mark" && row.status === "approved" && row.connectedAction?.state === "ready") {
+      await ctx.db.patch(id, { status: "expired", detail: "Not run. Permission, account or operation could not be verified." });
+    }
   },
 });
 
@@ -460,10 +607,23 @@ export const claimConnected = internalMutation({
     if (row.status === "pending" && !answerable(row)) { await settleRow(ctx, row, { approved: false, by: "timeout" }); return { state: "expired" }; }
     if (row.status !== "approved" && row.status !== "auto") return { state: row.status };
     const turn = await ctx.db.get(args.turnId);
-    if (!turn || turn.conversationId !== row.conversationId || turn.status !== "running" || turn.preparation || turn.stopRequested || turn.stopped || await pausedAt(ctx)) return { state: "stopped" };
+    if (!turn || turn.preparation || await pausedAt(ctx)) return { state: "stopped" };
+    const chat = await ctx.db.get(turn.conversationId);
+    const runner = await ctx.db.get(row.runnerId);
+    if (!runner || runner.revoked || !chat || chat.contactId || (row.decidedBy === "trust" && chat.access !== "full")) return { state: "stopped" };
+    if (action.message) {
+      const plan = turn.readPlan;
+      if (!plan || plan.executor !== (handle()?.device() ?? "") || plan.until <= Date.now() || !plan.messages.includes(action.message)
+        || plan.account !== args.learnable?.where || args.learnable?.action !== "GMAIL_MARK_AS_READ"
+        || (row.followUp && row.createdAt + APPROVAL_TTL_MS <= Date.now())) return { state: "stopped" };
+    }
     // A later call reusing the request id must not claim a clean call's grant.
-    if (row.decidedBy === "rule" && (!args.learnable || row.learnable?.action !== args.learnable.action
-      || row.learnable.where !== args.learnable.where || !row.ruleId || !await ctx.db.get(row.ruleId))) return { state: "stopped" };
+    if (row.decidedBy === "rule") {
+      const rule = row.ruleId && await ctx.db.get(row.ruleId);
+      if (!args.learnable || row.learnable?.action !== args.learnable.action || row.learnable.where !== args.learnable.where
+        || !rule || rule.paused || rule.runnerId !== row.runnerId || rule.learnable?.action !== args.learnable.action ||
+        rule.learnable.where !== args.learnable.where || (action.message && turn.readPlan?.rule !== rule._id)) return { state: "stopped" };
+    }
     await ctx.db.patch(row._id, { connectedAction: { ...action, state: "executing", startedAt: Date.now() } });
     return { state: "claimed" };
   },
@@ -548,12 +708,12 @@ export const cancelBrowser = internalMutation({
 });
 
 export const cancelForTurn = internalMutation({
-  args: { turnId: v.id("codexTurns") },
+  args: { turnId: v.id("codexTurns"), finished: v.optional(v.boolean()) },
   returns: v.null(),
   handler: async (ctx, args) => {
     for (const status of ["pending", "reviewing"] as const) {
       const rows = await ctx.db.query("approvals").withIndex("by_status", q => q.eq("status", status)).collect();
-      for (const row of rows) if (row.turnId === args.turnId) await settleRow(ctx, row, { approved: false, by: "timeout", followUp: false });
+      for (const row of rows) if (row.turnId === args.turnId && !(args.finished && row.followUp)) await settleRow(ctx, row, { approved: false, by: "timeout", followUp: false });
     }
     return null;
   },
@@ -627,7 +787,7 @@ async function ask(ctx: MutationCtx, id: Id<"approvals">) {
   const row = await ctx.db.get(id);
   if (row) await ctx.scheduler.runAfter(Math.max(0, row.createdAt + ttlOf(row) - Date.now() + 1), internal.approvals.expireUnanswered, { id });
   // Phone input and text to type on the desktop can include private screen data. Keep the full request inside Perry.
-  if (row?.phoneInput === undefined && !row?.desktop) {
+  if (row?.phoneInput === undefined && !row?.desktop && !row?.followUp) {
     await ctx.scheduler.runAfter(0, internal.approvals.promptOnTelegram, { id });
     await ctx.scheduler.runAfter(0, internal.approvals.promptOnWhatsApp, { id });
     await ctx.scheduler.runAfter(0, internal.approvals.escalate, { id });
@@ -1062,6 +1222,7 @@ export type DecidedApproval = {
   id: Id<"approvals">;
   kind: Doc<"approvals">["kind"];
   title: string;
+  effect?: string;
   cwd?: string;
   paths?: string[];
   runner: string;
@@ -1074,6 +1235,20 @@ export type DecidedApproval = {
   createdAt: number;
   decidedAt?: number;
 };
+
+/** An owner's decision and the provider's receipt answer different questions. */
+function effectOf(row: Doc<"approvals">): string | undefined {
+  const step = row.followUp;
+  if (step?.kind === "schedule" && step.job) return `Scheduled once · ${formatRun(step.at, step.zone)}`;
+  const op = row.connectedAction;
+  if (!op?.message || row.status === "pending") return;
+  const account = row.learnable?.where;
+  if (op.state === "done") return `Marked as read on ${account}`;
+  if (op.state === "unknown" || (op.state === "executing" && (op.startedAt ?? 0) < Date.now() - 60_000)) return `Outcome unknown. Check Gmail on ${account}. Perry will not retry.`;
+  if (op.state === "executing") return `Sent to Gmail on ${account}. Awaiting a receipt.`;
+  if (["declined", "expired"].includes(row.status) || row.createdAt + APPROVAL_TTL_MS < Date.now()) return "Not run. Nothing changed.";
+  return `Waiting to run on ${account}`;
+}
 
 /** What was asked lately and how each was settled, including what ran without asking. */
 export const recent = query({
@@ -1092,6 +1267,7 @@ export const recent = query({
       cwd: row.cwd,
       runner: names.get(row.runnerId)!,
       status: row.status,
+      effect: effectOf(row),
       decidedBy: row.decidedBy,
       ...(row.decidedByName ? { decidedByName: row.decidedByName } : {}),
       review: row.review,

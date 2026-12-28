@@ -7,6 +7,7 @@ import * as anywhere from "../convex/anywhere";
 import * as approvals from "../convex/approvals";
 import * as archive from "../convex/archive";
 import * as assistant from "../convex/assistant";
+import * as autopilot from "../convex/autopilot";
 import * as avatars from "../convex/avatars";
 import * as away from "../convex/away";
 import * as board from "../convex/board";
@@ -118,6 +119,7 @@ import * as lib_turn_stream from "../convex/lib/turn-stream";
 import * as lib_turnLimits from "../convex/lib/turnLimits";
 import * as lib_updates from "../convex/lib/updates";
 import * as lib_usage from "../convex/lib/usage";
+import * as lib_weekly from "../convex/lib/weekly";
 import * as lib_whatsappFormat from "../convex/lib/whatsappFormat";
 import * as lib_workspace from "../convex/lib/workspace";
 import * as library from "../convex/library";
@@ -187,6 +189,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "approvals": approvals,
   "archive": archive,
   "assistant": assistant,
+  "autopilot": autopilot,
   "avatars": avatars,
   "away": away,
   "board": board,
@@ -298,6 +301,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "lib/turnLimits": lib_turnLimits,
   "lib/updates": lib_updates,
   "lib/usage": lib_usage,
+  "lib/weekly": lib_weekly,
   "lib/whatsappFormat": lib_whatsappFormat,
   "lib/workspace": lib_workspace,
   "library": library,

@@ -15,6 +15,9 @@ import { createHash, randomBytes } from "node:crypto";
 
 /** Tables that describe one computer only, never synced (see failure-cases.md, 11). */
 export const LOCAL_TABLES: ReadonlySet<string> = new Set([
+  // Weekly sources, decisions and outbox stay together. Another peer must
+  // never claim an occurrence, even when the executor goes offline.
+  "autopilots", "autopilotRuns",
   "updates", "petSetup", "petOpen", "petPairing", "scheduledFailures", "whatsappInbox", "whatsappProtocol", "syncLinks",
   // Hour masks and decaying counts describe use of this Perry. Never merge two computers' histories by last write.
   "rhythm",

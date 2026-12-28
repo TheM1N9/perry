@@ -121,6 +121,7 @@ export type BoardWaiting = {
 };
 
 export type BoardView = {
+  weeklyReviews?: number;
   threads: BoardThread[];
   waiting: BoardWaiting[];
   events: BoardEvent[];
@@ -730,7 +731,7 @@ export const get = query({
       const thread = chat?.providerAgent ? `agent:${chat._id}` : await load.threadIdOf(approval.conversationId);
       const details = `${approval.title}${approval.detail?.trim() ? `\n\n${approval.detail.trim()}` : ""}`;
       waiting.push({
-        id: `approval:${approval._id}`, kind: "approval", text: approval.title, need: { question: `Perry wants to ${approvalWhat(approval)}. Allow it?`, details, yesNo: true },
+        id: `approval:${approval._id}`, kind: "approval", text: approval.title, need: { question: approval.followUp ? approval.title : `Perry wants to ${approvalWhat(approval)}. Allow it?`, details, yesNo: true },
         ...(chat?.title ? { where: chat.title } : {}), ...(thread ? { thread } : {}),
         href: boardLink({ thread: thread ?? `approval:${approval._id}` }), at: approval.createdAt, ...(approval.kind === "command" ? { command: true } : {}),
       });
@@ -781,7 +782,9 @@ export const get = query({
     const listed = new Set(threads.map((thread) => thread.id));
     const placed = events.flatMap((event) => !event.thread || listed.has(event.thread) ? [event]
       : event.verb === "approval" ? [(({ thread: _thread, ...rest }) => rest)(event)] : []);
+    const weeklyReviews = await ctx.db.query("autopilotRuns").withIndex("by_state", q => q.eq("state", "review")).take(20);
     return {
+      weeklyReviews: weeklyReviews.filter(row => row.deadline && row.deadline > now).length,
       threads: threads.sort((a, b) => rank[a.status] - rank[b.status] || b.updatedAt - a.updatedAt),
       // Each thread's latest event, before the cut: a busy schedule's many runs never crowd the others out.
       events: latestEach(placed).slice(0, EVENTS),
