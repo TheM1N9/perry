@@ -1,7 +1,7 @@
 // Exercise Perry through its real HTTP dispatcher and SQLite transactions. Never use an installed home.
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
@@ -10,6 +10,16 @@ import { setTimeout as wait } from "node:timers/promises";
 
 export const key = "autopilot-dashboard-fixture", token = "autopilot-runner-fixture";
 export const account = "ca-work", calendar = "ca-events";
+export async function finish(fixture, path, result) {
+  try { await fixture.close(); }
+  catch (error) {
+    console.error("Replay cleanup failed", error);
+    result.passed = false;
+    process.exitCode = 1;
+  }
+  writeFileSync(path, JSON.stringify(result, null, 2) + "\n");
+}
+
 export const prompt = "Mark Gmail messages 100 and 101 as read on account ca-work.";
 export const mark = (id, requestId = "mark-" + id, slug = "GMAIL_MARK_AS_READ") => ({
   slug, accountId: account, requestId, args: { message_id: String(id), ...(slug === "GMAIL_ADD_LABEL_TO_EMAIL" ? { remove_label_ids: ["UNREAD"] } : {}) },
@@ -40,7 +50,7 @@ export async function fixture() {
       const events = req.url.toLowerCase().includes("googlecalendar");
       const accounts = events ? [calendar] : control.accounts;
       return send({ items: accounts.map(id => ({
-        id, status: control.disabled ? "REVOKED" : "ACTIVE", toolkit: { slug: events ? "googlecalendar" : "gmail" },
+        id, status: control.disabled || (events && control.calendarRevoked) ? "REVOKED" : "ACTIVE", toolkit: { slug: events ? "googlecalendar" : "gmail" },
         status_reason: null, auth_config: { id: "ac-test", is_composio_managed: true, is_disabled: false },
         is_disabled: false, created_at: "2026-10-01", updated_at: "2026-10-01", data: {},
       })), next_cursor: null, total_pages: 1 });

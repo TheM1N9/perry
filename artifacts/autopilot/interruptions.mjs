@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { account, checkSoon, fixture, key, mark, prompt, token } from "./fixture.mjs";
+import { account, checkSoon, finish, fixture, key, mark, prompt, token } from "./fixture.mjs";
 
 const dir = process.argv[2];
 mkdirSync(dir, { recursive: true });
@@ -83,6 +83,7 @@ try {
     if (baseline) assert.equal(response.refused, true);
     else {
       assert.equal(response.state, "pending", JSON.stringify(response));
+      assert.equal(pending[0].reviewRequired, true);
       assert.match(pending[0].detail, /Check the publication date again/);
       assert.ok(pending[0].detail.includes(new Date(at).toISOString()));
     }
@@ -107,7 +108,11 @@ try {
   } else {
     await f.restart();
     assert.equal((await f.pending())[0].id, first);
-    assert.deepEqual(await Promise.all([f.decide(first, true), f.decide(first, true)]), [true, true]);
+    const device = f.store.insert("petDevices", { kind: "desktop", platform: "darwin", name: "Work Mac", keyHash: "test", pairedAt: Date.now(), lastSeenAt: Date.now() });
+    const desktop = (id, approved) => f.mut("approvals:decide", { key, id, approved, device });
+    assert.deepEqual(await Promise.all([desktop(first, true), desktop(first, true)]), [true, true]);
+    assert.equal(f.store.get(first).decidedBy, "desktop");
+    assert.equal(await f.decide(first, false), false);
     const receipt = await again.mcp("create_job", job);
     assert.equal(receipt.id, f.rows("jobs")[0]._id);
     assert.equal(f.rows("jobs").length, 1);
@@ -125,7 +130,7 @@ try {
     assert.equal(await f.decide(old, true), false);
     const updated = (await f.pending())[0];
     assert.notEqual(updated.id, old);
-    assert.ok(await f.decide(updated.id, false));
+    assert.ok(await desktop(updated.id, false));
     assert.equal((await queued.mcp("create_job", { ...changed, at: new Date(Date.parse(at) + 7 * 86400_000).toISOString() })).state, "declined");
     assert.equal(f.rows("jobs").length, 1);
     await queued.mcp("create_job", { ...changed, name: "Stopped reminder" });
@@ -156,6 +161,17 @@ try {
   }
   ok("Steering, reuse after a new read, independent work, restarts, changed time, rejection and Stop");
   if (!baseline) {
+    for (const app of ["Gmail", "Gmail account"]) {
+      const work = await f.owner("Mark emails 18f2a and 18f2b as read on " + app + ".");
+      const plan = f.store.get(work.turnId).readPlan;
+      assert.equal(plan.account, account);
+      assert.equal(plan.explicit, false);
+      await read(work);
+      assert.ok((await call(work, mark("18f2a"))).ok);
+      assert.ok((await call(work, mark("18f2b"))).ok);
+      await work.finish();
+    }
+    ok("Naming Gmail selects the app and still requires a single matching account");
     const before = f.calls.length;
     const next = await f.owner();
     await read(next);
@@ -179,6 +195,7 @@ try {
       await read(work);
       assert.equal((await call(work, mark(101))).state, "pending");
       const [held] = await f.pending();
+      assert.equal(held.reviewRequired, true);
       assert.ok(held.detail.includes("101") && held.detail.includes(account));
       assert.ok(Array.isArray(await work.mcp("list_jobs")));
       await work.finish();
@@ -200,6 +217,13 @@ try {
     await resume(failed.id);
     f.control.disabled = false;
     await resume(failed.id);
+    assert.equal(f.calls.length, before + 1);
+    const replacedTool = await prepareMark();
+    assert.ok(await f.decide(replacedTool.id, true));
+    f.control.tags = ["createHint"];
+    await resume(replacedTool.id);
+    delete f.control.tags;
+    assert.equal(f.store.get(replacedTool.id).status, "expired");
     assert.equal(f.calls.length, before + 1);
     const unknown = await prepareMark();
     assert.ok(await f.decide(unknown.id, true));
@@ -258,6 +282,5 @@ try {
   }
   result.passed = true;
 } finally {
-  await f.close();
-  writeFileSync(join(dir, "interruptions.json"), JSON.stringify(result, null, 2) + "\n");
+  await finish(f, join(dir, "interruptions.json"), result);
 }

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { account, calendar, checkSoon, fixture, key } from "./fixture.mjs";
+import { account, calendar, checkSoon, finish, fixture, key } from "./fixture.mjs";
 
 const dir = process.argv[2];
 mkdirSync(dir, { recursive: true });
@@ -16,9 +16,10 @@ writeFileSync(join(folder, "invoice.pdf"), "No other file types");
 if (process.platform !== "win32") symlinkSync(join(folder, "invoice.pdf"), join(folder, "outside.md"));
 const spec = {
   purpose: "Atlas weekly update", folder, calendarAccount: calendar, mailAccount: account, recipient: "lia@example.test",
-  weekday: 5, clock: "16:00", endsAt: Date.now() + 45 * 86400_000, maxRuns: 6, maxTokens: 1200, maxSpend: 0, currency: "USD",
+  weekday: 5, clock: "16:00", endsAt: new Date(Date.now() + 45 * 86400_000).toISOString().slice(0, 10), maxRuns: 6, maxTokens: 1200, maxSpend: 0, currency: "USD",
 };
-const save = (fields = {}, edit = {}) => f.mut("autopilot:save", { key, ...edit, policy: { ...spec, ...fields }, now: true });
+const preview = (fields = {}, id) => f.query("autopilot:preview", { key, id, policy: { ...spec, ...fields } });
+const save = async (fields = {}, edit = {}) => f.mut("autopilot:save", { key, ...edit, ...await preview(fields, edit.id), now: true });
 const control = (id, action) => f.mut("autopilot:control", { key, id, version: f.store.get(id).version, due: f.store.get(id).nextAt, action });
 const begin = async id => {
   const plan = f.store.get(id);
@@ -43,6 +44,14 @@ const draft = async (fields = {}) => {
 };
 const sends = () => f.calls.filter(c => c.slug === "GMAIL_SEND_EMAIL");
 try {
+  f.store.insert("installation", { createdAt: Date.now(), timezone: "Asia/Kathmandu" });
+  const reviewed = await preview();
+  assert.equal(reviewed.zone, "Asia/Kathmandu");
+  assert.equal(new Date(reviewed.policy.endsAt).toISOString(), spec.endsAt + "T18:14:59.999Z");
+  await assert.rejects(f.mut("autopilot:save", { key, ...reviewed, executor: "another-device" }));
+  await assert.rejects(f.mut("autopilot:save", { key, ...reviewed, folderKey: "someone-else" }));
+  assert.equal(f.rows("autopilots").length, 0);
+  ok("Preview binds the exact computer, directory and last instant of the chosen local day");
   const id = await save();
   const plan = f.store.get(id);
   assert.ok(plan.executor && plan.version === 1);
@@ -76,6 +85,8 @@ try {
   assert.equal(sends()[0].args.recipient_email, spec.recipient);
   assert.equal(sends()[0].args.is_html, false);
   assert.equal(f.store.get(runId).state, "sent");
+  const trail = f.store.get(runId).history.map(item => item.event).join("\n");
+  for (const event of ["Reserved calendar", "calendar completed", "Reserved send", "send completed"]) assert.ok(trail.includes(event), trail);
   ok("One executor, one occurrence, verified sources, owner edit, restart and one approved dispatch");
   const changed = await draft();
   await decide(changed.runId, "approve");
@@ -98,6 +109,16 @@ try {
   await control(skip, "skip");
   assert.ok(f.store.get(skip).nextAt > Date.now());
   assert.equal(await f.mut("autopilot:control", { key, id: skip, action: "skip", version: 1, due: toSkip }), false);
+  const future = f.store.get(skip).nextAt;
+  assert.ok(await control(skip, "skip"));
+  const afterSkip = f.store.get(skip).nextAt;
+  assert.ok(afterSkip > future);
+  assert.ok(await control(skip, "pause"));
+  assert.ok(await control(skip, "resume"));
+  assert.equal(f.store.get(skip).nextAt, afterSkip, "A pause must preserve a skipped Friday");
+  await save({ recipient: "new@example.test" }, { id: skip, version: f.store.get(skip).version });
+  assert.equal(f.store.get(skip).nextAt, afterSkip, "An edit must preserve a skipped Friday");
+  ok("A future skip survives pause, resume and policy edits");
   const missed = await save();
   f.store.patch(missed, { nextAt: Date.now() - 8 * 86400_000 });
   assert.equal(await f.mut("autopilot:begin", { id: missed, version: 1, due: f.store.get(missed).nextAt }), null);
@@ -111,6 +132,13 @@ try {
   f.control.disabled = true;
   await deliver(revoked.runId);
   f.control.disabled = false;
+  assert.equal(sends().length, 1);
+  const source = await draft();
+  await decide(source.runId, "approve");
+  f.control.calendarRevoked = true;
+  await deliver(source.runId);
+  f.control.calendarRevoked = false;
+  assert.equal(f.store.get(source.runId).state, "failed");
   assert.equal(sends().length, 1);
   const racing = await draft();
   await decide(racing.runId, "approve");
@@ -217,6 +245,5 @@ try {
     ({ id: _id, planId, due, month, version, revision, state, usage, steps, history }));
   result.passed = true;
 } finally {
-  await f.close();
-  writeFileSync(join(dir, "weekly.json"), JSON.stringify(result, null, 2) + "\n");
+  await finish(f, join(dir, "weekly.json"), result);
 }

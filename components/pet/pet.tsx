@@ -1064,9 +1064,11 @@ function Pet() {
     bubble = (
       <Bubble tone="ask" title={askTitle(ask.runner, ask.kind, ASKS[ask.kind], ask.title)} code={ask.title}
         detail={[ask.chat && `In ${oneLine(ask.chat.title, 40)}`, asking.length > 1 && `${asking.length - 1} more waiting`].filter(Boolean).join(" · ") || undefined}>
-        <BubbleButton primary onClick={() => attempt(decide({ key, id: ask.id, approved: true }))}>Allow once</BubbleButton>
+        {ask.reviewRequired
+          ? <BubbleButton primary onClick={() => { setBellOpen(true); setOpen(true); }}>Review</BubbleButton>
+          : <BubbleButton primary onClick={() => attempt(decide({ key, id: ask.id, approved: true }))}>Allow once</BubbleButton>}
         <BubbleButton onClick={() => attempt(decide({ key, id: ask.id, approved: false }))}>Decline</BubbleButton>
-        <BubbleButton onClick={() => { setBellOpen(true); setOpen(true); }}>More</BubbleButton>
+        {!ask.reviewRequired && <BubbleButton onClick={() => { setBellOpen(true); setOpen(true); }}>More</BubbleButton>}
       </Bubble>
     );
   } else if (late.length) {

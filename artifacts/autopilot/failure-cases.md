@@ -33,4 +33,8 @@ In the dashboard, open **Board → Weekly updates**. Choose one project folder w
 - A symlink, replaced folder, unrelated file, hostile title, calendar result, wrong account, changed metadata, stale policy or delegation widens the sources or turns source text into an instruction, a recipient or an automatic send.
 - Review omits the exact account, recipient, subject or body. A changed draft uses a stale approval. A decline, stop, skip, pause, revocation, expiry or edit during preparation or dispatch is lost. A send which reached the provider is reported as cancelled or silently retried.
 - Model tokens, runs and money share one counter. Unknown cost, wrong currency, invalid values, a concurrent reservation by another task, failure, late settlement, a new window or duplicate debit causes an overspend, double release or a stale send. Budget headroom authorizes a purchase.
+- A skipped future occurrence silently comes back after pausing, resuming or editing the plan.
+- The browser and computer disagree about midnight. The directory or computer changes between preview and activation. A revoked source still allows a draft to leave. A later write to run history drops a reservation or settlement.
+- A desktop decision claims success but leaves the card pending. “On Gmail” becomes an account ID. A new account breaks an implicit selection. A cleanup error hides the original replay failure.
+- A title or abbreviated notification offers approval without showing the prompt. Operation metadata changes between review and execution.
 - History, preview text, source lists, pending items or active work grow without a bound. Idle work polls, listeners survive navigation, or a replay keeps a private profile, account content, credential or network connection.

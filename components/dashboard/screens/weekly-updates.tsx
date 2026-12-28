@@ -3,12 +3,13 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { FunctionReturnType } from "convex/server";
 import { ArrowLeftIcon, CalendarClockIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, FileTextIcon, FolderIcon, MailIcon, PlusIcon, ShieldCheckIcon } from "lucide-react";
-import { useAction, useMutation, useQuery } from "@/client/react";
+import { useAction, useConvex, useMutation, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Doc, Id } from "@/convex/_generated/dataModel";
 import type { ConnectedAccount } from "@/convex/composio";
 import type { Policy } from "@/convex/lib/weekly";
-import { fullDate } from "@/lib/format";
+import { dayOf } from "@/convex/lib/jobUsage";
+import { errorText, fullDate } from "@/lib/format";
 import { useSession } from "@/lib/session";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -30,7 +31,6 @@ const select = "h-9 w-full min-w-0 truncate rounded-lg border border-input bg-ba
 const footer = "flex flex-wrap items-center justify-end gap-2 border-t pt-4";
 const amount = (minor: number, currency: string) => (minor / 100).toLocaleString(undefined, { currency, style: "currency", currencyDisplay: "code" });
 const stamp = (at: number, zone: string) => fullDate(at, zone);
-const inputDate = (date: Date) => date.toLocaleDateString("en-CA");
 const times = (plan: Policy) => `Every ${DAYS[plan.weekday]} at ${plan.clock}`;
 const changed = () => new Error("This changed or expired. Review the current version before continuing.");
 
@@ -68,11 +68,13 @@ function Setup({ data, item, back, saved }: { data: View; item?: Item; back?: ()
   const { dashboardKey: key } = useSession();
   const plan = item?.plan;
   const zone = plan?.zone ?? data.zone;
+  const client = useConvex();
   const save = useMutation(api.autopilot.save);
   const getAccounts = useAction(api.dashboard.getConnectedAccounts, { refresh: false });
   const [accounts, setAccounts] = useState<ConnectedAccount[]>();
   const [refresh, setRefresh] = useState(0);
-  const [preview, setPreview] = useState<Policy>();
+  const [preview, setPreview] = useState<FunctionReturnType<typeof api.autopilot.preview>>();
+  const [checking, setChecking] = useState(false);
   const [now, setNow] = useState(!plan);
   const [problem, setProblem] = useState("");
   useEffect(() => {
@@ -93,7 +95,7 @@ function Setup({ data, item, back, saved }: { data: View; item?: Item; back?: ()
     </Field>;
   };
   const connected = !!accounts?.some(a => a.toolkit === "gmail") && accounts.some(a => a.toolkit === "googlecalendar");
-  const [end] = useState(() => inputDate(new Date(plan?.endsAt ?? Date.now() + 90 * 86_400_000)));
+  const [end] = useState(() => dayOf(plan?.endsAt ?? Date.now() + 90 * 86_400_000, zone));
   return <>
     <div className="flex items-center gap-2 pr-5">
       {(back || preview) && <Button variant="ghost" size="icon-sm" aria-label="Back" onClick={preview ? () => setPreview(undefined) : back}><ArrowLeftIcon /></Button>}
@@ -101,18 +103,22 @@ function Setup({ data, item, back, saved }: { data: View; item?: Item; back?: ()
         <p className={muted}>{preview ? "You own this schedule. Each send still needs your approval." : "Perry prepares a draft. You edit and approve each email."}</p>
       </div>
     </div>
-    <form hidden={!!preview} onSubmit={event => {
+    <form hidden={!!preview} onSubmit={async event => {
       event.preventDefault();
+      if (checking || preview) return;
       const form = new FormData(event.currentTarget);
       const get = (name: string) => String(form.get(name) ?? "").trim();
-      const endsAt = get("end") === end && plan ? plan.endsAt : new Date(get("end") + "T23:59:59.999").getTime();
-      if (endsAt <= Date.now() || endsAt > Date.now() + 366 * 86_400_000) { setProblem("Choose an end date within the next year."); return; }
       setProblem("");
-      setPreview({ purpose: get("purpose"), folder: get("folder"), recipient: get("recipient"), calendarAccount: get("calendarAccount"),
-        mailAccount: get("mailAccount"), weekday: Number(get("weekday")), clock: get("clock"), endsAt, maxRuns: Number(get("runs")),
-        maxTokens: Number(get("tokens")), maxSpend: Math.round(Number(get("spend")) * 100), currency: get("currency") as Policy["currency"] });
+      setChecking(true);
+      try {
+        const policy = { purpose: get("purpose"), folder: get("folder"), recipient: get("recipient"), calendarAccount: get("calendarAccount"),
+          mailAccount: get("mailAccount"), weekday: Number(get("weekday")), clock: get("clock"), endsAt: get("end"), maxRuns: Number(get("runs")),
+          maxTokens: Number(get("tokens")), maxSpend: Math.round(Number(get("spend")) * 100), currency: get("currency") as Policy["currency"] };
+        setPreview(await client.query(api.autopilot.preview, { key, id: plan?._id, policy }));
+      } catch (error) { setProblem(errorText(error)); }
+      finally { setChecking(false); }
     }}>
-      <div className="grid gap-4">
+      <fieldset disabled={checking} className="grid min-w-0 gap-4">
         <div className={layout}>
           <Field label="Purpose and subject"><Input name="purpose" placeholder="Atlas weekly update" required maxLength={100} defaultValue={plan?.purpose} /></Field>
           <Field label="One recipient"><Input type="email" name="recipient" required maxLength={254} placeholder="client@example.com" defaultValue={plan?.recipient} /></Field>
@@ -145,19 +151,19 @@ function Setup({ data, item, back, saved }: { data: View; item?: Item; back?: ()
           <p className={muted}>This workflow uses neither allowance. A limit never grants permission to buy anything.</p>
         </details>
         {problem && <p role="alert" className="text-destructive">{problem}</p>}
-        <div className={footer}><Button type="submit" disabled={!connected || !data.available}>Review schedule<ChevronRightIcon /></Button></div>
-      </div>
+        <div className={footer}><Button type="submit" disabled={!connected || !data.available}>{checking ? "Checking folder…" : "Review schedule"}<ChevronRightIcon /></Button></div>
+      </fieldset>
     </form>
     {preview && <>
       <div className="rounded-xl border bg-muted/30 p-4">
-        <h4 className="mb-3 border-b pb-3 font-semibold [overflow-wrap:anywhere]">{preview.purpose}</h4>
-        <Scope spec={preview} now={now} zone={zone} computer={data.computer} used={plan?.started} />
+        <h4 className="mb-3 border-b pb-3 font-semibold [overflow-wrap:anywhere]">{preview.policy.purpose}</h4>
+        <Scope spec={preview.policy} now={now} zone={preview.zone} computer={data.computer} used={plan?.started} />
       </div>
       {plan && <p className={muted}>Saving cancels the current draft and any unsent approval. A message already dispatched cannot be recalled.</p>}
       <div className={footer}>
         <Button variant="ghost" onClick={() => setPreview(undefined)}>Edit</Button>
         <ActionButton disabled={!data.available} action={async () => {
-          const id = await save({ key, ...(plan ? { id: plan._id, version: plan.version } : {}), policy: preview, now, executor: data.executor, zone });
+          const id = await save({ key, ...(plan ? { id: plan._id, version: plan.version } : {}), ...preview, now });
           saved(id);
         }}><CheckIcon />{plan ? "Save changes" : "Enable weekly drafts"}</ActionButton>
       </div>
@@ -246,9 +252,9 @@ function Details({ data, item, edit, back }: { data: View; item: Item; edit: () 
       {open && <Button variant="outline" size="sm" onClick={edit}>Edit</Button>}
     </div>
     {current?.state === "review" ? <ReviewDraft key={current._id + current.revision} run={current} zone={plan.zone} available={data.available} /> :
-      (current || latest) && <div role="status" className="rounded-lg border p-3 text-[13px] [overflow-wrap:anywhere]">
+      (current || latest) && <output className="rounded-lg border p-3 text-[13px] [overflow-wrap:anywhere]">
         {(current ?? latest).history.at(-1)?.event}
-      </div>}
+      </output>}
     {open && <div className="flex flex-wrap items-center gap-1.5">
       <ActionButton variant="outline" size="sm" disabled={!active && !data.available} action={() => act(active ? "pause" : "resume")}>{active ? "Pause" : "Resume"}</ActionButton>
       {active && plan.nextAt && <ActionButton variant="outline" size="sm" action={() => act("skip")}>Skip next run</ActionButton>}
@@ -288,9 +294,9 @@ function Panel({ data }: { data: View }) {
   const selected = data.items.find(item => item.plan._id === page.id);
   const detail = (id: Id<"autopilots">) => setPage({ id, mode: "detail" });
   const list = () => setPage({ mode: "list" });
-  const hold = !data.available && <p role="status" className="rounded-lg bg-muted p-3 text-sm">
+  const hold = !data.available && <output className="rounded-lg bg-muted p-3 text-sm">
     Preparation and sending are on hold. Use the main computer while Perry is running.
-  </p>;
+  </output>;
   if (page.mode === "setup" || !data.items.length) {
     if (page.id && (!selected || selected.plan.version !== page.version)) {
       return <div>The schedule changed. <Button variant="outline" onClick={list}>See current schedules</Button></div>;

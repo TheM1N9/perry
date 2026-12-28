@@ -310,7 +310,7 @@ export const decision = query({
  * the outcome, whichever side answered.
  */
 async function settleRow(ctx: MutationCtx, row: Doc<"approvals">, answer: { approved: boolean; by: Person; always?: boolean; followUp?: boolean; device?: Id<"petDevices">; name?: string }) {
-  if (row.followUp && !["dashboard", "phone", "timeout"].includes(answer.by)) return;
+  if (row.followUp && !["dashboard", "desktop", "phone", "timeout"].includes(answer.by)) return;
   if (!await activeRequest(ctx, row)) answer = { approved: false, by: "timeout", followUp: false };
   if (answer.approved && row.connectedAction && (answer.by === "telegram" || answer.by === "whatsapp") && (row.detail?.length ?? 0) > 800) return;
   const now = Date.now();
@@ -1102,6 +1102,8 @@ export type PendingApproval = {
   kind: Doc<"approvals">["kind"];
   title: string;
   detail?: string;
+  /** Compact surfaces must open the complete card before offering approval. */
+  reviewRequired?: boolean;
   cwd?: string;
   paths?: string[];
   runner: string;
@@ -1130,6 +1132,7 @@ async function forDashboard(ctx: QueryCtx, row: Doc<"approvals">): Promise<Pendi
     kind: row.kind,
     title: row.title,
     detail: row.detail,
+    ...(row.followUp ? { reviewRequired: true } : {}),
     cwd: row.cwd,
     paths: row.paths,
     runner: runner ?? "a runner",
@@ -1338,6 +1341,11 @@ export type ApprovalRule = {
   createdAt: number;
 };
 
+function describeScope(scope: NonNullable<Doc<"approvalRules">["learnable"]>) {
+  const action = scope.action === "GMAIL_MARK_AS_READ" ? "Mark Gmail messages as read" : scope.action;
+  return `${action} · ${scope.where}`;
+}
+
 /** Everything the owner has said to always allow, on every runner. */
 export const rules = query({
   args: { key: v.string() },
@@ -1352,7 +1360,7 @@ export const rules = query({
       prefix: Boolean(rule.prefix),
       cwd: rule.cwd,
       pathPrefix: rule.pathPrefix,
-      description: rule.learnable ? `${rule.learnable.action} · ${rule.learnable.where}` : describeRule(rule, rule.cwd),
+      description: rule.learnable ? describeScope(rule.learnable) : describeRule(rule, rule.cwd),
       approvals: rule.approvals ?? 1,
       uses: rule.uses,
       lastUsedAt: rule.lastUsedAt,
@@ -1381,7 +1389,7 @@ export const knownRules = query({
       const scope = rule.learnable ?? rule.paused?.scope;
       return {
         id: rule._id, paused: !!rule.paused, runner: (await ctx.db.get(rule.runnerId))?.name ?? "a computer",
-        description: scope ? `${scope.action} · ${scope.where}` : rule.command && !rule.prefix
+        description: scope ? describeScope(scope) : rule.command && !rule.prefix
           ? [rule.command, rule.cwd].filter(Boolean).join(" · ") : describeRule(rule, rule.cwd),
       };
     })) };

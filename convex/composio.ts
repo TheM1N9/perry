@@ -750,7 +750,7 @@ export const execute = internalAction({
         const scope = JSON.stringify({ accountId: selected.accountId, toolkit: selected.toolkit, slug: input.slug, args: input.args ?? {} }, (_key, value) => value && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value);
         if (scope.length > 12_000) return { ok: false, error: "This operation is too large to review. Prepare a smaller operation." };
         requestId = input.requestId ?? `${input.turnId}:${createHash("sha256").update(scope).digest("hex")}`;
-        const target = canMark && selected.toolkit === "gmail" && tool.tags?.includes("updateHint") && !tool.tags.some(tag => ["readOnlyHint", "createHint", "destructiveHint"].includes(tag))
+        const target = canMark && selected.toolkit === "gmail" && isMarkUpdate(tool.tags)
           ? markTarget(input.slug, input.args ?? {}) : undefined;
         const learnable = (markOperation ? !!target : input.firstOutside) && !tool.tags?.includes("destructiveHint")
           ? connectorScope(selected.toolkit, selected.accountId, input.slug, input.args ?? {}) : undefined;
@@ -815,15 +815,22 @@ export const execute = internalAction({
   },
 });
 
+function isMarkUpdate(tags?: readonly string[]) {
+  return tags?.includes("updateHint") && !tags.some(tag => ["readOnlyHint", "createHint", "destructiveHint"].includes(tag));
+}
+
 /** Only these fixed operations use the direct dispatch path. No tool or
  * account is selected from a provider response, file, draft or model call. */
 async function verifyFixed(composio: AccountClient, slug: string, accountId: string, onlyAccount = false) {
   const read = slug === "GOOGLECALENDAR_EVENTS_LIST";
   const toolkit = read ? "googlecalendar" : "gmail";
   const tool = await composio.tools.getRawComposioToolBySlug(slug);
-  if (tool?.slug !== slug || tool.toolkit?.slug !== toolkit || !tool.tags?.length || tool.tags.includes("destructiveHint")
-    || (read ? !tool.tags.includes("readOnlyHint") || tool.tags.some(tag => ["createHint", "updateHint"].includes(tag))
-      : tool.tags.includes("readOnlyHint") || !tool.tags.some(tag => ["createHint", "updateHint"].includes(tag)))) return false;
+  if (tool?.slug !== slug || tool.toolkit?.slug !== toolkit || !tool.tags?.length || tool.tags.includes("destructiveHint")) return false;
+  if (read) {
+    if (!tool.tags.includes("readOnlyHint") || tool.tags.some(tag => ["createHint", "updateHint"].includes(tag))) return false;
+  } else if (slug === "GMAIL_SEND_EMAIL") {
+    if (tool.tags.includes("readOnlyHint") || !tool.tags.some(tag => ["createHint", "updateHint"].includes(tag))) return false;
+  } else if (!isMarkUpdate(tool.tags)) return false;
   const page = await composio.connectedAccounts.list({ userIds: [USER_ID], toolkitSlugs: [toolkit], limit: 100 });
   if (onlyAccount && (page.items.length !== 1 || page.nextCursor)) return false;
   return page.items.some(item => item.id === accountId && item.toolkit.slug === toolkit && item.status === "ACTIVE"
@@ -832,6 +839,8 @@ async function verifyFixed(composio: AccountClient, slug: string, accountId: str
 
 export async function weeklyConnection(ctx: ActionCtx, plan: { calendarAccount: string; mailAccount: string }, send: boolean) {
   const connection = await client(await ctx.runQuery(internal.secrets.get, { name: "COMPOSIO_API_KEY" }));
+  // The outgoing draft contains calendar titles. Revoking the source before
+  // dispatch also withdraws permission to release them. Never reread events.
   if (!await verifyFixed(connection, "GOOGLECALENDAR_EVENTS_LIST", plan.calendarAccount) ||
     (send && !await verifyFixed(connection, "GMAIL_SEND_EMAIL", plan.mailAccount))) throw new Error("Account or operation is unavailable.");
   return connection;

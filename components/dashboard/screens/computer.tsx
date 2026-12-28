@@ -85,7 +85,7 @@ export function ApprovalRules() {
   });
 
   return (
-    <Section title="Always allowed" tip="Learned rules apply only to the action and location you confirmed, before Perry reads outside content in your reply.">
+    <Section title="Always allowed" tip="Rules cover only the action and location you chose. After reading outside content, Perry can still use a Gmail rule to mark the message IDs you specified as read.">
       {telegram?.ownerOnTelegram && (
         <label className="mb-4 flex cursor-pointer items-start justify-between gap-4">
           <span className="text-sm font-medium">Ask me on Telegram too</span>

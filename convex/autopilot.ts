@@ -1,4 +1,5 @@
 import { hostname } from "node:os";
+import { CronDate } from "cron-parser";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
@@ -58,9 +59,29 @@ async function cancel(ctx: MutationCtx, plan: Plan, reason: string) {
   await close(ctx, run, "cancelled", reason + (run.state === "reading" ? " · calendar read already started" : " · nothing sent"));
 }
 
+/** Resolve the date and the source where the schedule will run. A phone
+ * visiting another timezone must preview the same last day as the computer. */
+export const preview = query({
+  args: { key: v.string(), id: v.optional(v.id("autopilots")), policy: v.object({ ...vWeeklyPolicy.fields, endsAt: v.string() }) },
+  handler: async (ctx, { key, id, policy }) => {
+    assertDashboardKey(key);
+    const executor = device();
+    const plan = id && await ctx.db.get(id);
+    if (!executor || !primary() || (id && plan?.executor !== executor) || await pausedAt(ctx)) throw new Error("Use the active main computer.");
+    const zone = plan?.zone ?? await timezoneOf(ctx);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(policy.endsAt)) throw new Error("Choose an end date.");
+    const date = new CronDate(policy.endsAt, zone);
+    date.setEndOfDay();
+    const spec = { ...policy, endsAt: date.getTime() };
+    validate(spec);
+    const { folder, folderKey } = await folderIdentity(spec.folder);
+    return { policy: { ...spec, folder }, zone, executor, folderKey };
+  },
+});
+
 export const save = mutation({
   args: { key: v.string(), id: v.optional(v.id("autopilots")), version: v.optional(v.number()), policy: vWeeklyPolicy, now: v.optional(v.boolean()),
-    executor: v.optional(v.string()), zone: v.optional(v.string()) },
+    executor: v.string(), zone: v.string(), folderKey: v.string() },
   handler: async (ctx, args): Promise<Id<"autopilots">> => {
     assertDashboardKey(args.key);
     const executor = device();
@@ -74,7 +95,9 @@ export const save = mutation({
     if (existing && (spec.currency !== existing.currency || spec.maxRuns <= existing.started)) throw new Error("Keep the currency and allow at least one more run.");
     const pinned = await folderIdentity(spec.folder);
     const zone = existing?.zone ?? await timezoneOf(ctx);
-    if ((args.executor && args.executor !== executor) || (args.zone && args.zone !== zone)) throw new Error("The computer or timezone changed. Review the schedule again.");
+    if (args.executor !== executor || args.zone !== zone || pinned.folder !== spec.folder || pinned.folderKey !== args.folderKey) {
+      throw new Error("The computer, folder or timezone changed. Review the schedule again.");
+    }
     const now = Date.now();
     // Only initial setup offers a draft now. The next selected weekday
     // may be less than seven days away, even across a daylight-saving change.
@@ -104,7 +127,9 @@ function receipt(plan: Plan, due: number, event: string, counted: boolean) {
 async function skip(ctx: MutationCtx, plan: Plan, due: number, reason: string) {
   const nextAt = following(plan, plan.zone, Math.max(Date.now(), due));
   await ctx.db.insert("autopilotRuns", { ...receipt(plan, due, reason, false), state: "skipped" });
-  await ctx.db.patch(plan._id, { nextAt, ...(!nextAt && !plan.current ? { status: "ended" as const } : {}) });
+  // Edits and resume recalculate the next weekday. A skipped date, even in
+  // the future, is already accounted for and cannot be scheduled again.
+  await ctx.db.patch(plan._id, { nextAt, lastDue: Math.max(due, plan.lastDue ?? 0), ...(!nextAt && !plan.current ? { status: "ended" as const } : {}) });
 }
 
 export const control = mutation({
@@ -252,7 +277,7 @@ export const claim = internalMutation({
     })) return false;
     await ctx.db.patch(runId, {
       state: send ? "dispatching" : "reading", deadline: Date.now() + IN_FLIGHT,
-      history: history(run, send ? "Dispatched approved message to Gmail" : "Requested titles from primary calendar"),
+      history: history((await ctx.db.get(runId))!, send ? "Dispatched approved message to Gmail" : "Requested titles from primary calendar"),
     });
     return true;
   },
@@ -271,8 +296,9 @@ export const prepared = internalMutation({
   handler: async (ctx, { runId, body }) => {
     const found = await live(ctx, runId, "reading");
     if (!found) return;
-    const { plan, run } = found;
-    await settleStep(ctx, run, "calendar", 0, 0, !body);
+    const { plan } = found;
+    await settleStep(ctx, found.run, "calendar", 0, 0, !body);
+    const run = (await ctx.db.get(runId))!;
     if (!body) return close(ctx, run, "failed", "No eligible items or calendar unavailable · nothing sent");
     await ctx.db.patch(runId, { state: "review", body,
       deadline: Math.min(plan.endsAt, plan.nextAt ?? Infinity, run.due + 7 * DAY),
@@ -286,7 +312,7 @@ export const delivered = internalMutation({
     const run = await ctx.db.get(runId);
     if (!run || run.state !== "dispatching") return;
     await settleStep(ctx, run, "send", 0, 0, outcome !== "sent");
-    await close(ctx, run, outcome, outcome === "sent" ? "Gmail accepted the approved message" :
+    await close(ctx, (await ctx.db.get(runId))!, outcome, outcome === "sent" ? "Gmail accepted the approved message" :
       outcome === "uncertain" ? "No receipt · check Sent. Perry will not retry." : "Gmail rejected the message · no retry");
   },
 });

@@ -39,7 +39,7 @@ export function markTarget(slug: string, args: Record<string, unknown>) {
  * recalled messages or model-supplied lists. Authority still needs a rule or a decision. */
 export async function readPlan(ctx: MutationCtx, prompt: string, runner: Id<"runners">, now: number) {
   if (prompt.length > 720 || /[\r\n]/.test(prompt)) return;
-  const request = /^(?:please +)?mark +(?:(?:the|my) +)?(?:gmail +)?(?:messages?|emails?) +(.+?) +(?:as +)?read(?: +(?:on|in) +(?:gmail +)?(?:account +)?([a-z0-9_-]{1,200}))?[.!]?$/i.exec(prompt.trim());
+  const request = /^(?:please +)?mark +(?:(?:the|my) +)?(?:gmail +)?(?:messages?|emails?) +(.+?) +(?:as +)?read(?: +(?:on|in) +(?:gmail(?: +account)?|(?:gmail +)?(?:account +)?([a-z0-9_-]{1,200})))?[.!]?$/i.exec(prompt.trim());
   if (!request) return;
   const messages = [...new Set(request[1].split(/ *, *(?:and +)?| +and +/i))];
   if (!messages.length || messages.length > 20 || !messages.every(id => GMAIL_ID.test(id))) return;
