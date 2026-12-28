@@ -476,19 +476,22 @@ export const planSchedule = internalMutation({
       if (await isPendingForOwner(ctx, latest)) return pending;
       return { state: "expired", error: "That decision is no longer available. Nothing was scheduled." };
     }
-    // Clean requests retain the ordinary path. A pending change can never
-    // be bypassed just by repeating the operation from a new, clean turn.
-    if (turn.outsideAt === undefined && !step) return await ctx.runMutation(internal.jobs.create, { name, prompt, at: args.at, origin: conversationId });
+    // The exact decision above survives a fresh turn. A different clean
+    // request may reuse a name once the previous decision is settled.
+    if (turn.outsideAt === undefined && !(latest && await isPendingForOwner(ctx, latest))) {
+      return await ctx.runMutation(internal.jobs.create, { name, prompt, at: args.at, origin: conversationId });
+    }
     if (at <= now || name.length < 2 || name.length > 80 || prompt.length < 10 || prompt.length > 4000
       || /[\r\n]/.test(name) || /[\u0000-\u0008\u000b-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/.test(name + prompt)) {
       return { error: "Choose a future time and a plain, complete prompt of at most 4,000 characters." };
     }
     if (latest?.status === "pending") await settleRow(ctx, latest, { approved: false, by: "timeout", followUp: false });
     const access = chat.access ?? "supervised";
+    const why = turn.outsideAt === undefined ? "This changes a pending follow-up." : "Perry read outside content.";
     const id = await ctx.db.insert("approvals", {
       kind: "tool", title: `Schedule “${name}” once?`, status: "pending", runnerId, conversationId, turnId: turn._id,
       createdAt: now, followUp: { kind: "schedule", executor: handle()?.device() ?? "", name, prompt, at, zone, access },
-      detail: `${formatRun(at, zone)} · ${new Date(at).toISOString()}\n\nPerry read outside content. This instruction will run once and report back to this chat. Access is capped at ${ACCESS_LABELS[access]}.\n\n${prompt}`,
+      detail: `${formatRun(at, zone)} · ${new Date(at).toISOString()}\n\n${why} This instruction will run once and report back to this chat. Access is capped at ${ACCESS_LABELS[access]}.\n\n${prompt}`,
     });
     await ask(ctx, id);
     return pending;

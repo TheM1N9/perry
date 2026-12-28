@@ -138,6 +138,11 @@ try {
     await queued.stop();
     assert.equal(await f.decide(stop, true), false);
     assert.equal(f.rows("jobs").length, 1);
+    await queued.finish();
+    const cleanRetry = await f.owner("Yes", "full", queued.conversationId);
+    assert.equal((await cleanRetry.mcp("create_job", { ...changed, at: new Date(Date.parse(at) + 7 * 86400_000).toISOString() })).state, "declined");
+    assert.equal(f.rows("jobs").length, 1);
+    await cleanRetry.finish();
     const owner = await f.owner("Remind me about the release.", "supervised");
     const cleanJob = { ...job, name: "Owner reminder" };
     const created = await owner.mcp("create_job", cleanJob);
@@ -157,6 +162,14 @@ try {
     await f.mut("jobs:chatFor", { id: scheduled, threadId: await f.mut("agentStore:createThread") });
     assert.equal(f.store.get(f.store.get(scheduled).conversationId).access, "supervised");
     await owner.finish();
+    const reuse = await f.owner("Schedule a different follow-up for next week.", "supervised", owner.conversationId);
+    const fresh = { ...proposal, at: new Date(Date.parse(at) + 7 * 86400_000).toISOString(), prompt: "Check the new release date next week." };
+    const freshId = (await reuse.mcp("create_job", fresh)).id;
+    assert.ok(freshId && freshId !== scheduled);
+    assert.equal((await f.pending()).length, 0);
+    assert.equal(f.store.get(freshId).prompt, fresh.prompt);
+    await reuse.finish();
+    ok("Reusing a settled job name for a different clean request causes no prompt");
     ok("Retries keep one job, recurring instructions stay held and access cannot grow after an exact preview");
   }
   ok("Steering, reuse after a new read, independent work, restarts, changed time, rejection and Stop");

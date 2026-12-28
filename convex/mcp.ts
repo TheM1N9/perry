@@ -323,14 +323,21 @@ async function handleRpc(ctx: ActionCtx, request: Request): Promise<Response> {
         };
         const internet = name === "internet_read" || name === "internet_search" || name === "internet_scroll";
         const cancellable = internet || name === "look_at_screen" || name in desktopTools || name === "browser" || name === "upload_files" || name === "run_action";
-        const timer = cancellable ? setInterval(() => void check(), 500) : undefined;
-        const signal = AbortSignal.any([request.signal, controller.signal, AbortSignal.timeout(11 * 60_000)]);
+        const signal = AbortSignal.any([request.signal, controller.signal]);
         const bound = { ...tool, ctx: { ...ctx, userId: access.userId, threadId: access.threadId, fromJob: access.fromJob, conversationId: access.conversationId, turnId: access.turnId, outside, firstOutside: firstOutside && !bounded, readOnly: bounded, signal } };
         let output: unknown;
+        // Node 22 keeps a timeout signal passed to AbortSignal.any alive until
+        // it fires. Release the deadline as soon as the step finishes instead.
+        const deadline = setTimeout(() => controller.abort(new DOMException("The tool reached its deadline.", "TimeoutError")), 11 * 60_000);
+        deadline.unref?.();
+        const timer = cancellable ? setInterval(() => void check(), 500) : undefined;
         try {
           if (cancellable) await check();
           output = await bound.execute(parsed.data, { toolCallId: String(message.id), messages: [] });
-        } finally { clearInterval(timer); }
+        } finally {
+          clearInterval(timer);
+          clearTimeout(deadline);
+        }
         // A chat with someone else, read from the owner's own, is what they wrote: outside, like a web page.
         const theirs = (name === "read_chat" && await ctx.runQuery(internal.contacts.isTheirs, { chatId: String((parsed.data as { chatId?: string }).chatId ?? "") }))
           // What someone told Perry about themselves is their word too.

@@ -5,6 +5,7 @@ import type { vWeeklyPolicy } from "../schema";
 import type { Doc } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { dayOf } from "./jobUsage";
+import { calendarPage } from "./meetings";
 
 export type Policy = Infer<typeof vWeeklyPolicy>;
 export type Plan = Doc<"autopilots">;
@@ -60,7 +61,8 @@ export async function filenames(plan: Plan, until: number) {
 }
 
 export function draftBody(files: string[], data: unknown, due: number, zone: string) {
-  const events = (data as { items?: unknown } | null)?.items;
+  const page = Array.isArray(data) ? { items: data } : calendarPage(data);
+  const events = page.items ?? page.events;
   if (!Array.isArray(events)) throw new Error("Could not verify calendar results.");
   const titles: string[] = [];
   for (const item of events.slice(0, 25)) {

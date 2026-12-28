@@ -37,4 +37,6 @@ In the dashboard, open **Board → Weekly updates**. Choose one project folder w
 - The browser and computer disagree about midnight. The directory or computer changes between preview and activation. A revoked source still allows a draft to leave. A later write to run history drops a reservation or settlement.
 - A desktop decision claims success but leaves the card pending. “On Gmail” becomes an account ID. A new account breaks an implicit selection. A cleanup error hides the original replay failure.
 - A title or abbreviated notification offers approval without showing the prompt. Operation metadata changes between review and execution.
+- The MCP deadline keeps each finished request alive for another 11 minutes. A cancelled, failed or successful request leaves its stop check running. A cleanup change loses the deadline or ignores Stop.
+- A previously settled decision with a common name blocks a different, clean request. A retry silently overrides a decline. An account wrapper hides calendar items, a malformed result becomes valid or a private event reaches the draft.
 - History, preview text, source lists, pending items or active work grow without a bound. Idle work polls, listeners survive navigation, or a replay keeps a private profile, account content, credential or network connection.

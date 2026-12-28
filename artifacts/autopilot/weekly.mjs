@@ -61,12 +61,19 @@ try {
   assert.equal(await f.mut("autopilot:begin", { id, version: plan.version, due: plan.nextAt }), null);
   globalThis.__perrySync = local;
   const runId = await begin(id);
+  const start = { dateTime: new Date(Date.now() - 3600_000).toISOString() };
+  f.control.calendarPage = { data: { response_data: { items: [
+    { summary: "Design review", start },
+    { summary: "Private appointment", visibility: "private", start },
+    { summary: "Cancelled meeting", status: "cancelled", start },
+  ] } } };
   await Promise.all([prepare(runId), prepare(runId)]);
+  delete f.control.calendarPage;
   let run = f.store.get(runId);
   assert.equal(run.state, "review", JSON.stringify(run));
   assert.match(run.body, /Prototype ready/);
   assert.match(run.body, /Design review/);
-  assert.doesNotMatch(run.body, /hidden|secret|invoice|Ignore|outside/);
+  assert.doesNotMatch(run.body, /hidden|secret|invoice|Ignore|outside|Private appointment|Cancelled meeting/);
   assert.equal(f.calls.length, 1);
   assert.equal(f.calls[0].account, calendar);
   assert.equal(f.calls[0].args.calendarId, "primary");
@@ -88,6 +95,13 @@ try {
   const trail = f.store.get(runId).history.map(item => item.event).join("\n");
   for (const event of ["Reserved calendar", "calendar completed", "Reserved send", "send completed"]) assert.ok(trail.includes(event), trail);
   ok("One executor, one occurrence, verified sources, owner edit, restart and one approved dispatch");
+  const malformed = await begin(await save());
+  f.control.calendarPage = { response_data: { items: "not a calendar" } };
+  await prepare(malformed);
+  delete f.control.calendarPage;
+  assert.equal(f.store.get(malformed).state, "failed");
+  assert.equal(sends().length, 1);
+  ok("Wrapped calendar responses work. Private and cancelled events stay out and malformed pages fail closed");
   const changed = await draft();
   await decide(changed.runId, "approve");
   await save({ recipient: "new@example.test" }, { id: changed.id, version: 1 });
