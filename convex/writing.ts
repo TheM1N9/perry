@@ -97,7 +97,8 @@ export function answerCategory(text: string) {
 // Ignore just the call. A singular phone or call needs a determiner or
 // modifier so "keep answers phone-friendly" still describes replies.
 const takingCall = /\banswer(?:s|ing)? (?:(?:(?:the|an?|my|our|his|her|their|your|short|brief|long|incoming|mobile|cell|work) ){1,2}(?:phones?|calls?)|(?:phone )?calls|phones)\b(?![-‐‑])/gi;
-const beforeVerb = /^(?:i|he|she|we|you|they|owner|user|to|can|will|would|should|and|but|then|please|always|generally|usually|often|sometimes|rarely|never|normally|only)$/i;
+const beforeVerb = /\b(?:i|he|she|we|you|they|owner|user|to|can|will|would|should|and|but|then|please|always|generally|usually|often|sometimes|rarely|never|normally|only)$/i;
+const nextPredicate = /(?:,? (?:and|but) |, )(?:(?:then|also|usually|generally|often|sometimes) ){0,2}(?=(?:prefers?|wants?|likes?|keep|use|make|give|write|reply|respond|answer|i|the|owner|user|perry|always) )/i;
 
 // Model summaries can combine several adjectives before the noun, e.g.
 // "Prefers concise, direct answers". Keep the sentence intact for this check.
@@ -134,8 +135,9 @@ export function isAnswerPreference(text: string, tags: string[], preference: boo
     const rest = sentence.replace(takingCall, (phrase, at: number) => {
       // Exclude a verb only. In "prefers short, simple answers the phone
       // can read", answers is a noun regardless of the adjective before it.
-      const previous = sentence.slice(sentence.lastIndexOf(" ", at - 2) + 1, at).trim();
-      return !previous || beforeVerb.test(previous) || /^answering /i.test(phrase) ? "" : phrase;
+      const lead = sentence.slice(0, at).trimEnd();
+      if (/^answers /i.test(phrase) && /\b(?:prefers?|wants?|likes?) \w+$/i.test(lead)) return phrase;
+      return !lead || beforeVerb.test(lead) || /^answering /i.test(phrase) ? "" : phrase;
     });
     if (describesAnswerStyle(rest, sentence)) return true;
     // "The owner answers the phone and prefers concise, direct answers."
@@ -145,7 +147,7 @@ export function isAnswerPreference(text: string, tags: string[], preference: boo
     // A polite or recurring direction can still have an implied subject.
     const subject = requestOf(sentence).replace(/^(?:(?:please|always|generally|usually|often|sometimes|rarely|never|normally),? )+/i, "");
     const aboutOwner = owner.test(subject) || /^(?:prefers?|wants?|likes?) /i.test(subject) || subject.search(takingCall) === 0;
-    return rest.split(/(?:,? (?:and|but) |, )(?:then )?(?=(?:prefers?|wants?|likes?|keep|use|make|give|write|reply|respond|answer|i|the|owner|user|perry|always) )/i)
+    return rest.split(nextPredicate)
       .some(part => (aboutOwner || owner.test(part.trim())) && describesAnswerStyle(part));
   })) return true;
   return clauses(line).some(part => {
