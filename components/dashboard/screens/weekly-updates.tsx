@@ -49,6 +49,7 @@ function Scope({ spec, zone, computer, now, used = 0 }: { spec: Policy; zone: st
   return <dl className="grid gap-3">
     <Line label={now ? "First draft now, then weekly" : "Weekly preparation"} icon={<CalendarClockIcon />}>
       {times(spec)} in {zone} until {stamp(spec.endsAt, zone)}. Up to {spec.maxRuns - used} more runs on {computer} while it is the main computer. Missed weeks are skipped.
+      {now && " This draft also covers any start due in the next hour."}
     </Line>
     <Line label="Read the last 7 days" icon={<FolderIcon />}>
       Up to 15 updated .md and .txt filenames directly in <span className="font-medium text-foreground">{spec.folder}</span>. No contents, hidden files, links or subfolders.

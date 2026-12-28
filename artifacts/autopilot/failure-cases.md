@@ -31,6 +31,7 @@ In the dashboard, open **Board → Weekly updates**. Choose one project folder w
 
 ## Weekly update
 
+- An immediate first draft expires minutes later and spends another run on the same weekly slot. A pasted tab prevents the owner from saving plain text, or hidden formatting is accepted.
 - Earlier due rows left by a different executor fill the scheduler batch or consume this computer's quota. An owner's own edit triggers a stale-schedule warning. A permanent Stop or Revoke happens on a stray click, or Pause cannot stop work immediately.
 - A failed HTTP fixture handler or an early MCP rejection discards its error, or an exception during setup prevents cleanup and hides the cause.
 - Saving, previewing or editing reaches a provider write. A malformed, ambiguous, stale or empty policy enables work. The owner cannot see who, what, where, how often, when it ends, how to stop it, or what a prior occurrence did.

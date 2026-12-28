@@ -177,11 +177,17 @@ async function start(ctx: MutationCtx, id: Id<"autopilots">, version: number, du
     return null;
   }
   const started = plan.started + 1;
-  const nextAt = started < plan.maxRuns ? following(plan, plan.zone, now) : undefined;
+  // An immediate first draft also covers a start within the scheduler's
+  // one-hour window. Keep that slot accounted for across edits and resume.
+  const slot = following(plan, plan.zone, due);
+  const coversSlot = started === 1 && slot !== undefined && slot <= due + GRACE;
+  const lastDue = coversSlot ? slot : due;
+  const nextAt = started >= plan.maxRuns ? undefined : coversSlot ? following(plan, plan.zone, lastDue) : slot;
   const runId = await ctx.db.insert("autopilotRuns", {
-    ...receipt(plan, due, "Started read-only preparation", true), state: "preparing", deadline: Math.min(plan.endsAt, now + IN_FLIGHT),
+    ...receipt(plan, due, coversSlot ? "First draft also covers the upcoming weekly start" : "Started read-only preparation", true),
+    state: "preparing", deadline: Math.min(plan.endsAt, now + IN_FLIGHT),
   });
-  await ctx.db.patch(id, { current: runId, started, nextAt, lastDue: due });
+  await ctx.db.patch(id, { current: runId, started, nextAt, lastDue });
   await ctx.scheduler.runAfter(0, internal.autopilot.prepare, { runId });
   return runId;
 }
@@ -243,7 +249,8 @@ export const editDraft = mutation({
     assertDashboardKey(key);
     const found = await live(ctx, runId, "review");
     if (!found || found.run.revision !== revision) return false;
-    if (!body.trim() || body.length > 6000 || /[\p{Cf}\u0000-\u0009\u000b-\u001f\u007f]/u.test(body)) throw new Error("Use plain text up to 6,000 characters.");
+    if (!body.trim() || body.length > 6000) throw new Error("Use plain text up to 6,000 characters.");
+    if (/[\p{Cf}\u0000-\u0008\u000b-\u001f\u007f]/u.test(body)) throw new Error("Remove hidden formatting and control characters. Tabs and line breaks are supported.");
     await ctx.db.patch(runId, { revision: revision + 1, body, history: history(found.run, "Owner edited draft") });
     return true;
   },

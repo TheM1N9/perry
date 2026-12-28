@@ -80,7 +80,9 @@ try {
   await deliver(runId);
   assert.equal(sends().length, 0);
   const oldRev = run.revision;
-  await f.mut("autopilot:editDraft", { key, runId, revision: oldRev, body: "The prototype is ready for review." });
+  const editedBody = "Prototype\tReady for review.";
+  await assert.rejects(f.mut("autopilot:editDraft", { key, runId, revision: oldRev, body: "Hidden\u202eformatting" }));
+  await f.mut("autopilot:editDraft", { key, runId, revision: oldRev, body: editedBody });
   assert.equal(await decide(runId, "approve", oldRev), false);
   await f.restart();
   assert.ok(await decide(runId, "approve"));
@@ -88,7 +90,7 @@ try {
   await deliver(runId);
   assert.equal(sends().length, 1);
   assert.equal(sends()[0].account, account);
-  assert.equal(sends()[0].args.body, "The prototype is ready for review.");
+  assert.equal(sends()[0].args.body, editedBody);
   assert.equal(sends()[0].args.recipient_email, spec.recipient);
   assert.equal(sends()[0].args.is_html, false);
   assert.equal(f.store.get(runId).state, "sent");
@@ -265,6 +267,21 @@ try {
   assert.equal(f.store.get(one.current).state, "cancelled");
   assert.equal(sends().length, 3);
   ok("Concurrent ticks respect the run cap and settle an interrupted preparation without replay");
+  // The installation above is in Kathmandu (UTC+05:45). A draft requested
+  // now covers a weekly slot five minutes from now, even across midnight.
+  const soon = new Date(Date.now() + (345 + 5) * 60_000);
+  const near = await save({ weekday: soon.getUTCDay(), clock: soon.toISOString().slice(11, 16), maxRuns: 2 });
+  const initial = await begin(near);
+  await prepare(initial);
+  const next = f.store.get(near).nextAt;
+  assert.ok(next > Date.now() + 6 * 86400_000, "No second draft a few minutes later");
+  assert.ok(f.store.get(initial).deadline > Date.now() + 6 * 86400_000);
+  assert.ok(await control(near, "pause"));
+  assert.ok(await control(near, "resume"));
+  assert.equal(f.store.get(near).nextAt, next);
+  assert.equal(f.store.get(near).started, 1);
+  assert.equal(sends().length, 3);
+  ok("An immediate draft covers the next hour's slot even after pausing and resuming");
   result.effects = f.calls.map(({ slug, account, args }) => ({ slug, account, ...(args.recipient_email ? { to: args.recipient_email } : {}) }));
   result.occurrences = f.rows("autopilotRuns").map(({ _id, planId, due, month, version, revision, state, usage, steps, history }) =>
     ({ id: _id, planId, due, month, version, revision, state, usage, steps, history }));
