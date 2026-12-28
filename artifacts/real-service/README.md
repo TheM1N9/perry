@@ -32,7 +32,8 @@ The steps, in order, on macOS and Linux:
 3. C is there, and the owner asks for it: the build fails, and Perry is up on B.
 4. `perry stop --quit`, B's command on A's `perry run`. Then the service is
    started directly, as a login does.
-5. `perry start`.
+5. Give the old Quit marker the PID of a different live Perry helper, then
+   run `perry start`. The service must come up and leave the helper alone.
 6. `perry run` is killed (SIGKILL).
 7. `perry stop`, then `perry start`.
 8. `perry stop --quit`, and `perry start` before it has finished.
@@ -69,6 +70,10 @@ Written before the check. What could go wrong, and what catches it:
 - **A commit that doesn't build leaves Perry down, or on it.** The result says it
   failed and that he went back, the checkout is at B, the build is the one he
   ran, and he is ready.
+- **An old Quit blocks a new start.** The OS can give the PID to another Perry
+  process. A helper with its own `--quit` flag must neither delay the next start
+  until it fails nor be killed. A genuine `perry stop --quit` must still finish
+  before its replacement starts. The helper has a deadline and exits on cleanup.
 - **Quit leaves something running.** Every process his files name, and all they
   started, is noted before by PID and birth, and none is there after. Nor is
   any process that names the checkout.

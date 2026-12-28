@@ -303,16 +303,23 @@ function perryProcessAlive(file: string): boolean {
 
 /** The same, of what such a file said. */
 function recordAlive(said: string): boolean {
-  // Only the first line: PATHS.stopped says more below it.
-  const record = said.split("\n")[0].trim();
-  const parts = /^(\d+)(?: (\d+))?$/.exec(record);
+  const [record, reason] = said.split("\n", 2);
+  const parts = /^(\d+)(?: (\d+))?$/.exec(record.trim());
   const pid = Number(parts?.[1]);
   if (!parts || !Number.isSafeInteger(pid) || pid <= 0) return false;
   try { process.kill(pid, 0); } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; }
+  // A Quit marker survives logout. Another Perry process can inherit that PID,
+  // and even the pet uses --quit. Only "perry stop --quit" can stop a new start.
+  const matches = (command: string) => {
+    if (!/perry/i.test(command)) return false;
+    if (reason !== "quit") return true;
+    const args = command.split(/["\s]+/);
+    return args.includes("stop") && args.includes("--quit");
+  };
   if (process.platform !== "win32") {
-    const shown = spawnSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" });
+    const shown = spawnSync("ps", ["-ww", "-o", "command=", "-p", String(pid)], { encoding: "utf8" });
     // ps finds no such process with 1; one that can't run at all can't tell.
-    if (shown.status === 0) return /perry/i.test(shown.stdout);
+    if (shown.status === 0) return matches(shown.stdout);
     return shown.error !== undefined || shown.status !== 1;
   }
   // Not filtered by program: the release before this one runs on its own Node.
@@ -325,7 +332,7 @@ function recordAlive(said: string): boolean {
     const delta = BigInt(born) - BigInt(parts[2]);
     return delta > -10n && delta < 10n;
   }
-  return /perry/i.test(command);
+  return matches(command);
 }
 
 /**

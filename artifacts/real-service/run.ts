@@ -274,7 +274,13 @@ function breakIt(): string {
   return git(work, "rev-parse", "HEAD");
 }
 
-async function quitAndLogin(name: string) {
+async function start() {
+  const at = Date.now();
+  const started = await ran(perry("start"), 180);
+  return `perry run is ${await ready(at)}, after ${started.seconds}s`;
+}
+
+async function quitAndReopen(name: string) {
   await step(name, async () => {
     const before = his();
     const quit = await ran(perry("stop", "--quit"), 60);
@@ -292,12 +298,26 @@ async function quitAndLogin(name: string) {
     must(/^0\b/.test(after.exit), `perry run ended with ${after.exit}: ${after.said}`);
     await staysOff(35);
   });
+  await step("perry start after another Perry process reused the Quit PID", async () => {
+    const file = join(HOME, "service", "stopped");
+    const note = readFileSync(file, "utf8");
+    must(/^\d+\nquit\n/.test(note), "missing Quit marker");
+    // The pet also uses --quit. It isn't the command stopping the service.
+    // Allow the full start (180 s) and readiness check (120 s), plus cleanup.
+    const helper = command([process.execPath, "-e", "setTimeout(() => {}, 360_000)", "--", "perry-helper", "--quit"], 370);
+    try {
+      must(helper.child.pid, "the other Perry process didn't start");
+      writeFileSync(file, note.replace(/^\d+/, String(helper.child.pid)));
+      const detail = await start();
+      must(helper.child.exitCode === null && helper.child.signalCode === null, "start ended the other Perry process");
+      must(!existsSync(file), "start left the old Quit marker behind");
+      return detail;
+    } finally {
+      helper.child.kill();
+      await helper.ended;
+    }
+  });
 }
-const start = (name: string) => step(name, async () => {
-  const at = Date.now();
-  const started = await ran(perry("start"), 180);
-  return `perry run is ${await ready(at)}, after ${started.seconds}s`;
-});
 
 async function run() {
   await step("there is a real service manager", async () => {
@@ -317,11 +337,10 @@ async function run() {
     if (!WINDOWS) git(SOURCE, "push", "--quiet", REMOTE, `${b}:refs/heads/main`);
     return `installed in ${installed.seconds}s, built in ${built.seconds}s`;
   });
-  await start("perry start installs the service, and Perry is ready");
+  await step("perry start installs the service, and Perry is ready", start);
 
   if (WINDOWS) {
-    await quitAndLogin("Quit ends everything");
-    await start("perry start after a Quit");
+    await quitAndReopen("Quit ends everything");
     await step("perry stop", async () => { const before = his(); await ran(perry("stop"), 60); await gone(before, 15); });
     await step("Quit ends what a perry run that died left behind", async () => {
       // In no task, so nothing ends the two with it.
@@ -383,8 +402,7 @@ async function run() {
     must(buildId() === build, "the build isn't the one he ran");
     return `back on B after ${took}s: ${done.error}`;
   });
-  await quitAndLogin("Quit ends everything, the perry run from before the update too");
-  await start("perry start after a Quit");
+  await quitAndReopen("Quit ends everything, the perry run from before the update too");
   await step("perry run killed: the service manager brings him back", async () => {
     const before = his();
     const supervisor = supervisorPid();
