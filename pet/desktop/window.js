@@ -261,6 +261,8 @@ export function mainWindow({ state, base, local = () => false, icon, onError, on
       }, DROP_AFTER_MS);
     };
     for (const event of ["hide", "minimize", "show", "restore", "focus"]) window.on(event, watchHidden);
+    // A display can disappear while the window is minimized. restore() may only start the animation.
+    window.on("restore", refit);
     historyGestures(window);
     contextMenu(window.webContents);
     // macOS hides the traffic lights in full screen, so the page stops making room for them.
@@ -270,6 +272,7 @@ export function mainWindow({ state, base, local = () => false, icon, onError, on
       window.webContents.send("desktop:fullscreen", false);
     });
     window.on("closed", () => {
+      window.off("restore", refit);
       clearTimeout(saveTimer);
       saveTimer = null;
       if (win === window) { clearTimeout(dropTimer); dropTimer = null; }

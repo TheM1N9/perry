@@ -21,9 +21,9 @@
 
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync } from "node:fs";
+import { accessSync, constants, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync } from "node:fs";
 import { cp, mkdir, readdir, readlink, rename, rm, symlink, unlink } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { archiveName, compareVersions } from "./version.js";
@@ -37,28 +37,50 @@ export const currentDir = (home) => join(home, "runtime", "current");
 /** The Perry this packaged app carries, or null (run from a checkout, or an app built without one). */
 export function bundledPerry({ packaged, resourcesPath = process.resourcesPath }) {
   const dir = packaged && resourcesPath ? join(resourcesPath, "perry") : null;
-  return dir && existsSync(join(dir, "perry-artifact.json")) && existsSync(join(dir, "scripts", "perry.mjs")) ? dir : null;
+  return dir && completeRelease(dir) ? dir : null;
 }
 
-/** A release's version, from its perry-artifact.json, or null when it names none Perry can use. */
-export function releaseVersion(dir) {
+/** A release's manifest, or null when it names no version Perry can use. */
+function manifest(dir) {
   try {
-    const { version } = JSON.parse(readFileSync(join(dir, "perry-artifact.json"), "utf8"));
-    return typeof version === "string" && VERSION.test(version) ? version : null;
+    const info = JSON.parse(readFileSync(join(dir, "perry-artifact.json"), "utf8"));
+    return typeof info?.version === "string" && VERSION.test(info.version) ? info : null;
   } catch {
     // Missing or unreadable: not a release.
     return null;
   }
 }
 
-const complete = (dir) => existsSync(join(dir, "scripts", "perry.mjs")) && releaseVersion(dir) !== null;
+export const releaseVersion = (dir) => manifest(dir)?.version ?? null;
+const nodeFile = (dir, platform) => platform === "win32" ? join(dir, "node", "node.exe") : join(dir, "node", "bin", "node");
+
+// A command alone can still look like a checkout (no server.js) or fail half-way through setup.
+const START_FILES = ["scripts/perry.mjs", "scripts/setup.mjs", "server.js", ".next/BUILD_ID", "runner/index.mjs"];
+export function completeRelease(dir) {
+  const info = manifest(dir);
+  if (!info) return false;
+  try {
+    // An interrupted copy can leave an empty file, and a restored Mac or Linux home can lose execute bits.
+    const present = (path) => {
+      const file = statSync(path);
+      return file.isFile() && file.size > 0;
+    };
+    if (!START_FILES.every((file) => present(join(dir, file)))) return false;
+    if (!info.node) return true; // Older releases run on Electron.
+    const node = nodeFile(dir, process.platform);
+    if (process.platform !== "win32") accessSync(node, constants.X_OK);
+    return present(node);
+  } catch {
+    return false;
+  }
+}
 
 /**
  * What runs a release's perry command: { program, env }, env being what it needs besides (Electron run as Node).
  * `execPath` is this app's own program: the AppImage file rather than its mount, which goes when the app quits.
  */
 export function releaseProgram(dir, { platform = process.platform, execPath = process.execPath } = {}) {
-  const node = platform === "win32" ? join(dir, "node", "node.exe") : join(dir, "node", "bin", "node");
+  const node = nodeFile(dir, platform);
   if (existsSync(node)) return { program: node, env: {} };
   return { program: execPath, env: { ELECTRON_RUN_AS_NODE: "1" } };
 }
@@ -85,7 +107,7 @@ export function carriedNewer(home, bundle) {
   if (!bundle) return false;
   let inUse;
   try { inUse = linked(home, readlinkSync(currentDir(home))); } catch { return false; }
-  return complete(inUse) && compareVersions(releaseVersion(bundle), releaseVersion(inUse)) === 1;
+  return completeRelease(inUse) && compareVersions(releaseVersion(bundle), releaseVersion(inUse)) === 1;
 }
 
 /**
@@ -100,14 +122,15 @@ export async function copyRelease({ bundle, home, signal }) {
   const target = join(releasesDir(home), version);
   const inUse = await releaseInUse(home);
   const previous = inUse && inUse !== target ? inUse : null;
-  if (complete(target)) return { version, target, previous, fresh: false };
+  if (completeRelease(target)) return { version, target, previous, fresh: false };
   await mkdir(releasesDir(home), { recursive: true });
   const partial = `${target}.partial`;
   await rm(partial, { recursive: true, force: true });
   await cp(bundle, partial, { recursive: true, verbatimSymlinks: true });
-  if (signal?.aborted) {
+  if (signal?.aborted || !completeRelease(partial)) {
     await rm(partial, { recursive: true, force: true });
-    return null;
+    if (signal?.aborted) return null;
+    throw new Error(`Perry ${version} is missing startup files after unpacking.`);
   }
   await rm(target, { recursive: true, force: true });
   await rename(partial, target);
@@ -115,8 +138,42 @@ export async function copyRelease({ bundle, home, signal }) {
 }
 
 /**
+ * Restore an incomplete release or a lost current link without running setup again. Only search other versions
+ * when the link is gone. After a rollback the newest folder can be the release that failed to start.
+ * Return what the owner needs to install if the only repair would take their data back to an older Perry.
+ */
+export async function restoreRelease({ home, bundle, signal }) {
+  const current = currentDir(home);
+  if (!bundle || completeRelease(current)) return;
+  // The link can survive a missing manifest. With no link, any finished release folder might have been in use.
+  const inUse = await releaseInUse(home);
+  let installed = inUse && (releaseVersion(inUse) ?? basename(inUse));
+  let best = bundle;
+  let version = releaseVersion(best);
+  const versions = releasesDir(home);
+  if (!inUse && existsSync(versions)) {
+    for (const entry of await readdir(versions, { withFileTypes: true })) {
+      const { name } = entry;
+      if (!entry.isDirectory() || name.endsWith(".partial") || compareVersions(name, version) !== 1) continue;
+      if (!installed || compareVersions(name, installed) === 1) installed = name;
+      const dir = join(versions, name);
+      if (releaseVersion(dir) === name && completeRelease(dir)) {
+        best = dir;
+        version = name;
+      }
+    }
+  }
+  if (compareVersions(installed, version) === 1) {
+    return `Perry ${installed} is missing startup files. Install Perry ${installed} or later, then try again.`;
+  }
+  const copied = await copyRelease({ home, bundle: best, signal });
+  if (!copied || signal?.aborted || completeRelease(current)) return;
+  await useRelease({ home, target: copied.target, previous: null });
+}
+
+/**
  * `current` pointed at `target`, and the releases other than it and `previous` removed. The release in use chosen
- * again (a setup run again) changes nothing, so the one kept from before it stays.
+ * again (a setup run again) or no previous release known leaves the other releases in place.
  */
 export async function useRelease({ home, target, previous, platform = process.platform }) {
   const current = currentDir(home);
@@ -132,6 +189,7 @@ export async function useRelease({ home, target, previous, platform = process.pl
     await symlink(target, next);
     await rename(next, current);
   }
+  if (!previous) return;
   for (const name of await readdir(releasesDir(home))) {
     const dir = join(releasesDir(home), name);
     if (dir !== target && dir !== previous) await rm(dir, { recursive: true, force: true }).catch(() => { /* in use (Windows): next time */ });
@@ -235,7 +293,7 @@ export async function downloadRelease({ home, base, version, note = () => {}, on
   if (!name) throw new Error(`There is no Perry release for ${platform}-${arch}.`);
   const versions = releasesDir(home);
   const target = join(versions, version);
-  if (complete(target) && releaseVersion(target) === version) {
+  if (completeRelease(target) && releaseVersion(target) === version) {
     note(`Perry ${version} is in Perry's folder already`);
     return target;
   }
@@ -263,7 +321,7 @@ export async function downloadRelease({ home, base, version, note = () => {}, on
     if (unpack.code !== 0) throw new Error(`Couldn't unpack ${name}: ${(unpack.output || `exit ${unpack.code}`).trim().slice(-300)}`);
     const dir = join(unpacked, "perry");
     const named = releaseVersion(dir);
-    if (!complete(dir)) throw new Error(`${name} is not a release of Perry.`);
+    if (!completeRelease(dir)) throw new Error(`${name} is not a release of Perry.`);
     // The channel moved on between the look and the download: what was asked for is gone, and the newer one is for the next look.
     if (named !== version) throw new Error(`The newest release changed while it downloaded (Perry ${named}, not ${version}). Try again.`);
     mkdirSync(versions, { recursive: true });

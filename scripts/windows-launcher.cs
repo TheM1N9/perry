@@ -1,4 +1,4 @@
-// Compiled by perry start with Windows' .NET Framework compiler, /target:winexe.
+// Compiled by the Windows build (or perry start in a checkout) with the .NET Framework compiler, /target:winexe.
 // Task Scheduler runs this GUI executable: neither it nor its console child allocates a console.
 using System;
 using System.ComponentModel;

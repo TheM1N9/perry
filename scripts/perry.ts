@@ -528,9 +528,9 @@ async function runForeground(background = false) {
   leaveOff();
   rmSync(PATHS.stopped, { force: true });
   // The last one was killed or crashed: what it started is ended first, or the dashboard's port stays taken.
-  const ended = await endLeftBehind();
-  if (ended) say(`Ended ${ended} process${ended === 1 ? "" : "es"} the last perry run left running.`);
   const config = readRunnerConfig();
+  const ended = await endLeftBehind(config.token);
+  if (ended) say(`Ended ${ended} process${ended === 1 ? "" : "es"} the last perry run left running.`);
   if (config.token && runnerHeldBy(config.token)) {
     say("This runner is already running. Stop it before perry run for foreground debugging.");
     process.exit(1);
@@ -1300,8 +1300,17 @@ async function start({ pet = true, unlessStopped = false } = {}): Promise<boolea
     return false;
   }
   if (!unlessStopped) {
-    // Opened again right after a Quit, which has its last seconds to finish.
-    if (stoppedBy() === "quit") await waitFor(async () => !perryProcessAlive(PATHS.stopped), 30);
+    if (stoppedBy() === "quit") {
+      // An immediate reopen usually sees Quit's last moments. Give it a chance to exit before asking
+      // PowerShell whether its PID was reused. A Quit still running can stop the replacement service.
+      const finished = async () => process.platform === "win32" && Date.now() - began < 2000
+        ? !lockedBy(PATHS.stopped).some(present) : !perryProcessAlive(PATHS.stopped);
+      if (!(await waitFor(finished, 30, true))) {
+        // The desktop retries a slow Quit. "Perry needs" is reserved for missing prerequisites.
+        say(red("Perry is still quitting. Wait a moment, then try again."));
+        return false;
+      }
+    }
     rmSync(PATHS.stopped, { force: true });
   } else if (stoppedBy()) return false;
   // Before anything waits on a dashboard that can't start without them.
@@ -1329,9 +1338,17 @@ async function start({ pet = true, unlessStopped = false } = {}): Promise<boolea
   // A stopped service another Perry wrote (an earlier desktop setup's checkout on Bun) is written again for this one,
   // rather than started; a running one is left running, unless it has failed: that one is written and started afresh,
   // with the PATH this command has now, as starting it would do nothing.
-  const ok = state.installed && state.running && !legacy && !failed ? true
-    : ctx.platform === "win32" || !state.installed || failed || !serviceCurrent(ctx) ? install() : runSteps(servicePlan(ctx).start, false);
-  if (!ok) return false;
+  if (!state.installed || !state.running || legacy || failed) {
+    if (ctx.platform === "win32" || !state.installed || failed || !serviceCurrent(ctx)) {
+      if (!install()) return false;
+    } else {
+      // launchd can keep a clean Quit throttled for 30 seconds. A plist can also survive an unloaded job,
+      // which kickstart can't find. Reload the existing plist only when no launch or restart is pending.
+      const plan = servicePlan(ctx);
+      const reload = ctx.platform === "darwin" && !state.held;
+      if (!runSteps(reload ? plan.install : plan.start, false)) return false;
+    }
+  }
   step("ready");
   const waiting = await spinner("Starting Perry…");
   // One that dies each time it starts won't be ready in the rest of the time either.
@@ -1384,17 +1401,21 @@ type Started = { pid: number; parent: number; group: number; born: number };
 /** A process Perry's own files name, and when they came to: it was born by then, or has its number from one that was. */
 type Recorded = { pid: number; at: number };
 
-/** Every process here but this one, with who started it and when. Windows has no groups like these: 0. */
-function processes(): Started[] {
+/** Every process here but this one, with who started it and when. Null if the snapshot failed. */
+function processes(): Started[] | null {
   if (process.platform === "win32") {
-    const script = `$ProgressPreference = 'SilentlyContinue'; Get-CimInstance Win32_Process | Where-Object CreationDate | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $(([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds())" }`;
-    const listed = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { encoding: "utf8", windowsHide: true });
+    // A full Win32_Process query can take longer than Quit itself. Only these three fields establish
+    // ownership. If Windows can't give us a snapshot, leave the task and verified supervisor to stop it.
+    const script = `$ProgressPreference = 'SilentlyContinue'; Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate | Where-Object CreationDate | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $(([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds())" }`;
+    const listed = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { encoding: "utf8", windowsHide: true, timeout: 8000 });
+    if (listed.status !== 0 || !listed.stdout?.trim()) return null;
     return (listed.stdout ?? "").split(/\r?\n/).flatMap((line) => {
       const [pid, parent, born] = line.split(" ").map(Number);
       return !pid || !born || pid === process.pid ? [] : [{ pid, parent, group: 0, born }];
     });
   }
   const listed = spawnSync("ps", ["-A", "-o", "pid=,ppid=,pgid=,stat=,lstart="], { encoding: "utf8", env: { ...process.env, LC_ALL: "C" }, maxBuffer: 16 * 1024 * 1024 });
+  if (listed.status !== 0 || !listed.stdout?.trim()) return null;
   return (listed.stdout ?? "").split("\n").flatMap((line) => {
     const [, pid, parent, group, stat, born] = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(.+?)\s*$/.exec(line) ?? [];
     // One that ended and waits to be noticed (Z) is gone.
@@ -1417,15 +1438,24 @@ function lockedBy(file: string): Recorded[] {
   try { return [{ pid: parseInt(readFileSync(file, "utf8"), 10), at: statSync(file).mtimeMs }]; } catch { return []; }
 }
 
+/** The OS can tell us a PID is gone immediately. A live PID still needs its birth checked before any signal. */
+function present({ pid }: { pid: number }) {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code !== "ESRCH"; }
+}
+
+const snapshotFor = (recorded: { pid: number }[]) => recorded.some(present) ? processes() : [];
+
 /** Those of `recorded` that are still there (ps gives whole seconds). */
-const found = (recorded: Recorded[]) => processes().filter(({ pid, born }) => recorded.some((one) => one.pid === pid && born <= one.at + 2000));
+const found = (recorded: Recorded[], now = snapshotFor(recorded)) => (now ?? []).filter(({ pid, born }) => recorded.some((one) => one.pid === pid && born <= one.at + 2000));
 
 /**
  * Those of `his` that are still there, and what they have started since, kept in `his`. A number that is another's by
  * now is dropped (ps gives whole seconds), and a program left running in one's process group is his too.
  */
-function grown(his: Map<number, Started>): number[] {
-  const now = processes();
+function grown(his: Map<number, Started>, now = snapshotFor([...his.values()])): number[] | null {
+  // A failed query proves neither that they ended nor that their PIDs are still safe to signal.
+  if (!now) return null;
   const at = new Map(now.map((found) => [found.pid, found]));
   for (const [pid, known] of his) if (Math.abs((at.get(pid)?.born ?? 0) - known.born) > 2000) his.delete(pid);
   // Windows goes on naming a parent that ended, whose number may be one of his by now: then it is the younger.
@@ -1437,21 +1467,52 @@ function grown(his: Map<number, Started>): number[] {
   return [...his.keys()];
 }
 
+/** Wait for the tree to end, then force only processes verified again in that round. */
+async function finishStopping(his: Map<number, Started>): Promise<boolean> {
+  const until = Date.now() + QUIT_MS;
+  while (his.size && Date.now() < until) {
+    if (grown(his)?.length === 0) return true;
+    await new Promise((next) => setTimeout(next, 200));
+  }
+  for (let round = 0; round < 5 && his.size; round++) {
+    const left = grown(his);
+    if (!left) return false;
+    if (!left.length) return true;
+    for (const pid of left) try { process.kill(pid, "SIGKILL"); } catch { /* it ended just now */ }
+    await new Promise((next) => setTimeout(next, 200));
+  }
+  return grown(his)?.length === 0;
+}
+
 /**
  * What a `perry run` that ended without stopping them (killed, crashed) left running: the runner and the dashboard its
  * status names, and what they started. The dashboard would keep its port and the runner its lock, so the next one
  * could not start. Ended by PID and birth, never by name, and only by the `perry run` that holds the lock now.
  */
-async function endLeftBehind(): Promise<number> {
-  const his = new Map(found(children()).map((one) => [one.pid, one]));
-  const count = grown(his).length;
+async function endLeftBehind(token?: string): Promise<number> {
+  const recorded = children();
+  const file = token && runnerLock(token);
+  const [lock] = file ? lockedBy(file) : [];
+  const now = snapshotFor(lock ? [...recorded, lock] : recorded);
+  // A killed runner can leave its lock behind. Windows can give that PID to a different process before we
+  // reopen. Only a process born after the lock (or this new supervisor itself) proves the number was reused.
+  if (file && lock && (lock.pid === process.pid || now?.some(({ pid, born }) => pid === lock.pid && born > lock.at + 2000))) {
+    const [current] = lockedBy(file);
+    if (current?.pid === lock.pid && current.at === lock.at) rmSync(file, { force: true });
+  }
+  // Cleanup is best effort. The runner lock and dashboard port still guard a start if Windows can't tell.
+  if (!now) {
+    say(yellow("Could not check which processes the previous Perry left running. Leaving them alone."));
+    return 0;
+  }
+  const his = new Map(found(recorded, now).map((one) => [one.pid, one]));
+  grown(his, now);
+  const count = his.size;
   if (!count) return 0;
-  for (const pid of grown(his)) killTree(pid);
-  const until = Date.now() + 10_000;
-  while (grown(his).length && Date.now() < until) await new Promise((next) => setTimeout(next, 200));
-  for (let round = 0; round < 5 && grown(his).length; round++) {
-    for (const pid of grown(his)) try { process.kill(pid, "SIGKILL"); } catch { /* it ended just now */ }
-    await new Promise((next) => setTimeout(next, 200));
+  for (const pid of grown(his) ?? []) killTree(pid);
+  if (!(await finishStopping(his))) {
+    say(yellow("Could not confirm the previous Perry stopped."));
+    return 0;
   }
   return count;
 }
@@ -1469,29 +1530,46 @@ async function quit(): Promise<boolean> {
   const ctx = serviceContext();
   const lock = join(HOME, "perry.pid");
   const token = readRunnerConfig().token;
-  const supervisor = found(lockedBy(lock));
-  const roots = [...supervisor, ...found([...children(), ...(token ? lockedBy(runnerLock(token)) : [])])];
+  const owner = lockedBy(lock);
+  const recorded = [...owner, ...children(), ...(token ? lockedBy(runnerLock(token)) : [])];
+  const stop = servicePlan(ctx).stop;
+  // Task Scheduler owns the Windows launcher. Ending it closes the job that holds its entire tree.
+  // Give that a moment before starting PowerShell, which can take longer than the next launch.
+  if (ctx.platform === "win32") {
+    for (const { argv } of stop) {
+      const ended = spawnSync(argv[0], argv.slice(1), { stdio: "ignore", windowsHide: true, timeout: 5000 });
+      if (ended.status === 0) await waitFor(async () => !recorded.some(present), 1, true);
+    }
+  }
+  // A terminal, an older Windows launcher, or another service manager can leave descendants behind.
+  let now = snapshotFor(recorded);
+  const supervisor = found(owner, now);
+  const roots = found(recorded, now);
   const his = new Map(roots.map((root) => [root.pid, root]));
-  /** His processes that are there now: those known, and what they started since. A program he left running in an engine's process group is his too. */
-  const left = () => grown(his);
-  left();
-  // systemctl stop returns only once he is gone, which may be never: not waited for.
-  for (const { argv } of servicePlan(ctx).stop) spawn(argv[0], argv.slice(1), { stdio: "ignore", windowsHide: true }).on("error", () => { /* no service manager: he is asked below */ }).unref();
+  grown(his, now);
   if (ctx.platform === "win32") {
     endServiceProcess();
     // One run in a terminal.
     const pid = servicePid(ctx, lock, true);
     if (pid) killTree(pid);
-  } else for (const { pid } of supervisor.length ? supervisor : roots) killTree(pid);
-  const until = Date.now() + QUIT_MS;
-  while (left().length && Date.now() < until) await new Promise((next) => setTimeout(next, 200));
-  for (let round = 0; round < 5 && left().length; round++) {
-    for (const pid of left()) try { process.kill(pid, "SIGKILL"); } catch { /* it ended just now */ }
-    await new Promise((next) => setTimeout(next, 200));
+  } else {
+    // systemctl stop returns only once he is gone, which may be never: not waited for.
+    for (const { argv } of stop) spawn(argv[0], argv.slice(1), { stdio: "ignore", windowsHide: true }).on("error", () => { /* no service manager: he is asked below */ }).unref();
+    for (const { pid } of supervisor.length ? supervisor : roots) killTree(pid);
   }
+  // If the initial listing failed, the task can still have stopped everything. Verify again after its stop.
+  if (!now) {
+    now = snapshotFor(recorded);
+    for (const root of found(recorded, now)) his.set(root.pid, root);
+  }
+  const stopped = now !== null && await finishStopping(his);
   // Nothing is due that this computer should wake for (a task on Windows, set from WSL too).
-  await (await import("../server/wake")).setWakeTimer(null);
-  return !left().length;
+  const { setWakeTimer, WAKE_TASK } = await import("../server/wake");
+  if (ctx.platform === "win32") {
+    // Best effort, including when there was no timer. Starting PowerShell here holds up an immediate reopen.
+    spawnSync("schtasks", ["/Delete", "/TN", WAKE_TASK, "/F"], { stdio: "ignore", windowsHide: true, timeout: 5000 });
+  } else await setWakeTimer(null);
+  return stopped;
 }
 
 /** Perry's backend as this machine's CLI calls it: the running server, with the dashboard key. */
@@ -1524,8 +1602,9 @@ async function setup(args: string[]) {
 
   step("build");
   if (!(await build({ showProgress: true }))) process.exit(1);
-  const { endServiceProcess } = await import("./service");
-  if (process.platform === "win32") endServiceProcess();
+  // Desktop setup stops the previous release before switching. A retry may find this one already running
+  // after a slow start. Let start() check it before stopping anything.
+  if (process.platform === "win32" && !fromApp) (await import("./service")).endServiceProcess();
   if (!(await start({ pet: !fromApp }))) process.exit(1);
   step("finish");
   await pairTelegram();
@@ -1534,7 +1613,13 @@ async function setup(args: string[]) {
   if (readEnvFile().CONVEX_DEPLOYMENT) say(yellow(`  This install still names a Convex deployment. To bring its data over, see "Coming from a Convex install" in INSTALL.md.`));
 
   // An engine not signed in was said by setup.ts, where it was checked.
-  link({ quiet: fromApp });
+  // The desktop runs a release directly. A locked bin folder or shell profile can't make a ready dashboard fail.
+  try {
+    link({ quiet: fromApp });
+  } catch (error) {
+    if (!fromApp || !PREBUILT) throw error;
+    say(yellow(`  Could not install the optional perry command (${error instanceof Error ? error.message : error}).`));
+  }
   if (fromApp) return;
   await open();
   say(dim(`  perry status | logs | stop | start | open | update | doctor\n`));
