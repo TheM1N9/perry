@@ -94,6 +94,8 @@ export function answerCategory(text: string) {
   return text.length <= 160 ? answerCue(requestOf(text))?.[0] : undefined;
 }
 
+const styleWord = /\b(?:short(?:er)?|long(?:er)?|brief|concise|detailed|length|verbose|direct|formal|casual|friendly|warm|professional|neutral|playful|conversational|informal|bullets?|bulleted|prose|paragraphs?|tone|format|language|units|metric|imperial)\b/i;
+
 // Ignore just the call. A singular phone or call needs a determiner or
 // modifier so "keep answers phone-friendly" still describes replies.
 const takingCall = /\banswer(?:s|ing)? (?:(?:(?:the|an?|my|our|his|her|their|your|short|brief|long|incoming|mobile|cell|work) ){1,2}(?:phones?|calls?)|(?:phone )?calls|phones)\b(?![-‐‑])/gi;
@@ -104,7 +106,7 @@ const takingCall = /\banswer(?:s|ing)? (?:(?:(?:the|an?|my|our|his|her|their|you
 function describesAnswerStyle(sentence: string, original = sentence) {
   const answer = /\b(?:answers?|answering|repl(?:y|ies|ying)|responses?|respond(?:ing)?)\b/i.exec(sentence);
   if (!answer) return false;
-  const style = /\b(?:short(?:er)?|long(?:er)?|brief|concise|detailed|length|verbose|direct|formal|casual|friendly|warm|professional|neutral|playful|conversational|informal|bullets?|bulleted|prose|paragraphs?|tone|format|language|units|metric|imperial)\b/i.exec(sentence);
+  const style = styleWord.exec(sentence);
   if (!style) return false;
   // For separated words require an actual preference or direction. A person
   // who "works long hours and rarely answers the phone" is stating a fact.
@@ -129,7 +131,11 @@ export function isAnswerPreference(text: string, tags: string[], preference: boo
   // About me, so even one answer default mixed into other facts matters.
   const line = text.replace(/[^\S\n]+/g, " ");
   if (line.split(/[;!?\n]|\.(?!\d)/).some(sentence => {
-    const rest = sentence.replace(takingCall, "");
+    const rest = sentence.replace(takingCall, (phrase, at: number) => {
+      // In "short answers the phone can read", answers is still a noun.
+      const previous = sentence.slice(sentence.lastIndexOf(" ", at - 2) + 1, at);
+      return styleWord.test(previous) ? phrase : "";
+    });
     if (describesAnswerStyle(rest, sentence)) return true;
     // "The owner answers the phone and prefers concise, direct answers."
     // Check the second predicate without splitting up its adjectives or
@@ -139,7 +145,7 @@ export function isAnswerPreference(text: string, tags: string[], preference: boo
     // A polite or recurring direction can still have an implied subject.
     const subject = requestOf(sentence).replace(/^(?:(?:please|always|generally|usually|often|sometimes|rarely|never|normally),? )+/i, "");
     const aboutOwner = owner.test(subject) || /^(?:prefers?|wants?|likes?) /i.test(subject) || subject.search(takingCall) === 0;
-    return rest.split(/,? (?:and|but) (?:then )?|, (?:then )?(?=(?:prefers?|wants?|likes?|keep|use|make|give|write|reply|respond|answer) )/i)
+    return rest.split(/(?:,? (?:and|but) |, )(?:then )?(?=(?:prefers?|wants?|likes?|keep|use|make|give|write|reply|respond|answer|i|the|owner|user|perry|always) )/i)
       .some(part => (aboutOwner || owner.test(part.trim())) && describesAnswerStyle(part));
   })) return true;
   return clauses(line).some(part => {

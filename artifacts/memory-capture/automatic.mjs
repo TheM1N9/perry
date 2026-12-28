@@ -159,6 +159,9 @@ try {
     'Keep answers phone-friendly and short.', 'Make answers phone friendly and short.',
     'Keep answers call-ready and concise.',
     'Usually answers the phone and prefers concise, direct answers.',
+    'Prefers short answers the phone can read aloud.',
+    'The owner answers the phone and prefers short and clear answers.',
+    'The owner answers calls and likes replies that are concise and clear.',
     'Answer the phone, keep replies detailed.', 'Answer the phone and always use short replies.',
     'Always answer the phone for short calls. Perry should keep replies brief.',
   ]) {
