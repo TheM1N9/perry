@@ -82,7 +82,7 @@ const REPLAYS: Replay[] = [
   { name: "orphan-tasks", run: "node", script: "artifacts/orphan-tasks/run.mjs", seconds: 2 },
   // Seconds measured on Linux in the authoring sandbox, not yet on a CI runner (#775): their first runs' summaries give the real times.
   { name: "source-update", run: "node-plain", script: "artifacts/source-update/run.mjs", out: true, e2eDir: true, only: "linux", seconds: 5, minutes: 3,
-    paths: /^(scripts\/(perry|pet|service)\.ts$|pet\/|artifacts\/source-update\/)/ },
+    paths: /^(scripts\/|pet\/|runner\/|convex\/lib\/|package\.json$|artifacts\/source-update\/)/ },
   { name: "engine-updates", run: "bun", script: "artifacts/engine-updates/run.ts", out: true, e2eDir: true, only: "linux", seconds: 41, minutes: 8,
     paths: /^(runner\/(versions|index|home)\.ts$|runner\/engines\/|convex\/(engineUpdates|engines)\.ts$|convex\/lib\/engines\.ts$|scripts\/setup\.ts$|artifacts\/(engine-updates|engine-acp)\/)/ },
   { name: "windowless-browser", run: "node", script: "artifacts/windowless-browser/run.mjs", out: true, only: "linux", seconds: 45, minutes: 6,

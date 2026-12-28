@@ -28,9 +28,9 @@ const file = (path, data, mode = 0o600) => {
 const shim = (name, body) => file(join(bin, name), "#!/bin/sh\n" + body + "\n", 0o700);
 const events = () => readFileSync(trace, "utf8").trim().split("\n").filter(Boolean);
 
-async function replay(name, expected, { args = ["update"], fail = "", message, legacy } = {}) {
+async function replay(name, expected, { args = ["update"], fail = "", message, script, exit = fail ? 1 : 0 } = {}) {
   file(trace, "");
-  const run = spawnSync("bun", legacy ? ["-e", legacy] : ["scripts/perry.ts", ...args], {
+  const run = spawnSync("bun", script ? ["-e", script] : ["scripts/perry.ts", ...args], {
     cwd: repo, env: { ...env, FAIL: fail }, encoding: "utf8", timeout: 30000,
   });
   // The pet receives its command in a detached process.
@@ -41,7 +41,7 @@ async function replay(name, expected, { args = ["update"], fail = "", message, l
   const actual = events();
   checks.push({ name, exit: run.status, events: actual });
   assert.ifError(run.error);
-  assert.equal(run.status, fail ? 1 : 0, name + "\n" + log);
+  assert.equal(run.status, exit, name + "\n" + log);
   if (message) assert.match(log, message, name + "\n" + log);
   assert.deepEqual(actual, expected, name);
   assert.equal(readFileSync(stopped, "utf8"), "1\nquit\n");
@@ -97,7 +97,7 @@ try {
   appendFileSync(join(remote, "pet/desktop/server.js"), '\nimport { newServerApi } from "./release.js";\nif (!newServerApi) throw Error("stale server module");\n');
   git(remote, "commit", "-qam", "new desktop server API");
   await replay("the previous updater can refresh on the first upgrade", ["pet", "--quit --restart"], {
-    legacy: [
+    script: [
       'import "./pet/desktop/release.js";',
       'import { execFileSync } from "node:child_process";',
       'const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();',
@@ -123,12 +123,25 @@ try {
   for (const fail of ["pet", "electron", "launch"]) {
     await replay("desktop failure after a successful build: " + fail, [...built, "pet"], { fail, message: /perry pet refresh/i });
   }
+  // The app uses the exit status to bring Perry back, and the final line as
+  // the notification. A pet warning must not strand the updated dashboard.
+  const app = `
+    import { runPerry } from "./pet/desktop/server.js";
+    const result = await runPerry({ repo: process.cwd(), home: process.env.PERRY_HOME, args: ["update", "--from-app"], lines: 12 });
+    console.log(result.output.split("\\n").at(-1));
+    process.exitCode = result.ok ? 0 : 1;
+  `;
+  await replay("the app distinguishes a pet warning from a failed update", [...built, "pet"], {
+    script: app, fail: "pet", exit: 0, message: /^Perry updated, but the desktop pet could not refresh\.\s*$/,
+  });
+  await replay("the app still reports a failed build", built, { script: app, fail: "build", message: /dashboard build failed/i });
   if (process.platform === "darwin") {
     await replay("a failed macOS hand-off is reported", ["pet", "open"], { args: ["pet", "refresh"], fail: "open", message: /macOS could not open/ });
   }
   await replay("retry only the pet", ["pet", "--quit --restart"], { args: ["pet", "refresh"] });
   await replay("reject a revision that could be a Git flag", [], { args: ["pet", "refresh", "--help"], fail: "usage", message: /perry pet refresh/i });
   rmSync(electron, { recursive: true });
+  appendFileSync(join(repo, "scripts/pet.ts"), '\nthrow Error("an uninstalled pet should never load");\n');
   await replay("no pet stays uninstalled", built);
   assert.ok(!existsSync(electron));
   passed = true;

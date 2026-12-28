@@ -43,6 +43,8 @@ normal CLI across a second export change. Each update starts with a Quit
 marker. The package manager, dashboard build, OS service manager and
 Electron are stand-ins that record which steps actually run. Failed
 pulls, installs, builds and desktop launches are exercised separately.
+The desktop command runner checks that a failed build remains an error
+and a pet-only failure leaves the successful dashboard update intact.
 The packaged release replay in `artifacts/release-update` is independent.
 
 ## Rehearsal with a running service

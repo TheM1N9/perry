@@ -1802,14 +1802,16 @@ const serviceStateNow = async () => (await import("./service")).serviceState();
 // memory. Start only the pet step from the new checkout, keeping the old HEAD
 // so an unchanged pet can just reload. Never rerun the install or build.
 async function refreshUpdatedPet(from: string | undefined, report: (line: string) => void) {
+  // Match pet.installed() without importing the next revision into this one.
+  if (!existsSync(join(REPO, "pet", "node_modules", "electron"))) return true;
   const result = await runIn(perryScript("perry", ["pet", "refresh", ...(from ? [from] : [])]));
   if (result.output.trim()) report(tail(result.output, 6));
   if (result.code === 0) return true;
-  report("Perry updated, but the desktop pet could not refresh. Run perry pet refresh to retry without rebuilding the dashboard.");
+  report("Perry updated, but the desktop pet could not refresh.");
   return false;
 }
 
-async function update() {
+async function update(fromApp: boolean) {
   say(`\n${bold("Updating Perry")}`);
   if (PREBUILT) return updateRelease();
   // Before anything changes: without it the new dashboard can't be built.
@@ -1847,9 +1849,15 @@ async function update() {
     if (wasRunning && stoppedBy() === null && !(await start({ pet: false }))) process.exit(1);
   });
   const refreshed = await refreshUpdatedPet(from, say);
+  // The desktop uses the last line in its notification and a successful
+  // dashboard update to bring Perry back, even when the pet needs attention.
+  if (fromApp) return;
   if (!wasRunning) say(dim(`  Perry was not running; ${bold("perry start")} starts it.`));
+  if (!refreshed) {
+    say("Run perry pet refresh to retry without rebuilding the dashboard.");
+    process.exit(1);
+  }
   say("");
-  if (!refreshed) process.exit(1);
 }
 
 const HELP = `
@@ -1894,7 +1902,7 @@ async function main() {
     case "logs": return process.exit(exec(perryScript("service", ["logs", ...rest]), { env: withSettings() }).code);
     case "open": return process.exit((await open()) ? 0 : 1);
     case "remote": return process.exit((await (await import("./remote")).remote(rest)) ? 0 : 1);
-    case "update": return rest[0] === "--finish" ? finishAsked(rest) : update();
+    case "update": return rest[0] === "--finish" ? finishAsked(rest) : update(rest.includes("--from-app"));
     case "notify": return process.exit((await (await import("./notify")).notify(rest, readEnvFile())) ? 0 : 1);
     case "worker": {
       if (rest[0] === "run") return process.exit((await (await import("./worker")).run(rest.slice(1), readEnvFile())) ? 0 : 1);
