@@ -143,6 +143,10 @@ try {
     await queued.finish();
     const cleanRetry = await f.owner("Yes", "full", queued.conversationId);
     assert.equal((await cleanRetry.mcp("create_job", { ...changed, at: new Date(Date.parse(at) + 7 * 86400_000).toISOString() })).state, "declined");
+    assert.equal((await cleanRetry.mcp("create_job", changed)).state, "pending");
+    const [replacement] = await f.pending();
+    assert.notEqual(replacement.id, old);
+    assert.ok(await f.decide(replacement.id, false));
     assert.equal(f.rows("jobs").length, 1);
     await cleanRetry.finish();
     const owner = await f.owner("Remind me about the release.", "supervised");
@@ -205,6 +209,53 @@ try {
     ok("Retries keep one job, recurring instructions stay held and access cannot grow after an exact preview");
   }
   ok("Steering, reuse after a new read, independent work, restarts, changed time, rejection and Stop");
+  if (!baseline) {
+    const alpha = { name: "Reminder", prompt: "Remind me to review Alpha.", at };
+    const beta = { name: alpha.name, prompt: "Remind me to review Beta.", at: new Date(Date.parse(at) + 3600_000).toISOString() };
+    const count = f.rows("jobs").length;
+    const reminders = await f.owner("Check the page and remind me about both reviews.", "full");
+    await read(reminders);
+    for (const request of [alpha, beta]) {
+      assert.equal((await reminders.mcp("create_job", request)).state, "pending");
+      const [card] = await f.pending();
+      assert.ok(await f.decide(card.id, false));
+    }
+    await reminders.finish();
+    await f.restart();
+    const retry = await f.owner("Try the reminders again.", "full", reminders.conversationId);
+    assert.equal((await retry.mcp("create_job", alpha)).state, "declined");
+    assert.equal(f.rows("jobs").length, count);
+    await read(retry);
+    const later = { ...alpha, at: beta.at };
+    assert.equal((await retry.mcp("create_job", later)).state, "pending");
+    const [pending] = await f.pending();
+    assert.equal((await retry.mcp("create_job", alpha)).state, "declined");
+    assert.equal((await retry.mcp("create_job", beta)).state, "declined");
+    assert.deepEqual((await f.pending()).map(card => card.id), [pending.id]);
+    assert.ok(await f.decide(pending.id, true));
+    const scheduled = f.store.get(pending.id).followUp.job;
+    assert.ok(await f.mut("jobs:remove", { id: scheduled }));
+    assert.equal((await retry.mcp("create_job", { ...beta, at })).state, "pending");
+    const [other] = await f.pending();
+    assert.ok(await f.decide(other.id, false));
+    await retry.finish();
+    const clean = await f.owner("Try the later reminder again.", "full", reminders.conversationId);
+    assert.equal((await clean.mcp("create_job", later)).state, "changed");
+    assert.equal(f.rows("jobs").length, count);
+    await clean.finish();
+    ok("Reusing a name preserves earlier declines, removed jobs and an unrelated pending card across restarts");
+
+    const separate = await f.owner("Schedule both reviews at the same time.", "full");
+    const simultaneous = [alpha, { ...beta, at }];
+    const ids = [];
+    for (const request of simultaneous) ids.push((await separate.mcp("create_job", request)).id);
+    assert.ok(ids[0] && ids[1] && ids[0] !== ids[1]);
+    for (const [i, request] of simultaneous.entries()) assert.equal((await separate.mcp("create_job", request)).id, ids[i]);
+    assert.equal(f.rows("jobs").length, count + 2);
+    assert.equal((await f.pending()).length, 0);
+    await separate.finish();
+    ok("Same-name jobs at the same time match their own prompt and chat on retry");
+  }
   if (!baseline) {
     for (const app of ["Gmail", "Gmail account"]) {
       const work = await f.owner("Mark emails 18f2a and 18f2b as read on " + app + ".");

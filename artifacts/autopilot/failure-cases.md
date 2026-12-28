@@ -19,6 +19,7 @@ In the dashboard, open **Board → Weekly updates**. Choose one project folder w
 
 ## Owner instructions
 
+- Reusing a reminder name hides an older decline, expiry or removed job after a restart. Retrying that request on a clean turn schedules it silently or replaces another pending card. Two distinct prompts at the same time share a receipt, create duplicate jobs or block the same request in another chat.
 - A long one-time job name or instruction is silently truncated, then scheduled again on retry because the stored request no longer matches the original.
 - After Stop or a timeout, the same turn keeps opening new cards, another turn silently schedules the old job, or a fresh owner request cannot obtain a new explicit decision.
 - A pinned account on a later page disappears when resuming an approval. An implicit account is accepted even though more accounts exist. A repeated cursor keeps a lookup open indefinitely.

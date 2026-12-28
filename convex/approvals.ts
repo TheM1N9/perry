@@ -477,26 +477,31 @@ export const planSchedule = internalMutation({
     const zone = await timezoneOf(ctx);
     if (!Number.isFinite(at)) return { error: "Choose a valid one-time date and time." };
     const prior = await ctx.db.query("jobs").withIndex("by_origin_once", q =>
-      q.eq("origin", conversationId).eq("runAt", at).eq("name", name)).first();
-    if (prior && prior.prompt === prompt && !prior.pick && !prior.noteId) {
+      q.eq("origin", conversationId).eq("runAt", at).eq("name", name))
+      .filter(q => q.and(q.eq(q.field("prompt"), prompt), q.eq(q.field("pick"), undefined), q.eq(q.field("noteId"), undefined))).first();
+    if (prior) {
       return prior.enabled ? { id: prior._id, nextRun: formatRun(at, zone) } :
         { state: "stopped", error: "That job already ran or was disabled. It was not created again." };
     }
+    // Match the full instruction before considering any other card with this
+    // name. Filter the prompt in SQLite to keep up to 4,000 characters out of the index.
+    const exact = await ctx.db.query("approvals").withIndex("by_schedule_time", q =>
+      q.eq("conversationId", conversationId).eq("followUp.name", name).eq("followUp.at", at))
+      .filter(q => q.eq(q.field("followUp.prompt"), prompt)).order("desc").first();
+    const pending = { state: "pending", message: "One decision is in Needs you. It is not scheduled yet. Continue independent work. Do not ask again, recreate it or wait." };
+    if (exact?.followUp?.kind === "schedule") {
+      if (exact.followUp.job) return { state: "changed", error: "The approved job has since changed or was removed. It was not recreated." };
+      if (exact.status === "declined") return { state: "declined", error: "The owner declined. Do not retry." };
+      if (await isPendingForOwner(ctx, exact)) return pending;
+      if (exact.turnId === turn._id || at <= now) return { state: "expired", error: "That decision is no longer available. Nothing was scheduled." };
+    }
+    // A changed instruction replaces the pending card with this name.
     const latest = await ctx.db.query("approvals").withIndex("by_follow_up", q =>
       q.eq("conversationId", conversationId).eq("followUp.name", name)).order("desc").first();
-    const step = latest?.followUp;
-    const pending = { state: "pending", message: "One decision is in Needs you. It is not scheduled yet. Continue independent work. Do not ask again, recreate it or wait." };
-    const same = step?.kind === "schedule" && step.prompt === prompt && step.at === at;
     const waiting = latest && await isPendingForOwner(ctx, latest);
-    if (same && latest) {
-      if (step.job) return { state: "changed", error: "The approved job has since changed or was removed. It was not recreated." };
-      if (latest.status === "declined") return { state: "declined", error: "The owner declined. Do not retry." };
-      if (waiting) return pending;
-      if (latest.turnId === turn._id || at <= now) return { state: "expired", error: "That decision is no longer available. Nothing was scheduled." };
-    }
     // A fresh turn can request a new decision after expiry. Even a clean
     // "yes" cannot create that job or reuse the old decision.
-    if (turn.outsideAt === undefined && !same && !waiting) {
+    if (turn.outsideAt === undefined && !exact && !waiting) {
       return await ctx.runMutation(internal.jobs.create, { name, prompt, at: args.at, origin: conversationId });
     }
     if (at <= now || /[\r\n]/.test(name) || /[\u0000-\u0008\u000b-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/.test(name + prompt)) {
@@ -504,7 +509,7 @@ export const planSchedule = internalMutation({
     }
     if (latest?.status === "pending") await settleRow(ctx, latest, { approved: false, by: "timeout", followUp: false });
     const access = chat.access ?? "supervised";
-    const why = same ? "The earlier decision expired." : waiting ? "This changes a pending follow-up." : "Perry read outside content.";
+    const why = exact ? "The earlier decision expired." : waiting ? "This changes a pending follow-up." : "Perry read outside content.";
     const id = await ctx.db.insert("approvals", {
       kind: "tool", title: `Schedule “${name}” once?`, status: "pending", runnerId, conversationId, turnId: turn._id,
       createdAt: now, followUp: { kind: "schedule", executor: handle()?.device() ?? "", name, prompt, at, zone, access },

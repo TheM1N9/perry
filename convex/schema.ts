@@ -2301,6 +2301,7 @@ export default defineSchema({
   }).index("by_status", ["status", "createdAt"]).index("by_connected_request", ["conversationId", "connectedAction.requestId"])
     .index("by_mark", ["turnId", "connectedAction.message"])
     .index("by_prepared", ["followUp.kind", "status", "createdAt"])
+    .index("by_schedule_time", ["conversationId", "followUp.name", "followUp.at", "createdAt"])
     .index("by_follow_up", ["conversationId", "followUp.name", "createdAt"]),
 
   /** Bounded evidence for suggestions, separate from the owner's durable grants. */
