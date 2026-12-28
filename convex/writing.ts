@@ -96,8 +96,9 @@ export function answerCategory(text: string) {
 
 // Ignore just the call. A singular phone or call needs a determiner or
 // modifier so "keep answers phone-friendly" still describes replies.
-const takingCall = /\banswer(?:s|ing)? (?:(?:(?:the|an?|my|our|his|her|their|your|short|brief|long|incoming|mobile|cell|work) ){1,2}(?:phones?|calls?)|(?:phone )?calls|phones)\b(?![-‐‑])/gi;
+const takingCall = /\banswer(?:s|ing)? (?:(?:(?:the|an?|my|our|his|her|their|your|short|brief|long|incoming|mobile|cell|work) ){1,2}(?:(?:phone )?calls?|phones?)|(?:phone )?calls|phones)\b(?![-‐‑])/gi;
 const beforeVerb = /\b(?:i|he|she|we|you|they|owner|user|to|can|will|would|should|and|but|then|please|always|generally|usually|often|sometimes|rarely|never|normally|only)$/i;
+const afterCall = /^(?:\s*$|[,):–—]| (?:and|but|or|then|if|when|while|whenever|after|before|at|on|in|for|with|to|from|during|within|by|until|unless|except|once|only|first|last|every|each|[a-z]+ly)\b)/i;
 const nextPredicate = /(?:,? (?:and|but) |, )(?:(?:then|also|usually|generally|often|sometimes) ){0,2}(?=(?:prefers?|wants?|likes?|keep|use|make|give|write|reply|respond|answer|i|the|owner|user|perry|always) )/i;
 
 // Model summaries can combine several adjectives before the noun, e.g.
@@ -133,11 +134,10 @@ export function isAnswerPreference(text: string, tags: string[], preference: boo
   if (line.split(/[;!?\n]|\.(?!\d)/).some(sentence => {
     if (sentence.search(takingCall) < 0) return describesAnswerStyle(sentence);
     const rest = sentence.replace(takingCall, (phrase, at: number) => {
-      // Exclude a verb only. In "prefers short, simple answers the phone
-      // can read", answers is a noun regardless of the adjective before it.
-      // Only two short words of context matter, even on a long imported line.
+      // "Answers" can be a noun even after "and" or "only". Require an
+      // object boundary so "answers the phone can read" stays intact.
       const lead = sentence.slice(Math.max(0, at - 32), at).trimEnd();
-      if (/^answers /i.test(phrase) && /\b(?:prefers?|wants?|likes?) \w+$/i.test(lead)) return phrase;
+      if (/^answers /i.test(phrase) && !afterCall.test(sentence.slice(at + phrase.length))) return phrase;
       return !lead || beforeVerb.test(lead) || /^answering /i.test(phrase) ? "" : phrase;
     });
     if (describesAnswerStyle(rest, sentence)) return true;
