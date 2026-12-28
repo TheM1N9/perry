@@ -311,7 +311,8 @@ export const decision = query({
  */
 async function settleRow(ctx: MutationCtx, row: Doc<"approvals">, answer: { approved: boolean; by: Person; always?: boolean; followUp?: boolean; device?: Id<"petDevices">; name?: string }) {
   if (row.followUp && !["dashboard", "desktop", "phone", "timeout"].includes(answer.by)) return;
-  if (!await activeRequest(ctx, row)) answer = { approved: false, by: "timeout", followUp: false };
+  // Expiring an exact step must not open a second decision as a new task.
+  if ((row.followUp && answer.by === "timeout") || !await activeForOwner(ctx, row)) answer = { approved: false, by: "timeout", followUp: false };
   if (answer.approved && row.connectedAction && (answer.by === "telegram" || answer.by === "whatsapp") && (row.detail?.length ?? 0) > 800) return;
   const now = Date.now();
   const offer = answer.approved && answer.always && answer.by !== "timeout" ? row.alwaysAllow : undefined;
@@ -357,7 +358,7 @@ async function settleRow(ctx: MutationCtx, row: Doc<"approvals">, answer: { appr
     ...(answer.device ? { decidedDevice: answer.device, decidedByName: answer.name } : {}),
     ...(ruleId ? { ruleId } : {}),
   });
-  if (answer.by === "timeout" && answer.followUp !== false && !row.followUp) await ctx.runMutation(internal.taskDecisions.expiredApproval, { id: row._id });
+  if (answer.by === "timeout" && answer.followUp !== false) await ctx.runMutation(internal.taskDecisions.expiredApproval, { id: row._id });
   // A change to Brain, made or not (compaction.ts).
   if (row.kind === "brain" && row.proposalId) {
     await ctx.runMutation(internal.compaction.decided, { id: row.proposalId, approved: answer.approved && answer.by !== "timeout", ...(answer.by === "timeout" ? { expired: true } : {}) });
@@ -399,13 +400,23 @@ export async function accessChanged(ctx: MutationCtx, conversationId: Id<"conver
 const answerable = (row: Doc<"approvals">) =>
   row.status === "pending" && row.createdAt >= Date.now() - ttlOf(row);
 
-async function activeRequest(ctx: QueryCtx, row: Pick<Doc<"approvals">, "turnId" | "runnerId" | "conversationId" | "kind" | "followUp">): Promise<boolean> {
+function sameProducer(turn: Doc<"codexTurns">, row: Pick<Doc<"approvals">, "runnerId" | "conversationId">) {
+  return !turn.stopRequested && !turn.stopped && turn.runnerId === row.runnerId && turn.conversationId === row.conversationId;
+}
+
+async function activeRequest(ctx: QueryCtx, row: Pick<Doc<"approvals">, "turnId" | "runnerId" | "conversationId" | "kind">): Promise<boolean> {
   if (!row.turnId) return !row.conversationId || ["brain", "contact", "message"].includes(row.kind);
   const turn = await ctx.db.get(row.turnId);
-  if (!turn || turn.stopRequested || turn.stopped || turn.runnerId !== row.runnerId || turn.conversationId !== row.conversationId) return false;
+  return turn?.status === "running" && sameProducer(turn, row);
+}
+
+/** Only a prepared owner decision may outlive the active runner request. */
+async function activeForOwner(ctx: QueryCtx, row: Doc<"approvals">): Promise<boolean> {
   const step = row.followUp;
-  if (!step) return turn.status === "running";
-  if (!turn.ownerTasks || !["running", "done"].includes(turn.status) || step.executor !== (handle()?.device() ?? "") || await pausedAt(ctx)) return false;
+  if (!step) return activeRequest(ctx, row);
+  const turn = row.turnId && await ctx.db.get(row.turnId);
+  if (!turn?.ownerTasks || !sameProducer(turn, row) || !["running", "done"].includes(turn.status)
+    || step.executor !== (handle()?.device() ?? "") || await pausedAt(ctx)) return false;
   const runner = await ctx.db.get(row.runnerId);
   const chat = await ctx.db.get(turn.conversationId);
   if (!runner || runner.revoked || !chat || chat.contactId || chat.taskId || chat.jobId) return false;
@@ -415,7 +426,7 @@ async function activeRequest(ctx: QueryCtx, row: Pick<Doc<"approvals">, "turnId"
 
 /** Every owner attention surface uses the same deadline and exact live producer. */
 export async function isPendingForOwner(ctx: QueryCtx, row: Doc<"approvals">): Promise<boolean> {
-  return answerable(row) && await activeRequest(ctx, row);
+  return answerable(row) && await activeForOwner(ctx, row);
 }
 
 /** The runner records an answer given in its terminal, or a timeout. */
@@ -577,7 +588,7 @@ export const approvedMark = internalQuery({
   handler: async (ctx, args) => {
     const row = await ctx.db.get(args.id);
     if (row?.followUp?.kind !== "mark" || row.status !== "approved" || row.createdAt + APPROVAL_TTL_MS <= Date.now()
-      || row.connectedAction?.state !== "ready" || !await activeRequest(ctx, row)) return null;
+      || row.connectedAction?.state !== "ready" || !await activeForOwner(ctx, row)) return null;
     const turn = await ctx.db.get(row.connectedAction.turnId);
     return { ...row.connectedAction, singleAccount: !turn?.readPlan?.explicit };
   },
@@ -606,7 +617,7 @@ export const claimConnected = internalMutation({
       return { state: "unknown" };
     }
     if (action.state !== "ready") return { state: action.state };
-    if (action.turnId !== args.turnId || row.turnId !== args.turnId || !await activeRequest(ctx, row)) return { state: "stopped" };
+    if (action.turnId !== args.turnId || row.turnId !== args.turnId || !await activeForOwner(ctx, row)) return { state: "stopped" };
     if (row.status === "pending" && !answerable(row)) { await settleRow(ctx, row, { approved: false, by: "timeout" }); return { state: "expired" }; }
     if (row.status !== "approved" && row.status !== "auto") return { state: row.status };
     const turn = await ctx.db.get(args.turnId);
