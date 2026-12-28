@@ -493,12 +493,17 @@ export const planSchedule = internalMutation({
       if (exact.followUp.job) return { state: "changed", error: "The approved job has since changed or was removed. It was not recreated." };
       if (exact.status === "declined") return { state: "declined", error: "The owner declined. Do not retry." };
       if (await isPendingForOwner(ctx, exact)) return pending;
-      if (exact.turnId === turn._id || at <= now) return { state: "expired", error: "That decision is no longer available. Nothing was scheduled." };
     }
     // A changed instruction replaces the pending card with this name.
     const latest = await ctx.db.query("approvals").withIndex("by_follow_up", q =>
       q.eq("conversationId", conversationId).eq("followUp.name", name)).order("desc").first();
     const waiting = latest && await isPendingForOwner(ctx, latest);
+    // A late retry in this turn must not displace a newer instruction.
+    if (exact && (exact.turnId === turn._id || at <= now)) {
+      return { state: "expired", error: waiting
+        ? "That decision expired. A different follow-up with this name is still in Needs you. Nothing was scheduled."
+        : "That decision is no longer available. Nothing was scheduled." };
+    }
     // A fresh turn can request a new decision after expiry. Even a clean
     // "yes" cannot create that job or reuse the old decision.
     if (turn.outsideAt === undefined && !exact && !waiting) {
@@ -509,7 +514,7 @@ export const planSchedule = internalMutation({
     }
     if (latest?.status === "pending") await settleRow(ctx, latest, { approved: false, by: "timeout", followUp: false });
     const access = chat.access ?? "supervised";
-    const why = exact ? "The earlier decision expired." : waiting ? "This changes a pending follow-up." : "Perry read outside content.";
+    const why = waiting ? "This replaces a pending follow-up with the same name." : exact ? "The earlier decision expired." : "Perry read outside content.";
     const id = await ctx.db.insert("approvals", {
       kind: "tool", title: `Schedule “${name}” once?`, status: "pending", runnerId, conversationId, turnId: turn._id,
       createdAt: now, followUp: { kind: "schedule", executor: handle()?.device() ?? "", name, prompt, at, zone, access },

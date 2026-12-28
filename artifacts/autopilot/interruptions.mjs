@@ -132,6 +132,10 @@ try {
     assert.equal(await f.decide(old, true), false);
     const updated = (await f.pending())[0];
     assert.notEqual(updated.id, old);
+    const stale = await queued.mcp("create_job", changed);
+    assert.equal(stale.state, "expired");
+    assert.match(stale.error, /different follow-up.*Needs you/);
+    assert.deepEqual((await f.pending()).map(card => card.id), [updated.id]);
     assert.ok(await desktop(updated.id, false));
     assert.equal((await queued.mcp("create_job", { ...changed, at: new Date(Date.parse(at) + 7 * 86400_000).toISOString() })).state, "declined");
     assert.equal(f.rows("jobs").length, 1);
@@ -195,11 +199,16 @@ try {
     } finally { Date.now = clock; }
     assert.equal(f.store.get(renewed.id).status, "expired");
     assert.equal((await restart.mcp("create_job", stoppedJob)).state, "expired");
+    await read(restart);
+    assert.equal((await restart.mcp("create_job", { ...stoppedJob, prompt: "Check the updated release calendar." })).state, "pending");
+    const [alternate] = await f.pending();
     await restart.finish();
     const final = await f.owner("Please try the reminder again.", "supervised", queued.conversationId);
     assert.equal((await final.mcp("create_job", stoppedJob)).state, "pending");
     const [active] = await f.pending();
     assert.notEqual(active.id, renewed.id);
+    assert.match(active.detail, /replaces a pending follow-up with the same name/);
+    assert.equal(await f.decide(alternate.id, true), false);
     assert.equal(await f.decide(renewed.id, true), false);
     assert.ok(await f.decide(active.id, true));
     assert.equal(f.rows("jobs").length, count + 1);
