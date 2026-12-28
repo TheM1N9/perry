@@ -7,7 +7,7 @@ import { ArgumentError } from "../server/validate";
 import { saveAnswer } from "./compaction";
 import { ENGINES, ENGINE_LABELS, type EngineKind } from "./lib/engines";
 import { assertDashboardKey } from "./lib/auth";
-import { dropLine, memoryPage, rewordLine, secretIn } from "./pages";
+import { dropLines, memoryPage, rewordLine, secretIn } from "./pages";
 
 type Writing = Doc<"writing">;
 export const styleNotes = (row: Writing | null) => [...row?.style ?? [], ...row?.mailStyle ?? []];
@@ -86,6 +86,12 @@ function requestOf(text: string) {
     .replace(/^(?:from now on|going forward|in (?:the )?future|by default),? /i, "Always ")
     .replace(/^(.+?),? (?:from now on|going forward|by default)$/i, "Always $1")
     .replace(/ (?:(?:in|for) (?:your )?(?:answers|replies|responses)|when (?:answering|responding|replying))$/i, "");
+}
+
+/** A moved sentence needs a recognizable answer category before it can
+ * inherit a setting. Sharing a verb with the old line is not enough. */
+export function answerCategory(text: string) {
+  return text.length <= 160 ? answerCue(requestOf(text))?.[0] : undefined;
 }
 
 // Model summaries can combine several adjectives before the noun, e.g.
@@ -244,7 +250,7 @@ export const change = mutation({
       if (!line?.answerSlot || line.text !== args.old || !line.pageId || line.supersededBy) throw new ArgumentError("That preference has changed.");
       if (text && (await answers(ctx)).some(other => other._id !== line._id && normalize(other.text) === normalize(text))) throw new ArgumentError("Already on the list.");
       if (text) await rewordLine(ctx, line, text, { by: "owner" });
-      else await dropLine(ctx, line, { by: "owner" });
+      else await dropLines(ctx, [line], { by: "owner" });
       return;
     }
     const items = args.kind === "words" ? await vocabulary(ctx, row) : styleNotes(row);

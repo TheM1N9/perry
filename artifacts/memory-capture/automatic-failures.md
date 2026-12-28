@@ -89,6 +89,34 @@ CI retains `result.json` alongside the Full-access approval replay on each OS.
 - Inserting an unrelated line above two copies within one section shifts
   both positions. The default must keep its occurrence among the copies
   even when the old position now holds the other one.
+- Editing or forgetting an ordinary copy by ID targets the first matching
+  sentence, changes the saved preference, or leaves an orphan after the
+  rows shift. Try both orders, a shared heading, a second ordinary copy,
+  and a chat forgetting only the ordinary line. Compare the IDs, page,
+  Settings and Undo. Check missing, out-of-range, superseded and conflicting
+  positions, an old page revision and a mismatched heading or spelling.
+  A rejected operation must leave both the page and the rows unchanged.
+- The owner moves and rewords a setting across an identical line in a
+  single page save. Its ID or slot disappears, the sibling takes its place,
+  or the next Settings edit changes the sibling. Try before, after and in
+  place. Deletion, unrelated new text, equally plausible alternatives and a
+  better local edit must not pick up a default by accident. Assistant and
+  job rewrites must never turn ordinary prose into an answer preference.
+- "Be brief" and "Be there by noon" share half the words of the shorter
+  line. The latter must stay a calendar note even if it is the only new
+  text before or after an unchanged copy. Nor may a different category
+  of answer or a sentence containing a whole rule inherit the old slot.
+- A correction by ID uses an ordinary duplicate to change a confirmed
+  answer indirectly. Superseding, condensing or removing multiple ordinary
+  lines must leave the saved preference in its original section.
+- A malformed replacement splits one memory into several page blocks,
+  drops the intended row or writes text that no longer matches the page.
+  A stale operation in a batch must not partially apply. Check again
+  after restarting SQLite, with no new reviews or background activity.
+- Indented continuation lines lose their indentation when Markdown is
+  parsed. A valid one-block edit should keep its ID and the parsed words.
+  IDs already superseded are missing from a Forget request and must not
+  stop a current row in the same request from being forgotten.
 - An agent edits About me and removes a confirmed default while identical
   text survives under another heading, or uses a capitalization variant
   above the original to change the default. Unrelated updates should still

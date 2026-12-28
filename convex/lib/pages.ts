@@ -109,7 +109,10 @@ export type Plan<Id> = {
  * the same unchanged neighbours) is that line edited, so it keeps where it
  * came from; the rest are new lines, and lines with no block left are gone.
  */
-export function reconcile<Id>(rows: Array<{ id: Id; text: string; order?: number; section?: string; answerSlot?: string }>, blocks: Block[], hints?: Map<string, Id>): Plan<Id> {
+export function reconcile<Id>(
+  rows: Array<{ id: Id; text: string; order?: number; section?: string; answerSlot?: string }>,
+  blocks: Block[], hints?: Map<string, Id>, answerCategory?: (text: string) => string | undefined,
+): Plan<Id> {
   const ordered = [...rows].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
   const keys = blocks.map(block => sameKey(block.text));
   const free = new Map<string, number[]>();
@@ -171,6 +174,14 @@ export function reconcile<Id>(rows: Array<{ id: Id; text: string; order?: number
     claimed[at] = index;
     used.add(index);
   });
+  // A setting may have moved past its own copy. Keep it out of the
+  // ordinary wording match under other headings, on either side of the copy.
+  const displaced = new Set<number>();
+  for (const key of answerKeys) {
+    for (const index of free.get(key)!) {
+      if (ordered[index].answerSlot && keys.includes(key)) displaced.add(index);
+    }
+  }
   const plan: Plan<Id> = { keep: [], edit: [], add: [], drop: [] };
   // A changed line: an unclaimed line between the nearest unchanged ones before and after it, that shares most of
   // its words (a rewording, not a new line typed beside it). The closest pairs are taken first.
@@ -183,6 +194,7 @@ export function reconcile<Id>(rows: Array<{ id: Id; text: string; order?: number
     for (let next = at + 1; next < blocks.length; next++) if (claimed[next] !== undefined) { high = claimed[next]!; break; }
     for (let index = low + 1; index < high; index++) {
       if (used.has(index)) continue;
+      if (displaced.has(index) && ordered[index].section !== block.section) continue;
       const score = overlap(block.text, ordered[index].text);
       if (score >= 0.5) pairs.push({ at, index, score });
     }
@@ -197,6 +209,34 @@ export function reconcile<Id>(rows: Array<{ id: Id; text: string; order?: number
     if (edited.has(pair.at) || used.has(pair.index)) continue;
     edited.set(pair.at, pair.index);
     used.add(pair.index);
+  }
+  // A setting reworded and moved past an unchanged copy can be outside
+  // its old neighbours. Give local edits priority, then look for a unique
+  // best rewording. A deletion or a tie must not turn the copy into a rule.
+  if (displaced.size && answerCategory && !hints) {
+    const candidates = new Map<number, number | null>();
+    for (const index of displaced) {
+      if (used.has(index)) continue;
+      const row = ordered[index];
+      let best = 0;
+      let target: number | undefined;
+      blocks.forEach((block, at) => {
+        if (claimed[at] !== undefined || edited.has(at)) return;
+        const score = overlap(block.text, row.text);
+        if (score < 0.5 || score < best) return;
+        target = score > best ? at : undefined;
+        best = score;
+      });
+      if (target === undefined) continue;
+      const category = answerCategory(row.text) ?? row.answerSlot;
+      if (answerCategory(blocks[target].text) !== category) continue;
+      candidates.set(target, candidates.has(target) ? null : index);
+    }
+    for (const [at, index] of candidates) {
+      if (index === null) continue;
+      edited.set(at, index);
+      used.add(index);
+    }
   }
   blocks.forEach((block, at) => {
     const index = claimed[at] ?? edited.get(at);
@@ -281,15 +321,17 @@ export function withoutEmptySections(content: string, keep: string[] = []): stri
 const splitLines = (content: string) => content.replace(/\r\n?/g, "\n").split("\n");
 const tidy = (lines: string[]) => `${lines.join("\n").replace(/\n{3,}/g, "\n\n").replace(/^\n+/, "").replace(/\s+$/, "")}\n`;
 
-/** When the caller knows the position, never fall through to a sibling with the same words. */
-function matchingBlock(content: string, text: string, order?: number) {
-  const key = sameKey(text);
-  return blocksOf(content).find((item, at) => (order === undefined || order === at) && sameKey(item.text) === key);
+type PageLine = { text: string; order?: number; section?: string };
+
+/** A row names one block. A stale position must never fall back to a copy. */
+export function blockForLine(blocks: Block[], line: PageLine) {
+  const block = line.order === undefined ? undefined : blocks[line.order];
+  return block?.text === line.text && block.section === line.section ? block : null;
 }
 
-/** The page with one line's words changed where it stands, its list marker kept; null when no line has those words. */
-export function replaceLine(content: string, oldText: string, newText: string, order?: number): string | null {
-  const block = matchingBlock(content, oldText, order);
+/** The page with one line's words changed where it stands, its list marker kept. */
+export function replaceLine(content: string, line: PageLine, newText: string): string | null {
+  const block = blockForLine(blocksOf(content), line);
   if (!block) return null;
   const lines = splitLines(content);
   const marker = /^(\s*(?:[-*+]|\d{1,9}[.)])\s+(?:\[[ xX]\]\s+)?)/.exec(lines[block.start])?.[1];
@@ -305,35 +347,31 @@ export function replaceLine(content: string, oldText: string, newText: string, o
  * stood (a merge, a section condensed), each new one a line of its own with
  * the first one's marker; null when any old line is not on the page.
  */
-export function replaceLines(content: string, oldTexts: string[], newTexts: string[]): string | null {
+export function replaceLines(content: string, rows: PageLine[], newTexts: string[]): string | null {
   const blocks = blocksOf(content);
-  const used = new Set<number>();
-  const found: Block[] = [];
-  for (const text of oldTexts) {
-    const index = blocks.findIndex((block, at) => !used.has(at) && sameKey(block.text) === sameKey(text));
-    if (index < 0) return null;
-    used.add(index);
-    found.push(blocks[index]);
+  const found = new Set<Block>();
+  for (const row of rows) {
+    const block = blockForLine(blocks, row);
+    if (!block || found.has(block)) return null;
+    found.add(block);
   }
+  if (!found.size) return null;
   const lines = splitLines(content);
-  const first = [...found].sort((a, b) => a.start - b.start)[0];
+  const lastFirst = [...found].sort((a, b) => b.start - a.start);
+  const first = lastFirst[lastFirst.length - 1];
   const marker = /^(\s*(?:[-*+]|\d{1,9}[.)])\s+)/.exec(lines[first.start])?.[1]?.replace(/\d{1,9}([.)])/, "1$1") ?? "- ";
   const fresh = newTexts.flatMap((text) => {
     const [head, ...rest] = text.trim().replace(/\r\n?/g, "\n").split("\n");
     return [`${marker}${head}`, ...under(rest, " ".repeat(marker.length))];
   });
   // From the last up, so earlier places stay where they are.
-  for (const block of [...found].sort((a, b) => b.start - a.start)) lines.splice(block.start, block.end - block.start + 1, ...(block === first ? fresh : []));
+  for (const block of lastFirst) lines.splice(block.start, block.end - block.start + 1, ...(block === first ? fresh : []));
   return tidy(lines);
 }
 
-/** The page without one line; null when no line has those words. */
-export function removeLine(content: string, text: string, order?: number): string | null {
-  const block = matchingBlock(content, text, order);
-  if (!block) return null;
-  const lines = splitLines(content);
-  lines.splice(block.start, block.end - block.start + 1);
-  return tidy(lines);
+/** The page without one line, or null if the line has changed. */
+export function removeLine(content: string, line: PageLine): string | null {
+  return replaceLines(content, [line], []);
 }
 
 /** One block's Markdown as the page has it, list marker and all. */

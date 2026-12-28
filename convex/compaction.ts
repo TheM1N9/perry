@@ -4,7 +4,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { assertDashboardKey } from "./lib/auth";
 import { appended, cleanTitle, editSection, MEMORY_PAGE_LIMIT, noteHref, tooLong } from "./lib/notes";
-import { blockMarkdown, blocksOf, itemOf, journalTitle, removeLine, replaceLine, replaceLines, sameKey } from "./lib/pages";
+import { blockForLine, blockMarkdown, blocksOf, itemOf, journalTitle, removeLine, replaceLine, replaceLines, sameKey, type Block } from "./lib/pages";
 import { timezoneOf } from "./jobs";
 import { seenFrom } from "./memories";
 import { deleteLine, isPinned, linesOf, linesProject, removePage, scrubbed, secretIn, setPinned, writePage, insertPage, type Author } from "./pages";
@@ -47,7 +47,7 @@ const sameDay = (page: Doc<"notes">, target: Doc<"notes">) => page.kind === "jou
  */
 async function moveRows(ctx: MutationCtx, lines: Line[], target: Doc<"notes">, sectionOf: (line: Line) => string | undefined, head?: string): Promise<Array<{ id: Id<"memories">; pageId: Id<"notes">; section?: string }>> {
   const moved: Array<{ id: Id<"memories">; pageId: Id<"notes">; section?: string }> = [];
-  const sources = new Map<string, { page: Doc<"notes">; content: string }>();
+  const sources = new Map<string, { page: Doc<"notes">; blocks: Block[]; leaving: Line[] }>();
   let content = head ?? target.content;
   const spare = new Set<string>();
   for (const line of lines) {
@@ -55,12 +55,13 @@ async function moveRows(ctx: MutationCtx, lines: Line[], target: Doc<"notes">, s
     if (!sources.has(line.pageId)) {
       const page = await ctx.db.get(line.pageId);
       if (!page) continue;
-      sources.set(line.pageId, { page, content: page.content });
+      sources.set(line.pageId, { page, blocks: blocksOf(page.content), leaving: [] });
     }
     const source = sources.get(line.pageId)!;
-    const block = blocksOf(source.content).find((item) => sameKey(item.text) === sameKey(line.text));
-    const words = block ? blockMarkdown(source.content, block) : itemOf(line.text);
-    if (block) source.content = removeLine(source.content, line.text) ?? source.content;
+    const block = blockForLine(source.blocks, line);
+    if (!block) throw new Error("A line being moved has changed.");
+    const words = blockMarkdown(source.page.content, block);
+    source.leaving.push(line);
     const section = sectionOf(line);
     const placed = section ? editSection(content, section, words, "append") : null;
     content = placed && "content" in placed ? placed.content : appended(content, words);
@@ -69,7 +70,9 @@ async function moveRows(ctx: MutationCtx, lines: Line[], target: Doc<"notes">, s
     spare.add(line._id);
   }
   await writePage(ctx, (await ctx.db.get(target._id))!, { content }, { by: "owner" }, { spare });
-  for (const { page, content: left } of sources.values()) {
+  for (const { page, leaving } of sources.values()) {
+    const left = replaceLines(page.content, leaving, []);
+    if (left === null) throw new Error("A line being moved has changed.");
     if (page._id !== target._id) await writePage(ctx, (await ctx.db.get(page._id))!, { content: left.trim() ? `${left.replace(/\n{3,}/g, "\n\n").trim()}\n` : "" }, { by: "owner" });
   }
   return moved;
@@ -267,15 +270,15 @@ async function apply(ctx: MutationCtx, proposal: Proposal) {
   let content: string | null;
   const [previous] = lines;
   if (proposal.existingAnswerId) {
-    content = previous ? removeLine(page.content, previous.text, previous.order) : page.content;
+    content = previous ? removeLine(page.content, previous) : page.content;
   } else if (proposal.answerSlot && previous) {
-    content = replaceLine(page.content, previous.text, proposal.after[0], previous.order);
+    content = replaceLine(page.content, previous, proposal.after[0]);
   } else if (proposal.kind === "infer" || proposal.kind === "outside") {
     const text = proposal.after.map(itemOf).join("\n");
     const placed = proposal.section ? editSection(page.content, proposal.section, text, "append") : null;
     content = placed && "content" in placed ? placed.content : appended(page.content, text);
   } else {
-    content = replaceLines(page.content, lines.map((line) => line.text), proposal.after);
+    content = replaceLines(page.content, lines, proposal.after);
   }
   if (content === null || (proposal.answerSlot && tooLong(content, MEMORY_PAGE_LIMIT))) {
     await ctx.db.patch(proposal._id, { status: "stale", decidedAt: now });
@@ -380,8 +383,8 @@ async function unarrange(ctx: MutationCtx, proposal: Proposal): Promise<{ error?
   if (proposal.kind === "split") {
     const source = await ctx.db.get(proposal.pageId);
     if (source && proposal.madePageId) {
-      const link = blocksOf(source.content).find((block) => block.text.includes(noteHref(proposal.madePageId!)));
-      if (link) await writePage(ctx, source, { content: removeLine(source.content, link.text) ?? source.content }, { by: "owner" });
+      const link = (await linesOf(ctx, source._id)).find(line => !line.answerSlot && line.text.includes(noteHref(proposal.madePageId!)));
+      if (link) await writePage(ctx, source, { content: removeLine(source.content, link) ?? source.content }, { by: "owner" });
     }
     if (proposal.madePageId && !(await linesOf(ctx, proposal.madePageId)).length) await removePage(ctx, proposal.madePageId);
   }
@@ -419,25 +422,20 @@ export async function undoProposal(ctx: MutationCtx, id: Id<"brainProposals">): 
   }
   const page = await ctx.db.get(proposal.pageId);
   if (!page) return { undone: false, error: "The page was deleted." };
-  if (proposal.existingAnswerId) await ctx.db.patch(proposal.existingAnswerId, { answerSlot: undefined });
-  let content = page.content;
-  // The lines it added go, as far as they are still on the page in its words.
+  // Resolve all additions against the same revision, before an earlier
+  // deletion can shift a later position onto its sibling.
+  const additions: Line[] = [];
   for (const added of proposal.added ?? []) {
     const line = await ctx.db.get(added);
-    if (line?.pageId === page._id) {
-      if (proposal.answerSlot) {
-        const removed = removeLine(content, line.text, line.order);
-        if (line.order === undefined || removed === null) return { undone: false, error: "That preference has since changed." };
-        content = removed;
-        // A copy written since the save must keep its own row, never the setting.
-        await deleteLine(ctx, line._id);
-        continue;
-      }
-      const blocks = blocksOf(content);
-      const block = blocks.find((item) => sameKey(item.text) === sameKey(line.text));
-      if (block) content = content.replace(/\r\n?/g, "\n").split("\n").filter((_, at) => at < block.start || at > block.end).join("\n");
-    }
+    if (line?.pageId !== page._id || line.supersededBy) continue;
+    if (line.answerSlot && line.answerSlot !== proposal.answerSlot) return { undone: false, error: "That line is now a saved preference." };
+    additions.push(line);
   }
+  const withoutAdditions = additions.length ? replaceLines(page.content, additions, []) : page.content;
+  if (withoutAdditions === null) return { undone: false, error: proposal.answerSlot ? "That preference has since changed." : "That memory has since changed." };
+  let content = withoutAdditions;
+  if (proposal.existingAnswerId) await ctx.db.patch(proposal.existingAnswerId, { answerSlot: undefined });
+  for (const line of additions) await deleteLine(ctx, line._id);
   if (proposal.kind !== "infer" && proposal.kind !== "outside") {
     // The old ones come back where they were, as the same rows: on the page before the save, so it keeps them.
     for (const item of [...proposal.before].reverse()) {
@@ -450,10 +448,6 @@ export async function undoProposal(ctx: MutationCtx, id: Id<"brainProposals">): 
     }
   }
   if (content !== page.content) await writePage(ctx, (await ctx.db.get(page._id))!, { content: `${content.replace(/\n{3,}/g, "\n\n").trim()}\n` }, { by: "owner" });
-  for (const added of proposal.added ?? []) {
-    const line = await ctx.db.get(added);
-    if (line && line.pageId === page._id && !content.includes(line.text)) await ctx.db.delete(added);
-  }
   await ctx.db.patch(id, { status: "undone", undoneAt: Date.now() });
   await ctx.scheduler.runAfter(0, internal.memories.embedMissing, {});
   return { undone: true };

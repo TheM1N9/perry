@@ -153,7 +153,7 @@ try {
   };
   await writeAbout(original.content + '\n## Travel\n- Use metric units.\n## Reports\n- Use metric units.\n');
   const manualContent = runtime.store.get(original._id).content;
-  const metricLines = () => rows('memories').filter(row => row.pageId === original._id && row.text === 'Use metric units.').sort((a, b) => a.order - b.order);
+  const metricLines = () => rows('memories').filter(row => row.pageId === original._id && !row.supersededBy && row.text === 'Use metric units.').sort((a, b) => a.order - b.order);
   const originals = metricLines();
   assert.equal(originals.length, 2);
   const setMetric = () => say('Always use metric units.');
@@ -290,6 +290,131 @@ try {
       assert.deepEqual(metricLines().map(line => line._id), [sibling._id]);
       assert.equal(runtime.store.get(sibling._id).section, 'Travel');
       assert.match(runtime.store.get(original._id).content, /## Travel\n- Use metric units\./);
+    });
+  }
+  // Single-line actions name a row. They must never operate on the first
+  // matching sentence when the caller picked another one.
+  const units = 'Use metric units.';
+  const defaultText = '## Answer preferences\n- Use metric units.\n';
+  const plain = '## Travel\n- Use metric units.\n';
+  const pageContent = () => runtime.store.get(original._id).content;
+  const remove = (line, chat) => mutation('memories:removeMany', { ids: [line._id], chat });
+  const editMemory = (line, text) => mutation('memories:edit', { id: line._id, text });
+  for (const action of ['Edit', 'Forget', 'ChatForget', 'Supersede', 'Condense', 'SameHeading', 'Stale']) {
+    await writeAbout(original.content);
+    await setMetric();
+    const [saved] = (await settings()).answers;
+    const content = defaultText + (action === 'SameHeading' ? '* Use metric units.\n' : plain);
+    await writeAbout(content);
+    const [first, copy] = metricLines().map(row => runtime.store.get(row._id));
+    assert.equal(first._id, saved.id);
+    const travel = 'Travel bags are green.';
+    if (action === 'Stale') {
+      for (const patch of [{ order: undefined }, { order: -1 }, { order: 0 }, { section: 'Other' }, { text: 'USE METRIC UNITS.' }, { supersededBy: first._id }]) {
+        const field = Object.keys(patch)[0];
+        runtime.store.patch(copy._id, patch);
+        if (patch.supersededBy) assert.deepEqual(await remove(copy), { deleted: 0, missing: [copy._id] });
+        for (const attempt of [() => editMemory(copy, travel), ...(patch.supersededBy ? [] : [() => remove(copy)])]) {
+          await assert.rejects(attempt(), { name: 'ArgumentError' });
+          assert.equal(pageContent(), content);
+          assert.deepEqual(runtime.store.get(first._id), first);
+          assert.ok(runtime.store.get(copy._id));
+        }
+        runtime.store.patch(copy._id, { [field]: copy[field] });
+      }
+      await assert.rejects(editMemory(copy, 'First line.\n\nSecond line.'), { name: 'ArgumentError' });
+      const revision = runtime.store.get(original._id).revision;
+      runtime.store.patch(original._id, { linesAt: revision - 1 });
+      await assert.rejects(remove(copy), { name: 'ArgumentError' });
+      runtime.store.patch(original._id, { linesAt: revision });
+      assert.equal(pageContent(), content);
+      assert.ok((await editMemory(copy, 'Packing list\n  Bring the green bag.')).saved);
+      assert.equal(runtime.store.get(copy._id).text, 'Packing list\nBring the green bag.');
+      assert.equal(pageContent(), defaultText + plain.replace(units, 'Packing list\n    Bring the green bag.'));
+    } else if (action === 'Forget' || action === 'ChatForget' || action === 'SameHeading') {
+      assert.equal((await remove(copy, action === 'ChatForget' ? full : undefined)).deleted, 1);
+      assert.equal(runtime.store.get(copy._id), null);
+      assert.equal(pageContent().trim(), (defaultText + (action === 'SameHeading' ? '' : '## Travel')).trim());
+    } else {
+      if (action === 'Edit') {
+        assert.ok((await editMemory(copy, 'Use imperial units.')).saved);
+        assert.equal(runtime.store.get(copy._id).text, 'Use imperial units.');
+      } else if (action === 'Supersede') {
+        assert.ok((await add({ kind: 'profile', supersedes: [copy._id], text: travel })).id);
+      } else {
+        assert.ok((await mutation('compaction:proposeForAgent', { chat: full, kind: 'condense', page: original._id, replaces: [copy._id], with: [travel], why: 'Update packing list.' })).proposed);
+      }
+      assert.equal(pageContent(), defaultText + plain.replace(units, action === 'Edit' ? 'Use imperial units.' : travel));
+    }
+    assert.deepEqual((await settings()).answers, [saved]);
+    check('ordinaryCopyKeepsDefaultOn' + action, () => assert.deepEqual(runtime.store.get(first._id), first));
+  }
+  for (const action of ['Forget', 'Supersede', 'Move']) {
+    await writeAbout(original.content);
+    await setMetric();
+    const fullPage = defaultText + plain + '## Reports\n* Use metric units.\n';
+    await writeAbout(fullPage);
+    const [saved, ...copies] = metricLines();
+    const ids = copies.map(row => row._id);
+    if (action === 'Forget') {
+      runtime.store.patch(ids[1], { order: undefined });
+      await assert.rejects(mutation('memories:removeMany', { ids }), { name: 'ArgumentError' });
+      assert.equal(pageContent(), fullPage);
+      runtime.store.patch(ids[1], { order: copies[1].order });
+      const obsolete = rows('memories').find(row => row.pageId === original._id && row.supersededBy);
+      assert.deepEqual(await mutation('memories:removeMany', { ids: [ids[0], obsolete._id, ids[1]] }), { deleted: 2, missing: [obsolete._id] });
+    } else if (action === 'Supersede') {
+      assert.ok((await add({ text: 'Green travel bags.', kind: 'profile', supersedes: ids })).id);
+      assert.match(pageContent(), /## Travel\n- Green travel bags\./);
+    } else {
+      const target = (await mutation('notes:createForAgent', { chat: full, title: 'Packing notes', content: 'Travel notes.' })).created.id;
+      const moved = await mutation('compaction:proposeForAgent', { chat: full, kind: 'move', page: original._id, replaces: ids, with: [], to: target, why: 'Move the packing notes.' });
+      assert.ok(moved.proposed);
+      for (const id of ids) assert.equal(runtime.store.get(id).pageId, target);
+    }
+    assert.deepEqual((await settings()).answers, [{ id: saved._id, text: units }]);
+    assert.deepEqual(metricLines(), [saved]);
+    check('severalCopiesKeepDefaultOn' + action, () => assert.ok(pageContent().startsWith(defaultText)));
+  }
+  // A full Markdown save has no row IDs. The untouched copy must keep its
+  // own ID when an owner rewords the setting and moves it past that copy.
+  for (const position of ['After', 'Before', 'InPlace', 'Delete', 'Ambiguous', 'Calendar', 'CalendarFirst', 'Longer']) {
+    await writeAbout(original.content);
+    await say('Always give short answers.');
+    const [{ id, text }] = (await settings()).answers;
+    await mutation('writing:change', { key, kind: 'answer', id, old: text, text: 'Be brief' });
+    await writeAbout('## A\n- Be brief\n');
+    const twin = '## B\n- Be brief\n';
+    await writeAbout('## A\n- Be brief\n' + twin);
+    const copy = rows('memories').find(row => row.pageId === original._id && row.section === 'B');
+    const next = {
+      After: twin + '- Be concise\n', Before: '## B\n- Be concise\n- Be brief\n',
+      InPlace: '## A\n- Be concise\n' + twin, Delete: twin + '- Buy train tickets\n',
+      Ambiguous: twin + '- Be concise\n- Be succinct\n',
+      Calendar: twin + '## Calendar\n- Be there by noon\n',
+      CalendarFirst: '## B\n- Be there by noon\n- Be brief\n',
+      Longer: twin + '- Be brief when discussing the itinerary with the group.\n',
+    }[position];
+    if (position === 'After') {
+      const before = pageContent();
+      for (const by of ['assistant', 'job']) {
+        await assert.rejects(mutation('persona:writeUser', { by, text: next }), /Only the owner/);
+        assert.equal(pageContent(), before);
+      }
+    }
+    await writeAbout(next);
+    if (!['After', 'Before', 'InPlace'].includes(position)) assert.deepEqual(await preferences(), []);
+    else {
+      assert.deepEqual((await settings()).answers, [{ id, text: 'Be concise' }]);
+      assert.equal(runtime.store.get(id).section, position === 'InPlace' ? 'A' : 'B');
+      await mutation('writing:change', { key, kind: 'answer', id, old: 'Be concise' });
+      assert.equal(pageContent(), next.replace('- Be concise\n', ''));
+    }
+    check('pageReword' + position, () => {
+      const current = runtime.store.get(copy._id);
+      assert.equal(current.text, 'Be brief');
+      assert.equal(current.section, 'B');
+      assert.equal(current.answerSlot, undefined);
     });
   }
   await writeAbout(original.content);

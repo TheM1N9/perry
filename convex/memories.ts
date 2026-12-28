@@ -1,5 +1,6 @@
 import { isAnswerPreference } from "./writing";
 import { v } from "convex/values";
+import { ArgumentError } from "../server/validate";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalAction, internalMutation, internalQuery, query, type ActionCtx, type MutationCtx, type QueryCtx } from "./_generated/server";
@@ -7,8 +8,8 @@ import { assertDashboardKey } from "./lib/auth";
 import { timezoneOf } from "./jobs";
 import { EMBED_MODEL, embed, readyWithin, unload, warmUp } from "./lib/embed";
 import { dateRange, daysOf, eventIn, fuse, rankRecall, says, tellingWords, type RecallParts } from "./lib/recall";
-import { journalTitle, peopleIn, PREFERENCES_SECTION, removeLine, sectionFor } from "./lib/pages";
-import { dropLine, ensurePeople, findPage, memoryPage, placeFor, putLine, rewordLine, scrubbed, titleOf, writePage, type Author, type Standing } from "./pages";
+import { journalTitle, peopleIn, PREFERENCES_SECTION, replaceLines, sectionFor } from "./lib/pages";
+import { dropLines, ensurePeople, findPage, memoryPage, placeFor, putLine, rewordLine, scrubbed, titleOf, writePage, type Author, type Standing } from "./pages";
 import { standingLike } from "./lib/provenance";
 import { vEngine, vLineBy, vMemoryKind, vMemoryOrigin } from "./schema";
 import { pinnedBudget } from "./lib/budget";
@@ -42,6 +43,19 @@ import { vectorKeyOf } from "./archive";
 
 type Kind = "profile" | "core" | "daily" | "page";
 type Memory = Doc<"memories">;
+
+/** One write per page keeps every selected line at its original position. */
+function groupedByPage(lines: Iterable<Memory>) {
+  const pages = new Map<Id<"notes">, Memory[]>();
+  for (const line of lines) {
+    if (!line.pageId) continue;
+    const group = pages.get(line.pageId);
+    if (group) group.push(line);
+    else pages.set(line.pageId, [line]);
+  }
+  return pages;
+}
+
 /** A line of one of the owner's pages (pages.ts): found by search with the memories, never loaded as one. */
 export const isPageLine = (memory: Pick<Memory, "kind">) => memory.kind === "page";
 
@@ -253,18 +267,20 @@ export const add = internalMutation({
     const section = place.kind === "journey" ? journalTitle(today) : args.section?.trim()
       || (kind === "profile" ? PREFERENCES_SECTION : place.kind === "remember" ? sectionFor(text, tags, about) : undefined);
     const author: Author = { by: args.by ?? (args.origin === "job" ? "job" : "assistant"), ...(args.from ? { from: args.from } : {}), ...(origin === "tool" ? { outside: true } : {}) };
-    // What it replaces leaves its page; one on this page is changed where it stands. Each stays, superseded.
-    const inPlace = replaced.find((memory) => memory.pageId === page._id);
+    // Change each page once, while every selected row still names its
+    // original position. The superseded rows stay outside reconciliation.
+    const byPage = groupedByPage(replaced);
     for (const old of replaced) await ctx.db.patch(old._id, { supersededBy: old._id });
-    for (const old of replaced) {
-      if (!old.pageId || old === inPlace) continue;
-      const from = await ctx.db.get(old.pageId);
-      const content = from ? removeLine(from.content, old.text) : null;
-      if (from && content !== null) await writePage(ctx, from, { content }, author);
+    for (const [id, group] of byPage) {
+      if (id === page._id) continue;
+      const from = await ctx.db.get(id);
+      const content = from && replaceLines(from.content, group, []);
+      if (!from || content === null) throw new ArgumentError("That memory has changed.");
+      await writePage(ctx, from, { content }, author);
     }
     // The lines it was promoted from, as far as they are still memories.
     const basedOn = (args.basedOn ?? []).flatMap((raw) => { const found = ctx.db.normalizeId("memories", raw); return found ? [found] : []; });
-    const id = await putLine(ctx, (await ctx.db.get(page._id))!, { text, ...(section ? { section } : {}), ...(inPlace ? { replacing: inPlace.text } : {}) }, author, {
+    const id = await putLine(ctx, page, { text, section, replacing: byPage.get(page._id) }, author, {
       kind, tags, source: args.source,
       ...(origin ? { origin } : {}),
       ...(daily ? { day: daily } : {}),
@@ -1016,6 +1032,7 @@ export const removeMany = internalMutation({
   handler: async (ctx, args) => {
     let deleted = 0;
     const missing: string[] = [];
+    const onPages = new Map<Id<"memories">, Memory>();
     const seen = args.chat ? await seenFrom(ctx, args.chat) : () => true;
 
     for (const raw of args.ids) {
@@ -1026,16 +1043,18 @@ export const removeMany = internalMutation({
       }
       const doc = await ctx.db.get(id);
       // A line of one of the owner's other pages goes by changing its page, not from here.
-      if (!doc || !seen(doc) || isPageLine(doc) || (args.chat && doc.answerSlot)) {
+      if (!doc || doc.supersededBy || onPages.has(id) || !seen(doc) || isPageLine(doc) || (args.chat && doc.answerSlot)) {
         missing.push(raw);
         continue;
       }
       // A memory in a page leaves its page.
-      if (doc.pageId) await dropLine(ctx, doc, { by: args.chat ? "assistant" : "owner", ...(args.chat ? { from: args.chat } : {}) });
+      if (doc.pageId) onPages.set(id, doc);
       else await ctx.db.delete(id);
       deleted += 1;
     }
 
+    const author: Author = args.chat ? { by: "assistant", from: args.chat } : { by: "owner" };
+    for (const lines of groupedByPage(onPages.values()).values()) await dropLines(ctx, lines, author);
     return { deleted, missing };
   },
 });
