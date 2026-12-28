@@ -1,5 +1,6 @@
 import { paginationOptsValidator } from "convex/server";
 import { CronExpressionParser } from "cron-parser";
+import { ACCESSES, type Access } from "./lib/commands";
 import { createThread } from "./lib/agent";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
@@ -203,7 +204,7 @@ export function ownerNow(timezone: string, at = Date.now()): string {
   return `${date.toLocaleString("en-GB", { timeZone: timezone, dateStyle: "full", timeStyle: "short" })} in ${timezone} (${offset || "UTC"})`;
 }
 
-const formatRun = (at: number, timezone: string) =>
+export const formatRun = (at: number, timezone: string) =>
   `${new Date(at).toLocaleString("en-GB", { timeZone: timezone, dateStyle: "medium", timeStyle: "short" })} (${timezone})`;
 
 /**
@@ -320,6 +321,7 @@ export const tick = internalMutation({
   handler: async (ctx) => {
     const jobs = await oneOfEach(ctx, await ctx.db.query("jobs").collect());
     const timezone = await timezoneOf(ctx);
+    if (await ctx.db.query("autopilots").first()) await ctx.runMutation(internal.autopilot.tick, {});
     for (const builtin of BUILTINS) {
       const existing = jobs.find((job) => job.builtin === builtin.builtin);
       if (!existing) await insertJob(ctx, builtin);
@@ -365,6 +367,13 @@ export const tick = internalMutation({
   },
 });
 
+/** A chat may get more access between the preview, the decision and the
+ * scheduled time. Only a reduction may change this particular job. */
+export function cappedAccess(current: Access | undefined, ceiling: Access) {
+  const mode = current ?? "supervised";
+  return ACCESSES.indexOf(mode) <= ACCESSES.indexOf(ceiling) ? mode : ceiling;
+}
+
 /** The job's chat, created on its first run and again if the owner deleted it. */
 export const chatFor = internalMutation({
   args: { id: v.id("jobs"), threadId: v.string() },
@@ -374,6 +383,7 @@ export const chatFor = internalMutation({
     if (!job) return null;
     const origin = job.origin ? await ctx.db.get(job.origin) : null;
     const existing = job.conversationId ? await ctx.db.get(job.conversationId) : null;
+    const access = job.approvalAccess ? cappedAccess(origin?.access, job.approvalAccess) : origin ? origin.access ?? "supervised" : undefined;
     if (existing) {
       // A slow account read must not let the next heartbeat queue another investigation.
       if (job.builtin === "heartbeat" && (existing.pendingTurns ?? 0) > 0) return null;
@@ -383,7 +393,8 @@ export const chatFor = internalMutation({
         // The chat keeps what was said for the owner to read; a reply they write after the run resumes this run's session.
         ...FORGET_SESSION, recallDigest: undefined, projectDigest: undefined, contextFill: undefined,
         // Older job chats had no access; keep any setting the owner has since chosen.
-        ...(existing.access === undefined && origin ? { access: origin.access ?? "supervised" } : {}),
+        ...(job.approvalAccess ? { access: cappedAccess(existing.access ?? access, access ?? "supervised") }
+          : existing.access === undefined && origin ? { access } : {}),
       });
       return { externalId: existing.externalId, title: existing.title ?? job.name };
     }
@@ -394,7 +405,7 @@ export const chatFor = internalMutation({
       threadId: args.threadId,
       title,
       jobId: job._id,
-      access: origin ? origin.access ?? "supervised" : undefined,
+      access,
       pendingTurns: 1,
       lastMessageAt: Date.now(),
       // Set up in a project's chat, it works in the project: its instructions, its chats and its memory.

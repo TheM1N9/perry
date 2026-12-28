@@ -164,7 +164,7 @@ export const ApprovalRow = memo(function ApprovalRow({ approval, offline, discon
   const sending = useSteady(answering !== null);
   const brain = Boolean(approval.proposal);
   const what = approvalWhat(approval);
-  const open = () => approval.chat && !brain
+  const open = () => approval.chat && !brain && !approval.reviewRequired
     ? router.push(chatHref(approval.chat.id, { approval: approval.id }))
     : router.push({ pathname: "/ask/[id]", params: { id: `approval:${approval.id}` } });
 
@@ -208,7 +208,8 @@ export const ApprovalRow = memo(function ApprovalRow({ approval, offline, discon
         <View className="gap-2.5 pl-[46px] pr-4">
           <View className="flex-row gap-2">
             <View className="flex-1"><Action fullWidth label="Decline" disabled={answering !== null || offline} onPress={() => void answer("decline")} /></View>
-            <View className="flex-1"><Action fullWidth label={label} tone="primary" disabled={answering !== null || offline} onPress={() => void answer("approve")} /></View>
+            <View className="flex-1"><Action fullWidth label={approval.reviewRequired ? "Review" : label} tone="primary" disabled={answering !== null || offline}
+              onPress={approval.reviewRequired ? open : () => void answer("approve")} /></View>
           </View>
           {sending ? <Text accessibilityLiveRegion="polite" className="text-xs text-foreground-muted">Sending your answer…</Text> : null}
           {warning ? <Text accessibilityRole="alert" className="text-sm text-danger-foreground">{warning}</Text> : null}

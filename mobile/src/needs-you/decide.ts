@@ -63,6 +63,7 @@ export async function answerFromNotification(client: BackendClient, key: string,
     const approval = await client.query(api.approvals.active, { key, id });
     if (!approval) return await settled(client, key, id);
     // A connected app's write too long for a notification is read before it is approved, as on Telegram.
+    if (approved && approval.reviewRequired) return { tone: "warning", text: "Open Perry to review the full request before approving it." };
     if (approved && approval.kind === "tool" && (approval.detail?.length ?? 0) > 800) return { tone: "warning", text: "This one is long. Read it below, then approve it." };
     return await decide(client, key, approval, approved ? "approve" : "decline");
   } catch (error) {

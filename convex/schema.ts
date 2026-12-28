@@ -233,6 +233,12 @@ export const vEngineAuth = v.object({
 export const vWorkerOutcome = v.union(v.literal("done"), v.literal("failed"), v.literal("lost"), v.literal("stopped"));
 const vWorkerState = v.union(v.literal("running"), v.literal("done"), v.literal("failed"), v.literal("lost"), v.literal("stopped"));
 
+export const vWeeklyPolicy = v.object({
+  purpose: v.string(), folder: v.string(), calendarAccount: v.string(), mailAccount: v.string(), recipient: v.string(),
+  weekday: v.number(), clock: v.string(), endsAt: v.number(), maxRuns: v.number(),
+  maxTokens: v.number(), maxSpend: v.number(), currency: v.union(v.literal("USD"), v.literal("EUR"), v.literal("INR")),
+});
+
 /**
  * Assistant is single-owner, so there is no users table. The owner is identified by
  * channel plus external id, checked against an env allowlist on every inbound
@@ -1956,6 +1962,28 @@ export default defineSchema({
   // The owner's decision outlives a notice, without keeping the chat text.
   routineOffers: defineTable({ digest: v.string() }).index("by_digest", ["digest"]),
 
+  /** One fixed weekly workflow. Its unique executor owns both the sources and
+   * the outbox. No general-purpose instructions, tool names or bearer grants. */
+  autopilots: defineTable({
+    ...vWeeklyPolicy.fields,
+    owner: v.literal("owner"), executor: v.string(), zone: v.string(), folderKey: v.string(),
+    version: v.number(), started: v.number(), nextAt: v.optional(v.number()), lastDue: v.optional(v.number()),
+    current: v.optional(v.id("autopilotRuns")),
+    status: v.union(v.literal("active"), v.literal("paused"), v.literal("revoked"), v.literal("ended")),
+  }).index("by_executor_due", ["executor", "status", "nextAt"]).index("by_executor_end", ["executor", "status", "endsAt"]),
+
+  autopilotRuns: defineTable({
+    planId: v.id("autopilots"), executor: v.string(), version: v.number(), due: v.number(), month: v.string(), revision: v.number(),
+    state: v.union(v.literal("preparing"), v.literal("reading"), v.literal("review"), v.literal("approved"), v.literal("dispatching"),
+      v.literal("sent"), v.literal("uncertain"), v.literal("failed"), v.literal("declined"), v.literal("cancelled"), v.literal("skipped")),
+    deadline: v.optional(v.number()), subject: v.string(), recipient: v.string(), mailAccount: v.string(), body: v.optional(v.string()),
+    history: v.array(v.object({ at: v.number(), event: v.string() })),
+    usage: v.object({ runs: v.number(), tokens: v.number(), minor: v.number(), heldTokens: v.number(), heldMinor: v.number(), currency: v.string() }),
+    steps: v.array(v.object({ step: v.string(), tokens: v.number(), minor: v.number(),
+      state: v.union(v.literal("held"), v.literal("finished"), v.literal("failed")) })),
+  }).index("by_plan", ["planId", "due"]).index("by_month", ["planId", "month"])
+    .index("by_executor_deadline", ["executor", "deadline"]).index("by_executor_state", ["executor", "state"]),
+
   /** Scheduled prompts, run as Codex turns. See jobs.ts. */
   jobs: defineTable({
     /** Learned schedules always run in read-only preparation mode. */
@@ -1998,6 +2026,8 @@ export default defineSchema({
     recovery: v.optional(v.object({ at: v.number(), tries: v.number() })),
     /** The chat it was set up in, where its results go (channels.ts). Unset: the owner's messaging channel. */
     origin: v.optional(v.id("conversations")),
+    /** Ceiling the owner saw when approving a one-time instruction after an outside read. */
+    approvalAccess: v.optional(vAccess),
     /**
      * Runs it missed while Perry was paused (pause.ts): when the first was due,
      * how many, whether one was stopped by the pause, and the last event that
@@ -2031,7 +2061,7 @@ export default defineSchema({
     seenAt: v.optional(v.number()),
     conversationId: v.optional(v.id("conversations")),
     createdAt: v.number(),
-  }),
+  }).index("by_origin_once", ["origin", "runAt", "name"]),
 
   /** Local explicit auth failures that the provider account status has not caught up with. */
   connectorHealth: defineTable({
@@ -2216,9 +2246,15 @@ export default defineSchema({
     contactId: v.optional(v.id("contacts")),
     /** For "brain": the change to Brain it asks about (compaction.ts). */
     proposalId: v.optional(v.id("brainProposals")),
+    /** An exact step can outlive an ordinary successful reply. Only an explicit decision may resume it. */
+    followUp: v.optional(v.union(
+      v.object({ kind: v.literal("schedule"), executor: v.string(), name: v.string(), prompt: v.string(), at: v.number(), zone: v.string(), access: vAccess, job: v.optional(v.id("jobs")) }),
+      v.object({ kind: v.literal("mark"), executor: v.string() }),
+    )),
     /** One immutable connected-account operation; retries never dispatch a second time. */
     connectedAction: v.optional(v.object({
       requestId: v.string(), scope: v.string(), turnId: v.id("codexTurns"),
+      message: v.optional(v.string()),
       requiresConfirmation: v.optional(v.boolean()),
       state: v.union(v.literal("ready"), v.literal("executing"), v.literal("done"), v.literal("unknown")),
       startedAt: v.optional(v.number()), result: v.optional(v.string()),
@@ -2262,7 +2298,11 @@ export default defineSchema({
     /** Which paired phone or desktop app answered, and its name then, for "Answered on Mani's iPhone" (lib/idempotency.ts). */
     decidedDevice: v.optional(v.id("petDevices")),
     decidedByName: v.optional(v.string()),
-  }).index("by_status", ["status", "createdAt"]).index("by_connected_request", ["conversationId", "connectedAction.requestId"]),
+  }).index("by_status", ["status", "createdAt"]).index("by_connected_request", ["conversationId", "connectedAction.requestId"])
+    .index("by_mark", ["turnId", "connectedAction.message"])
+    .index("by_prepared", ["followUp.kind", "status", "createdAt"])
+    .index("by_schedule_time", ["conversationId", "followUp.name", "followUp.at", "createdAt"])
+    .index("by_follow_up", ["conversationId", "followUp.name", "createdAt"]),
 
   /** Bounded evidence for suggestions, separate from the owner's durable grants. */
   approvalCounts: defineTable({
@@ -2368,6 +2408,11 @@ export default defineSchema({
      * outside read, only these may still be steered or resumed (issue #351). Unset for a turn that is not the owner's message.
      */
     ownerTasks: v.optional(v.array(v.id("tasks"))),
+    /** Parsed only from the original, clean owner message at claim time, before any tool results. */
+    readPlan: v.optional(v.object({
+      messages: v.array(v.string()), account: v.optional(v.string()), explicit: v.boolean(),
+      rule: v.optional(v.id("approvalRules")), until: v.number(), executor: v.string(),
+    })),
     /** The memories the reply said it relied on (its last line, taken off; memories.MEMORY_LINE). */
     memoryIds: v.optional(v.array(v.id("memories"))),
     /** Attachment key for media the turn produced, such as generated images. */

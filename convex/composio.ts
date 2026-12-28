@@ -2,9 +2,9 @@
 
 import type { AuthConfigRetrieveResponse, Composio } from "@composio/core";
 import { v } from "convex/values";
-import { connectorScope } from "./lib/approvalLearning";
+import { connectorScope, markTarget } from "./lib/approvalLearning";
 import { internal } from "./_generated/api";
-import { internalAction } from "./_generated/server";
+import { internalAction, type ActionCtx } from "./_generated/server";
 import { vSource } from "./schema";
 import type { ToolCtx } from "./lib/agent";
 import { z } from "zod";
@@ -49,9 +49,12 @@ const USER_ID = "owner";
  * over 10 MB of the server's heap, and an install with no Composio key never needs it.
  */
 const sdk = () => import("@composio/core");
-let InternetClient: (new (apiKey: string) => Composio) | undefined;
+type AccountClient = Composio & {
+  dispatch(slug: string, account: string, args: Record<string, unknown>): Promise<{ successful: boolean; error?: unknown; data: unknown }>;
+};
+let InternetClient: (new (apiKey: string) => AccountClient) | undefined;
 
-async function client(apiKey: string | null): Promise<Composio> {
+async function client(apiKey: string | null): Promise<AccountClient> {
   if (!apiKey) {
     throw new Error(
       "COMPOSIO_API_KEY is not set, so no accounts are connected. Get a key " +
@@ -65,6 +68,14 @@ async function client(apiKey: string | null): Promise<Composio> {
       this.client.maxRetries = 0;
       this.client.timeout = DEADLINE_MS;
       this.client.logLevel = "off";
+    }
+
+    // Metadata and account checks for a fixed operation happen *before* its
+    // final transactional claim. Do not fetch metadata or retry after it.
+    async dispatch(slug: string, account: string, args: Record<string, unknown>) {
+      return this.client.tools.execute(slug, {
+        user_id: USER_ID, connected_account_id: account, arguments: args, version: "latest",
+      }, { maxRetries: 0 });
     }
   };
   return new Client(apiKey);
@@ -666,6 +677,24 @@ export const search = internalAction({
   },
 });
 
+/** Discover the same live account at proposal and dispatch. A pinned ID may
+ * be on a later page. An implicit choice needs proof there is just one. */
+async function operationAccount(composio: AccountClient, toolkit: string, id?: string) {
+  let cursor: string | undefined;
+  for (let page = 0; page < 5; page++) {
+    const { items, nextCursor } = await composio.connectedAccounts.list({
+      userIds: [USER_ID], toolkitSlugs: [toolkit], limit: 100, ...(cursor ? { cursor } : {}),
+    });
+    const account = id ? items.find(item => item.id === id) : items[0];
+    if (account || !id || !nextCursor) {
+      const complete = page === 0 && !nextCursor;
+      return { account, single: complete && items.length === 1, empty: complete && !items.length };
+    }
+    cursor = nextCursor;
+  }
+  return { account: undefined, single: false, empty: false };
+}
+
 /** Bounded preparation calls fail closed unless provider metadata identifies the exact operation as read-only. */
 export const execute = internalAction({
   args: { slug: v.string(), calendarRefresh: v.optional(v.boolean()), args: v.optional(v.any()), accountId: v.optional(v.string()), readOnly: v.optional(v.boolean()), firstOutside: v.optional(v.boolean()), conversationId: v.optional(v.id("conversations")), turnId: v.optional(v.id("codexTurns")), requestId: v.optional(v.string()) },
@@ -674,6 +703,9 @@ export const execute = internalAction({
     input,
   ): Promise<{ ok: boolean; data?: unknown; error?: string; diagnostic?: ConnectedDiagnostic; approvalId?: Id<"approvals">; requestId?: string; state?: string }> => {
     let selected: { accountId: string; toolkit: string } | undefined;
+    let singleAccount = false;
+    let canMark = false;
+    let bounded = false;
     let claimed: Id<"approvals"> | undefined;
     let requestId: string | undefined;
     let stage = "credentials";
@@ -699,7 +731,9 @@ export const execute = internalAction({
       stage = "tool_metadata";
       // Resolve metadata from the SDK, never infer the toolkit from a slug prefix.
       const tool = await composio.tools.getRawComposioToolBySlug(input.slug).catch(() => null);
-      const verifiedRead = Boolean(tool && tool.slug === input.slug && tool.tags?.includes("readOnlyHint")
+      const markOperation = input.slug === "GMAIL_MARK_AS_READ" || input.slug === "GMAIL_ADD_LABEL_TO_EMAIL";
+      const mailWrite = /^(?:GMAIL|OUTLOOK)_(?:SEND|REPLY|FORWARD)(?:_|$)/i.test(input.slug);
+      const verifiedRead = Boolean(!markOperation && !mailWrite && tool && tool.slug === input.slug && tool.tags?.includes("readOnlyHint")
         && !tool.tags.some(tag => ["createHint", "updateHint", "destructiveHint"].includes(tag)));
       if (input.readOnly && !verifiedRead) {
         return { ok: false, error: "This operation is not verified as read-only. Prepare a proposal for the owner instead; missing, conflicting or unavailable tool metadata cannot authorize execution." };
@@ -708,22 +742,15 @@ export const execute = internalAction({
       // but without an exact account we do not infer or persist account health.
       const toolkit = tool?.toolkit?.slug;
       if (!toolkit) return { ok: false, error: "No verified toolkit metadata for this operation. Use find_action to select a standalone app tool." };
-      stage = "session";
-      const s = await session(apiKey);
       if (toolkit) {
         stage = "account_selection";
-        const accounts = [];
-        let cursor: string | undefined;
-        do {
-          const page = await composio.connectedAccounts.list({ userIds: [USER_ID], toolkitSlugs: [toolkit], limit: 100, ...(cursor ? { cursor } : {}) });
-          accounts.push(...page.items);
-          cursor = page.nextCursor ?? undefined;
-        } while (cursor && accounts.length < 500);
-        const accountless = tool?.isNoAuth === true && !accounts.length && !cursor && !input.accountId;
-        if (!accountless && !input.accountId && (accounts.length !== 1 || cursor)) return { ok: false, error: "Select an explicit connected account id with list_connectors. Perry will not guess between accounts." };
-        const account = accounts.find(item => input.accountId ? item.id === input.accountId : true);
+        const { account, single, empty } = await operationAccount(composio, toolkit, input.accountId);
+        const accountless = tool.isNoAuth === true && empty && !input.accountId;
+        if (!accountless && !input.accountId && !single) return { ok: false, error: "Select an explicit connected account id with list_connectors. Perry will not guess between accounts." };
         if (!account && !accountless) return { ok: false, error: "That connected account does not belong to this owner and toolkit." };
         if (account) selected = { accountId: account.id, toolkit };
+        singleAccount = single;
+        canMark = !!account && account.status === "ACTIVE" && !account.isDisabled && !account.authConfig.isDisabled && account.toolkit.slug === "gmail";
         if (account && ["EXPIRED", "REVOKED"].includes(account.status)) {
           await ctx.runMutation(internal.connectorHealth.observe, { ...selected!, startedAt, expired: true }).catch(() => null);
           return { ok: false, error: reconnectMessage };
@@ -734,12 +761,20 @@ export const execute = internalAction({
         const scope = JSON.stringify({ accountId: selected.accountId, toolkit: selected.toolkit, slug: input.slug, args: input.args ?? {} }, (_key, value) => value && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value);
         if (scope.length > 12_000) return { ok: false, error: "This operation is too large to review. Prepare a smaller operation." };
         requestId = input.requestId ?? `${input.turnId}:${createHash("sha256").update(scope).digest("hex")}`;
-        const learnable = input.firstOutside && !tool.tags?.includes("destructiveHint")
+        const target = canMark && selected.toolkit === "gmail" && isMarkUpdate(tool.tags)
+          ? markTarget(input.slug, input.args ?? {}) : undefined;
+        const learnable = (markOperation ? !!target : input.firstOutside) && !tool.tags?.includes("destructiveHint")
           ? connectorScope(selected.toolkit, selected.accountId, input.slug, input.args ?? {}) : undefined;
-        const reserved = await ctx.runMutation(internal.approvals.connected, { conversationId: input.conversationId, turnId: input.turnId, requestId, scope, slug: input.slug, learnable });
+        const reserved = await ctx.runMutation(internal.approvals.connected, {
+          conversationId: input.conversationId, turnId: input.turnId, requestId, scope, slug: input.slug, learnable,
+          target, firstOutside: input.firstOutside, singleAccount,
+        });
         if (!reserved.id) return { ok: false, state: "scope_changed", requestId, error: reserved.error };
         const id = reserved.id;
-        const claim = await ctx.runMutation(internal.approvals.claimConnected, { id, turnId: input.turnId, learnable });
+        bounded = !!reserved.bounded;
+        const claim = await ctx.runMutation(internal.approvals.claimConnected, { id, turnId: input.turnId, learnable: bounded || input.firstOutside ? learnable : undefined });
+        if (claim.state === "pending" && reserved.prepared) return { ok: false, state: "pending", requestId,
+          error: "Needs you has the exact step. Perry will run it once if approved. Continue independent work without waiting or asking again." };
         if (claim.state === "done") return claim.result ? { ...JSON.parse(decryptCredential("secrets", claim.result)), requestId } : { ok: true, state: "done", requestId, error: "This operation already completed. Its response is no longer retained; inspect the destination account for the outcome. It was not repeated." };
         if (claim.state !== "claimed") return { ok: false, state: claim.state, requestId, ...(claim.state === "pending" ? { approvalId: id } : {}), error: claim.state === "pending" ? "Waiting for the owner to review this exact operation." : ["executing", "unknown"].includes(claim.state) ? "This operation entered execution and will not be repeated. Check the destination account before preparing a new operation; its outcome may be unknown." : "The operation was declined, expired or stopped. Tell the owner where things stand." };
         claimed = id;
@@ -753,14 +788,16 @@ export const execute = internalAction({
       // without multi-account selection. Native execution pins the account
       // without requiring that project feature. Router helpers stay on s.execute.
       stage = "execution";
-      const result = selected
+      const result = bounded && selected
+        ? await composio.dispatch(input.slug, selected.accountId, input.args).then(reply => ({ data: reply.data, error: reply.successful ? null : (reply.error ?? "execution_failed") }))
+        : selected
         ? await composio.tools.execute(input.slug, {
           userId: USER_ID,
           connectedAccountId: selected.accountId,
           arguments: (input.args ?? {}) as Record<string, unknown>,
           dangerouslySkipVersionCheck: true,
         }).then((reply) => ({ data: reply.data, error: reply.successful ? null : (reply.error ?? "execution_failed") }))
-        : await s.execute(input.slug, (input.args ?? {}) as Record<string, unknown>);
+        : await (await session(apiKey)).execute(input.slug, (input.args ?? {}) as Record<string, unknown>);
       if (result.error) {
         const failure = await failed(result.error);
         if (claimed) await ctx.runMutation(internal.approvals.finishConnected, { id: claimed });
@@ -785,6 +822,62 @@ export const execute = internalAction({
       }
       const failure = await failed(error);
       return claimed ? { ...failure, state: "unknown", requestId, error: `${failure.error} The operation entered execution and will not be repeated. Check the destination account before preparing another operation.` } : failure;
+    }
+  },
+});
+
+function isMarkUpdate(tags?: readonly string[]) {
+  return tags?.includes("updateHint") && !tags.some(tag => ["readOnlyHint", "createHint", "destructiveHint"].includes(tag));
+}
+
+/** Only these fixed operations use the direct dispatch path. No tool or
+ * account is selected from a provider response, file, draft or model call. */
+async function verifyFixed(composio: AccountClient, slug: string, accountId: string, onlyAccount = false) {
+  const read = slug === "GOOGLECALENDAR_EVENTS_LIST";
+  const toolkit = read ? "googlecalendar" : "gmail";
+  const tool = await composio.tools.getRawComposioToolBySlug(slug);
+  if (tool?.slug !== slug || tool.toolkit?.slug !== toolkit || !tool.tags?.length || tool.tags.includes("destructiveHint")) return false;
+  if (read) {
+    if (!tool.tags.includes("readOnlyHint") || tool.tags.some(tag => ["createHint", "updateHint"].includes(tag))) return false;
+  } else if (slug === "GMAIL_SEND_EMAIL") {
+    if (tool.tags.includes("readOnlyHint") || !tool.tags.some(tag => ["createHint", "updateHint"].includes(tag))) return false;
+  } else if (!isMarkUpdate(tool.tags)) return false;
+  const { account, single } = await operationAccount(composio, toolkit, accountId);
+  return (!onlyAccount || single) && account?.toolkit.slug === toolkit && account.status === "ACTIVE"
+    && !account.isDisabled && !account.authConfig.isDisabled;
+}
+
+export async function weeklyConnection(ctx: ActionCtx, plan: { calendarAccount: string; mailAccount: string }, send: boolean) {
+  const connection = await client(await ctx.runQuery(internal.secrets.get, { name: "COMPOSIO_API_KEY" }));
+  // The outgoing draft contains calendar titles. Revoking the source before
+  // dispatch also withdraws permission to release them. Never reread events.
+  if (!await verifyFixed(connection, "GOOGLECALENDAR_EVENTS_LIST", plan.calendarAccount) ||
+    (send && !await verifyFixed(connection, "GMAIL_SEND_EMAIL", plan.mailAccount))) throw new Error("Account or operation is unavailable.");
+  return connection;
+}
+
+export const resumeMark = internalAction({
+  args: { id: v.id("approvals") },
+  handler: async (ctx, { id }): Promise<void> => {
+    const row = await ctx.runQuery(internal.approvals.approvedMark, { id });
+    if (!row) return;
+    let claimed = false;
+    try {
+      const { accountId, slug, toolkit, args } = JSON.parse(row.scope);
+      const learnable = connectorScope(toolkit, accountId, slug, args);
+      if (toolkit !== "gmail" || !row.message || row.message !== markTarget(slug, args) || !learnable) return;
+      const composio = await client(await ctx.runQuery(internal.secrets.get, { name: "COMPOSIO_API_KEY" }));
+      if (!await verifyFixed(composio, slug, accountId, row.singleAccount)) return;
+      const claim = await ctx.runMutation(internal.approvals.claimConnected, { id, turnId: row.turnId, learnable });
+      if (claim.state !== "claimed") return;
+      claimed = true;
+      const response = await composio.dispatch(slug, accountId, args);
+      const result = response.successful ? encryptCredential("secrets", JSON.stringify({ ok: true, state: "done" })) : undefined;
+      await ctx.runMutation(internal.approvals.finishConnected, { id, result });
+    } catch {
+      if (claimed) await ctx.runMutation(internal.approvals.finishConnected, { id });
+    } finally {
+      if (!claimed) await ctx.runMutation(internal.approvals.markUnavailable, { id });
     }
   },
 });

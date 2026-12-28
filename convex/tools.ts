@@ -676,7 +676,8 @@ const create_job = createTool({
     "details reach the run as data. Its reply " +
     "goes to the owner in this conversation's channel (this Telegram chat, or this web chat); when the prompt makes delivery conditional (\"only tell " +
     "me if…\"), a run with nothing new delivers nothing. Write the prompt so it " +
-    "stands on its own. Confirm the time with the owner before creating it.",
+    "stands on its own. Confirm the time with the owner before creating it. " +
+    "After an outside read a one-time request with only name, prompt and at may return pending. The owner can approve it in Needs you. Continue other work. Never recreate it or claim it is scheduled until you have a job id.",
   inputSchema: z.object({
     name: z.string().min(2).max(80).describe("Short name, e.g. 'Morning briefing'."),
     schedule: schedule.optional(),
@@ -1457,7 +1458,7 @@ const run_action = createTool({
     "and the arguments its schema asks for. This reaches the owner's real " +
     "accounts: it sends real email, creates real calendar events, and edits " +
     "real documents. Anything that sends, deletes, publishes or spends needs " +
-    "an exact operation approval from the owner on Ask or Auto; Full access authorizes the operation without another prompt. Reading does not ask. Keep the same requestId when retrying an operation; a changed operation needs a new requestId. A timed-out or unknown write must be checked at its destination before preparing another.",
+    "an exact operation approval from the owner on Ask or Auto. Saved rules can cover exact actions. Required confirmations still apply in Full access. Reading does not ask. Keep the same requestId when retrying an operation. A pending step is in Needs you. Continue independent work and report it as pending without asking again. Check a timed-out or unknown write at its destination before preparing another.",
   inputSchema: z.object({
     slug: z.string().min(1).describe("Exact action slug from find_action."),
     requestId: z.string().min(1).max(160).optional().describe("Stable id for this one operation. Reuse it for retries; use a new id for a deliberate new operation."),

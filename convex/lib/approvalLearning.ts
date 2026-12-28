@@ -1,6 +1,8 @@
 import { v } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
+import { handle } from "./sync";
+import { TURN_MAX_MIN } from "./turnLimits";
 
 // Only these constructors define what a learned rule can authorize. Never
 // replay a manual prefix, a tool's display title or a page's button label.
@@ -19,10 +21,43 @@ export function shellScope(command: string, folder: string): Scope | undefined {
   }
 }
 
+const MARK = "GMAIL_MARK_AS_READ";
+const GMAIL_ID = /^[a-f0-9]{1,24}$/i;
+
+/** The current Gmail operation removes exactly one label. Other label changes,
+ * threads, batches and alternative user IDs can never borrow a mark-read rule. */
+export function markTarget(slug: string, args: Record<string, unknown>) {
+  const labels = slug === "GMAIL_ADD_LABEL_TO_EMAIL";
+  if (!labels && slug !== MARK) return;
+  if (args.user_id !== undefined && args.user_id !== "me") return;
+  if (Object.keys(args).some(key => key !== "user_id" && key !== "message_id" && !(labels && key === "remove_label_ids"))) return;
+  if (labels && (!Array.isArray(args.remove_label_ids) || args.remove_label_ids.length !== 1 || args.remove_label_ids[0] !== "UNREAD")) return;
+  if (typeof args.message_id === "string" && GMAIL_ID.test(args.message_id)) return args.message_id;
+}
+
+/** A closed list from one whole owner instruction. No fragments, citations,
+ * recalled messages or model-supplied lists. Authority still needs a rule or a decision. */
+export async function readPlan(ctx: MutationCtx, prompt: string, runner: Id<"runners">, now: number) {
+  if (prompt.length > 720 || /[\r\n]/.test(prompt)) return;
+  const request = /^(?:please +)?mark +(?:(?:the|my) +)?(?:gmail +)?(?:messages?|emails?) +(.+?) +(?:as +)?read(?: +(?:on|in) +(?:gmail(?: +account)?|(?:gmail +)?(?:account +)?([a-z0-9_-]{1,200})))?[.!]?$/i.exec(prompt.trim());
+  if (!request) return;
+  const messages = [...new Set(request[1].split(/ *, *(?:and +)?| +and +/i))];
+  if (!messages.length || messages.length > 20 || !messages.every(id => GMAIL_ID.test(id))) return;
+  const account = request[2];
+  const rules = await ctx.db.query("approvalRules").withIndex("by_scope", q => {
+    const action = q.eq("runnerId", runner).eq("learnable.action", MARK);
+    return account ? action.eq("learnable.where", account) : action;
+  }).take(2);
+  const rule = rules.length === 1 ? rules[0] : undefined;
+  return { messages, account: account ?? rule?.learnable?.where, explicit: !!account, rule: rule?._id,
+    until: now + TURN_MAX_MIN * 60_000, executor: handle()?.device() ?? "" };
+}
+
 /** Input comes from Composio's verified tool and account, before provider dispatch. */
 export function connectorScope(toolkit: string, account: string, slug: string, args: Record<string, unknown>): Scope | undefined {
   if (toolkit !== "gmail" || (args.user_id !== undefined && args.user_id !== "me") || !/^[a-zA-Z0-9_-]{1,200}$/.test(account)) return;
-  if (slug === "GMAIL_CREATE_LABEL" || slug === "GMAIL_MARK_AS_READ") return { action: slug, where: account };
+  if (markTarget(slug, args)) return { action: MARK, where: account };
+  if (slug === "GMAIL_CREATE_LABEL") return { action: slug, where: account };
   // A single plain address, no CC, BCC, alternate user, attachments or raw headers.
   // Count sends only after confirmed delivery to the provider (finishConnected).
   if (slug !== "GMAIL_SEND_EMAIL" || Object.keys(args).some(key => !["recipient_email", "subject", "body"].includes(key))) return;
@@ -32,11 +67,11 @@ export function connectorScope(toolkit: string, account: string, slug: string, a
   return { action: `${slug} to ${to}`, where: account };
 }
 
-export async function learnedRule(ctx: MutationCtx, runnerId: Id<"runners">, scope?: Scope) {
+export async function learnedRule(ctx: MutationCtx, runnerId: Id<"runners">, scope?: Scope, expected?: Id<"approvalRules">) {
   if (!scope) return;
   const rule = await ctx.db.query("approvalRules").withIndex("by_scope", q =>
     q.eq("runnerId", runnerId).eq("learnable.action", scope.action).eq("learnable.where", scope.where)).first();
-  if (!rule) return;
+  if (!rule || rule.paused || (expected && rule._id !== expected)) return;
   const decidedAt = Date.now();
   await ctx.db.patch(rule._id, { uses: rule.uses + 1, lastUsedAt: decidedAt });
   return { status: "auto" as const, decidedBy: "rule" as const, ruleId: rule._id, decidedAt };

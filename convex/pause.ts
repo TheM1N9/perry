@@ -69,6 +69,8 @@ async function pause(ctx: MutationCtx, by: Source): Promise<{ changed: boolean; 
   if (!install) throw new Error("Finish setting Perry up with its installer, then open the Perry app.");
   if (install.paused) return { changed: false, stopped: 0 };
   await ctx.db.patch(install._id, { paused: { at: Date.now(), by } });
+  await ctx.runMutation(internal.approvals.stopPrepared, {});
+  await ctx.runMutation(internal.autopilot.stopPending, {});
   // Every chat with a turn running or queued is stopped, as /stop stops one: a running turn keeps what it wrote.
   const busy = new Set<Id<"conversations">>();
   const runners = await ctx.db.query("runners").collect();
