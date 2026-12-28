@@ -145,6 +145,8 @@ try {
     'The owner answers the phone for work, prefers concise, direct answers.',
     'Aditi answers the phone, but I prefer concise, direct answers.',
     'The owner prefers to answer short calls and keep replies concise.',
+    'Answer calls and keep replies detailed.', 'Answers the phone and prefers concise, direct answers.',
+    'Answer the phone, keep replies detailed.', 'Answer the phone and always use short replies.',
     'Always answer the phone for short calls. Perry should keep replies brief.',
   ]) {
     const guessed = await add({ text, kind: 'profile', type: 'preference' });

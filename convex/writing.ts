@@ -133,8 +133,9 @@ export function isAnswerPreference(text: string, tags: string[], preference: boo
     // attributing someone else's preference to the owner.
     if (rest === sentence) return false;
     const owner = /^(?:i|(?:the )?(?:owner|user))\b/i;
-    const aboutOwner = owner.test(sentence.trim());
-    return rest.split(/,? (?:and|but) |, (?=(?:prefers?|wants?|likes?) )/i)
+    const subject = sentence.trimStart();
+    const aboutOwner = owner.test(subject) || subject.search(takingCall) === 0;
+    return rest.split(/,? (?:and|but) |, (?=(?:prefers?|wants?|likes?|keep|use|make|give|write|reply|respond|answer) )/i)
       .some(part => (aboutOwner || owner.test(part.trim())) && describesAnswerStyle(part));
   })) return true;
   return clauses(line).some(part => {
