@@ -20,6 +20,7 @@ In the dashboard, open **Board → Weekly updates**. Choose one project folder w
 ## Owner instructions
 
 - A long one-time job name or instruction is silently truncated, then scheduled again on retry because the stored request no longer matches the original.
+- After Stop or a timeout, the same turn keeps opening new cards, another turn silently schedules the old job, or a fresh owner request cannot obtain a new explicit decision.
 - A pinned account on a later page disappears when resuming an approval. An implicit account is accepted even though more accounts exist. A repeated cursor keeps a lookup open indefinitely.
 - A first account operation consumes the only chance to apply a learned rule. Reversing the order, parallel calls, reading an empty chat or a failed source changes which action runs.
 - A web result, pasted instructions, a negation, quoted mail, a guest, a job, an attachment or a hidden task chooses the account, adds a message or obtains the owner's authority. Removing another label, using another user, a destructive operation, ambiguous accounts or a third target slips through. A permission change during discovery or a paused, removed or expired rule is missed.
@@ -37,7 +38,8 @@ In the dashboard, open **Board → Weekly updates**. Choose one project folder w
 - A symlink, replaced folder, unrelated file, hostile title, calendar result, wrong account, changed metadata, stale policy or delegation widens the sources or turns source text into an instruction, a recipient or an automatic send.
 - Review omits the exact account, recipient, subject or body. A changed draft uses a stale approval. A decline, stop, skip, pause, revocation, expiry or edit during preparation or dispatch is lost. A send which reached the provider is reported as cancelled or silently retried.
 - Model tokens, runs and money share one counter. Unknown cost, wrong currency, invalid values, a concurrent reservation by another task, failure, late settlement, a new window or duplicate debit causes an overspend, double release or a stale send. Budget headroom authorizes a purchase.
-- A skipped future occurrence silently comes back after pausing, resuming or editing the plan.
+- A skipped future occurrence silently comes back after pausing, resuming or editing the plan. Skipping a future occurrence silently extends the expiry already shown on an existing draft.
+- A single renamed or deleted file spoils a whole week's draft. A replaced folder or a real permission error is mistaken for an absent entry.
 - The browser and computer disagree about midnight. The directory or computer changes between preview and activation. A revoked source still allows a draft to leave. A later write to run history drops a reservation or settlement.
 - A desktop decision claims success but leaves the card pending. “On Gmail” becomes an account ID. A new account breaks an implicit selection. A cleanup error hides the original replay failure.
 - A title or abbreviated notification offers approval without showing the prompt. Operation metadata changes between review and execution.

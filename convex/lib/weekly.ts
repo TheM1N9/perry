@@ -53,8 +53,11 @@ export async function filenames(plan: Plan, until: number) {
   for await (const file of await opendir(plan.folder)) {
     if (++entries > 256) throw new Error("Choose a smaller folder of up to 256 entries.");
     if (!file.isFile() || file.name.startsWith(".") || !/\.(md|txt)$/i.test(file.name) || !plain(file.name)) continue;
-    const stat = await lstat(join(plan.folder, file.name));
-    if (stat.isFile() && stat.mtimeMs >= until - 7 * DAY && stat.mtimeMs <= until) found.push({ at: stat.mtimeMs, name: file.name.slice(0, 150) });
+    const stat = await lstat(join(plan.folder, file.name)).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+    if (stat?.isFile() && stat.mtimeMs >= until - 7 * DAY && stat.mtimeMs <= until) found.push({ at: stat.mtimeMs, name: file.name.slice(0, 150) });
   }
   await checkFolder(plan);
   return found.sort((a, b) => b.at - a.at || a.name.localeCompare(b.name)).slice(0, 15).map(f => f.name);

@@ -486,15 +486,17 @@ export const planSchedule = internalMutation({
       q.eq("conversationId", conversationId).eq("followUp.name", name)).order("desc").first();
     const step = latest?.followUp;
     const pending = { state: "pending", message: "One decision is in Needs you. It is not scheduled yet. Continue independent work. Do not ask again, recreate it or wait." };
-    if (step?.kind === "schedule" && latest && step.prompt === prompt && step.at === at) {
+    const same = step?.kind === "schedule" && step.prompt === prompt && step.at === at;
+    const waiting = latest && await isPendingForOwner(ctx, latest);
+    if (same && latest) {
       if (step.job) return { state: "changed", error: "The approved job has since changed or was removed. It was not recreated." };
       if (latest.status === "declined") return { state: "declined", error: "The owner declined. Do not retry." };
-      if (await isPendingForOwner(ctx, latest)) return pending;
-      return { state: "expired", error: "That decision is no longer available. Nothing was scheduled." };
+      if (waiting) return pending;
+      if (latest.turnId === turn._id || at <= now) return { state: "expired", error: "That decision is no longer available. Nothing was scheduled." };
     }
-    // The exact decision above survives a fresh turn. A different clean
-    // request may reuse a name once the previous decision is settled.
-    if (turn.outsideAt === undefined && !(latest && await isPendingForOwner(ctx, latest))) {
+    // A fresh turn can request a new decision after expiry. Even a clean
+    // "yes" cannot create that job or reuse the old decision.
+    if (turn.outsideAt === undefined && !same && !waiting) {
       return await ctx.runMutation(internal.jobs.create, { name, prompt, at: args.at, origin: conversationId });
     }
     if (at <= now || /[\r\n]/.test(name) || /[\u0000-\u0008\u000b-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/.test(name + prompt)) {
@@ -502,7 +504,7 @@ export const planSchedule = internalMutation({
     }
     if (latest?.status === "pending") await settleRow(ctx, latest, { approved: false, by: "timeout", followUp: false });
     const access = chat.access ?? "supervised";
-    const why = turn.outsideAt === undefined ? "This changes a pending follow-up." : "Perry read outside content.";
+    const why = same ? "The earlier decision expired." : waiting ? "This changes a pending follow-up." : "Perry read outside content.";
     const id = await ctx.db.insert("approvals", {
       kind: "tool", title: `Schedule “${name}” once?`, status: "pending", runnerId, conversationId, turnId: turn._id,
       createdAt: now, followUp: { kind: "schedule", executor: handle()?.device() ?? "", name, prompt, at, zone, access },

@@ -175,6 +175,32 @@ try {
     assert.equal((await f.pending()).length, 0);
     assert.equal(f.store.get(freshId).prompt, fresh.prompt);
     await reuse.finish();
+    const restart = await f.owner("Schedule the stopped reminder again.", "full", queued.conversationId);
+    const stoppedJob = { ...changed, name: "Stopped reminder" };
+    const count = f.rows("jobs").length;
+    for (let i = 0; i < 2; i++) assert.equal((await restart.mcp("create_job", stoppedJob)).state, "pending");
+    const [renewed] = await f.pending();
+    assert.notEqual(renewed.id, stop);
+    assert.equal((await f.pending()).length, 1);
+    assert.equal(await f.decide(stop, true), false);
+    assert.equal(f.rows("jobs").length, count);
+    const clock = Date.now;
+    try {
+      Date.now = () => clock() + 11 * 60_000;
+      await f.mut("approvals:expireUnanswered", { id: renewed.id });
+    } finally { Date.now = clock; }
+    assert.equal(f.store.get(renewed.id).status, "expired");
+    assert.equal((await restart.mcp("create_job", stoppedJob)).state, "expired");
+    await restart.finish();
+    const final = await f.owner("Please try the reminder again.", "supervised", queued.conversationId);
+    assert.equal((await final.mcp("create_job", stoppedJob)).state, "pending");
+    const [active] = await f.pending();
+    assert.notEqual(active.id, renewed.id);
+    assert.equal(await f.decide(renewed.id, true), false);
+    assert.ok(await f.decide(active.id, true));
+    assert.equal(f.rows("jobs").length, count + 1);
+    assert.equal((await final.mcp("create_job", stoppedJob)).id, f.store.get(active.id).followUp.job);
+    await final.finish();
     ok("Reusing a settled job name for a different clean request causes no prompt");
     ok("Retries keep one job, recurring instructions stay held and access cannot grow after an exact preview");
   }

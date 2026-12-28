@@ -89,6 +89,11 @@ export async function fixture() {
   let db, runtime, id = 0;
   const stop = async () => {
     try { await runtime?.stop(); }
+    catch (error) {
+      // A second failure closing SQLite or removing the home must not hide this cause.
+      console.error("Replay runtime shutdown failed", error);
+      throw error;
+    }
     finally { db?.close(); runtime = db = undefined; }
   };
   const close = async () => {

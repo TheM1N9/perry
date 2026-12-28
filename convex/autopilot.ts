@@ -129,6 +129,7 @@ async function skip(ctx: MutationCtx, plan: Plan, due: number, reason: string) {
   await ctx.db.insert("autopilotRuns", { ...receipt(plan, due, reason, false), state: "skipped" });
   // Edits and resume recalculate the next weekday. A skipped date, even in
   // the future, is already accounted for and cannot be scheduled again.
+  // The draft already in review keeps the expiry the owner saw.
   await ctx.db.patch(plan._id, { nextAt, lastDue: Math.max(due, plan.lastDue ?? 0), ...(!nextAt && !plan.current ? { status: "ended" as const } : {}) });
 }
 

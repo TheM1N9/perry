@@ -116,6 +116,9 @@ try {
     assert.equal(sends().length, 1);
   }
   const held = await draft();
+  const advertised = f.store.get(held.runId).deadline;
+  assert.ok(await control(held.id, "skip"));
+  assert.equal(f.store.get(held.runId).deadline, advertised, "Skipping the next run cannot extend this review");
   f.store.patch(held.id, { endsAt: Date.now() - 1 });
   assert.equal(await decide(held.runId, "approve"), false);
   const skip = await save();
