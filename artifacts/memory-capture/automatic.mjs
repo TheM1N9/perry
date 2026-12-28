@@ -208,16 +208,48 @@ try {
     assert.deepEqual(metricLines(), [originals[0]]);
     assert.match(runtime.store.get(original._id).content, /## Travel\n- Use metric units\./);
   });
+  await writeAbout(manualContent);
+  await setMetric();
+  const reused = (await settings()).answers;
+  await writeAbout(manualContent.replace('## Travel\n- Use metric units.\n', ''));
+  assert.deepEqual((await settings()).answers, reused);
+  check('deletingAnEarlierCopyKeepsTheDefault', () => assert.equal(runtime.store.get(reused[0].id).section, 'Reports'));
+  const reusedLine = runtime.store.get(reused[0].id);
+  for (const order of [-1, undefined]) {
+    runtime.store.patch(reusedLine._id, { order });
+    for (const text of ['Changed wording.', undefined]) {
+      await assert.rejects(mutation('writing:change', { key, kind: 'answer', id: reusedLine._id, old: reusedLine.text, text }),
+        { name: 'ArgumentError', message: 'That preference has changed.' });
+    }
+    runtime.store.patch(reusedLine._id, { order: reusedLine.order });
+  }
+  check('staleEditsLeaveOwnerContentIntact', () => assert.equal(metricLines()[0]._id, reused[0].id));
+  await writeAbout(original.content);
+  await writeAbout(original.content + '\n## Reports\n- Use metric units.\n- Use metric units.\n');
+  await setMetric();
+  const inReports = (await settings()).answers;
+  await writeAbout(original.content + '\n## Reports\n- Use metric units.\n');
+  assert.deepEqual((await settings()).answers, inReports);
+  check('sameSectionDeduplicationKeepsTheDefault', () => assert.equal(metricLines()[0]._id, inReports[0].id));
   // A sibling can also be written *after* the default has been saved.
-  for (const action of ['Undo', 'Edit', 'Remove']) {
+  for (const action of ['Undo', 'Edit', 'Remove', 'PageRemoval']) {
     await writeAbout(original.content);
     await setMetric();
     const [{ id, text }] = (await settings()).answers;
-    await writeAbout(runtime.store.get(original._id).content + '\n## Travel\n- Use metric units.\n');
+    const withAnswer = runtime.store.get(original._id).content;
+    const travel = '## Travel\n- Use metric units.\n';
+    await writeAbout(withAnswer + '\n' + travel);
     const sibling = metricLines().find(row => row._id !== id);
     assert.equal(sibling.section, 'Travel');
+    if (action === 'Edit' || action === 'Undo') {
+      await writeAbout(travel + '\n' + withAnswer);
+      assert.equal(runtime.store.get(id).section, 'Answer preferences');
+      assert.equal(runtime.store.get(sibling._id).section, 'Travel');
+    }
     if (action === 'Undo') {
       assert.ok((await undo((await changes()).find(row => row.headline === text))).undone);
+    } else if (action === 'PageRemoval') {
+      await writeAbout(original.content + '\n## Travel\n- Use metric units.\n');
     } else {
       const entry = { key, kind: 'answer', id };
       let old = text;

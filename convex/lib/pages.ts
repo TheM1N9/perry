@@ -109,24 +109,38 @@ export type Plan<Id> = {
  * the same unchanged neighbours) is that line edited, so it keeps where it
  * came from; the rest are new lines, and lines with no block left are gone.
  */
-export function reconcile<Id>(rows: Array<{ id: Id; text: string; order?: number }>, blocks: Block[], hints?: Map<string, Id>): Plan<Id> {
+export function reconcile<Id>(rows: Array<{ id: Id; text: string; order?: number; section?: string; answerSlot?: string }>, blocks: Block[], hints?: Map<string, Id>): Plan<Id> {
   const ordered = [...rows].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  const keys = blocks.map(block => sameKey(block.text));
   const free = new Map<string, number[]>();
+  const enqueue = (key: string, index: number) => {
+    const list = free.get(key);
+    if (list) list.push(index);
+    else free.set(key, [index]);
+  };
+  const answers: number[] = [];
   const edited = new Map<number, number>();
   ordered.forEach((row, index) => {
     // Reserve an explicit in-place edit before a duplicate can claim its row.
-    if (hints && row.order !== undefined && blocks[row.order] && hints.get(sameKey(blocks[row.order].text)) === row.id) {
+    if (hints && row.order !== undefined && blocks[row.order] && hints.get(keys[row.order]) === row.id) {
       edited.set(row.order, index);
-      return;
-    }
-    const key = sameKey(row.text);
-    free.set(key, [...(free.get(key) ?? []), index]);
+    } else if (row.answerSlot) answers.push(index);
+    else enqueue(sameKey(row.text), index);
   });
-  // Unchanged lines first: each block takes the first unclaimed line with its words.
-  const claimed: Array<number | undefined> = blocks.map((block, at) => {
-    if (edited.has(at)) return;
-    const list = free.get(sameKey(block.text));
-    return list?.length ? list.shift() : undefined;
+  // Keep a setting with its section, even if another copy was inserted or
+  // deleted above it. If that section lost the line, let existing siblings
+  // keep their own rows before considering a move to a different section.
+  const claimed = new Array<number | undefined>(blocks.length);
+  for (const index of answers) {
+    const row = ordered[index];
+    const key = sameKey(row.text);
+    const matches = (at: number) => keys[at] === key && blocks[at].section === row.section && claimed[at] === undefined && !edited.has(at);
+    const at = row.order !== undefined && matches(row.order) ? row.order : blocks.findIndex((_, i) => matches(i));
+    if (at >= 0) claimed[at] = index;
+    else enqueue(key, index);
+  }
+  keys.forEach((key, at) => {
+    if (claimed[at] === undefined && !edited.has(at)) claimed[at] = free.get(key)?.shift();
   });
   const used = new Set(claimed.filter((index): index is number => index !== undefined));
   for (const index of edited.values()) used.add(index);
@@ -147,8 +161,8 @@ export function reconcile<Id>(rows: Array<{ id: Id; text: string; order?: number
     }
   });
   // An edit without a matching position can still be identified by its words.
-  blocks.forEach((block, at) => {
-    const id = claimed[at] === undefined ? hints?.get(sameKey(block.text)) : undefined;
+  if (hints) keys.forEach((key, at) => {
+    const id = claimed[at] === undefined ? hints.get(key) : undefined;
     const index = id === undefined ? -1 : ordered.findIndex((row) => row.id === id);
     if (index >= 0 && !used.has(index)) { edited.set(at, index); used.add(index); }
   });

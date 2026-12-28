@@ -78,6 +78,11 @@ CI retains `result.json` alongside the Full-access approval replay on each OS.
 - After saving a default, the owner adds another copy. A subsequent edit,
   removal or Undo drops that new copy, changes its origin, or moves the
   setting onto it. Editing to match another line must keep both identities.
+- A page edit inserts a copy above the default, deletes a copy before it,
+  reorders headings or collapses identical lines under one heading. The
+  answer must stay on its own surviving line. Deleting that line must not
+  transfer it to a different section. Stale settings actions should be
+  rejected as a changed preference rather than a server failure.
 - A preference about flights, food or family is mistaken for a global tone
   or language. Natural requests about future replies are missed or a tool
   implies an unsupported request was saved.

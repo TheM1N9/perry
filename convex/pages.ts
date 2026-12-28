@@ -1,4 +1,5 @@
 import { v } from "convex/values";
+import { ArgumentError } from "../server/validate";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { action, internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
@@ -77,7 +78,7 @@ export async function linesOf(ctx: Reader, pageId: Id<"notes">): Promise<Line[]>
 export async function syncLines(ctx: Writer, page: Note, author: Author, at = Date.now(), hints?: Map<string, Id<"memories">>, spare?: Set<string>): Promise<Map<string, Id<"memories">>> {
   const rows = await linesOf(ctx, page._id);
   const byId = new Map(rows.map((row) => [row._id as string, row]));
-  const plan = reconcile(rows.map((row) => ({ id: row._id, text: row.text, order: row.order })), blocksOf(page.content), hints);
+  const plan = reconcile(rows.map(({ _id: id, text, order, section, answerSlot }) => ({ id, text, order, section, answerSlot })), blocksOf(page.content), hints);
   const scope = { projectId: linesProject(page), conversationId: page.conversationId };
   const memory = Boolean(page.kind);
   const added = new Map<string, Id<"memories">>();
@@ -443,7 +444,7 @@ function tidySections(page: Note, content: string): string {
 export async function dropLine(ctx: Writer, line: Line, author: Author): Promise<void> {
   const page = line.pageId ? await ctx.db.get(line.pageId) : null;
   const removed = page ? removeLine(page.content, line.text, line.answerSlot ? line.order : undefined) : null;
-  if (line.answerSlot && removed === null) throw new Error("That preference has changed.");
+  if (line.answerSlot && (line.order === undefined || removed === null)) throw new ArgumentError("That preference has changed.");
   const content = page && removed !== null ? tidySections(page, removed) : null;
   // A later copy could otherwise claim the setting during reconciliation.
   if (line.answerSlot) await deleteLine(ctx, line._id);
@@ -455,7 +456,7 @@ export async function dropLine(ctx: Writer, line: Line, author: Author): Promise
 export async function rewordLine(ctx: Writer, line: Line, text: string, author: Author): Promise<void> {
   const page = line.pageId ? await ctx.db.get(line.pageId) : null;
   const content = page ? replaceLine(page.content, line.text, text, line.answerSlot ? line.order : undefined) : null;
-  if (line.answerSlot && content === null) throw new Error("That preference has changed.");
+  if (line.answerSlot && (line.order === undefined || content === null)) throw new ArgumentError("That preference has changed.");
   if (page && content !== null) await writePage(ctx, page, { content }, author, { hints: new Map([[sameKey(text), line._id]]) });
   const now = await ctx.db.get(line._id);
   if (now && now.text !== text.trim()) await ctx.db.patch(line._id, { text: text.trim(), by: author.by, editedAt: Date.now(), embedding: undefined, embeddedWith: undefined });

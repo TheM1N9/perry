@@ -191,6 +191,7 @@ const authorOf = (proposal: Proposal, by: "owner" | "job" = "owner"): Author => 
 /** Direct owner defaults use the same history and undo as routine upkeep.
  * Insert and apply inside the owner's mutation. No approval is staged. */
 export async function saveAnswer(ctx: MutationCtx, page: Doc<"notes">, slot: string, text: string, previous?: Line) {
+  if (previous && previous.order === undefined) return;
   // Reconciliation assigns identical blocks in page order. Reuse the last
   // one so editing or removing the default leaves earlier copies intact.
   // Every occurrence must have a matching, unassigned owner row.
@@ -426,7 +427,7 @@ export async function undoProposal(ctx: MutationCtx, id: Id<"brainProposals">): 
     if (line?.pageId === page._id) {
       if (proposal.answerSlot) {
         const removed = removeLine(content, line.text, line.order);
-        if (removed === null) return { undone: false, error: "That preference has since changed." };
+        if (line.order === undefined || removed === null) return { undone: false, error: "That preference has since changed." };
         content = removed;
         // A copy written since the save must keep its own row, never the setting.
         await deleteLine(ctx, line._id);
