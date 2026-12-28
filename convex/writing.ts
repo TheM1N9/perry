@@ -100,7 +100,7 @@ const takingCall = /\banswer(?:s|ing)? (?:(?:the|a|an|my|our|his|her|their|your)
 // Model summaries can combine several adjectives before the noun, e.g.
 // "Prefers concise, direct answers". Keep the sentence intact for this check.
 // A channel or another audience gives the preference a different scope.
-function describesAnswerStyle(sentence: string) {
+function describesAnswerStyle(sentence: string, original = sentence) {
   const answer = /\b(?:answers?|answering|repl(?:y|ies|ying)|responses?|respond(?:ing)?)\b/i.exec(sentence);
   if (!answer) return false;
   const style = /\b(?:short(?:er)?|long(?:er)?|brief|concise|detailed|length|verbose|direct|formal|casual|friendly|warm|professional|neutral|playful|conversational|informal|bullets?|bulleted|prose|paragraphs?|tone|format|language|units|metric|imperial)\b/i.exec(sentence);
@@ -108,8 +108,10 @@ function describesAnswerStyle(sentence: string) {
   // For separated words require an actual preference or direction. A person
   // who "works long hours and rarely answers the phone" is stating a fact.
   const adjacent = style.index + style[0].length + 1 === answer.index;
-  if (!adjacent && !/\b(?:prefers?|preferred|preference|wants?|likes?|should|always|by default)\b/i.test(sentence)
-    && !/^(?:please )?(?:keep|make|use|avoid|write|give|be|answer|respond|reply) /i.test(sentence.trim())) return false;
+  // Retain the original imperative even when its first object was a phone:
+  // "Answer calls, then keep replies detailed."
+  if (!adjacent && !/\b(?:prefers?|preferred|preference|wants?|likes?|should|always|by default)\b/i.test(original)
+    && !/^(?:please )?(?:keep|make|use|avoid|write|give|be|answer|respond|reply) /i.test(original.trim())) return false;
   if (/\b(?:e-?mails?|drafts?|texts?|sms|whatsapp|telegram|slack)\b/i.test(sentence)) return false;
   const subject = /^(.+?) (?:generally )?(?:prefers?|wants?|likes?) /i.exec(sentence.trim())?.[1];
   if (subject && !/^(?:i|(?:the )?(?:owner|user))$/i.test(subject)) return false;
@@ -127,7 +129,7 @@ export function isAnswerPreference(text: string, tags: string[], preference: boo
   const line = text.replace(/[^\S\n]+/g, " ");
   if (line.split(/[;!?\n]|\.(?!\d)/).some(sentence => {
     const rest = sentence.replace(takingCall, "");
-    if (describesAnswerStyle(rest)) return true;
+    if (describesAnswerStyle(rest, sentence)) return true;
     // "The owner answers the phone and prefers concise, direct answers."
     // Check the second predicate without splitting up its adjectives or
     // attributing someone else's preference to the owner.

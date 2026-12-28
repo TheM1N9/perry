@@ -149,6 +149,9 @@ try {
     'Please answer the phone and keep replies detailed.',
     'From now on, please answer calls and keep replies detailed.',
     'Always answer the phone and prefer concise, direct answers.',
+    'Answer calls, then keep replies detailed.',
+    'Please answer the phone first, then make replies detailed.',
+    'Answer the phone if it rings while keeping replies detailed.',
     'Answer the phone, keep replies detailed.', 'Answer the phone and always use short replies.',
     'Always answer the phone for short calls. Perry should keep replies brief.',
   ]) {
