@@ -15,6 +15,11 @@ git and no administrator. On a Mac, move the app to Applications first, since
 Perry starts from where the app is. The dashboard's first page then installs an
 engine (Settings → Engines, **Install**) and signs in to it.
 
+The app includes its own Node.js runtime. You can set up, quit and reopen Perry
+without installing a separate CLI. If startup files in your profile are missing
+or empty, the app can restore them from the bundled release. If Perry asks for a
+newer version, install that version or later and keep your `~/.perry` folder.
+
 The installed app is Perry. Opening it starts everything he needs, and it brings
 him back by itself if he goes down. Closing the window leaves him working from
 the menu bar or tray. **Quit Perry** turns him off completely, with any reply or
@@ -109,11 +114,25 @@ so after installing a newer one macOS may ask again; if a permission shows as on
 but does not work, remove Perry from that list in Privacy & Security and add it
 again.
 
+If Perry stops opening after **Quit Perry**, reopen it from Applications.
+Perry reloads its background service if macOS has unloaded it. A service that
+crashes can take about 30 seconds to restart.
+
 ## Windows
 
 Run the `.exe`. When SmartScreen says **Windows protected your PC**, choose
 **More info → Run anyway**. It installs for your account only, with no
 administrator prompt, and starts Perry. Uninstall it from **Settings → Apps**.
+
+The desktop app includes Node.js and its background launcher. You can set up
+and reopen Perry without installing the CLI. Windows Task Scheduler runs the
+**Perry runner** task under your account.
+
+If setup stops, expand **Details**. If Perry reports a busy port, close the
+program using that port if you recognize it. If Perry names Task Scheduler,
+check whether your account can create and run scheduled tasks. Then choose
+**Try again**. Keep `%USERPROFILE%\.perry` in place so Perry can reuse your
+settings and chats.
 
 ## Linux
 
@@ -140,13 +159,16 @@ It is also in the applications menu as **Perry**. The command is
 `perry-desktop`; `perry` stays Perry's own CLI. Remove it with
 `sudo apt remove perry-desktop`.
 
-On Linux, a tray icon on GNOME needs the AppIndicator extension.
+Perry uses your systemd user session to run in the background. On GNOME, a tray
+icon needs the AppIndicator extension. Without a tray, open Perry from the
+applications menu or launch the AppImage again to bring the window back.
 
 ## Connecting it
 
-**On Perry's own computer** there is nothing to enter. The app reads the
-dashboard key from the checkout `perry setup` set up, which the `perry` command
-in `~/.perry/bin` names. It only reads it.
+**On Perry's own computer** there is nothing to enter. The installed app
+reads the dashboard key from `~/.perry/settings.env` and runs the release in
+`~/.perry/runtime/current` directly. If you set up Perry from a source
+checkout, the app follows that checkout's launcher and reads its `.env.local`.
 
 **On another computer** it asks to pair: on Perry's computer open Settings →
 Devices → **Pair a phone or computer**, then enter the address and code it

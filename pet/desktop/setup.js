@@ -11,8 +11,7 @@
  *            default), downloaded and checked against its SHA256SUMS. <home>/runtime/current is pointed at it, the
  *            Perry running before stopped first.
  *   settings `perry setup --from-app`, run by that release on its own Node, which goes on to the next two: his settings
- *   service  Perry started in the background and at every login, with the `perry` launcher the app finds him by
- *            (server.js, checkoutOf)
+ *   service  Perry started in the background and at every login, using the release's own runtime
  *   ready    the dashboard and his runner answering
  *
  * Each of the last three is its own line, named by the `[perry-step] <phase>` lines `perry setup --from-app` prints
@@ -37,7 +36,7 @@
 import { accessSync, constants, existsSync, readFileSync, realpathSync } from "node:fs";
 import { chmod, copyFile, readFile, rename, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { carriedNewer, copyRelease, currentDir, downloadRelease, nativeArch, newestRelease, releaseProgram, useRelease } from "./release.js";
+import { carriedNewer, completeRelease, copyRelease, currentDir, downloadRelease, nativeArch, newestRelease, releaseProgram, useRelease } from "./release.js";
 import { appDir, runProgram, SetupError, toolDir, toolPath, TOOLS, withTools } from "./runtime.js";
 import { lacks, launcherCheckout } from "./server.js";
 import { archiveName, channelBase, channelFor } from "./version.js";
@@ -311,6 +310,7 @@ export function setupFlow({ fetch, home, bundled = null, execPath = process.exec
       // A downloaded release is in Perry's folder already, and found there.
       const copied = await copyRelease({ bundle, home, signal });
       if (!copied || signal.aborted) return;
+      if (copied.needs) throw new SetupError(copied.needs);
       // The Perry running before stops, so the one set up now is the one that starts: an earlier release, or what this
       // app's setup left before it carried Perry (his source in <home>/app, on Bun).
       const old = oldSetup(home);
@@ -375,6 +375,11 @@ export function setupFlow({ fetch, home, bundled = null, execPath = process.exec
     running = abort;
     error = null;
     blocked = null;
+    // A retry can outlive the release the unpack step pointed at, especially the current junction on Windows.
+    if (step("perry").state === "done" && !completeRelease(currentDir(home))) {
+      finished = false;
+      Object.assign(step("perry"), { state: "todo", detail: "" });
+    }
     // One command does the last four; after a failure in any of them, it runs again from its start.
     if (!finished) for (const id of phases) Object.assign(step(id), { state: "todo", detail: "" });
     say();

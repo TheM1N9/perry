@@ -23,7 +23,7 @@ import { dashboardPages } from "./pages.js";
 import { keepPerry } from "./keeper.js";
 import { registerLinks, routeOfLink } from "./links.js";
 import { reports } from "./report.js";
-import { bundledPerry } from "./release.js";
+import { bundledPerry, restoreRelease } from "./release.js";
 import { granted, permissions as systemPermissions } from "./permissions.js";
 import { oldSetupInUse, releaseMoveDue, removeOldSetup, setupFlow } from "./setup.js";
 import { appUpdates } from "./updater.js";
@@ -411,7 +411,8 @@ export function createDesktop(host) {
   const onClosed = () => {
     offeredRoute = null;
     pages?.closeAll();
-    showDock(false);
+    // With only the pet left and no tray, the Dock is the way back to Perry's menu.
+    if (hasTray !== false) showDock(false);
     signedIn = false;
     // Nobody is on the Permissions step any more: what waited for it goes on (a finished setup opens the dashboard when asked for).
     held = false;
@@ -713,6 +714,19 @@ export function createDesktop(host) {
   }
 
   async function startPerry(signal) {
+    // A local release can lose its current link while its settings survive. Leave paired computers and source
+    // checkouts alone, and repair only when the keeper has found no running Perry or update.
+    const local = join(home, "settings.env");
+    if (runsPerry() && !process.env.PERRY_URL && existsSync(local) && settingsFile({ repo, home }) === local) {
+      try {
+        const needs = await restoreRelease({ home, bundle: bundledPerry({ packaged: true }), signal });
+        if (needs) return { ok: false, needs, output: needs };
+      } catch (error) {
+        // Give a busy file the same retries as a failed start and keep the last error for Details.
+        return { ok: false, output: String(error?.message ?? error) };
+      }
+      if (signal.aborted) return { ok: false, output: "" };
+    }
     const result = await runPerry({ repo, home, signal });
     // `perry start` returning is not quite Perry answering.
     const until = Date.now() + (result.ok ? UP_WAIT_MS : 0);
@@ -959,7 +973,7 @@ export function createDesktop(host) {
         { label: "Quit Perry", accelerator: "Cmd+Q", click: () => host.quit() },
       ] }] : []),
       // Window-only, the tray's menu is here instead.
-      ...(hasTray === false ? [{ label: "Perry", submenu: menuItems() }] : []),
+      ...(hasTray === false ? [{ label: mac ? "Controls" : "Perry", submenu: menuItems() }] : []),
       { label: "File", submenu: [
         { label: "New Chat", ...keys("CmdOrCtrl+N"), click: () => void go("/chat") },
         ...(mac ? [] : [settings]),
@@ -1031,7 +1045,7 @@ export function createDesktop(host) {
       { type: "separator" },
       ...(updates?.menuItem() ? [updates.menuItem()] : []),
       { label: "Open at login", type: "checkbox", checked: atLogin, click: (item) => setLogin(item.checked) },
-      { label: "Quit Perry", click: () => host.quit() },
+      ...(hasTray === false && process.platform === "darwin" ? [] : [{ label: "Quit Perry", click: () => host.quit() }]),
     ].filter((item, index, items) => item.type !== "separator" || items[index - 1]?.type !== "separator");
   }
 
@@ -1047,7 +1061,7 @@ export function createDesktop(host) {
 
   const setWindowMenu = () => {
     const window = win.window();
-    if (!window) return;
+    if (!window || process.platform === "darwin") return;
     window.setMenu(Menu.buildFromTemplate(appMenu()));
     window.autoHideMenuBar = false;
     window.setMenuBarVisibility(true);
@@ -1069,6 +1083,9 @@ export function createDesktop(host) {
       if (host.trayIcon) tray.setImage(host.trayIcon());
       tray.setToolTip(count ? `Perry: ${count} need${count === 1 ? "s" : ""} you` : "Perry");
       if (process.platform === "darwin") tray.setTitle(count ? String(count) : "");
+    } else if (process.platform === "darwin") {
+      // Without a tray the controls live in the Mac menu bar, including when only the pet is visible.
+      Menu.setApplicationMenu(Menu.buildFromTemplate(appMenu()));
     } else setWindowMenu();
   }
 
@@ -1173,7 +1190,7 @@ export function createDesktop(host) {
     return bundled !== null && (oldSetupInUse(home) || releaseMoveDue(home, bundled));
   }
 
-  /** Set Perry up on this computer, or go on where it stopped. Once he runs, the launcher it wrote is how he is found. */
+  /** Set Perry up on this computer, or go on where setup stopped. */
   async function setUp(route = "/") {
     // An unfinished setup goes on (Try again) even once its settings made this Perry the one connected to; a Perry the
     // old setup left is moved onto the carried release.
@@ -1338,9 +1355,13 @@ export function createDesktop(host) {
     });
     const available = await trayAvailable();
     if (!enabled) return;
-    hasTray = available;
     if (available) {
-      tray = new Tray(host.trayIcon ? host.trayIcon() : trayImage(false));
+      // If the system tray or its icon fails, keep the window and its menu reachable, even at login.
+      try { tray = new Tray(host.trayIcon ? host.trayIcon() : trayImage(false)); }
+      catch (error) { reportError("Could not create Perry's tray icon", error); }
+    }
+    hasTray = Boolean(tray);
+    if (tray) {
       tray.on("click", () => open());
       // The pointer on the icon (macOS, Windows) is often a click on its way: Perry is looked for now, so the
       // window that opens skips that wait. Only a look, and only with no window up.
@@ -1349,15 +1370,16 @@ export function createDesktop(host) {
         warm = { at: Date.now(), connection, ...probeWindow(connection) };
       });
     }
-    // With a tray, the app's menu is the application's (macOS's menu bar; Alt on the others). Window-only, it is the window's.
+    // Without a tray, refreshMenu also keeps the menu bar's copy of the tray controls current.
     menuBefore = Menu.getApplicationMenu();
-    if (available) Menu.setApplicationMenu(Menu.buildFromTemplate(appMenu()));
+    if (hasTray) Menu.setApplicationMenu(Menu.buildFromTemplate(appMenu()));
     refreshMenu();
     // Window-only, hidden would be nowhere at all.
     // A link that opened the app, with no window to hide.
     const asked = pendingRoute;
     pendingRoute = null;
-    if (asked || !hidden || (!available && !host.pet.isOn())) open(asked ?? undefined);
+    if (asked || !hidden || (!hasTray && !host.pet.isOn())) open(asked ?? undefined);
+    else if (!hasTray) showDock(true);
     up = true;
   }
 

@@ -23,10 +23,10 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { dirname, join, posix, win32 } from "node:path";
-import { HOME, noteStopped, PATHS, perryFile, steady } from "../runner/home";
+import { HOME, isPrebuilt, noteStopped, PATHS, perryFile, steady } from "../runner/home";
 import { bold, dim, green, isEntry, red, yellow } from "./lib";
 
 export const LABEL = "com.perry.runner";
@@ -307,6 +307,8 @@ export function servicePid(ctx = serviceContext(), file = join(ctx.home, "servic
     if (!parts) return null;
     const pid = Number(parts[1]);
     if (!Number.isSafeInteger(pid) || pid <= 0) return null;
+    // The scheduled task leaves its PID file behind. Avoid starting PowerShell for a process already gone.
+    try { process.kill(pid, 0); } catch (error) { if ((error as NodeJS.ErrnoException).code === "ESRCH") return null; }
     // A timestamped supervisor lock identifies its exact owner even when the
     // foreground command used a relative script path. PID-only legacy locks
     // and service stop always require the absolute executable/script guard.
@@ -403,6 +405,11 @@ export function runSteps(steps: Step[], dryRun: boolean): boolean {
     }
     if (result.code !== 0 && !step.mayFail) {
       console.error(red(`  failed (${result.code}): ${shown}\n  ${result.output}`));
+      // Give the desktop a useful reason for a missing user session on both first setup and a later start.
+      const starting = step.argv[0] === "systemctl" && ["daemon-reload", "enable", "restart", "start"].includes(step.argv[2]);
+      if (starting && (result.code === 127 || /failed to connect to .*bus|not been booted with systemd/i.test(result.output))) {
+        console.error(red("Perry needs a running systemd user session. Sign in to a Linux desktop with systemd, then try again."));
+      }
       return false;
     }
   }
@@ -419,6 +426,12 @@ export function endServiceProcess() {
   if (pid) spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
 }
 
+/** Releases build this once in CI. A checkout builds it when installing its service. */
+export function compileWindowsLauncher(repo: string, output: string, dryRun = false): boolean {
+  const compiler = join(process.env.SystemRoot ?? "C:\\Windows", "Microsoft.NET", "Framework", "v4.0.30319", "csc.exe");
+  return runSteps([{ argv: [compiler, "/nologo", "/target:winexe", `/out:${output}`, join(repo, "scripts", "windows-launcher.cs")] }], dryRun);
+}
+
 export function install({ dryRun = false } = {}): boolean {
   const ctx = serviceContext();
   // Nothing to check for runner.json: on a new computer it does not exist yet. Perry's server writes it
@@ -428,10 +441,13 @@ export function install({ dryRun = false } = {}): boolean {
   if (ctx.platform === "win32") {
     const dir = join(ctx.home, "service");
     const compiled = join(dir, "runner-next.exe");
-    const compiler = join(process.env.SystemRoot ?? "C:\\Windows", "Microsoft.NET", "Framework", "v4.0.30319", "csc.exe");
+    const launcher = join(ctx.repo, "scripts", "windows-launcher.exe");
     if (!dryRun) mkdirSync(dir, { recursive: true });
-    // Compile first: a missing/disabled compiler leaves the existing service and configuration intact.
-    if (!runSteps([{ argv: [compiler, "/nologo", "/target:winexe", `/out:${compiled}`, join(ctx.repo, "scripts", "windows-launcher.cs")] }], dryRun)) return false;
+    // Stage it before stopping the old service. Desktop installs need no compiler on the owner's computer.
+    if (isPrebuilt(ctx.repo) && existsSync(launcher)) {
+      if (dryRun) console.log(dim(`  copy ${launcher} to ${compiled}`));
+      else copyFileSync(launcher, compiled);
+    } else if (!compileWindowsLauncher(ctx.repo, compiled, dryRun)) return false;
     if (!dryRun) {
       endServiceProcess();
       runSteps(plan.stop, false);
@@ -459,7 +475,11 @@ export function install({ dryRun = false } = {}): boolean {
   if (!dryRun) {
     mkdirSync(dirname(ctx.logFile), { recursive: true, mode: 0o700 });
   }
-  if (!runSteps(plan.install, dryRun)) return false;
+  if (!runSteps(plan.install, dryRun)) {
+    // The desktop shows this line above the command's output and waits for the owner before retrying.
+    if (ctx.platform === "win32") console.error(red("Perry needs Windows Task Scheduler to start. Check that it's running and your account can create and run scheduled tasks."));
+    return false;
+  }
   if (dryRun) return true;
 
   // Whoever started it says it is running; only what still needs doing is said here.

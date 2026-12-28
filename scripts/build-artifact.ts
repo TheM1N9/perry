@@ -178,6 +178,12 @@ for (const entry of ENTRIES) cpSync(join(STAGE, entry.replace(/\.ts$/, ".mjs")),
 rmSync(STAGE, { recursive: true, force: true });
 for (const path of AS_IS) cpSync(join(ROOT, path), join(OUT, path), { recursive: true });
 
+if (process.platform === "win32") {
+  step("Building the Windows background launcher");
+  const { compileWindowsLauncher } = await import("./service");
+  if (!compileWindowsLauncher(OUT, join(OUT, "scripts", "windows-launcher.exe"))) fail("Could not build the Windows launcher");
+}
+
 // The iPhone app's update (desktop.yml's phone jobs), which this Perry serves as it is (server/phone-app.ts).
 if (process.env.PERRY_PHONE_APP) cpSync(process.env.PERRY_PHONE_APP, join(OUT, "phone-app"), { recursive: true });
 

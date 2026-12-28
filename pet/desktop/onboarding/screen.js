@@ -1027,9 +1027,10 @@
       }
       return ["welcome", "start", "find"].includes(current?.id) ? current.id : "welcome";
     },
-    setup(state) {
+    setup() {
       ui.pairSig = "";
-      if (current?.id === "perms" && ui.permsFrom === "new" && !state.setup?.error) return "perms";
+      // Permissions releases the dashboard before returning to the checklist on failure.
+      if (current?.id === "perms" && ui.permsFrom === "new") return "perms";
       if (current?.id !== "setup") ui.dir = 1;
       return "setup";
     },

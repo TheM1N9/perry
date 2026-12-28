@@ -17,7 +17,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
-import { currentDir, releaseProgram } from "./release.js";
+import { bundledPerry, completeRelease, currentDir, releaseProgram } from "./release.js";
 
 const DEFAULT_PORT = "7377";
 /** The lowest server API this app can pair with (GET /api/version). */
@@ -338,24 +338,29 @@ export function moveTo(home, base) {
 export const unpair = (home) => desktopState(home).save({ server: undefined, servers: undefined, key: undefined, serverId: undefined });
 
 /**
- * Perry's own command for this home (written by `perry setup`), else Bun running this checkout's CLI, else the release
- * in use (release.js); `args` what it is asked, `direct` not by that command. [program, args, env it needs besides].
+ * Run the release directly, as setup does. Its shell launcher is optional and can be stale or broken. A checkout
+ * keeps its own command, matching the settings we read in settingsFile. [program, args, env it needs besides].
  */
-export function perryCommand({ repo, home, env = process.env, platform = process.platform, args = ["start"], execPath = process.execPath, direct = false }) {
-  const launcher = launcherFile(home, platform);
-  if (!direct && existsSync(launcher)) {
-    return platform === "win32" ? [env.COMSPEC || "cmd.exe", ["/d", "/s", "/c", `""${launcher}" ${args.join(" ")}"`]] : [launcher, args];
-  }
-  // A checkout's own CLI first, as its .env.local is the settings read (settingsFile); else the release in use.
-  const script = join(repo, "scripts", "perry.ts");
-  const release = currentDir(home);
-  if (!existsSync(script) && existsSync(join(release, "scripts", "perry.mjs"))) {
+export function perryCommand({ repo, home, env = process.env, platform = process.platform, args = ["start"], execPath = process.execPath }) {
+  const checkout = checkoutOf({ repo, home, platform });
+  const script = join(checkout, "scripts", "perry.ts");
+  const source = existsSync(script);
+  const current = currentDir(home);
+  // Even with a damaged runtime, ask the carried release about a running service or update before repair.
+  const carried = !source && args[0] === "running" && !completeRelease(current)
+    ? bundledPerry({ packaged: true, resourcesPath: repo }) : null;
+  const release = carried ?? (existsSync(join(current, "scripts", "perry.mjs")) ? current : null);
+  if (!source && release) {
     const { program, env: needs } = releaseProgram(release, { platform, execPath });
     return [program, [join(release, "scripts", "perry.mjs"), ...args], needs];
   }
-  if (!existsSync(script)) return null;
+  const launcher = launcherFile(home, platform);
+  if (existsSync(launcher)) {
+    return platform === "win32" ? [env.COMSPEC || "cmd.exe", ["/d", "/s", "/c", `""${launcher}" ${args.join(" ")}"`]] : [launcher, args];
+  }
+  if (!source) return null;
   const own = join(homedir(), ".bun", "bin", platform === "win32" ? "bun.exe" : "bun");
-  return [env.PERRY_BUN || (existsSync(own) ? own : "bun"), ["--cwd", repo, script, ...args]];
+  return [env.PERRY_BUN || (existsSync(own) ? own : "bun"), ["--cwd", checkout, script, ...args]];
 }
 
 /** End a command and everything it started: its process group on POSIX, its tree on Windows. */
@@ -385,10 +390,7 @@ function commandEnv(home, command) {
  * from before --quit only stops.
  */
 export function quitPerry({ repo, home }) {
-  // On Windows the release in use is run without its launcher: cmd.exe, on its own, has no console, and the Node it
-  // starts would open one on screen.
-  const direct = process.platform === "win32" && launcherCheckout(home) === null && existsSync(join(currentDir(home), "scripts", "perry.mjs"));
-  const command = perryCommand({ repo, home, args: ["stop", "--keep-pet", "--quit"], direct });
+  const command = perryCommand({ repo, home, args: ["stop", "--keep-pet", "--quit"] });
   if (!command) return;
   // Not in the app's folder: an AppImage's is a mount that goes with the app.
   spawn(command[0], command[1], { cwd: home, env: commandEnv(home, command), windowsHide: true, windowsVerbatimArguments: command[0].endsWith("cmd.exe"), stdio: "ignore", detached: true })
