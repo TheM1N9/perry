@@ -139,3 +139,21 @@ CI retains `result.json` alongside the Full-access approval replay on each OS.
   accidentally accepts mixed or conflicting clauses while combining them.
 - A drafting preference for email or a particular audience is filtered as
   a global answer default because it shares a verb, a noun and an adjective.
+
+## Phone calls and answer defaults (#841)
+
+- A shared owner chat or a background job tries to save a fact about
+  answering the phone. The tool refuses it, reports a save without a row,
+  creates an approval, or turns "short calls" into an answer setting.
+- A repeat creates two active facts. The fact disappears after reopening
+  SQLite or after correcting or undoing an unrelated answer setting.
+- A private copy becomes global, or a reference from outside is counted as
+  an owner confirmation. It must keep its scope and provenance.
+- A phone phrase hides a real answer instruction elsewhere on the line,
+  including another verb, a list of adjectives, or directions before the
+  phone phrase. An explicit answer tag must still block a tool guess.
+- A broad exception for "phone" admits "Prefers concise answers on the
+  phone." A direct owner request must still be editable and reversible.
+- The production dashboard shows a review, hides the fact, or disagrees with
+  Settings after a restart. Verify with a disposable profile and no model,
+  outside requests or live messages.

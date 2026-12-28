@@ -94,6 +94,9 @@ export function answerCategory(text: string) {
   return text.length <= 160 ? answerCue(requestOf(text))?.[0] : undefined;
 }
 
+// Ignore just the call, never the rest of a line that might also set a default.
+const takingCall = /\banswer(?:s|ing)? (?:(?:the|a|an|my|our|his|her|their|your) )?(?:(?:short|brief|long|incoming|mobile|cell|work) )?(?:phones?|calls?)\b/gi;
+
 // Model summaries can combine several adjectives before the noun, e.g.
 // "Prefers concise, direct answers". Keep the sentence intact for this check.
 // A channel or another audience gives the preference a different scope.
@@ -122,7 +125,18 @@ export function isAnswerPreference(text: string, tags: string[], preference: boo
   // Owner instructions must match in full. A tool writes the entire line to
   // About me, so even one answer default mixed into other facts matters.
   const line = text.replace(/[^\S\n]+/g, " ");
-  if (line.split(/[;!?\n]|\.(?!\d)/).some(describesAnswerStyle)) return true;
+  if (line.split(/[;!?\n]|\.(?!\d)/).some(sentence => {
+    const rest = sentence.replace(takingCall, "");
+    if (describesAnswerStyle(rest)) return true;
+    // "The owner answers the phone and prefers concise, direct answers."
+    // Check the second predicate without splitting up its adjectives or
+    // attributing someone else's preference to the owner.
+    if (rest === sentence) return false;
+    const owner = /^(?:i|(?:the )?(?:owner|user))\b/i;
+    const aboutOwner = owner.test(sentence.trim());
+    return rest.split(/,? (?:and|but) |, (?=(?:prefers?|wants?|likes?) )/i)
+      .some(part => (aboutOwner || owner.test(part.trim())) && describesAnswerStyle(part));
+  })) return true;
   return clauses(line).some(part => {
     if (!part.trim() || part.length > 320) return false;
     const words = part.trim()

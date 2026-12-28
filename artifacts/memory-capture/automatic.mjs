@@ -121,6 +121,10 @@ try {
     'Keep a formal tone when answering for customers.', "Owner's manager prefers short replies.",
     'Aditi prefers concise, direct answers.', 'Keep a friendly tone when you respond to guests.',
     'Works long hours and rarely answers the phone.', 'Gave a brief talk and answered questions.',
+    'Always answers her phone with a friendly greeting.', 'Prefers answering short phone calls.',
+    'I prefer to answer phone calls with a brief hello.',
+    'Aditi answers the phone and prefers concise, direct answers.',
+    'The owner always answers incoming calls with a short greeting.',
     'Works a long shift before the replies arrive.', 'Studies the tone of responses in surveys.',
   ]) {
     const fact = await add({ text, kind: 'profile' });
@@ -135,6 +139,13 @@ try {
     'The user likes responses that are short and clear.', 'Answers should use bullet points.',
     'Prefers warm responses from Perry.', 'Keep answers in compact paragraphs by default.',
     'Use a friendly tone when replying to me.', 'The owner prefers direct answers from the assistant.',
+    'Prefers concise answers on the phone.', 'The owner prefers short replies and answers the phone.',
+    'The owner answers the phone and prefers concise, direct answers.',
+    'I answer the phone after work, but I prefer concise, direct answers.',
+    'The owner answers the phone for work, prefers concise, direct answers.',
+    'Aditi answers the phone, but I prefer concise, direct answers.',
+    'The owner prefers to answer short calls and keep replies concise.',
+    'Always answer the phone for short calls. Perry should keep replies brief.',
   ]) {
     const guessed = await add({ text, kind: 'profile', type: 'preference' });
     assert.equal(guessed.id, undefined);
@@ -534,6 +545,35 @@ try {
   assert.equal((await undo(older)).undone, false);
   const keep = await preferences();
   assert.deepEqual(keep, ['Keep answers under 80 words.', 'Use metric units.']);
+  // A shared save from an ordinary chat has no conversationId on the memory,
+  // just like a background save. Go through the tool to exercise that routing.
+  const phone = 'The owner prefers to answer the phone only for short calls.';
+  const rememberPhone = (context = {}, input = {}) => {
+    const tool = { ...remember, ctx: { ...remember.ctx, conversationId: full, outside: false, ...context } };
+    return tool.execute({ text: phone, kind: 'profile', ...input }, { toolCallId: 'remember-phone', messages: [] });
+  };
+  await say(phone);
+  const savedPhone = await rememberPhone();
+  const repeatPhone = await rememberPhone({ fromJob: true });
+  const jobFirst = await rememberPhone({ fromJob: true }, { text: 'Always answers incoming calls with a short hello.' });
+  const otherPhone = await rememberPhone({}, { scope: 'this chat' });
+  const sourcePhone = await rememberPhone({ outside: true });
+  const taggedPhone = await rememberPhone({}, { tags: ['answer:length'] });
+  const phoneLines = () => rows('memories').filter(row => row.text === phone && !row.supersededBy);
+  check('phoneFactIsSharedOnceWithoutChangingTrustOrScope', () => {
+    assert.ok(savedPhone.stored && savedPhone.id);
+    assert.equal(repeatPhone.stored, false);
+    assert.equal(repeatPhone.id, savedPhone.id);
+    assert.ok(jobFirst.stored && jobFirst.id);
+    assert.equal(runtime.store.get(jobFirst.id).kind, 'profile');
+    assert.equal(runtime.store.get(otherPhone.id).conversationId, full);
+    assert.equal(runtime.store.get(sourcePhone.id).origin, 'tool');
+    assert.equal(runtime.store.get(sourcePhone.id).kind, 'core');
+    assert.equal(taggedPhone.id, undefined);
+    assert.equal(phoneLines().length, 3);
+  });
+  assert.deepEqual(await preferences(), keep);
+  assert.deepEqual(await query('approvals:pending', { key }), []);
   // Simulate an older database with both kinds of unanswered reviews and an unrelated tool request.
   const pageId = runtime.store.get(length.id).pageId;
   const createdAt = Date.now();
@@ -551,6 +591,14 @@ try {
   runtime = new Runtime(db, schema, modules, { storageDir: join(home, 'storage') });
   await runtime.stop();
   check('automaticSavesSurviveRestart', () => { assert.ok(rows('memories').find(row => row._id === imported.id)); assert.equal(rows('notes').find(row => row._id === id).content, 'Updated owner draft.'); });
+  const sharedPhone = (await query('pages:standing', { chat: ask })).about;
+  check('phoneFactSurvivesRestartWithoutAnAnswerSlot', () => {
+    const fact = runtime.store.get(savedPhone.id);
+    assert.equal(fact.kind, 'profile');
+    assert.equal(fact.answerSlot, undefined);
+    assert.equal(fact.origin, 'owner');
+    assert.equal(sharedPhone.split(phone).length, 2);
+  });
   await mutation('compaction:applyPendingUpkeep', {});
   await mutation('compaction:applyPendingUpkeep', {});
   const after = await preferences();
