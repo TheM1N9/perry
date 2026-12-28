@@ -83,6 +83,10 @@ CI retains `result.json` alongside the Full-access approval replay on each OS.
   answer must stay on its own surviving line. Deleting that line must not
   transfer it to a different section. Stale settings actions should be
   rejected as a changed preference rather than a server failure.
+- An agent edits About me and removes a confirmed default while identical
+  text survives under another heading, or uses a capitalization variant
+  above the original to change the default. Unrelated updates should still
+  work. Rejected edits must leave the page, Settings and history unchanged.
 - A preference about flights, food or family is mistaken for a global tone
   or language. Natural requests about future replies are missed or a tool
   implies an unsupported request was saved.

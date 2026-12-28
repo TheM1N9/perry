@@ -733,7 +733,8 @@ export const updateForAgent = internalMutation({
     if (note.kind === "about") {
       const confirmed = (await linesOf(ctx, note._id)).filter(line => line.answerSlot);
       const blocks = blocksOf(content);
-      if (confirmed.some(line => !blocks.some(block => block.text === line.text))) {
+      // A copy elsewhere on the page cannot stand in for the owner's setting.
+      if (confirmed.some(line => !blocks.some(block => block.section === line.section && block.text === line.text))) {
         return { error: "Only the owner changes confirmed answer preferences. Leave those lines as they are." };
       }
     }

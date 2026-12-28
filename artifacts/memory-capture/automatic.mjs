@@ -177,6 +177,19 @@ try {
     assert.equal(rows('approvals').filter(row => row.kind === 'brain').length, 0);
     assert.equal(runtime.store.get(original._id).content, manualContent);
   });
+  const agentEdit = content => mutation('notes:updateForAgent', {
+    chat: full, id: original._id, mode: 'replace_all', content, expectedRevision: runtime.store.get(original._id).revision,
+  });
+  const missingSection = await agentEdit(manualContent.replace('## Reports\n- Use metric units.', '## Reports\n- Printed weekly.'));
+  assert.match(missingSection.error ?? '', /Only the owner/);
+  assert.equal(runtime.store.get(original._id).content, manualContent);
+  assert.deepEqual((await settings()).answers, selected);
+  check('anAgentCannotDeleteADefaultByKeepingASibling', () => assert.equal(missingSection.updated, undefined));
+  const prefixed = await agentEdit(manualContent.replace('## Reports\n', '## Reports\n- USE METRIC UNITS.\n'));
+  assert.ok(prefixed.updated);
+  assert.deepEqual((await settings()).answers, selected);
+  assert.ok((await agentEdit(manualContent)).updated);
+  check('anAgentCanEditAroundAnUnchangedPreference', () => assert.equal(runtime.store.get(selected[0].id).text, selected[0].text));
   assert.ok((await undo(metricChanges[0])).undone);
   assert.deepEqual(await preferences(), []);
   check('undoKeepsBothOriginalOwnerLines', () => {

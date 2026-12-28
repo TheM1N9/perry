@@ -130,14 +130,13 @@ export function reconcile<Id>(rows: Array<{ id: Id; text: string; order?: number
   // Keep a setting with its section, even if another copy was inserted or
   // deleted above it. If that section lost the line, let existing siblings
   // keep their own rows before considering a move to a different section.
-  const claimed = new Array<number | undefined>(blocks.length);
+  const claimed: Array<number | undefined> = blocks.map(() => undefined);
   for (const index of answers) {
     const row = ordered[index];
-    const key = sameKey(row.text);
-    const matches = (at: number) => keys[at] === key && blocks[at].section === row.section && claimed[at] === undefined && !edited.has(at);
+    const matches = (at: number) => blocks[at]?.text === row.text && blocks[at].section === row.section && claimed[at] === undefined && !edited.has(at);
     const at = row.order !== undefined && matches(row.order) ? row.order : blocks.findIndex((_, i) => matches(i));
     if (at >= 0) claimed[at] = index;
-    else enqueue(key, index);
+    else enqueue(sameKey(row.text), index);
   }
   keys.forEach((key, at) => {
     if (claimed[at] === undefined && !edited.has(at)) claimed[at] = free.get(key)?.shift();
