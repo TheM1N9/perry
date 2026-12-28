@@ -69,6 +69,15 @@ CI retains `result.json` alongside the Full-access approval replay on each OS.
 - An untagged paraphrase of a model guess becomes a profile instruction.
   An existing owner line with identical words blocks a correction, gets
   duplicated or disappears on Undo. A full About me page prevents a turn.
+- Two identical owner lines block an explicit default, both acquire a setting,
+  or a retry creates history. Undo removes an original line. Editing, removing
+  or correcting a reused default changes a sibling in a different section or
+  leaves the page and its rows out of sync. A matching imported, archived,
+  scoped or already assigned line is ignored when it should prevent reuse.
+  Check both orders. A missing or stale row must not transfer authority.
+- After saving a default, the owner adds another copy. A subsequent edit,
+  removal or Undo drops that new copy, changes its origin, or moves the
+  setting onto it. Editing to match another line must keep both identities.
 - A preference about flights, food or family is mistaken for a global tone
   or language. Natural requests about future replies are missed or a tool
   implies an unsupported request was saved.

@@ -145,6 +145,97 @@ try {
     assert.ok(profile.about.includes('Prefers replies over WhatsApp.'));
     assert.ok(!profile.about.includes('Owner wants concise replies.'));
   });
+  // Identical text in two sections is two distinct owner lines.
+  const original = rows('notes').find(row => row.kind === 'about');
+  const writeAbout = async content => {
+    const expectedRevision = runtime.store.get(original._id).revision;
+    assert.ok((await mutation('notes:save', { key, id: original._id, expectedRevision, content })).ok);
+  };
+  await writeAbout(original.content + '\n## Travel\n- Use metric units.\n## Reports\n- Use metric units.\n');
+  const manualContent = runtime.store.get(original._id).content;
+  const metricLines = () => rows('memories').filter(row => row.pageId === original._id && row.text === 'Use metric units.').sort((a, b) => a.order - b.order);
+  const originals = metricLines();
+  assert.equal(originals.length, 2);
+  const setMetric = () => say('Always use metric units.');
+  for (const line of originals) {
+    for (const patch of [{ origin: 'tool' }, { archivedAt: Date.now() }, { projectId: project }, { conversationId: full }, { answerSlot: 'other' }, { order: -1 }, { pageId: undefined }]) {
+      const field = Object.keys(patch)[0];
+      runtime.store.patch(line._id, patch);
+      await setMetric();
+      runtime.store.patch(line._id, { [field]: line[field] });
+      assert.deepEqual(metricLines(), originals);
+    }
+  }
+  check('unsafeMatchesBlockReuseInEitherOrder', () => assert.equal(rows('brainProposals').filter(row => row.answerSlot === 'units').length, 0));
+  await setMetric();
+  await setMetric();
+  const metricChanges = (await changes()).filter(row => row.headline === 'Use metric units.');
+  const selected = (await settings()).answers;
+  check('duplicateOwnerLinesSaveOneDefaultWithoutAPrompt', () => {
+    assert.deepEqual(selected, [{ id: originals[1]._id, text: 'Use metric units.' }]);
+    assert.equal(metricChanges.length, 1);
+    assert.equal(rows('approvals').filter(row => row.kind === 'brain').length, 0);
+    assert.equal(runtime.store.get(original._id).content, manualContent);
+  });
+  assert.ok((await undo(metricChanges[0])).undone);
+  assert.deepEqual(await preferences(), []);
+  check('undoKeepsBothOriginalOwnerLines', () => {
+    assert.deepEqual(metricLines(), originals);
+    assert.equal(runtime.store.get(original._id).content, manualContent);
+  });
+  await setMetric();
+  await say('Always use imperial units.');
+  assert.deepEqual(await preferences(), ['Use imperial units.']);
+  check('correctingAReusedDefaultKeepsItsSibling', () => {
+    assert.deepEqual(metricLines(), [originals[0]]);
+    assert.match(runtime.store.get(original._id).content, /## Reports\n- Use imperial units\./);
+  });
+  assert.ok((await undo((await changes()).find(row => row.headline === 'Use imperial units.'))).undone);
+  assert.deepEqual((await settings()).answers, selected);
+  assert.deepEqual(metricLines().map(line => line._id), originals.map(line => line._id));
+  const answer = { key, kind: 'answer', id: selected[0].id, old: selected[0].text };
+  await mutation('writing:change', { ...answer, text: 'Use kilometres in reports.' });
+  assert.deepEqual(await preferences(), ['Use kilometres in reports.']);
+  assert.match(runtime.store.get(original._id).content, /## Reports\n+- Use kilometres in reports\./);
+  await mutation('writing:change', { ...answer, old: 'Use kilometres in reports.' });
+  assert.deepEqual(await preferences(), []);
+  check('editingAReusedDefaultKeepsItsSibling', () => assert.deepEqual(metricLines(), [originals[0]]));
+  await writeAbout(manualContent);
+  await setMetric();
+  await mutation('writing:change', { key, kind: 'answer', id: (await settings()).answers[0].id, old: 'Use metric units.' });
+  assert.deepEqual(await preferences(), []);
+  check('removingAReusedDefaultKeepsItsSibling', () => {
+    assert.deepEqual(metricLines(), [originals[0]]);
+    assert.match(runtime.store.get(original._id).content, /## Travel\n- Use metric units\./);
+  });
+  // A sibling can also be written *after* the default has been saved.
+  for (const action of ['Undo', 'Edit', 'Remove']) {
+    await writeAbout(original.content);
+    await setMetric();
+    const [{ id, text }] = (await settings()).answers;
+    await writeAbout(runtime.store.get(original._id).content + '\n## Travel\n- Use metric units.\n');
+    const sibling = metricLines().find(row => row._id !== id);
+    assert.equal(sibling.section, 'Travel');
+    if (action === 'Undo') {
+      assert.ok((await undo((await changes()).find(row => row.headline === text))).undone);
+    } else {
+      const entry = { key, kind: 'answer', id };
+      let old = text;
+      if (action === 'Edit') {
+        await mutation('writing:change', { ...entry, old, text: 'Use miles for trips.' });
+        old = 'Use miles for trips.';
+        assert.deepEqual((await settings()).answers, [{ id, text: old }]);
+      }
+      await mutation('writing:change', { ...entry, old });
+    }
+    assert.deepEqual(await preferences(), []);
+    check('laterOwnerCopySurvives' + action, () => {
+      assert.deepEqual(metricLines().map(line => line._id), [sibling._id]);
+      assert.equal(runtime.store.get(sibling._id).section, 'Travel');
+      assert.match(runtime.store.get(original._id).content, /## Travel\n- Use metric units\./);
+    });
+  }
+  await writeAbout(original.content);
   await say('I prefer metric units.');
   const metric = (await preferences()).includes('Use metric units.');
   check('unpairedOwnerDefaultSaves', () => assert.ok(metric));

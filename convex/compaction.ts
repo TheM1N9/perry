@@ -4,10 +4,10 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { assertDashboardKey } from "./lib/auth";
 import { appended, cleanTitle, editSection, MEMORY_PAGE_LIMIT, noteHref, tooLong } from "./lib/notes";
-import { blockMarkdown, blocksOf, itemOf, journalTitle, removeLine, replaceLines, sameKey } from "./lib/pages";
+import { blockMarkdown, blocksOf, itemOf, journalTitle, removeLine, replaceLine, replaceLines, sameKey } from "./lib/pages";
 import { timezoneOf } from "./jobs";
 import { seenFrom } from "./memories";
-import { isPinned, linesOf, linesProject, removePage, scrubbed, secretIn, setPinned, writePage, insertPage, type Author } from "./pages";
+import { deleteLine, isPinned, linesOf, linesProject, removePage, scrubbed, secretIn, setPinned, writePage, insertPage, type Author } from "./pages";
 
 /** Brain upkeep applies immediately and keeps a reversible record of every change. */
 
@@ -191,15 +191,23 @@ const authorOf = (proposal: Proposal, by: "owner" | "job" = "owner"): Author => 
 /** Direct owner defaults use the same history and undo as routine upkeep.
  * Insert and apply inside the owner's mutation. No approval is staged. */
 export async function saveAnswer(ctx: MutationCtx, page: Doc<"notes">, slot: string, text: string, previous?: Line) {
-  // Reuse only an exact, unambiguous owner line. It predates this change, so
-  // undo must keep it. Never relabel an imported line or another setting.
+  // Reconciliation assigns identical blocks in page order. Reuse the last
+  // one so editing or removing the default leaves earlier copies intact.
+  // Every occurrence must have a matching, unassigned owner row.
   const key = sameKey(text);
+  const positions = new Set<number>();
+  blocksOf(page.content).forEach((block, at) => {
+    if (sameKey(block.text) === key) positions.add(at);
+  });
   let existing: Line | undefined;
-  if (blocksOf(page.content).some(block => sameKey(block.text) === key)) {
-    const matches = (await linesOf(ctx, page._id)).filter(line => sameKey(line.text) === key);
-    if (matches.length !== 1) return;
-    existing = matches[0];
-    if (existing.origin !== "owner" || existing.archivedAt || existing.answerSlot || existing.projectId || existing.conversationId) return;
+  if (positions.size) {
+    for (const line of await linesOf(ctx, page._id)) {
+      if (sameKey(line.text) !== key) continue;
+      if (line.origin !== "owner" || line.archivedAt !== undefined || line.answerSlot !== undefined || line.projectId || line.conversationId) return;
+      if (line.order === undefined || !positions.delete(line.order)) return;
+      existing = line;
+    }
+    if (positions.size) return;
   }
   const change = {
     key: "answer:" + slot, answerSlot: slot, pageId: page._id, section: "Answer preferences",
@@ -255,15 +263,19 @@ async function apply(ctx: MutationCtx, proposal: Proposal) {
     await ctx.db.patch(proposal._id, { status: "stale", decidedAt: now });
     return;
   }
-  // An inferred fact, or what the owner let in from outside, is added; the rest replace their lines where the first one stood.
-  const content = proposal.existingAnswerId
-    ? lines.length ? removeLine(page.content, lines[0].text) : page.content
-    : proposal.kind === "infer" || proposal.kind === "outside"
-    ? (() => {
-      const placed = proposal.section ? editSection(page.content, proposal.section, proposal.after.map(itemOf).join("\n"), "append") : null;
-      return placed && "content" in placed ? placed.content : appended(page.content, proposal.after.map(itemOf).join("\n"));
-    })()
-    : replaceLines(page.content, lines.map((line) => line.text), proposal.after);
+  let content: string | null;
+  const [previous] = lines;
+  if (proposal.existingAnswerId) {
+    content = previous ? removeLine(page.content, previous.text, previous.order) : page.content;
+  } else if (proposal.answerSlot && previous) {
+    content = replaceLine(page.content, previous.text, proposal.after[0], previous.order);
+  } else if (proposal.kind === "infer" || proposal.kind === "outside") {
+    const text = proposal.after.map(itemOf).join("\n");
+    const placed = proposal.section ? editSection(page.content, proposal.section, text, "append") : null;
+    content = placed && "content" in placed ? placed.content : appended(page.content, text);
+  } else {
+    content = replaceLines(page.content, lines.map((line) => line.text), proposal.after);
+  }
   if (content === null || (proposal.answerSlot && tooLong(content, MEMORY_PAGE_LIMIT))) {
     await ctx.db.patch(proposal._id, { status: "stale", decidedAt: now });
     return;
@@ -412,6 +424,14 @@ export async function undoProposal(ctx: MutationCtx, id: Id<"brainProposals">): 
   for (const added of proposal.added ?? []) {
     const line = await ctx.db.get(added);
     if (line?.pageId === page._id) {
+      if (proposal.answerSlot) {
+        const removed = removeLine(content, line.text, line.order);
+        if (removed === null) return { undone: false, error: "That preference has since changed." };
+        content = removed;
+        // A copy written since the save must keep its own row, never the setting.
+        await deleteLine(ctx, line._id);
+        continue;
+      }
       const blocks = blocksOf(content);
       const block = blocks.find((item) => sameKey(item.text) === sameKey(line.text));
       if (block) content = content.replace(/\r\n?/g, "\n").split("\n").filter((_, at) => at < block.start || at > block.end).join("\n");

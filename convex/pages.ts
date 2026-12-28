@@ -442,16 +442,20 @@ function tidySections(page: Note, content: string): string {
 /** A line taken out of its page (forget). One whose words are no longer in the page goes as a row. */
 export async function dropLine(ctx: Writer, line: Line, author: Author): Promise<void> {
   const page = line.pageId ? await ctx.db.get(line.pageId) : null;
-  const removed = page ? removeLine(page.content, line.text) : null;
+  const removed = page ? removeLine(page.content, line.text, line.answerSlot ? line.order : undefined) : null;
+  if (line.answerSlot && removed === null) throw new Error("That preference has changed.");
   const content = page && removed !== null ? tidySections(page, removed) : null;
+  // A later copy could otherwise claim the setting during reconciliation.
+  if (line.answerSlot) await deleteLine(ctx, line._id);
   if (page && content !== null) await writePage(ctx, page, { content }, author);
-  if (await ctx.db.get(line._id)) await deleteLine(ctx, line._id);
+  if (!line.answerSlot && await ctx.db.get(line._id)) await deleteLine(ctx, line._id);
 }
 
 /** A line's words changed where it stands, keeping its row (an edit, a to-do's news). */
 export async function rewordLine(ctx: Writer, line: Line, text: string, author: Author): Promise<void> {
   const page = line.pageId ? await ctx.db.get(line.pageId) : null;
-  const content = page ? replaceLine(page.content, line.text, text) : null;
+  const content = page ? replaceLine(page.content, line.text, text, line.answerSlot ? line.order : undefined) : null;
+  if (line.answerSlot && content === null) throw new Error("That preference has changed.");
   if (page && content !== null) await writePage(ctx, page, { content }, author, { hints: new Map([[sameKey(text), line._id]]) });
   const now = await ctx.db.get(line._id);
   if (now && now.text !== text.trim()) await ctx.db.patch(line._id, { text: text.trim(), by: author.by, editedAt: Date.now(), embedding: undefined, embeddedWith: undefined });

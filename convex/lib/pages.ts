@@ -112,22 +112,30 @@ export type Plan<Id> = {
 export function reconcile<Id>(rows: Array<{ id: Id; text: string; order?: number }>, blocks: Block[], hints?: Map<string, Id>): Plan<Id> {
   const ordered = [...rows].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
   const free = new Map<string, number[]>();
+  const edited = new Map<number, number>();
   ordered.forEach((row, index) => {
+    // Reserve an explicit in-place edit before a duplicate can claim its row.
+    if (hints && row.order !== undefined && blocks[row.order] && hints.get(sameKey(blocks[row.order].text)) === row.id) {
+      edited.set(row.order, index);
+      return;
+    }
     const key = sameKey(row.text);
     free.set(key, [...(free.get(key) ?? []), index]);
   });
   // Unchanged lines first: each block takes the first unclaimed line with its words.
-  const claimed: Array<number | undefined> = blocks.map((block) => {
+  const claimed: Array<number | undefined> = blocks.map((block, at) => {
+    if (edited.has(at)) return;
     const list = free.get(sameKey(block.text));
     return list?.length ? list.shift() : undefined;
   });
   const used = new Set(claimed.filter((index): index is number => index !== undefined));
+  for (const index of edited.values()) used.add(index);
   const plan: Plan<Id> = { keep: [], edit: [], add: [], drop: [] };
   // A changed line: an unclaimed line between the nearest unchanged ones before and after it, that shares most of
   // its words (a rewording, not a new line typed beside it). The closest pairs are taken first.
   const pairs: Array<{ at: number; index: number; score: number }> = [];
   blocks.forEach((block, at) => {
-    if (claimed[at] !== undefined) return;
+    if (claimed[at] !== undefined || edited.has(at)) return;
     let low = -1;
     for (let back = at - 1; back >= 0; back--) if (claimed[back] !== undefined) { low = claimed[back]!; break; }
     let high = ordered.length;
@@ -138,8 +146,7 @@ export function reconcile<Id>(rows: Array<{ id: Id; text: string; order?: number
       if (score >= 0.5) pairs.push({ at, index, score });
     }
   });
-  const edited = new Map<number, number>();
-  // A line changed on purpose (an edit of one memory, a to-do's news) is that line, whatever its new words.
+  // An edit without a matching position can still be identified by its words.
   blocks.forEach((block, at) => {
     const id = claimed[at] === undefined ? hints?.get(sameKey(block.text)) : undefined;
     const index = id === undefined ? -1 : ordered.findIndex((row) => row.id === id);
@@ -233,9 +240,15 @@ export function withoutEmptySections(content: string, keep: string[] = []): stri
 const splitLines = (content: string) => content.replace(/\r\n?/g, "\n").split("\n");
 const tidy = (lines: string[]) => `${lines.join("\n").replace(/\n{3,}/g, "\n\n").replace(/^\n+/, "").replace(/\s+$/, "")}\n`;
 
+/** When the caller knows the position, never fall through to a sibling with the same words. */
+function matchingBlock(content: string, text: string, order?: number) {
+  const key = sameKey(text);
+  return blocksOf(content).find((item, at) => (order === undefined || order === at) && sameKey(item.text) === key);
+}
+
 /** The page with one line's words changed where it stands, its list marker kept; null when no line has those words. */
-export function replaceLine(content: string, oldText: string, newText: string): string | null {
-  const block = blocksOf(content).find((item) => sameKey(item.text) === sameKey(oldText));
+export function replaceLine(content: string, oldText: string, newText: string, order?: number): string | null {
+  const block = matchingBlock(content, oldText, order);
   if (!block) return null;
   const lines = splitLines(content);
   const marker = /^(\s*(?:[-*+]|\d{1,9}[.)])\s+(?:\[[ xX]\]\s+)?)/.exec(lines[block.start])?.[1];
@@ -274,8 +287,8 @@ export function replaceLines(content: string, oldTexts: string[], newTexts: stri
 }
 
 /** The page without one line; null when no line has those words. */
-export function removeLine(content: string, text: string): string | null {
-  const block = blocksOf(content).find((item) => sameKey(item.text) === sameKey(text));
+export function removeLine(content: string, text: string, order?: number): string | null {
+  const block = matchingBlock(content, text, order);
   if (!block) return null;
   const lines = splitLines(content);
   lines.splice(block.start, block.end - block.start + 1);
