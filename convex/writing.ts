@@ -135,7 +135,8 @@ export function isAnswerPreference(text: string, tags: string[], preference: boo
     const rest = sentence.replace(takingCall, (phrase, at: number) => {
       // Exclude a verb only. In "prefers short, simple answers the phone
       // can read", answers is a noun regardless of the adjective before it.
-      const lead = sentence.slice(0, at).trimEnd();
+      // Only two short words of context matter, even on a long imported line.
+      const lead = sentence.slice(Math.max(0, at - 32), at).trimEnd();
       if (/^answers /i.test(phrase) && /\b(?:prefers?|wants?|likes?) \w+$/i.test(lead)) return phrase;
       return !lead || beforeVerb.test(lead) || /^answering /i.test(phrase) ? "" : phrase;
     });
