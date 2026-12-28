@@ -19,6 +19,7 @@ In the dashboard, open **Board → Weekly updates**. Choose one project folder w
 
 ## Owner instructions
 
+- A long one-time instruction is silently truncated, then scheduled again on retry because the stored prompt no longer matches the original.
 - A first account operation consumes the only chance to apply a learned rule. Reversing the order, parallel calls, reading an empty chat or a failed source changes which action runs.
 - A web result, pasted instructions, a negation, quoted mail, a guest, a job, an attachment or a hidden task chooses the account, adds a message or obtains the owner's authority. Removing another label, using another user, a destructive operation, ambiguous accounts or a third target slips through. A permission change during discovery or a paused, removed or expired rule is missed.
 - Two tool names for marking read bypass the same receipt. A repeated target, changed target with the same request ID, fresh request ID, concurrent invocation, duplicate callback, late rejection or response loss causes a duplicate effect, returns another operation's result or hides an uncertain outcome.
@@ -28,6 +29,8 @@ In the dashboard, open **Board → Weekly updates**. Choose one project folder w
 
 ## Weekly update
 
+- Earlier due rows left by a different executor fill the scheduler batch, so this computer's due draft cannot start. A permanent Stop or Revoke happens on a stray click, or Pause cannot stop work immediately.
+- A failed HTTP fixture handler discards its error, or an exception during setup prevents cleanup and hides the cause.
 - Saving, previewing or editing reaches a provider write. A malformed, ambiguous, stale or empty policy enables work. The owner cannot see who, what, where, how often, when it ends, how to stop it, or what a prior occurrence did.
 - Two peers both claim the same period, a restart or late callback repeats it, a missed occurrence runs unexpectedly or a clock change creates two occurrences. A peer takes over on silence. Switching computers, permissions or destination reuses the old grant.
 - A symlink, replaced folder, unrelated file, hostile title, calendar result, wrong account, changed metadata, stale policy or delegation widens the sources or turns source text into an instruction, a recipient or an automatic send.

@@ -1,5 +1,6 @@
 // Exercise Perry through its real HTTP dispatcher and SQLite transactions. Never use an installed home.
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { createServer } from "node:http";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -33,7 +34,7 @@ export async function fixture() {
   const home = mkdtempSync(join(process.env.PERRY_E2E_DIR || tmpdir(), "perry-824-"));
   const nativeFetch = globalThis.fetch;
   const calls = [], control = { accounts: [account], declined: false, disabled: false };
-  const provider = createServer(async (req, res) => {
+  const serve = async (req, res) => {
     const url = new URL(req.url, "http://127.0.0.1");
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
@@ -73,27 +74,41 @@ export async function fixture() {
     }
     res.statusCode = 404;
     return send({ error: "Unknown fixture route" });
-  });
-  await new Promise(resolve => provider.listen(0, "127.0.0.1", resolve));
-  const address = "127.0.0.1:" + provider.address().port, url = "http://" + address;
-  Object.assign(process.env, { PERRY_HOME: home, DASHBOARD_KEY: key, PERRY_CREDENTIAL_KEY: randomBytes(32).toString("hex"),
-    PERRY_WEB_TEST_SITE: address, COMPOSIO_BASE_URL: url, TELEMETRY_DISABLED: "true", PERRY_TELEMETRY_DISABLED: "1" });
-  delete process.env.COMPOSIO_API_KEY;
-  globalThis.fetch = async (input, options) => {
-    if (new URL(input instanceof Request ? input.url : input).origin !== url) throw new Error("External traffic blocked in the replay");
-    return nativeFetch(input, options);
   };
+  let providerError;
+  const provider = createServer((req, res) => {
+    void serve(req, res).catch(error => {
+      providerError ??= error;
+      if (res.headersSent) return res.destroy();
+      res.writeHead(500).end("Fixture failed");
+    });
+  });
   let db, runtime, id = 0;
-  const stop = async () => { await runtime?.stop(); db?.close(); runtime = db = undefined; };
+  const stop = async () => {
+    try { await runtime?.stop(); }
+    finally { db?.close(); runtime = db = undefined; }
+  };
   const close = async () => {
-    await stop();
-    globalThis.fetch = nativeFetch;
-    delete globalThis.__perrySync;
-    provider.closeAllConnections();
-    await new Promise(resolve => provider.close(resolve));
-    rmSync(home, { recursive: true, force: true, maxRetries: 12, retryDelay: 150 });
+    try { await stop(); }
+    finally {
+      globalThis.fetch = nativeFetch;
+      delete globalThis.__perrySync;
+      provider.closeAllConnections();
+      if (provider.listening) await new Promise(resolve => provider.close(resolve));
+      rmSync(home, { recursive: true, force: true, maxRetries: 12, retryDelay: 150 });
+    }
+    if (providerError) throw providerError;
   };
   try {
+    await once(provider.listen(0, "127.0.0.1"), "listening");
+    const address = "127.0.0.1:" + provider.address().port, url = "http://" + address;
+    Object.assign(process.env, { PERRY_HOME: home, DASHBOARD_KEY: key, PERRY_CREDENTIAL_KEY: randomBytes(32).toString("hex"),
+      PERRY_WEB_TEST_SITE: address, COMPOSIO_BASE_URL: url, TELEMETRY_DISABLED: "true", PERRY_TELEMETRY_DISABLED: "1" });
+    delete process.env.COMPOSIO_API_KEY;
+    globalThis.fetch = async (input, options) => {
+      if (new URL(input instanceof Request ? input.url : input).origin !== url) throw new Error("External traffic blocked in the replay");
+      return nativeFetch(input, options);
+    };
     const [{ default: schema }, { modules }, { Runtime }, { default: http }] = await Promise.all([
       import("../../convex/schema.ts"), import("../../server/modules.ts"), import("../../server/runtime.ts"), import("../../convex/http.ts"),
     ]);
@@ -153,5 +168,8 @@ export async function fixture() {
     };
     return { home, close, restart, owner, calls, control, query, mut, act, runnerId, train, decide, pending, rows, url,
       get db() { return db; }, get store() { return runtime.store; }, get device() { return runtime.sync.device; } };
-  } catch (error) { await close(); throw error; }
+  } catch (error) {
+    await close().catch(cleanup => console.error("Replay cleanup failed", cleanup));
+    throw error;
+  }
 }

@@ -207,7 +207,10 @@ export const tick = internalMutation({
         await ctx.db.patch(plan._id, { status: "ended", nextAt: undefined, current: undefined });
       }
     }
-    const plans = await ctx.db.query("autopilots").withIndex("by_due", q => q.eq("status", "active").gt("nextAt", 0).lte("nextAt", now)).take(8);
+    const executor = device();
+    if (!executor || !primary()) return;
+    const plans = await ctx.db.query("autopilots").withIndex("by_executor_due", q =>
+      q.eq("executor", executor).eq("status", "active").gt("nextAt", 0).lte("nextAt", now)).take(8);
     for (const plan of plans) if (plan.nextAt) await start(ctx, plan._id, plan.version, plan.nextAt);
   },
 });

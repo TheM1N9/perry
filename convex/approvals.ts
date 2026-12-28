@@ -467,6 +467,9 @@ export const planSchedule = internalMutation({
       turn.status !== "running" || turn.stopped || turn.stopRequested || await pausedAt(ctx)) return { state: "stopped", error: "This reply has stopped." };
     const name = args.name.trim();
     const prompt = args.prompt.trim();
+    // jobs.create clips longer prompts. The receipt must cover exactly the
+    // instruction that will run, including on a clean turn or a retry.
+    if (prompt.length > 4000) return { error: "Use a complete prompt of at most 4,000 characters." };
     const at = Date.parse(args.at);
     const now = Date.now();
     const zone = await timezoneOf(ctx);
@@ -492,7 +495,7 @@ export const planSchedule = internalMutation({
     if (turn.outsideAt === undefined && !(latest && await isPendingForOwner(ctx, latest))) {
       return await ctx.runMutation(internal.jobs.create, { name, prompt, at: args.at, origin: conversationId });
     }
-    if (at <= now || name.length < 2 || name.length > 80 || prompt.length < 10 || prompt.length > 4000
+    if (at <= now || name.length < 2 || name.length > 80 || prompt.length < 10
       || /[\r\n]/.test(name) || /[\u0000-\u0008\u000b-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/.test(name + prompt)) {
       return { error: "Choose a future time and a plain, complete prompt of at most 4,000 characters." };
     }

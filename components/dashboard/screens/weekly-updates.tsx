@@ -258,8 +258,10 @@ function Details({ data, item, edit, back }: { data: View; item: Item; edit: () 
     {open && <div className="flex flex-wrap items-center gap-1.5">
       <ActionButton variant="outline" size="sm" disabled={!active && !data.available} action={() => act(active ? "pause" : "resume")}>{active ? "Pause" : "Resume"}</ActionButton>
       {active && plan.nextAt && <ActionButton variant="outline" size="sm" action={() => act("skip")}>Skip next run</ActionButton>}
-      <ActionButton variant="ghost" size="sm" action={() => act("stop")}>Stop schedule</ActionButton>
-      <ActionButton variant="ghost" size="sm" className="text-destructive" action={() => act("revoke")}>Revoke access</ActionButton>
+      <ActionButton variant="ghost" size="sm" action={() => act("stop")}
+        confirm={{ title: "Stop this schedule?", body: "This cancels any unsent draft and ends the schedule permanently. Use Pause if you want to resume later.", label: "Stop schedule" }}>Stop schedule</ActionButton>
+      <ActionButton variant="ghost" size="sm" className="text-destructive" action={() => act("revoke")}
+        confirm={{ title: "Revoke access for this schedule?", body: "This permanently ends the schedule and cancels any unsent draft. Your connected accounts stay available elsewhere.", label: "Revoke access" }}>Revoke access</ActionButton>
       <p className={muted}>Pause cancels the current draft. Stop and revoke end this schedule. A dispatched message cannot be recalled.</p>
     </div>}
     <details className="group min-w-0 rounded-xl border p-3">

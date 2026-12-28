@@ -145,6 +145,9 @@ try {
     await cleanRetry.finish();
     const owner = await f.owner("Remind me about the release.", "supervised");
     const cleanJob = { ...job, name: "Owner reminder" };
+    const oversized = { ...cleanJob, prompt: "x".repeat(4001) };
+    for (let i = 0; i < 2; i++) assert.match((await owner.mcp("create_job", oversized)).error, /4,000/);
+    assert.equal(f.rows("jobs").length, 1);
     const created = await owner.mcp("create_job", cleanJob);
     assert.ok(created.id);
     await read(owner);

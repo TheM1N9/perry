@@ -1970,7 +1970,7 @@ export default defineSchema({
     version: v.number(), started: v.number(), nextAt: v.optional(v.number()), lastDue: v.optional(v.number()),
     current: v.optional(v.id("autopilotRuns")),
     status: v.union(v.literal("active"), v.literal("paused"), v.literal("revoked"), v.literal("ended")),
-  }).index("by_due", ["status", "nextAt"]).index("by_end", ["status", "endsAt"]),
+  }).index("by_executor_due", ["executor", "status", "nextAt"]).index("by_end", ["status", "endsAt"]),
 
   autopilotRuns: defineTable({
     planId: v.id("autopilots"), version: v.number(), due: v.number(), month: v.string(), revision: v.number(),
