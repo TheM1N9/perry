@@ -86,6 +86,9 @@ CI retains `result.json` alongside the Full-access approval replay on each OS.
 - Renaming the setting's heading swaps its row with a sibling, especially
   if the owner also moves the sibling above the renamed section. A later
   Remove must leave the independently written note under its own heading.
+- Inserting an unrelated line above two copies within one section shifts
+  both positions. The default must keep its occurrence among the copies
+  even when the old position now holds the other one.
 - An agent edits About me and removes a confirmed default while identical
   text survives under another heading, or uses a capitalization variant
   above the original to change the default. Unrelated updates should still

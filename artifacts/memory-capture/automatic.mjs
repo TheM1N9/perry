@@ -238,9 +238,15 @@ try {
   }
   check('staleEditsLeaveOwnerContentIntact', () => assert.equal(metricLines()[0]._id, reused[0].id));
   await writeAbout(original.content);
-  await writeAbout(original.content + '\n## Reports\n- Use metric units.\n- Use metric units.\n');
+  await writeAbout(original.content + '\n## Reports\n- Use metric units.\n* Use metric units.\n');
   await setMetric();
   const inReports = (await settings()).answers;
+  const orderBefore = metricLines().map(line => line._id);
+  await writeAbout(original.content + '\n## Reports\n- Add tables.\n- Use metric units.\n* Use metric units.\n');
+  check('sameSectionCopiesKeepTheirOrderAfterAnInsertion', () => {
+    assert.deepEqual(metricLines().map(line => line._id), orderBefore);
+    assert.equal(metricLines()[1]._id, inReports[0].id);
+  });
   await writeAbout(original.content + '\n## Reports\n- Use metric units.\n');
   assert.deepEqual((await settings()).answers, inReports);
   check('sameSectionDeduplicationKeepsTheDefault', () => assert.equal(metricLines()[0]._id, inReports[0].id));

@@ -137,29 +137,32 @@ export function reconcile<Id>(rows: Array<{ id: Id; text: string; order?: number
   const used = new Set(edited.values());
   if (answerKeys.size) {
     const location = (line: { section?: string; text: string }) => JSON.stringify([line.section, line.text]);
-    const positions = new Map<string, number[]>();
-    // Index just the relevant blocks once, in reverse so pop takes the first.
-    for (let at = blocks.length - 1; at >= 0; at--) {
-      if (answerKeys.has(keys[at]) && !edited.has(at)) group(positions, location(blocks[at]), at);
-    }
-    const reserve = (index: number) => {
-      const row = ordered[index];
-      const candidates = positions.get(location(row));
-      if (!candidates) return;
-      let at = row.order;
-      if (at === undefined || blocks[at]?.text !== row.text || blocks[at].section !== row.section || claimed[at] !== undefined || edited.has(at)) {
-        do { at = candidates.pop(); } while (at !== undefined && claimed[at] !== undefined);
-      }
-      if (at === undefined) return;
-      claimed[at] = index;
-      used.add(index);
-    };
+    const before = new Map<string, number[]>();
+    const after = new Map<string, number[]>();
     for (const key of answerKeys) {
-      const copies = free.get(key)!;
-      for (const index of copies) if (ordered[index].answerSlot) reserve(index);
-      for (const index of copies) if (!ordered[index].answerSlot) reserve(index);
-      free.set(key, copies.filter(index => !used.has(index)));
+      for (const index of free.get(key)!) group(before, location(ordered[index]), index);
     }
+    blocks.forEach((block, at) => {
+      if (answerKeys.has(keys[at]) && !edited.has(at)) group(after, location(block), at);
+    });
+    // Pair by occurrence within the section. An insertion can shift every
+    // absolute position. Reserve space for the setting if copies disappeared.
+    for (const [place, copies] of before) {
+      const positions = after.get(place);
+      if (!positions) continue;
+      let ordinary = positions.length - copies.filter(index => ordered[index].answerSlot).length;
+      let rank = 0;
+      for (const index of copies) {
+        if (rank === positions.length) break;
+        if (!ordered[index].answerSlot) {
+          if (ordinary <= 0) continue;
+          ordinary--;
+        }
+        claimed[positions[rank++]] = index;
+        used.add(index);
+      }
+    }
+    for (const key of answerKeys) free.set(key, free.get(key)!.filter(index => !used.has(index)));
   }
   keys.forEach((key, at) => {
     if (claimed[at] !== undefined || edited.has(at)) return;
