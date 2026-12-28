@@ -1,14 +1,13 @@
 import { createHash } from "node:crypto";
 import { v } from "convex/values";
-import { api, internal } from "./_generated/api";
+import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { ArgumentError } from "../server/validate";
-import { askPreference } from "./approvals";
-import { editProposal } from "./compaction";
+import { saveAnswer } from "./compaction";
 import { ENGINES, ENGINE_LABELS, type EngineKind } from "./lib/engines";
 import { assertDashboardKey } from "./lib/auth";
-import { dropLine, memoryPage, rewordLine, secretIn } from "./pages";
+import { dropLines, memoryPage, rewordLine, secretIn } from "./pages";
 
 type Writing = Doc<"writing">;
 export const styleNotes = (row: Writing | null) => [...row?.style ?? [], ...row?.mailStyle ?? []];
@@ -32,57 +31,106 @@ async function answers(ctx: QueryCtx) {
 
 // Only recognize direct requests. Do not quote the message, paste or attachment into Brain.
 const cues: Array<[string, RegExp, string]> = [
-  ["length", /^(?:shorter|too (?:long|verbose)|more concise|(?:(?:keep|make) (?:it|(?:your )?(?:answers|replies|responses))|be) (?:short(?:er)?|brief|concise)|(?:i prefer )?(?:short|concise|brief) (?:answers|replies|responses))\b/i, "Keep answers short."],
-  ["length", /^(?:more detail(?:ed)?|too (?:short|brief)|(?:give me |include |add )more detail|(?:be|make it) (?:more )?detailed|(?:i prefer )?(?:detailed|longer) (?:answers|replies|responses))\b/i, "Give detailed answers."],
-  ["format", /^(?:(?:use|prefer|i prefer|write in|answer in|respond in|reply in) )?(?:bullets?|bullet points?|bulleted lists?)\b/i, "Use bullet points."],
-  ["format", /^(?:no bullets?|(?:don['’]t|do not) use bullets?|(?:(?:use|i prefer|write in|answer in) )?(?:prose|paragraphs))\b/i, "Write in prose."],
-  ["units", /^(?:(?:use|i prefer|switch to) )?metric\b/i, "Use metric units."],
-  ["units", /^(?:(?:use|i prefer|switch to) )?imperial\b/i, "Use imperial units."],
+  ["length", /^(?:shorter|too (?:long|verbose)|more concise|(?:(?:keep|make) (?:it|(?:your )?(?:answers|replies|responses))|be) (?:short(?:er)?|brief|concise)|(?:(?:i prefer|write|give(?: me)?) )?(?:short(?:er)?|concise|brief) (?:answers|replies|responses))$/i, "Keep answers short."],
+  ["length", /^(?:more detail(?:ed)?|too (?:short|brief)|(?:give(?: me)?|include|add) more detail|(?:be|make it) (?:more )?detailed|(?:(?:i prefer|write|give(?: me)?) )?(?:detailed|longer) (?:answers|replies|responses))$/i, "Give detailed answers."],
+  ["format", /^(?:(?:use|prefer|i prefer|write in|answer in|respond in|reply in) )?(?:bullet points?|bullets?|bulleted lists?)$/i, "Use bullet points."],
+  ["format", /^(?:(?:no|(?:don['’]t|do not) use) (?:bullets?|bullet points?)|(?:(?:use|i prefer|write in|answer in) )?(?:prose|paragraphs))$/i, "Write in prose."],
+  ["units", /^(?:(?:use|i prefer|switch to) )?metric(?: units?)?$/i, "Use metric units."],
+  ["units", /^(?:(?:use|i prefer|switch to) )?imperial(?: units?)?$/i, "Use imperial units."],
 ];
+const clauses = (text: string) => text.split(/[,;!?\n]|\.(?!\d)| and /i);
+function answerCue(part: string): [string, string] | undefined {
+  const words = part.trim().replace(/^(?:(?:please|always|from now on) )+/i, "");
+  for (const [slot, pattern, answer] of cues) if (pattern.test(words)) return [slot, answer];
+  const language = /^(?:(?:answer|respond|reply|write|speak)(?: to me)? in|i prefer (?:answers|replies|responses) in|use|switch to) (english|spanish|french|german|italian|telugu|hindi|tamil|kannada|marathi|bengali|malayalam|chinese|mandarin|japanese|portuguese|korean|arabic|dutch|russian|polish|turkish|urdu|swedish|indonesian)$/i.exec(words)?.[1];
+  if (language) return ["language", "Reply in " + language[0].toUpperCase() + language.slice(1).toLowerCase() + "."];
+  const units = /^(?:use|i prefer measurements in|switch to) (celsius|fahrenheit|kilomet(?:er|re)s|miles|kilograms|pounds)$/i.exec(words)?.[1];
+  if (units) return ["units", "Use " + (/celsius|fahrenheit/i.test(units) ? units[0].toUpperCase() + units.slice(1).toLowerCase() : units.toLowerCase()) + "."];
+  const engine = /^(?:use|switch to|(?:i )?prefer) (.+?) for (.+)$/i.exec(words);
+  if (engine) {
+    const task = taskOf(engine[2]);
+    const pick = engine[1].toLowerCase();
+    const kind = ENGINES.find(k => [k, ENGINE_LABELS[k].toLowerCase()].some(label => pick === label || pick.startsWith(label + " ")));
+    if (task && kind) {
+      const name = ENGINE_LABELS[kind];
+      const model = engine[1].slice(pick.startsWith(name.toLowerCase()) ? name.length : kind.length).trim().replace(/^\((.+)\)$/, "$1");
+      if (!model || /^[a-z0-9._/-]{1,50}$/i.test(model)) return ["engine-" + task, enginePreference(kind, task, model)];
+    }
+  }
+  const tone = /^(?:(?:be|sound|keep it|make it|use|i prefer) )?(?:an? )?(?:more )?(formal|casual|direct|friendly|warm|professional|neutral|playful|conversational|informal)(?: tone)?(?: please)?$/i.exec(words)?.[1];
+  if (tone && (/\btone$/i.test(words) || /^(?:be|sound|keep it|make it) /i.test(words))) return ["tone", (/^[aeiou]/i.test(tone) ? "Use an " : "Use a ") + tone.toLowerCase() + " tone."];
+}
+
+// Require complete clauses so "I prefer French toast" stays a profile fact.
+// Repetition is harmless. A conflict or unknown clause cancels the whole request.
 function explicit(text: string) {
   const found = new Map<string, string>();
-  for (const part of text.split(/[,;!?\n]|\.(?!\d)|\s+and\s+/i).slice(0, 10)) {
-    const words = part.trim().replace(/^(?:(?:please|always|from now on) )+/i, "");
-    for (const [slot, pattern, answer] of cues) if (pattern.test(words)) found.set(slot, answer);
-    const language = /^(?:(?:answer|respond|reply|write|speak)(?: to me)? in|use|switch to|i prefer) (english|spanish|french|german|italian|telugu|hindi|tamil|kannada|marathi|bengali|malayalam|chinese|mandarin|japanese|portuguese|korean|arabic|dutch|russian|polish|turkish|urdu|swedish|indonesian)\b/i.exec(words)?.[1];
-    if (language) found.set("language", "Reply in " + language[0].toUpperCase() + language.slice(1).toLowerCase() + ".");
-    const units = /^(?:use|i prefer|switch to) (celsius|fahrenheit|kilomet(?:er|re)s|miles|kilograms|pounds)\b/i.exec(words)?.[1];
-    if (units) found.set("units", "Use " + (/celsius|fahrenheit/i.test(units) ? units[0].toUpperCase() + units.slice(1).toLowerCase() : units.toLowerCase()) + ".");
-    const engine = /^(?:use|switch to|(?:i )?prefer) (.+?) for (.+)$/i.exec(words);
-    if (engine) {
-      const task = taskOf(engine[2]);
-      const pick = engine[1].toLowerCase();
-      const kind = ENGINES.find(k => [k, ENGINE_LABELS[k].toLowerCase()].some(label => pick === label || pick.startsWith(label + " ")));
-      if (task && kind) {
-        const name = ENGINE_LABELS[kind];
-        const model = engine[1].slice(pick.startsWith(name.toLowerCase()) ? name.length : kind.length).trim().replace(/^\((.+)\)$/, "$1");
-        if (!model || /^[a-z0-9._/-]{1,50}$/i.test(model)) found.set("engine-" + task, enginePreference(kind, task, model));
-      }
-    }
-    const tone = /^(?:(?:be|sound|keep it|make it|use|i prefer) )?(?:an? )?(?:more )?(formal|casual|direct|friendly|warm|professional|neutral|playful|conversational|informal)(?: tone)?(?: please)?$/i.exec(words)?.[1];
-    if (tone) found.set("tone", (/^[aeiou]/i.test(tone) ? "Use an " : "Use a ") + tone.toLowerCase() + " tone.");
+  const parts = clauses(text).filter(part => part.trim());
+  if (parts.length > 10) return found;
+  for (const part of parts) {
+    const cue = answerCue(part);
+    if (!cue) return new Map<string, string>();
+    const [slot, answer] = cue;
+    if (found.has(slot) && found.get(slot) !== answer) return new Map<string, string>();
+    found.set(slot, answer);
   }
   return found;
 }
 
-/** Consolidation tags the dimension. A normal remember call can also
- * express the same preference without a tag. It still needs confirmation. */
-export function answerSlot(text: string, tags: string[], preference: boolean) {
-  const tag = tags.find(tag => /^answer:(length|format|language|units|tone|engine-[a-z]{2,24})$/.test(tag));
-  if (tag) return tag.slice(7);
-  if (!preference) return;
-  const direct = explicit(text.slice(0, 320)).keys().next().value;
-  if (direct) return direct;
-  if (/\b(?:bullets?|prose|paragraphs?)\b/i.test(text)) return "format";
-  if (/\bunits\b/i.test(text)) return "units";
-  if (/\btone\b/i.test(text)) return "tone";
-  if (/\b(?:engine|model)\b/i.test(text)) {
-    const task = taskOf(text);
-    return task ? "engine-" + task : "other";
-  }
-  if (/\b(?:answers?|replies|responses?|respond|reply)\b/i.test(text)) {
-    return /\b(?:short|brief|concise|detailed|length)\b/i.test(text) ? "length" : "other";
-  }
+function requestOf(text: string) {
+  return compact(text).replace(/[.!]+$/, "").replace(/[,!. ]+(?:please|thanks|thank you)$/i, "")
+    .replace(/^please,? /i, "")
+    // "Short and concise" is one length cue. Keep unrelated clauses separate.
+    .replace(/\b(short|brief|concise)(?:(?:, | and | & )(?:short|brief|concise))+\b/gi, "$1")
+    .replace(/^i(?:['’]d| would) like (?=.*\b(?:answers|replies|responses)\b)/i, "I prefer ")
+    .replace(/^(?:from now on|going forward|in (?:the )?future|by default),? /i, "Always ")
+    .replace(/^(.+?),? (?:from now on|going forward|by default)$/i, "Always $1")
+    .replace(/ (?:(?:in|for) (?:your )?(?:answers|replies|responses)|when (?:answering|responding|replying))$/i, "");
+}
+
+/** A moved sentence needs a recognizable answer category before it can
+ * inherit a setting. Sharing a verb with the old line is not enough. */
+export function answerCategory(text: string) {
+  return text.length <= 160 ? answerCue(requestOf(text))?.[0] : undefined;
+}
+
+// Model summaries can combine several adjectives before the noun, e.g.
+// "Prefers concise, direct answers". Keep the sentence intact for this check.
+// A channel or another audience gives the preference a different scope.
+function describesAnswerStyle(sentence: string) {
+  const answer = /\b(?:answers?|answering|repl(?:y|ies|ying)|responses?|respond(?:ing)?)\b/i.exec(sentence);
+  if (!answer) return false;
+  const style = /\b(?:short(?:er)?|long(?:er)?|brief|concise|detailed|length|verbose|direct|formal|casual|friendly|warm|professional|neutral|playful|conversational|informal|bullets?|bulleted|prose|paragraphs?|tone|format|language|units|metric|imperial)\b/i.exec(sentence);
+  if (!style) return false;
+  // For separated words require an actual preference or direction. A person
+  // who "works long hours and rarely answers the phone" is stating a fact.
+  const adjacent = style.index + style[0].length + 1 === answer.index;
+  if (!adjacent && !/\b(?:prefers?|preferred|preference|wants?|likes?|should|always|by default)\b/i.test(sentence)
+    && !/^(?:please )?(?:keep|make|use|avoid|write|give|be|answer|respond|reply) /i.test(sentence.trim())) return false;
+  if (/\b(?:e-?mails?|drafts?|texts?|sms|whatsapp|telegram|slack)\b/i.test(sentence)) return false;
+  const subject = /^(.+?) (?:generally )?(?:prefers?|wants?|likes?) /i.exec(sentence.trim())?.[1];
+  if (subject && !/^(?:i|(?:the )?(?:owner|user))$/i.test(subject)) return false;
+  const rest = sentence.slice(answer.index + answer[0].length);
+  return !/^ (?:from|by|to|for) (?!you\b|perry\b|me\b|the (?:owner|assistant)\b)/i.test(rest);
+}
+
+/** Only the owner's message can write a structured default. Also keep tagged
+ * guesses and recognizable paraphrases out of the general About me page. */
+export function isAnswerPreference(text: string, tags: string[], preference: boolean) {
+  if (tags.some(tag => /^answer:(length|format|language|units|tone|engine-[a-z]{2,24})$/.test(tag))) return true;
+  if (!preference) return false;
+  // Owner instructions must match in full. A tool writes the entire line to
+  // About me, so even one answer default mixed into other facts matters.
+  const line = text.replace(/[^\S\n]+/g, " ");
+  if (line.split(/[;!?\n]|\.(?!\d)/).some(describesAnswerStyle)) return true;
+  return clauses(line).some(part => {
+    if (!part.trim() || part.length > 320) return false;
+    const words = part.trim()
+      .replace(/^(?:(?:the )?(?:owner|user) )?(?:generally )?(?:prefers?|wants|likes) /i, "I prefer ")
+      .replace(/^(?:perry|the assistant) should /i, "")
+      .replace(/ (?:in general|generally)$/i, "");
+    return !!answerCue(requestOf(words));
+  });
 }
 
 function enginePreference(engine: EngineKind, task: string, model?: string) {
@@ -90,40 +138,28 @@ function enginePreference(engine: EngineKind, task: string, model?: string) {
 }
 
 function taskOf(text: string) {
-  if (/\b(code|coding|debug|bug|refactor|implement|typescript|python|pull request)\b/i.test(text)) return "coding";
-  if (/\b(mail|email|reply|inbox|emails)\b/i.test(text)) return "email";
-  if (/\b(research|investigate|look up|sources)\b/i.test(text)) return "research";
-  if (/\b(draft|write|writing|rewrite|edit|proofread)\b/i.test(text)) return "writing";
-  if (/\b(analysis|analyze|analyse|spreadsheet|data)\b/i.test(text)) return "analysis";
-  if (/\b(meeting|meetings|transcript)\b/i.test(text)) return "meetings";
+  if (/^(code|coding|debug|bug|refactor|implement|typescript|python|pull request)$/i.test(text)) return "coding";
+  if (/^(mail|email|reply|inbox|emails)$/i.test(text)) return "email";
+  if (/^(research|investigate|look up|sources)$/i.test(text)) return "research";
+  if (/^(draft|write|writing|rewrite|edit|proofread)$/i.test(text)) return "writing";
+  if (/^(analysis|analyze|analyse|spreadsheet|data)$/i.test(text)) return "analysis";
+  if (/^(meeting|meetings|transcript)$/i.test(text)) return "meetings";
 }
 
-export async function proposeAnswer(ctx: MutationCtx, slot: string, words: string, by: "assistant" | "job" = "assistant") {
-  const text = compact(words);
-  if (!text || text.length > 160 || (await read(ctx))?.learnAnswers === false) return;
-  const key = "answer:" + slot;
-  const last = await ctx.db.query("brainProposals").withIndex("by_key", q => q.eq("key", key)).order("desc").first();
-  if (last?.status === "pending") return last.after[0] === text ? last._id : undefined;
-  if (last?.status === "declined" && last.after[0] === text && Date.now() - last.createdAt < 90 * 86_400_000) return;
-  const current = (await answers(ctx)).find(line => line.answerSlot === slot);
-  if (current?.text === text || await secretIn(ctx, text)) return;
-  const page = await memoryPage(ctx, { kind: "about" });
-  if (current && current.pageId !== page._id) return;
-  const id = await ctx.db.insert("brainProposals", {
-    key, answerSlot: slot, pageId: page._id, section: "Answer preferences",
-    kind: current ? "condense" : "infer", before: current ? [{ id: current._id, text: current.text }] : [],
-    after: [text], by, summary: "How you like answers", status: "pending", createdAt: Date.now(),
-  });
-  await askPreference(ctx, id, text);
-  return id;
-}
-
-export async function modelPicked(ctx: MutationCtx, chat: Doc<"conversations">, engine?: EngineKind, model?: string, text = "") {
-  if (chat.contactId || chat.jobId || chat.taskId || !engine || (chat.engine === engine && (model || undefined) === chat.model)) return;
-  const threadId = !text && ctx.db.normalizeId("agentThreads", chat.threadId);
-  const recent = !threadId ? [] : await ctx.db.query("agentMessages").withIndex("by_thread_order", q => q.eq("threadId", threadId)).order("desc").take(6);
-  const task = taskOf(text || recent.find(item => item.message.role === "user" && !item.text.startsWith("/"))?.text || "") ?? taskOf(chat.title ?? "");
-  if (task) await proposeAnswer(ctx, "engine-" + task, enginePreference(engine, task, model));
+async function learnDefaults(ctx: MutationCtx, text: string) {
+  // "Shorter" and "use bullets for this draft" apply to this reply only.
+  if (text.length > 320 || /[?\r\n]/.test(text)) return;
+  const request = requestOf(text);
+  if (!/^(?:always |i prefer |(?:keep|make) (?:your )?(?:answers|replies|responses) )/i.test(request)) return;
+  const defaults = explicit(request);
+  if (!defaults.size || (await read(ctx))?.learnAnswers === false) return;
+  const current = await answers(ctx);
+  for (const [slot, words] of defaults) {
+    const previous = current.find(line => line.answerSlot === slot);
+    if (previous?.text === words || await secretIn(ctx, words)) continue;
+    const page = await memoryPage(ctx, { kind: "about" });
+    if (!previous || previous.pageId === page._id) await saveAnswer(ctx, page, slot, words, previous);
+  }
 }
 
 export async function learnWords(ctx: MutationCtx, text: string) {
@@ -138,34 +174,12 @@ export async function learnWords(ctx: MutationCtx, text: string) {
   if (fresh.length && !await secretIn(ctx, text)) await save(ctx, row, { learned: [...fresh, ...row?.learned ?? []].slice(0, 64) });
 }
 
-export async function ownerText(ctx: MutationCtx, text: string) {
+export async function ownerText(ctx: MutationCtx, text: string, skipAnswerDefaults = false) {
   const words = text.split(/<!-- attachments:|\n\s*>/)[0].trim();
   if (!words || words.startsWith(">") || words.startsWith("/") || words.includes("~~~") || words.includes("```")) return;
-  if (words.length <= 320) for (const [slot, answer] of explicit(words)) await proposeAnswer(ctx, slot, answer);
+  if (!skipAnswerDefaults && words === text.trim()) await learnDefaults(ctx, words);
   await learnWords(ctx, words);
 }
-
-export async function reaction(ctx: MutationCtx, id: string, text: string, emoji: string) {
-  const row = await read(ctx);
-  if (row?.learnAnswers === false) return;
-  const reactions = (row?.reactions ?? []).filter(item => item.id !== id);
-  const like = /👍|❤|😍|👏/.test(emoji);
-  if (like || /👎|😡/.test(emoji)) {
-    const signal = [like ? "liked" : "disliked", text.length < 350 ? "short" : text.length > 1200 ? "long" : "medium", /^\s*[-*•] /m.test(text) ? "bullets" : "prose"].join(" ");
-    reactions.unshift({ id, signal, at: Date.now() });
-  }
-  await save(ctx, row, { reactions: reactions.slice(0, 32) });
-}
-
-export const feedback = internalQuery({
-  args: {},
-  handler: async ctx => {
-    const row = await read(ctx);
-    if (row?.learnAnswers === false) return "\nAnswer preference learning is off.";
-    const signals = row?.reactions?.filter(r => Date.now() - r.at < 7 * 86_400_000).map(r => r.signal);
-    return signals?.length ? "\nOwner feedback on answers this week (weak evidence only): " + signals.join(", ") : "";
-  },
-});
 
 async function vocabulary(ctx: QueryCtx, row: Writing | null) {
   const manual = row?.words ?? [];
@@ -214,32 +228,13 @@ export const settings = query({
   handler: async (ctx, { key }) => {
     assertDashboardKey(key);
     const row = await read(ctx);
-    const pending = await ctx.db.query("brainProposals").withIndex("by_status", q => q.eq("status", "pending")).collect();
     return {
       learnAnswers: row?.learnAnswers !== false, learnWords: row?.learnWords !== false, consent: !!row?.consent,
       useStyle: row?.useStyle !== false, useWords: row?.useWords !== false,
-      pending: pending.filter(p => p.answerSlot).map(p => ({ id: p._id, text: p.after[0], before: p.before[0]?.text })),
+      pending: [], // Older dashboards still render this array after a server update.
       answers: (await answers(ctx)).map(line => ({ id: line._id, text: line.text })),
       sampling: row?.sampling, sampleFailed: row?.sampleFailed, style: styleNotes(row), words: await vocabulary(ctx, row),
     };
-  },
-});
-
-export const decide = mutation({
-  args: { key: v.string(), id: v.id("brainProposals"), approved: v.boolean(), text: v.optional(v.string()) },
-  handler: async (ctx, args): Promise<string | undefined> => {
-    assertDashboardKey(args.key);
-    const proposal = await ctx.db.get(args.id);
-    if (!proposal?.answerSlot || proposal.status !== "pending") throw new ArgumentError("That suggestion has already been answered.");
-    const edited = args.approved && args.text && args.text !== proposal.after[0] ? [args.text] : undefined;
-    if (proposal.approvalId) {
-      const ok = await ctx.runMutation(api.approvals.decide, { key: args.key, id: proposal.approvalId, approved: args.approved, edited });
-      if (!ok) throw new ArgumentError("That suggestion expired or the edit could not be kept.");
-    } else {
-      if (edited && !await editProposal(ctx, args.id, edited)) throw new ArgumentError("Choose a short preference without secrets.");
-      await ctx.runMutation(internal.compaction.decided, { id: args.id, approved: args.approved });
-    }
-    if (args.approved && (await ctx.db.get(args.id))?.status === "stale") return "That preference changed while the suggestion was waiting. Nothing was replaced.";
   },
 });
 
@@ -255,7 +250,7 @@ export const change = mutation({
       if (!line?.answerSlot || line.text !== args.old || !line.pageId || line.supersededBy) throw new ArgumentError("That preference has changed.");
       if (text && (await answers(ctx)).some(other => other._id !== line._id && normalize(other.text) === normalize(text))) throw new ArgumentError("Already on the list.");
       if (text) await rewordLine(ctx, line, text, { by: "owner" });
-      else await dropLine(ctx, line, { by: "owner" });
+      else await dropLines(ctx, [line], { by: "owner" });
       return;
     }
     const items = args.kind === "words" ? await vocabulary(ctx, row) : styleNotes(row);

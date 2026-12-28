@@ -2,7 +2,7 @@ import { briefTime } from "./rhythm";
 import { internal } from "./_generated/api";
 import { internalMutation } from "./_generated/server";
 import { v } from "convex/values";
-import { BRAIN_TTL_MS, isPendingForOwner } from "./approvals";
+import { APPROVAL_TTL_MS, isPendingForOwner } from "./approvals";
 import { ownerClock, zoneOf } from "./jobs";
 import { clip } from "./lib/plain";
 import { noticeOn } from "./lib/notices";
@@ -58,7 +58,7 @@ export const sweep = internalMutation({
       todos.overdue ? `${todos.overdue} overdue` : "", todos.today ? `${todos.today} due today` : "", todos.undated ? `${todos.undated} with no date` : "",
     ].filter(Boolean);
     if (parts.length) lines.push(`${plural(todos.overdue + todos.today + todos.undated, "to-do")}: ${parts.join(", ")}`);
-    const approvals = (await Promise.all((await ctx.db.query("approvals").withIndex("by_status", (q) => q.eq("status", "pending").gt("createdAt", now - BRAIN_TTL_MS)).collect())
+    const approvals = (await Promise.all((await ctx.db.query("approvals").withIndex("by_status", (q) => q.eq("status", "pending").gt("createdAt", now - APPROVAL_TTL_MS)).collect())
       .map((row) => isPendingForOwner(ctx, row)))).filter(Boolean).length;
     const questions = (await pendingOwnerQuestions(ctx)).length;
     const tasks = (await ctx.db.query("tasks").withIndex("by_status", (q) => q.eq("status", "blocked")).collect()).filter((task) => task.question && (task.decision?.snoozedUntil ?? 0) <= now).length;

@@ -1,11 +1,12 @@
 import { v } from "convex/values";
+import { ArgumentError } from "../server/validate";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { action, internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { assertDashboardKey } from "./lib/auth";
 import { appended, cleanTitle, CONTENT_LIMIT, editSection, MEMORY_PAGE_LIMIT, tooLong } from "./lib/notes";
 import {
-  blocksOf, dayOfHeading, itemOf, JOURNEY_TITLE, journalTitle, peopleIn, personKey, reconcile, removeLine, replaceLine, sameKey,
+  blocksOf, dayOfHeading, itemOf, JOURNEY_TITLE, journalTitle, peopleIn, personKey, reconcile, replaceLine, replaceLines, sameKey,
   snippet, withoutEmptySections, type PageKind,
 } from "./lib/pages";
 import { timezoneOf } from "./jobs";
@@ -13,6 +14,7 @@ import { aliasesIn } from "./lib/recall";
 import { CONDENSE_FROM, pinnedBudget, SUMMARY_LIMIT } from "./lib/budget";
 import type { MemoryView } from "./memories";
 import { recordUser } from "./persona";
+import { answerCategory } from "./writing";
 import { keptSecrets } from "./vault";
 import { leftOutNote, scrub, secretsIn, type Scrubbed } from "./lib/secrets";
 
@@ -77,7 +79,10 @@ export async function linesOf(ctx: Reader, pageId: Id<"notes">): Promise<Line[]>
 export async function syncLines(ctx: Writer, page: Note, author: Author, at = Date.now(), hints?: Map<string, Id<"memories">>, spare?: Set<string>): Promise<Map<string, Id<"memories">>> {
   const rows = await linesOf(ctx, page._id);
   const byId = new Map(rows.map((row) => [row._id as string, row]));
-  const plan = reconcile(rows.map((row) => ({ id: row._id, text: row.text, order: row.order })), blocksOf(page.content), hints);
+  const plan = reconcile(
+    rows.map(({ _id: id, text, order, section, answerSlot }) => ({ id, text, order, section, answerSlot })),
+    blocksOf(page.content), hints, author.by === "owner" && !author.outside ? answerCategory : undefined,
+  );
   const scope = { projectId: linesProject(page), conversationId: page.conversationId };
   const memory = Boolean(page.kind);
   const added = new Map<string, Id<"memories">>();
@@ -292,6 +297,15 @@ export async function writePage(ctx: Writer, page: Note, patch: { title?: string
   const problem = tooLong(content, page.kind ? MEMORY_PAGE_LIMIT : CONTENT_LIMIT);
   if (problem) throw new Error(problem);
   if (title === page.title && content === page.content) return new Map();
+  if (page.kind === "about" && author.by !== "owner") {
+    // Both note edits and whole USER.md rewrites come through here. An
+    // identical copy elsewhere cannot stand in for the owner's setting.
+    const confirmed = (await linesOf(ctx, page._id)).filter(line => line.answerSlot);
+    const blocks = blocksOf(content);
+    if (confirmed.some(line => !blocks.some(block => block.section === line.section && block.text === line.text))) {
+      throw new ArgumentError("Only the owner changes confirmed answer preferences. Leave those lines as they are.");
+    }
+  }
   await ctx.db.patch(page._id, { title, content, search: searchOf(title, content), revision: page.revision + 1, by: noteBy(author.by), updatedAt: Date.now() });
   const added = await syncLines(ctx, (await ctx.db.get(page._id))!, author, Date.now(), options.hints, options.spare);
   // The owner's saves from one sitting are one version; anyone else's are each their own.
@@ -414,9 +428,12 @@ type LineMeta = Partial<Pick<Line, "kind" | "tags" | "source" | "origin" | "day"
  * page lacks it), or of the page, or, `replacing` the words of a line there,
  * in that line's place. Returns the new line's id.
  */
-export async function putLine(ctx: Writer, page: Note, input: { text: string; section?: string; replacing?: string }, author: Author, meta: LineMeta): Promise<Id<"memories">> {
+export async function putLine(ctx: Writer, page: Note, input: { text: string; section?: string; replacing?: Line[] }, author: Author, meta: LineMeta): Promise<Id<"memories">> {
   const text = input.text.trim();
-  let content = input.replacing ? replaceLine(page.content, input.replacing, text) : null;
+  const replacing = input.replacing ?? [];
+  let content = replacing.length === 1 ? replaceLine(page.content, replacing[0], text)?.content ?? null
+    : replacing.length ? replaceLines(page.content, replacing, [text]) : null;
+  if (replacing.length && content === null) throw new ArgumentError("That memory has changed.");
   if (content === null) {
     const edited = input.section ? editSection(page.content, input.section, itemOf(text), "append") : null;
     content = edited && "content" in edited ? edited.content : appended(page.content, itemOf(text));
@@ -439,22 +456,44 @@ function tidySections(page: Note, content: string): string {
   return page.kind === "remember" || page.kind === "person" || page.kind === "chat" ? withoutEmptySections(content, page.pinnedSections ?? []) : content;
 }
 
-/** A line taken out of its page (forget). One whose words are no longer in the page goes as a row. */
-export async function dropLine(ctx: Writer, line: Line, author: Author): Promise<void> {
-  const page = line.pageId ? await ctx.db.get(line.pageId) : null;
-  const removed = page ? removeLine(page.content, line.text) : null;
-  const content = page && removed !== null ? tidySections(page, removed) : null;
-  if (page && content !== null) await writePage(ctx, page, { content }, author);
-  if (await ctx.db.get(line._id)) await deleteLine(ctx, line._id);
+const changedLine = (line: Line) => new ArgumentError(line.answerSlot ? "That preference has changed." : "That memory has changed.");
+
+/** Resolve the live rows before touching either the Markdown or its index. */
+async function pageForLines(ctx: Reader, lines: Line[]): Promise<Note> {
+  const [first] = lines;
+  const page = first.pageId ? await ctx.db.get(first.pageId) : null;
+  if (!page || page.linesAt !== page.revision) throw changedLine(first);
+  for (const line of lines) {
+    if (line.pageId !== page._id || line.order === undefined || line.supersededBy) throw changedLine(line);
+    const here = await ctx.db.query("memories").withIndex("by_page", q => q.eq("pageId", page._id).eq("order", line.order))
+      .filter(q => q.eq(q.field("supersededBy"), undefined)).take(2);
+    if (here.length !== 1 || here[0]._id !== line._id) throw changedLine(line);
+  }
+  return page;
+}
+
+/** Remove selected rows first, so each surviving copy keeps its own identity. */
+export async function dropLines(ctx: Writer, lines: Line[], author: Author): Promise<void> {
+  if (!lines.length) return;
+  const page = await pageForLines(ctx, lines);
+  const removed = replaceLines(page.content, lines, []);
+  if (removed === null) throw changedLine(lines[0]);
+  for (const line of lines) await deleteLine(ctx, line._id);
+  await writePage(ctx, page, { content: tidySections(page, removed) }, author);
 }
 
 /** A line's words changed where it stands, keeping its row (an edit, a to-do's news). */
 export async function rewordLine(ctx: Writer, line: Line, text: string, author: Author): Promise<void> {
-  const page = line.pageId ? await ctx.db.get(line.pageId) : null;
-  const content = page ? replaceLine(page.content, line.text, text) : null;
-  if (page && content !== null) await writePage(ctx, page, { content }, author, { hints: new Map([[sameKey(text), line._id]]) });
-  const now = await ctx.db.get(line._id);
-  if (now && now.text !== text.trim()) await ctx.db.patch(line._id, { text: text.trim(), by: author.by, editedAt: Date.now(), embedding: undefined, embeddedWith: undefined });
+  const page = await pageForLines(ctx, [line]);
+  const edit = replaceLine(page.content, line, text);
+  if (!edit) throw changedLine(line);
+  // Match the words the page will store. A checkbox belongs to a list
+  // marker, while the same characters in a paragraph are literal text.
+  const [block, extra] = blocksOf(edit.replacement.join("\n"));
+  if (!block || extra || block.start !== 0 || block.end !== edit.replacement.length - 1) throw new ArgumentError("Edit one memory at a time.");
+  await writePage(ctx, page, { content: edit.content }, author, { hints: new Map([[sameKey(block.text), line._id]]) });
+  const saved = await ctx.db.get(line._id);
+  if (!saved || saved.order !== line.order || saved.section !== line.section || saved.text !== block.text) throw new ArgumentError("Edit one memory at a time.");
 }
 
 /**

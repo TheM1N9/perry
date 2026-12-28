@@ -1,5 +1,4 @@
 import { briefTime, summary } from "./rhythm";
-import { modelPicked } from "./writing";
 import { createHash } from "node:crypto";
 import { avatarView, type AvatarView } from "./avatars";
 import { streaming } from "./lib/turn-stream";
@@ -1443,7 +1442,6 @@ export const sendChat = mutation({
     const first = chat.title === "New chat";
     // Cut by characters, not UTF-16 units, so an emoji at the 80th place is never left as half a surrogate pair.
     const title = first ? Array.from(text || "Attached files").slice(0, 80).join("") : chat.title;
-    if (args.pickedModel && args.model !== undefined) await modelPicked(ctx, chat, args.engine ?? chat.engine, args.model, text);
     const computer = args.runnerId ? await chooseComputer(ctx, chat, args.runnerId, args.engine, args.model) : {};
     if (first) await requestTitle(ctx, args.id, text, title!);
     const web = chat.channel === WEB_CHANNEL;
@@ -1632,7 +1630,6 @@ export const setChatModel = mutation({
     const picks = pickPatch(chat, args.model, args.engine, await engineFor(ctx, chat));
     const catalog = await engineModels(ctx, await chatRunner(ctx, chat));
     if (args.model && catalog.length && !catalog.some(option => option.id === args.model && option.engine === (picks.engine ?? chat.engine))) throw new Error("This model is unavailable on this chat's computer. Refresh its model list.");
-    await modelPicked(ctx, chat, args.engine ?? chat.engine, args.model);
     await ctx.db.patch(args.id, picks);
     return null;
   },

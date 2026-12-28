@@ -102,11 +102,473 @@ try {
   const guest = chat('full'); runtime.store.patch(guest, { contactId });
   const foreign = await mutation('notes:createForAgent', { chat: guest, title: 'Guest access', content: 'Guest must not write owner Brain.' });
   check('guestCannotUseOwnerBrainAutosave', () => { assert.ok(foreign.error); assert.equal(foreign.created, undefined); });
+  // The same intake used by web and phone, with and without a paired computer (#836).
+  const key = process.env.DASHBOARD_KEY;
+  const say = text => mutation('installation:ownerWrote', { text });
+  const settings = () => query('writing:settings', { key });
+  const preferences = async () => (await settings()).answers.map(item => item.text).sort();
+  const changes = () => query('compaction:list', { key });
+  const undo = change => mutation('compaction:undo', { key, id: change.id });
+  for (const text of [
+    'Prefers replies over WhatsApp.', 'Uses a scale model for planning.', 'Studies tone in poetry.',
+    'I prefer French toast.', 'Native language is Telugu; replies to family in Telugu.',
+    'Owner wants detailed responses from contractors.', 'Keep email replies to clients short.',
+    'Use a friendly tone in replies to clients.', 'Prefer short replies in WhatsApp.',
+    'Prefers replies over WhatsApp and lives in Berlin.', 'Prefers short email replies in general.',
+    'Prefers concise, direct answers from the support team.', 'Prefers concise replies from clients.',
+    'Prefers concise, direct replies on WhatsApp.', 'Keep email replies brief and clear.',
+    'Use a friendly tone when responding to clients.', 'Be concise when replying to my team.',
+    'Keep a formal tone when answering for customers.', "Owner's manager prefers short replies.",
+    'Aditi prefers concise, direct answers.', 'Keep a friendly tone when you respond to guests.',
+    'Works long hours and rarely answers the phone.', 'Gave a brief talk and answered questions.',
+    'Works a long shift before the replies arrive.', 'Studies the tone of responses in surveys.',
+  ]) {
+    const fact = await add({ text, kind: 'profile' });
+    assert.equal(runtime.store.get(fact.id)?.text, text);
+  }
+  for (const text of [
+    'The owner prefers short replies.', 'Owner wants concise replies.', 'Use bullet points in replies.',
+    'Use a friendly tone when answering.', 'Perry should keep answers brief.', 'The user prefers concise answers.',
+    'Owner prefers metric units, lives in Berlin.', 'Owner prefers concise answers in general.',
+    'Lives in Berlin and the owner prefers short answers.', 'Loves music. Perry should use bullet points.',
+    'Prefers concise, direct answers.', 'Prefers concise, straightforward answers.',
+    'The user likes responses that are short and clear.', 'Answers should use bullet points.',
+    'Prefers warm responses from Perry.', 'Keep answers in compact paragraphs by default.',
+    'Use a friendly tone when replying to me.', 'The owner prefers direct answers from the assistant.',
+  ]) {
+    const guessed = await add({ text, kind: 'profile', type: 'preference' });
+    assert.equal(guessed.id, undefined);
+    assert.match(guessed.refused, /not saved/i);
+  }
+  const profile = await query('pages:standing', { chat: full });
+  check('ordinaryProfilesSurviveButModelGuessesDoNot', () => {
+    assert.ok(profile.about.includes('Prefers replies over WhatsApp.'));
+    assert.ok(!profile.about.includes('Owner wants concise replies.'));
+  });
+  // Identical text in two sections is two distinct owner lines.
+  const original = rows('notes').find(row => row.kind === 'about');
+  const writeAbout = async content => {
+    const expectedRevision = runtime.store.get(original._id).revision;
+    assert.ok((await mutation('notes:save', { key, id: original._id, expectedRevision, content })).ok);
+  };
+  await writeAbout(original.content + '\n## Travel\n- Use metric units.\n## Reports\n- Use metric units.\n');
+  const manualContent = runtime.store.get(original._id).content;
+  const metricLines = () => rows('memories').filter(row => row.pageId === original._id && !row.supersededBy && row.text === 'Use metric units.').sort((a, b) => a.order - b.order);
+  const originals = metricLines();
+  assert.equal(originals.length, 2);
+  const setMetric = () => say('Always use metric units.');
+  for (const line of originals) {
+    for (const patch of [{ origin: 'tool' }, { archivedAt: Date.now() }, { projectId: project }, { conversationId: full }, { answerSlot: 'other' }, { order: -1 }, { pageId: undefined }]) {
+      const field = Object.keys(patch)[0];
+      runtime.store.patch(line._id, patch);
+      await setMetric();
+      runtime.store.patch(line._id, { [field]: line[field] });
+      assert.deepEqual(metricLines(), originals);
+    }
+  }
+  check('unsafeMatchesBlockReuseInEitherOrder', () => assert.equal(rows('brainProposals').filter(row => row.answerSlot === 'units').length, 0));
+  await setMetric();
+  await setMetric();
+  const metricChanges = (await changes()).filter(row => row.headline === 'Use metric units.');
+  const selected = (await settings()).answers;
+  check('duplicateOwnerLinesSaveOneDefaultWithoutAPrompt', () => {
+    assert.deepEqual(selected, [{ id: originals[1]._id, text: 'Use metric units.' }]);
+    assert.equal(metricChanges.length, 1);
+    assert.equal(rows('approvals').filter(row => row.kind === 'brain').length, 0);
+    assert.equal(runtime.store.get(original._id).content, manualContent);
+  });
+  const agentEdit = content => mutation('notes:updateForAgent', {
+    chat: full, id: original._id, mode: 'replace_all', content, expectedRevision: runtime.store.get(original._id).revision,
+  });
+  const missingSection = await agentEdit(manualContent.replace('## Reports\n- Use metric units.', '## Reports\n- Printed weekly.'));
+  assert.match(missingSection.error ?? '', /Only the owner/);
+  assert.equal(runtime.store.get(original._id).content, manualContent);
+  assert.deepEqual((await settings()).answers, selected);
+  check('anAgentCannotDeleteADefaultByKeepingASibling', () => assert.equal(missingSection.updated, undefined));
+  const prefixed = await agentEdit(manualContent.replace('## Reports\n', '## Reports\n- USE METRIC UNITS.\n'));
+  assert.ok(prefixed.updated);
+  assert.deepEqual((await settings()).answers, selected);
+  assert.ok((await agentEdit(manualContent)).updated);
+  check('anAgentCanEditAroundAnUnchangedPreference', () => assert.equal(runtime.store.get(selected[0].id).text, selected[0].text));
+  assert.ok((await undo(metricChanges[0])).undone);
+  assert.deepEqual(await preferences(), []);
+  check('undoKeepsBothOriginalOwnerLines', () => {
+    assert.deepEqual(metricLines(), originals);
+    assert.equal(runtime.store.get(original._id).content, manualContent);
+  });
+  await setMetric();
+  await say('Always use imperial units.');
+  assert.deepEqual(await preferences(), ['Use imperial units.']);
+  check('correctingAReusedDefaultKeepsItsSibling', () => {
+    assert.deepEqual(metricLines(), [originals[0]]);
+    assert.match(runtime.store.get(original._id).content, /## Reports\n- Use imperial units\./);
+  });
+  assert.ok((await undo((await changes()).find(row => row.headline === 'Use imperial units.'))).undone);
+  assert.deepEqual((await settings()).answers, selected);
+  assert.deepEqual(metricLines().map(line => line._id), originals.map(line => line._id));
+  const answer = { key, kind: 'answer', id: selected[0].id, old: selected[0].text };
+  await mutation('writing:change', { ...answer, text: 'Use kilometres in reports.' });
+  assert.deepEqual(await preferences(), ['Use kilometres in reports.']);
+  assert.match(runtime.store.get(original._id).content, /## Reports\n+- Use kilometres in reports\./);
+  await mutation('writing:change', { ...answer, old: 'Use kilometres in reports.' });
+  assert.deepEqual(await preferences(), []);
+  check('editingAReusedDefaultKeepsItsSibling', () => assert.deepEqual(metricLines(), [originals[0]]));
+  await writeAbout(manualContent);
+  await setMetric();
+  await mutation('writing:change', { key, kind: 'answer', id: (await settings()).answers[0].id, old: 'Use metric units.' });
+  assert.deepEqual(await preferences(), []);
+  check('removingAReusedDefaultKeepsItsSibling', () => {
+    assert.deepEqual(metricLines(), [originals[0]]);
+    assert.match(runtime.store.get(original._id).content, /## Travel\n- Use metric units\./);
+  });
+  await writeAbout(manualContent);
+  await setMetric();
+  const reused = (await settings()).answers;
+  await writeAbout(manualContent.replace('## Travel\n- Use metric units.\n', ''));
+  assert.deepEqual((await settings()).answers, reused);
+  check('deletingAnEarlierCopyKeepsTheDefault', () => assert.equal(runtime.store.get(reused[0].id).section, 'Reports'));
+  const reusedLine = runtime.store.get(reused[0].id);
+  for (const order of [-1, undefined]) {
+    runtime.store.patch(reusedLine._id, { order });
+    for (const text of ['Changed wording.', undefined]) {
+      await assert.rejects(mutation('writing:change', { key, kind: 'answer', id: reusedLine._id, old: reusedLine.text, text }),
+        { name: 'ArgumentError', message: 'That preference has changed.' });
+    }
+    runtime.store.patch(reusedLine._id, { order: reusedLine.order });
+  }
+  check('staleEditsLeaveOwnerContentIntact', () => assert.equal(metricLines()[0]._id, reused[0].id));
+  await writeAbout(original.content);
+  await writeAbout(original.content + '\n## Reports\n- Use metric units.\n* Use metric units.\n');
+  await setMetric();
+  const inReports = (await settings()).answers;
+  const orderBefore = metricLines().map(line => line._id);
+  await writeAbout(original.content + '\n## Reports\n- Add tables.\n- Use metric units.\n* Use metric units.\n');
+  check('sameSectionCopiesKeepTheirOrderAfterAnInsertion', () => {
+    assert.deepEqual(metricLines().map(line => line._id), orderBefore);
+    assert.equal(metricLines()[1]._id, inReports[0].id);
+  });
+  await writeAbout(original.content + '\n## Reports\n- Use metric units.\n');
+  assert.deepEqual((await settings()).answers, inReports);
+  check('sameSectionDeduplicationKeepsTheDefault', () => assert.equal(metricLines()[0]._id, inReports[0].id));
+  // A sibling can also be written *after* the default has been saved.
+  for (const action of ['Undo', 'Edit', 'Remove', 'PageRemoval', 'Rename', 'RenameAndMove']) {
+    await writeAbout(original.content);
+    await setMetric();
+    const [{ id, text }] = (await settings()).answers;
+    const withAnswer = runtime.store.get(original._id).content;
+    const travel = '## Travel\n- Use metric units.\n';
+    await writeAbout(withAnswer + '\n' + travel);
+    const sibling = metricLines().find(row => row._id !== id);
+    assert.equal(sibling.section, 'Travel');
+    if (action === 'Edit' || action === 'Undo') {
+      await writeAbout(travel + '\n' + withAnswer);
+      assert.equal(runtime.store.get(id).section, 'Answer preferences');
+      assert.equal(runtime.store.get(sibling._id).section, 'Travel');
+    }
+    if (action === 'Rename' || action === 'RenameAndMove') {
+      const renamed = withAnswer.replace('## Answer preferences', '## Defaults');
+      await writeAbout(action === 'Rename' ? renamed + '\n' + travel : travel + '\n' + renamed);
+      assert.equal(runtime.store.get(id).section, 'Defaults');
+      assert.equal(runtime.store.get(sibling._id).section, 'Travel');
+    }
+    if (action === 'Undo') {
+      assert.ok((await undo((await changes()).find(row => row.headline === text))).undone);
+    } else if (action === 'PageRemoval') {
+      await writeAbout(original.content + '\n## Travel\n- Use metric units.\n');
+    } else {
+      const entry = { key, kind: 'answer', id };
+      let old = text;
+      if (action === 'Edit') {
+        await mutation('writing:change', { ...entry, old, text: 'Use miles for trips.' });
+        old = 'Use miles for trips.';
+        assert.deepEqual((await settings()).answers, [{ id, text: old }]);
+      }
+      await mutation('writing:change', { ...entry, old });
+    }
+    assert.deepEqual(await preferences(), []);
+    check('laterOwnerCopySurvives' + action, () => {
+      assert.deepEqual(metricLines().map(line => line._id), [sibling._id]);
+      assert.equal(runtime.store.get(sibling._id).section, 'Travel');
+      assert.match(runtime.store.get(original._id).content, /## Travel\n- Use metric units\./);
+    });
+  }
+  // Single-line actions name a row. They must never operate on the first
+  // matching sentence when the caller picked another one.
+  const units = 'Use metric units.';
+  const defaultText = '## Answer preferences\n- Use metric units.\n';
+  const plain = '## Travel\n- Use metric units.\n';
+  const pageContent = () => runtime.store.get(original._id).content;
+  const remove = (line, chat) => mutation('memories:removeMany', { ids: [line._id], chat });
+  const editMemory = (line, text) => mutation('memories:edit', { id: line._id, text });
+  for (const action of ['Edit', 'Forget', 'ChatForget', 'Supersede', 'Condense', 'SameHeading', 'Stale']) {
+    await writeAbout(original.content);
+    await setMetric();
+    const [saved] = (await settings()).answers;
+    const content = defaultText + (action === 'SameHeading' ? '* Use metric units.\n' : plain);
+    await writeAbout(content);
+    const [first, copy] = metricLines().map(row => runtime.store.get(row._id));
+    assert.equal(first._id, saved.id);
+    const travel = 'Travel bags are green.';
+    if (action === 'Stale') {
+      for (const patch of [{ order: undefined }, { order: -1 }, { order: 0 }, { section: 'Other' }, { text: 'USE METRIC UNITS.' }, { supersededBy: first._id }]) {
+        const field = Object.keys(patch)[0];
+        runtime.store.patch(copy._id, patch);
+        if (patch.supersededBy) assert.deepEqual(await remove(copy), { deleted: 0, missing: [copy._id] });
+        for (const attempt of [() => editMemory(copy, travel), ...(patch.supersededBy ? [] : [() => remove(copy)])]) {
+          await assert.rejects(attempt(), { name: 'ArgumentError' });
+          assert.equal(pageContent(), content);
+          assert.deepEqual(runtime.store.get(first._id), first);
+          assert.ok(runtime.store.get(copy._id));
+        }
+        runtime.store.patch(copy._id, { [field]: copy[field] });
+      }
+      await assert.rejects(editMemory(copy, 'First line.\n\nSecond line.'), { name: 'ArgumentError' });
+      const revision = runtime.store.get(original._id).revision;
+      runtime.store.patch(original._id, { linesAt: revision - 1 });
+      await assert.rejects(remove(copy), { name: 'ArgumentError' });
+      runtime.store.patch(original._id, { linesAt: revision });
+      assert.equal(pageContent(), content);
+      assert.ok((await editMemory(copy, 'Packing list\n  Bring the green bag.')).saved);
+      assert.equal(runtime.store.get(copy._id).text, 'Packing list\nBring the green bag.');
+      assert.equal(pageContent(), defaultText + plain.replace(units, 'Packing list\n    Bring the green bag.'));
+    } else if (action === 'Forget' || action === 'ChatForget' || action === 'SameHeading') {
+      assert.equal((await remove(copy, action === 'ChatForget' ? full : undefined)).deleted, 1);
+      assert.equal(runtime.store.get(copy._id), null);
+      assert.equal(pageContent().trim(), (defaultText + (action === 'SameHeading' ? '' : '## Travel')).trim());
+    } else {
+      if (action === 'Edit') {
+        assert.ok((await editMemory(copy, 'Use imperial units.')).saved);
+        assert.equal(runtime.store.get(copy._id).text, 'Use imperial units.');
+      } else if (action === 'Supersede') {
+        assert.ok((await add({ kind: 'profile', supersedes: [copy._id], text: travel })).id);
+      } else {
+        assert.ok((await mutation('compaction:proposeForAgent', { chat: full, kind: 'condense', page: original._id, replaces: [copy._id], with: [travel], why: 'Update packing list.' })).proposed);
+      }
+      assert.equal(pageContent(), defaultText + plain.replace(units, action === 'Edit' ? 'Use imperial units.' : travel));
+    }
+    assert.deepEqual((await settings()).answers, [saved]);
+    check('ordinaryCopyKeepsDefaultOn' + action, () => assert.deepEqual(runtime.store.get(first._id), first));
+  }
+  for (const style of ['Checked', 'Unchecked', 'Paragraph']) {
+    await writeAbout(original.content);
+    await setMetric();
+    const [saved] = (await settings()).answers;
+    const marker = style === 'Paragraph' ? '' : '- ';
+    const box = style === 'Unchecked' ? '[ ] ' : '[x] ';
+    const page = value => {
+      const travel = '## Travel\n' + marker + value + '\n';
+      return style === 'Unchecked' ? travel + defaultText : defaultText + travel;
+    };
+    await writeAbout(page(units));
+    const copy = metricLines().find(row => row.section === 'Travel');
+    for (const invalid of [box + 'Pack bags.\n\nSecond note.', '<!-- empty -->', ...(marker ? [] : ['## A new heading'])]) {
+      await assert.rejects(editMemory(copy, invalid), { name: 'ArgumentError' });
+      assert.equal(pageContent(), page(units));
+    }
+    assert.ok((await editMemory(copy, box + 'Pack bags.')).saved);
+    assert.equal(pageContent(), page(box + 'Pack bags.'));
+    assert.equal(runtime.store.get(copy._id).text, marker ? 'Pack bags.' : box + 'Pack bags.');
+    assert.ok((await editMemory(copy, marker ? units : box + units)).saved);
+    assert.equal(pageContent(), page(box + units));
+    assert.equal(runtime.store.get(copy._id).text, marker ? units : box + units);
+    assert.deepEqual((await settings()).answers, [saved]);
+    check('memoryCheckbox' + style, () => assert.equal(runtime.store.get(copy._id).answerSlot, undefined));
+  }
+  for (const action of ['Forget', 'Supersede', 'Move']) {
+    await writeAbout(original.content);
+    await setMetric();
+    const fullPage = defaultText + plain + '## Reports\n* Use metric units.\n';
+    await writeAbout(fullPage);
+    const [saved, ...copies] = metricLines();
+    const ids = copies.map(row => row._id);
+    if (action === 'Forget') {
+      runtime.store.patch(ids[1], { order: undefined });
+      await assert.rejects(mutation('memories:removeMany', { ids }), { name: 'ArgumentError' });
+      assert.equal(pageContent(), fullPage);
+      runtime.store.patch(ids[1], { order: copies[1].order });
+      const obsolete = rows('memories').find(row => row.pageId === original._id && row.supersededBy);
+      assert.deepEqual(await mutation('memories:removeMany', { ids: [ids[0], obsolete._id, ids[1]] }), { deleted: 2, missing: [obsolete._id] });
+    } else if (action === 'Supersede') {
+      assert.ok((await add({ text: 'Green travel bags.', kind: 'profile', supersedes: ids })).id);
+      assert.match(pageContent(), /## Travel\n- Green travel bags\./);
+    } else {
+      const target = (await mutation('notes:createForAgent', { chat: full, title: 'Packing notes', content: 'Travel notes.' })).created.id;
+      const moved = await mutation('compaction:proposeForAgent', { chat: full, kind: 'move', page: original._id, replaces: ids, with: [], to: target, why: 'Move the packing notes.' });
+      assert.ok(moved.proposed);
+      for (const id of ids) assert.equal(runtime.store.get(id).pageId, target);
+    }
+    assert.deepEqual((await settings()).answers, [{ id: saved._id, text: units }]);
+    assert.deepEqual(metricLines(), [saved]);
+    check('severalCopiesKeepDefaultOn' + action, () => assert.ok(pageContent().startsWith(defaultText)));
+  }
+  // A full Markdown save has no row IDs. The untouched copy must keep its
+  // own ID when an owner rewords the setting and moves it past that copy.
+  for (const position of ['After', 'Before', 'InPlace', 'Delete', 'Ambiguous', 'Calendar', 'CalendarFirst', 'Longer']) {
+    await writeAbout(original.content);
+    await say('Always give short answers.');
+    const [{ id, text }] = (await settings()).answers;
+    await mutation('writing:change', { key, kind: 'answer', id, old: text, text: 'Be brief' });
+    await writeAbout('## A\n- Be brief\n');
+    const twin = '## B\n- Be brief\n';
+    await writeAbout('## A\n- Be brief\n' + twin);
+    const copy = rows('memories').find(row => row.pageId === original._id && row.section === 'B');
+    const next = {
+      After: twin + '- Be concise\n', Before: '## B\n- Be concise\n- Be brief\n',
+      InPlace: '## A\n- Be concise\n' + twin, Delete: twin + '- Buy train tickets\n',
+      Ambiguous: twin + '- Be concise\n- Be succinct\n',
+      Calendar: twin + '## Calendar\n- Be there by noon\n',
+      CalendarFirst: '## B\n- Be there by noon\n- Be brief\n',
+      Longer: twin + '- Be brief when discussing the itinerary with the group.\n',
+    }[position];
+    if (position === 'After') {
+      const before = pageContent();
+      for (const by of ['assistant', 'job']) {
+        await assert.rejects(mutation('persona:writeUser', { by, text: next }), /Only the owner/);
+        assert.equal(pageContent(), before);
+      }
+    }
+    await writeAbout(next);
+    if (!['After', 'Before', 'InPlace'].includes(position)) assert.deepEqual(await preferences(), []);
+    else {
+      assert.deepEqual((await settings()).answers, [{ id, text: 'Be concise' }]);
+      assert.equal(runtime.store.get(id).section, position === 'InPlace' ? 'A' : 'B');
+      await mutation('writing:change', { key, kind: 'answer', id, old: 'Be concise' });
+      assert.equal(pageContent(), next.replace('- Be concise\n', ''));
+    }
+    check('pageReword' + position, () => {
+      const current = runtime.store.get(copy._id);
+      assert.equal(current.text, 'Be brief');
+      assert.equal(current.section, 'B');
+      assert.equal(current.answerSlot, undefined);
+    });
+  }
+  await writeAbout(original.content);
+  await say('I prefer metric units.');
+  const metric = (await preferences()).includes('Use metric units.');
+  check('unpairedOwnerDefaultSaves', () => assert.ok(metric));
+  const runnerId = runtime.store.insert('runners', { name: 'Test Mac', token: 'brain-fixture', createdAt: Date.now() });
+  for (const instruction of [
+    'Always give short answers.', 'Going forward, write shorter replies.', "I'd like shorter answers.",
+    'Always keep your answers short and concise.', 'I prefer brief and concise answers.',
+  ]) {
+    await say(instruction);
+    assert.ok((await preferences()).includes('Keep answers short.'));
+    assert.ok((await undo((await changes()).find(row => row.headline === 'Keep answers short.'))).undone);
+  }
+  await say('Always keep answers short and give detailed answers.');
+  await say('Always keep answers short and draft this email.');
+  assert.deepEqual(await preferences(), ['Use metric units.']);
+  await say('Always give concise answers and keep answers short and use metric units.');
+  assert.deepEqual(await preferences(), ['Keep answers short.', 'Use metric units.']);
+  await say('I prefer replies in English and a friendly tone.');
+  for (const ambiguous of ['I prefer Italian.', 'I prefer direct.', 'I prefer warm.', 'I prefer miles.', 'Use French for this one.']) await say(ambiguous);
+  const lasting = await preferences();
+  check('onlyUnambiguousAnswerPreferencesPersist', () => {
+    assert.deepEqual(lasting, ['Keep answers short.', 'Reply in English.', 'Use a friendly tone.', 'Use metric units.']);
+  });
+  for (const entry of (await changes()).filter(row => row.headline !== 'Use metric units.')) assert.ok((await undo(entry)).undone);
+  const request = 'Please always keep answers short and use bullet points.';
+  await say(request);
+  await say(request);
+  const saved = await preferences();
+  const history = await changes();
+  const pending = await query('approvals:pendingCount', { key });
+  check('directPreferencesAreSavedOnceWithoutReviews', () => {
+    assert.deepEqual(saved, ['Keep answers short.', 'Use bullet points.', 'Use metric units.']);
+    assert.equal(pending, 0);
+    assert.equal(history.filter(row => row.headline === 'Use bullet points.' && row.status === 'applied').length, 1);
+    assert.equal(rows('approvals').filter(row => row.kind === 'brain').length, 0);
+  });
+  await say('Always use Codex for code and use a friendly tone.');
+  const instructions = ['Prefer Codex for coding.', 'Use a friendly tone.'];
+  const withEngine = await preferences();
+  check('onlyDirectEngineAndTonePreferencesPersist', () => assert.deepEqual(withEngine, [...saved, ...instructions].sort()));
+  for (const entry of (await changes()).filter(row => instructions.includes(row.headline))) assert.ok((await undo(entry)).undone);
+  for (const oneOff of ['Shorter.', 'Always reply in French for this draft.', 'Do not change how you reply. Use metric.', '> Always reply in Spanish.', 'Always use prose?']) await say(oneOff);
+  await mutation('conversations:setModel', { id: ask, picked: true, engine: 'codex', model: 'fixture' });
+  await mutation('installation:ownerWrote', { text: 'Always reply in Portuguese.', skipAnswerDefaults: true });
+  const inferred = await add({ text: 'Always reply in Spanish.', kind: 'profile', tags: ['answer:language'], by: 'job' });
+  const tone = await add({ text: 'Use a formal tone.', kind: 'profile', type: 'preference' });
+  const fromTool = await add({ text: 'Always reply in Telugu.', kind: 'profile', origin: 'tool', tags: ['answer:language'] });
+  await mutation('writing:learning', { key, kind: 'learnAnswers', enabled: false });
+  await say('Always use prose.');
+  const combined = await add({ by: 'job', kind: 'profile', text: 'Lives in Berlin; owner prefers imperial units.' });
+  assert.match(combined.refused, /not saved/i);
+  await mutation('writing:learning', { key, kind: 'learnAnswers', enabled: true });
+  const unchanged = await preferences();
+  check('guessesSourcesAndOneOffsDoNotChangeDefaults', () => {
+    assert.deepEqual(unchanged, saved);
+    assert.ok(inferred.refused && tone.refused);
+    assert.equal(runtime.store.get(fromTool.id)?.origin, 'tool');
+    assert.equal(rows('brainProposals').some(row => row.status === 'pending'), false);
+  });
+  await say('From now on use prose.');
+  const newer = (await changes()).find(row => row.headline === 'Write in prose.');
+  const older = history.find(row => row.headline === 'Use bullet points.');
+  assert.equal((await undo(older)).undone, false);
+  assert.equal((await undo(newer)).undone, true);
+  assert.deepEqual(await preferences(), saved);
+  // The owner had already written the same words by hand on About me.
+  const aboutPage = rows('notes').find(row => row.kind === 'about');
+  const edit = await mutation('notes:save', { key, id: aboutPage._id, expectedRevision: aboutPage.revision, content: aboutPage.content + '\n- Write in prose.\n' });
+  assert.ok(edit.ok);
+  const matching = () => rows('memories').filter(row => row.pageId === aboutPage._id && row.text === 'Write in prose.');
+  const manual = matching()[0]._id;
+  await say('Use prose from now on, thanks.');
+  const corrected = await preferences();
+  check('explicitCorrectionReusesExistingOwnerLine', () => {
+    assert.deepEqual(corrected, ['Keep answers short.', 'Use metric units.', 'Write in prose.']);
+    assert.equal(matching().length, 1);
+    assert.equal(matching()[0]._id, manual);
+  });
+  assert.ok((await undo((await changes()).find(row => row.headline === 'Write in prose.'))).undone);
+  assert.deepEqual(await preferences(), saved);
+  assert.equal(matching()[0]._id, manual);
+  assert.equal(matching()[0].answerSlot, undefined);
+  const length = (await settings()).answers.find(row => row.text === 'Keep answers short.');
+  await mutation('writing:change', { key, kind: 'answer', id: length.id, old: length.text, text: 'Keep answers under 80 words.' });
+  const staleUndo = await undo(history.find(row => row.headline === length.text));
+  check('undoProtectsLaterEdits', () => assert.equal(staleUndo.undone, false));
+  const format = (await settings()).answers.find(row => row.text === 'Use bullet points.');
+  await mutation('writing:change', { key, kind: 'answer', id: format.id, old: format.text });
+  assert.equal((await undo(older)).undone, false);
+  const keep = await preferences();
+  assert.deepEqual(keep, ['Keep answers under 80 words.', 'Use metric units.']);
+  // Simulate an older database with both kinds of unanswered reviews and an unrelated tool request.
+  const pageId = runtime.store.get(length.id).pageId;
+  const createdAt = Date.now();
+  const waiting = { runnerId, title: 'Fixture request', status: 'pending', createdAt };
+  const tool = runtime.store.insert('approvals', { ...waiting, kind: 'tool' });
+  for (const fields of [{ kind: 'infer', answerSlot: 'language' }, { kind: 'outside' }]) {
+    const proposalId = runtime.store.insert('brainProposals', { ...fields, pageId, key: fields.kind, before: [], after: ['Never silently apply this.'], by: 'assistant', status: 'pending', summary: 'Legacy', createdAt });
+    const approvalId = runtime.store.insert('approvals', { ...waiting, kind: 'brain', proposalId });
+    runtime.store.patch(proposalId, { approvalId });
+    assert.equal(await mutation('approvals:decide', { key, id: approvalId, approved: true }), false);
+  }
+  assert.deepEqual((await query('approvals:pending', { key })).map(row => row.id), [tool]);
   await runtime.stop(); db.close();
   db = new DatabaseSync(join(home, 'perry.sqlite'));
   runtime = new Runtime(db, schema, modules, { storageDir: join(home, 'storage') });
   await runtime.stop();
   check('automaticSavesSurviveRestart', () => { assert.ok(rows('memories').find(row => row._id === imported.id)); assert.equal(rows('notes').find(row => row._id === id).content, 'Updated owner draft.'); });
+  await mutation('compaction:applyPendingUpkeep', {});
+  await mutation('compaction:applyPendingUpkeep', {});
+  const after = await preferences();
+  const requests = await query('approvals:pending', { key });
+  check('upgradeRetiresReviewsWithoutConsentOrLosingToolDecisions', () => {
+    assert.deepEqual(after, keep);
+    assert.equal(rows('brainProposals').some(row => row.status === 'pending'), false);
+    assert.ok(rows('approvals').filter(row => row.kind === 'brain').every(row => row.status === 'expired'));
+    assert.deepEqual(requests.map(row => row.id), [tool]);
+    assert.ok(!runtime.store.get(pageId).content.includes('Never silently apply this.'));
+  });
+  for (let i = 0; i < 24; i++) await say(i % 2 ? 'Always reply in French.' : 'Always reply in English.');
+  const recent = await changes();
+  check('supersededAnswersLeaveRoomForOlderUndo', () => {
+    assert.equal(recent.filter(row => row.headline.startsWith('Reply in ')).length, 1);
+    assert.ok(recent.some(row => row.headline === 'Use metric units.'));
+    assert.ok(recent.length <= 20);
+  });
 } catch (error) { checks.completed = false; notes.error = String(error); console.error(String(error)); }
 finally {
   await runtime?.stop(); db?.close();

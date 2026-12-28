@@ -1,6 +1,6 @@
 import { paginationOptsValidator } from "convex/server";
 import { v } from "convex/values";
-import { editedLines, editProposal } from "./compaction";
+import { editedLines } from "./compaction";
 import { internal } from "./_generated/api";
 import { internalAction, internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -37,9 +37,6 @@ import { ACCESS_LABELS } from "./lib/commands";
  * request is recorded, so there is a record of what ran and who allowed it.
  */
 export const APPROVAL_TTL_MS = 10 * 60_000;
-/** A change to Brain the owner is asked about waits for them: a month, not minutes (compaction.ts). */
-export const BRAIN_TTL_MS = 30 * 86_400_000;
-const ttlOf = (row: Pick<Doc<"approvals">, "kind">) => (row.kind === "brain" ? BRAIN_TTL_MS : APPROVAL_TTL_MS);
 /** With no pet to say whether the owner is at the computer, how long a web request waits before it goes to the phone too. */
 export const ESCALATE_MS = 2 * 60_000;
 
@@ -359,10 +356,6 @@ async function settleRow(ctx: MutationCtx, row: Doc<"approvals">, answer: { appr
     ...(ruleId ? { ruleId } : {}),
   });
   if (answer.by === "timeout" && answer.followUp !== false) await ctx.runMutation(internal.taskDecisions.expiredApproval, { id: row._id });
-  // A change to Brain, made or not (compaction.ts).
-  if (row.kind === "brain" && row.proposalId) {
-    await ctx.runMutation(internal.compaction.decided, { id: row.proposalId, approved: answer.approved && answer.by !== "timeout", ...(answer.by === "timeout" ? { expired: true } : {}) });
-  }
   // Someone Perry may now talk with, or not (contacts.ts). In the same step, so nobody is found answered yet still waiting.
   if ((row.kind === "contact" || row.kind === "message") && row.contactId) {
     await ctx.runMutation(internal.contacts.decided, { contactId: row.contactId, kind: row.kind, approved: answer.approved && answer.by !== "timeout", ...(answer.by === "timeout" ? { expired: true } : {}) });
@@ -398,14 +391,15 @@ export async function accessChanged(ctx: MutationCtx, conversationId: Id<"conver
 }
 
 const answerable = (row: Doc<"approvals">) =>
-  row.status === "pending" && row.createdAt >= Date.now() - ttlOf(row);
+  row.kind !== "brain" && row.status === "pending" && row.createdAt >= Date.now() - APPROVAL_TTL_MS;
 
 function sameProducer(turn: Doc<"codexTurns">, row: Pick<Doc<"approvals">, "runnerId" | "conversationId">) {
   return !turn.stopRequested && !turn.stopped && turn.runnerId === row.runnerId && turn.conversationId === row.conversationId;
 }
 
 async function activeRequest(ctx: QueryCtx, row: Pick<Doc<"approvals">, "turnId" | "runnerId" | "conversationId" | "kind">): Promise<boolean> {
-  if (!row.turnId) return !row.conversationId || ["brain", "contact", "message"].includes(row.kind);
+  if (row.kind === "brain") return false;
+  if (!row.turnId) return !row.conversationId || ["contact", "message"].includes(row.kind);
   const turn = await ctx.db.get(row.turnId);
   return turn?.status === "running" && sameProducer(turn, row);
 }
@@ -797,25 +791,12 @@ export async function answerAboutContact(ctx: MutationCtx, args: { contactId: Id
   await settleRow(ctx, open!, { approved: args.approved, by, device, name });
 }
 
-/** Answer preferences always need an explicit decision, even in full access.
- * Keep them quiet in Brain, Settings and the approval list. */
-export async function askPreference(ctx: MutationCtx, proposalId: Id<"brainProposals">, detail: string) {
-  const runner = await ctx.db.query("runners").first();
-  if (!runner) return; // Settings can still settle the proposal on an unpaired install.
-  const approvalId = await ctx.db.insert("approvals", {
-    runnerId: runner._id, kind: "brain", proposalId, title: "Remember this answer preference?",
-    detail, status: "pending", createdAt: Date.now(),
-  });
-  await ctx.db.patch(proposalId, { approvalId });
-  await ctx.scheduler.runAfter(BRAIN_TTL_MS + 1, internal.approvals.expireUnanswered, { id: approvalId });
-}
-
 // --- Asking the owner ---------------------------------------------------
 
 /** Ask where the request's conversation speaks, and see whether the owner is around to answer it there. */
 async function ask(ctx: MutationCtx, id: Id<"approvals">) {
   const row = await ctx.db.get(id);
-  if (row) await ctx.scheduler.runAfter(Math.max(0, row.createdAt + ttlOf(row) - Date.now() + 1), internal.approvals.expireUnanswered, { id });
+  if (row) await ctx.scheduler.runAfter(Math.max(0, row.createdAt + APPROVAL_TTL_MS - Date.now() + 1), internal.approvals.expireUnanswered, { id });
   // Phone input and text to type on the desktop can include private screen data. Keep the full request inside Perry.
   if (row?.phoneInput === undefined && !row?.desktop && !row?.followUp) {
     await ctx.scheduler.runAfter(0, internal.approvals.promptOnTelegram, { id });
@@ -1172,7 +1153,7 @@ async function forDashboard(ctx: QueryCtx, row: Doc<"approvals">): Promise<Pendi
     ...(proposal ? { proposal: { kind: proposal.kind, before: proposal.before.map((line) => line.text), after: proposal.after, ...(page ? { page: { id: page._id, title: page.title } } : {}),
       ...(target ? { target: { id: target._id, title: target.title } } : {}), ...(proposal.targetSection ? { targetSection: proposal.targetSection } : {}), ...(proposal.title ? { title: proposal.title } : {}) } } : {}),
     createdAt: row.createdAt,
-    expiresAt: row.createdAt + ttlOf(row),
+    expiresAt: row.createdAt + APPROVAL_TTL_MS,
   };
 }
 
@@ -1193,7 +1174,7 @@ export const pendingCount = query({
   returns: v.number(),
   handler: async (ctx, args) => {
     assertDashboardKey(args.key);
-    const rows = await ctx.db.query("approvals").withIndex("by_status", q => q.eq("status", "pending").gt("createdAt", Date.now() - BRAIN_TTL_MS)).collect();
+    const rows = await ctx.db.query("approvals").withIndex("by_status", q => q.eq("status", "pending").gt("createdAt", Date.now() - APPROVAL_TTL_MS)).collect();
     const valid = await Promise.all(rows.map(row => isPendingForOwner(ctx, row)));
     return valid.filter(Boolean).length;
   },
@@ -1205,7 +1186,7 @@ export const pending = query({
   handler: async (ctx, args): Promise<PendingApproval[]> => {
     assertDashboardKey(args.key);
     const rows = (await ctx.db.query("approvals")
-      .withIndex("by_status", (q) => q.eq("status", "pending").gt("createdAt", Date.now() - BRAIN_TTL_MS))
+      .withIndex("by_status", (q) => q.eq("status", "pending").gt("createdAt", Date.now() - APPROVAL_TTL_MS))
       .order("desc")
       .take(60))
       .filter(answerable);
@@ -1224,7 +1205,7 @@ export const decide = mutation({
   args: {
     key: v.string(), id: v.id("approvals"), approved: v.boolean(), always: v.optional(v.boolean()),
     device: v.optional(v.id("petDevices")),
-    /** A change to Brain approved with the owner's own words for what the lines become. */
+    /** Old clients may retry an edit approved before the upgrade. Used only to verify the receipt. */
     edited: v.optional(v.array(v.string())),
   },
   returns: v.boolean(),
@@ -1245,7 +1226,6 @@ export const decide = mutation({
       }
       return true;
     }
-    if (args.approved && args.edited && row.kind === "brain" && row.proposalId && !await editProposal(ctx, row.proposalId, args.edited)) return false;
     await settleRow(ctx, row, { approved: args.approved, by: decider.by, always: args.always, device: decider.device, name: decider.name });
     return true;
   },

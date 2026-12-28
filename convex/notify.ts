@@ -5,7 +5,7 @@ import { internal } from "./_generated/api";
 import { petActiveAt } from "./lib/petLiveness";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalAction, internalMutation, internalQuery, type ActionCtx, type MutationCtx, type QueryCtx } from "./_generated/server";
-import { APPROVAL_TTL_MS, asker, ASK, BRAIN_TTL_MS, ESCALATE_MS, isPendingForOwner } from "./approvals";
+import { APPROVAL_TTL_MS, asker, ASK, ESCALATE_MS, isPendingForOwner } from "./approvals";
 import { DESK_ACTIVE_MS, deskUsedAt, recipientsFor, vPushKind, type PushKind, type Recipient } from "./push";
 import { questionWaiting } from "./questions";
 import { inCall, runningPets } from "./todos";
@@ -731,7 +731,7 @@ async function pushItem(ctx: QueryCtx, kind: PushKind, id: string, askedAt: numb
       onMessenger: row.phoneInput === undefined && (on === "whatsapp" || on === "telegram" && owner?.telegramApprovals !== false),
       // A connected app's write too long to read on a phone is reviewed in the app first, as on Telegram.
       ...(row.phoneInput !== undefined || row.connectedAction && (row.detail?.length ?? 0) > 800 ? {} : { categoryId: APPROVAL_CATEGORY }),
-      urgent: true, ttl: Math.max(1, Math.round((row.createdAt + (row.kind === "brain" ? BRAIN_TTL_MS : APPROVAL_TTL_MS) - Date.now()) / 1000)),
+      urgent: true, ttl: Math.max(1, Math.round((row.createdAt + APPROVAL_TTL_MS - Date.now()) / 1000)),
     };
     // A notification cannot show the exact instruction or account. Open the
     // full card in Perry before deciding, even for a short request.

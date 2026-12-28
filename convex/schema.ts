@@ -1836,17 +1836,17 @@ export default defineSchema({
     .vectorIndex("by_embedding", { vectorField: "embedding", dimensions: 768, filterFields: ["vectorKey", "day"] }),
 
   /**
-   * A change to Brain Perry proposes and the owner approves, edits or declines (compaction.ts): what kind, on which
-   * page and section, the lines it would change as they were, what would stand instead, and how it went. Applied,
-   * the lines it added; undone, all as it was.
+   * Reversible changes to Brain (compaction.ts). Old decisions remain in history.
    */
   brainProposals: defineTable({
     answerSlot: v.optional(v.string()),
+    /** An existing owner line used as a default. Undo removes its slot and keeps its words. */
+    existingAnswerId: v.optional(v.id("memories")),
     // Tidying lines (merge, condense, rollup, infer); rearranging pages (#230): move lines, split some off to a page of
     // their own, merge one page into another, or make a topic page that gathers what is said across pages.
     kind: v.union(v.literal("merge"), v.literal("condense"), v.literal("rollup"), v.literal("infer"),
       v.literal("move"), v.literal("split"), v.literal("mergePages"), v.literal("topic"),
-      // Lines read from outside that would instruct Perry or set a preference, waiting for the owner (issue #136).
+      // Legacy requests for lines read from outside (issue #136).
       v.literal("outside")),
     pageId: v.id("notes"),
     section: v.optional(v.string()),

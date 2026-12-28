@@ -169,6 +169,8 @@ The dashboard and pet show available updates. Perry can also update around 4 AM 
 
 Sending, publishing, deleting or spending still requires the appropriate owner approval. Reading outside content does not authorize new actions or let a source rewrite your preferences. Each reply has an activity trace of its tool calls and computer work.
 
+**Answer preferences.** In a chat outside a project, say “Always keep answers short and use bullet points” to save both defaults without a review. Edit or remove them in **Settings → How you write & like answers**, or undo a recent change in **Brain**. Turning off **Remember answer preferences** stops new saves and keeps your existing choices.
+
 **Your data lives on your computer.** Chats, memory, notes and attachments are kept under `~/.perry`, with SQLite as the local database. Back up that folder while Perry is stopped. Each installation has its own data; a dashboard is intended for one owner. Keep its dashboard key private.
 
 The selected engine and connected services receive the content needed for your request. Composio manages connected-account credentials. WhatsApp uses an unofficial connection; a separate number is recommended.

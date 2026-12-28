@@ -1,4 +1,3 @@
-import { modelPicked } from "./writing";
 import { v } from "convex/values";
 import { internalMutation, internalQuery, type MutationCtx } from "./_generated/server";
 import type { Doc } from "./_generated/dataModel";
@@ -42,7 +41,6 @@ export const setModel = internalMutation({
   handler: async (ctx, args) => {
     const chat = await ctx.db.get(args.id);
     if (!chat) return null;
-    if (args.picked) await modelPicked(ctx, chat, args.engine ?? chat.engine, args.model);
     await ctx.db.patch(args.id, pickPatch(chat, args.model, args.engine, await engineFor(ctx, chat)));
     return null;
   },
