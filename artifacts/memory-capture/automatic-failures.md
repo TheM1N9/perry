@@ -83,6 +83,9 @@ CI retains `result.json` alongside the Full-access approval replay on each OS.
   answer must stay on its own surviving line. Deleting that line must not
   transfer it to a different section. Stale settings actions should be
   rejected as a changed preference rather than a server failure.
+- Renaming the setting's heading swaps its row with a sibling, especially
+  if the owner also moves the sibling above the renamed section. A later
+  Remove must leave the independently written note under its own heading.
 - An agent edits About me and removes a confirmed default while identical
   text survives under another heading, or uses a capitalization variant
   above the original to change the default. Unrelated updates should still

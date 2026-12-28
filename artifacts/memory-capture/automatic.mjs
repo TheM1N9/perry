@@ -245,7 +245,7 @@ try {
   assert.deepEqual((await settings()).answers, inReports);
   check('sameSectionDeduplicationKeepsTheDefault', () => assert.equal(metricLines()[0]._id, inReports[0].id));
   // A sibling can also be written *after* the default has been saved.
-  for (const action of ['Undo', 'Edit', 'Remove', 'PageRemoval']) {
+  for (const action of ['Undo', 'Edit', 'Remove', 'PageRemoval', 'Rename', 'RenameAndMove']) {
     await writeAbout(original.content);
     await setMetric();
     const [{ id, text }] = (await settings()).answers;
@@ -257,6 +257,12 @@ try {
     if (action === 'Edit' || action === 'Undo') {
       await writeAbout(travel + '\n' + withAnswer);
       assert.equal(runtime.store.get(id).section, 'Answer preferences');
+      assert.equal(runtime.store.get(sibling._id).section, 'Travel');
+    }
+    if (action === 'Rename' || action === 'RenameAndMove') {
+      const renamed = withAnswer.replace('## Answer preferences', '## Defaults');
+      await writeAbout(action === 'Rename' ? renamed + '\n' + travel : travel + '\n' + renamed);
+      assert.equal(runtime.store.get(id).section, 'Defaults');
       assert.equal(runtime.store.get(sibling._id).section, 'Travel');
     }
     if (action === 'Undo') {

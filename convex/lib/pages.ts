@@ -113,36 +113,61 @@ export function reconcile<Id>(rows: Array<{ id: Id; text: string; order?: number
   const ordered = [...rows].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
   const keys = blocks.map(block => sameKey(block.text));
   const free = new Map<string, number[]>();
-  const enqueue = (key: string, index: number) => {
-    const list = free.get(key);
+  const group = (groups: Map<string, number[]>, key: string, index: number) => {
+    const list = groups.get(key);
     if (list) list.push(index);
-    else free.set(key, [index]);
+    else groups.set(key, [index]);
   };
-  const answers: number[] = [];
+  const answerKeys = new Set<string>();
   const edited = new Map<number, number>();
   ordered.forEach((row, index) => {
     // Reserve an explicit in-place edit before a duplicate can claim its row.
     if (hints && row.order !== undefined && blocks[row.order] && hints.get(keys[row.order]) === row.id) {
       edited.set(row.order, index);
-    } else if (row.answerSlot) answers.push(index);
-    else enqueue(sameKey(row.text), index);
+      return;
+    }
+    const key = sameKey(row.text);
+    if (row.answerSlot) answerKeys.add(key);
+    group(free, key, index);
   });
-  // Keep a setting with its section, even if another copy was inserted or
-  // deleted above it. If that section lost the line, let existing siblings
-  // keep their own rows before considering a move to a different section.
+  // Match a setting and its copies to their original sections first. The
+  // setting wins a tie if duplicates collapse. After a heading rename,
+  // unmatched lines take the remaining positions in their original order.
   const claimed: Array<number | undefined> = blocks.map(() => undefined);
-  for (const index of answers) {
-    const row = ordered[index];
-    const matches = (at: number) => blocks[at]?.text === row.text && blocks[at].section === row.section && claimed[at] === undefined && !edited.has(at);
-    const at = row.order !== undefined && matches(row.order) ? row.order : blocks.findIndex((_, i) => matches(i));
-    if (at >= 0) claimed[at] = index;
-    else enqueue(sameKey(row.text), index);
+  const used = new Set(edited.values());
+  if (answerKeys.size) {
+    const location = (line: { section?: string; text: string }) => JSON.stringify([line.section, line.text]);
+    const positions = new Map<string, number[]>();
+    // Index just the relevant blocks once, in reverse so pop takes the first.
+    for (let at = blocks.length - 1; at >= 0; at--) {
+      if (answerKeys.has(keys[at]) && !edited.has(at)) group(positions, location(blocks[at]), at);
+    }
+    const reserve = (index: number) => {
+      const row = ordered[index];
+      const candidates = positions.get(location(row));
+      if (!candidates) return;
+      let at = row.order;
+      if (at === undefined || blocks[at]?.text !== row.text || blocks[at].section !== row.section || claimed[at] !== undefined || edited.has(at)) {
+        do { at = candidates.pop(); } while (at !== undefined && claimed[at] !== undefined);
+      }
+      if (at === undefined) return;
+      claimed[at] = index;
+      used.add(index);
+    };
+    for (const key of answerKeys) {
+      const copies = free.get(key)!;
+      for (const index of copies) if (ordered[index].answerSlot) reserve(index);
+      for (const index of copies) if (!ordered[index].answerSlot) reserve(index);
+      free.set(key, copies.filter(index => !used.has(index)));
+    }
   }
   keys.forEach((key, at) => {
-    if (claimed[at] === undefined && !edited.has(at)) claimed[at] = free.get(key)?.shift();
+    if (claimed[at] !== undefined || edited.has(at)) return;
+    const index = free.get(key)?.shift();
+    if (index === undefined) return;
+    claimed[at] = index;
+    used.add(index);
   });
-  const used = new Set(claimed.filter((index): index is number => index !== undefined));
-  for (const index of edited.values()) used.add(index);
   const plan: Plan<Id> = { keep: [], edit: [], add: [], drop: [] };
   // A changed line: an unclaimed line between the nearest unchanged ones before and after it, that shares most of
   // its words (a rewording, not a new line typed beside it). The closest pairs are taken first.
