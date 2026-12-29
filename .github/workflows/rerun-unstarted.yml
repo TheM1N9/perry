@@ -1,7 +1,7 @@
 # GitHub sometimes has no runner to give a job, lately its macOS arm64 ones ("The job was not acquired by Runner
 # of type hosted even after multiple attempts"). The job is cancelled before its first step, which says nothing
-# about the change. When CI finishes, this re-runs only those jobs, and waits for each new attempt, up to four
-# attempts in all. Jobs that ran and failed are left alone: that is the change, or a flaky test to fix.
+# about the change. When CI or Native mobile finishes, this re-runs only those jobs, up to four attempts
+# in all. Jobs that ran and failed are left alone.
 #
 # workflow_run runs from the default branch with this repository's token; it checks nothing out and runs no code
 # from the pull request.
@@ -9,12 +9,13 @@ name: Re-run jobs GitHub never started
 
 on:
   workflow_run:
-    workflows: [CI]
+    workflows: [CI, Native mobile]
     types: [completed]
 
 permissions:
   actions: write
   checks: read
+  pull-requests: read
 
 # A re-run attempt finishing starts this again for the same run; that one waits, then finds nothing to do.
 concurrency:
@@ -22,13 +23,16 @@ concurrency:
 
 jobs:
   rerun:
-    if: github.event.workflow_run.conclusion != 'success'
+    if: >-
+      github.event.workflow_run.conclusion != 'success' &&
+      (github.event.workflow_run.name == 'CI' || github.event.repository.private == false)
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
       RUN: ${{ github.event.workflow_run.id }}
+      MOBILE_HEAD: ${{ github.event.workflow_run.name == 'Native mobile' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_sha || '' }}
     steps:
       - name: Re-run jobs that never got a runner
         run: |
@@ -38,10 +42,18 @@ jobs:
           while :; do
             attempt=$(run_field .run_attempt)
             unstarted=$(latest_jobs '.jobs[] | select(.conclusion == "cancelled") | .id' | while read -r id; do
-              if gh api "repos/$REPO/check-runs/$id/annotations" --jq '.[].message' | grep 'was not acquired by Runner' > /dev/null; then echo "$id"; fi
+              # Fail the whole classification if any lookup fails, even after a match for an earlier job.
+              messages=$(gh api "repos/$REPO/check-runs/$id/annotations" --paginate --jq '.[].message') || exit 1
+              if [[ "$messages" == *"was not acquired by Runner"* ]]; then echo "$id"; fi
             done | xargs)
             if [ -z "$unstarted" ]; then echo "Every job of attempt $attempt got a runner."; exit 0; fi
             if [ "$attempt" -ge 4 ]; then echo "::warning::Still no runner for jobs $unstarted after $attempt attempts."; exit 0; fi
+            # A Mac can take 15 minutes to become available. Skip obsolete builds, including for fork PRs
+            # where workflow_run.pull_requests can be empty. Only use the GitHub-provided commit SHA.
+            if [ -n "$MOBILE_HEAD" ]; then
+              heads=$(gh api "repos/$REPO/commits/$MOBILE_HEAD/pulls" --jq '.[] | select(.state == "open" and .base.ref == "qa") | .head.sha')
+              if ! grep -Fxq "$MOBILE_HEAD" <<< "$heads"; then echo "Mobile commit superseded or PR closed."; exit 0; fi
+            fi
             echo "Attempt $attempt: GitHub never started jobs $unstarted. Re-running them."
             # All of them in one attempt when they are the only jobs that did not succeed; otherwise one at a time,
             # so a job that really failed is not run again.

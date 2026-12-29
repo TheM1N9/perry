@@ -1,0 +1,138 @@
+name: Native mobile
+
+on:
+  pull_request:
+    branches: [qa]
+    paths:
+      - 'mobile/**'
+      # Shared source folders from mobile/metro.config.js.
+      - 'client/**'
+      - 'lib/**'
+      - 'convex/_generated/**'
+      - 'convex/lib/**'
+      - '!**/*.md'
+      - '.github/workflows/mobile-native.yml'
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Which native app to test
+        type: choice
+        options: [both, ios, android]
+        default: both
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    # Standard hosted runners are free for public repositories.
+    if: github.event.repository.private == false
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJSON(inputs.platform == 'ios' && '["ios"]' || inputs.platform == 'android' && '["android"]' || '["ios","android"]') }}
+    runs-on: ${{ matrix.platform == 'ios' && 'macos-26' || 'ubuntu-24.04' }}
+    timeout-minutes: 60
+    concurrency:
+      # A retry of an older commit must never displace a newer commit's queued or running test.
+      group: native-mobile-${{ github.run_attempt > 1 && github.run_id || github.event.pull_request.number || github.ref }}-${{ matrix.platform }}
+      cancel-in-progress: true
+    env:
+      PERRY_IOS_PUSH: 'off'
+      PERRY_IOS_SHARE: 'off'
+      PERRY_ANDROID_GOOGLE_SERVICES: 'off'
+      EXPO_NO_TELEMETRY: '1'
+      MAESTRO_CLI_NO_ANALYTICS: '1'
+      MAESTRO_DRIVER_STARTUP_TIMEOUT: '300000'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: mobile/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Prepare the native project
+        working-directory: mobile
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          if [[ "$PLATFORM" == android ]]; then shellcheck e2e/run.sh; fi
+          pnpm install --frozen-lockfile
+          pnpm exec expo prebuild --platform "$PLATFORM" --no-install
+
+      - name: Build the iPhone simulator app
+        if: matrix.platform == 'ios'
+        working-directory: mobile/ios
+        run: |
+          pod install
+          device=$(xcrun simctl list devices available -j | jq -er '
+            [.devices | to_entries[] | select(.key | contains(".iOS-")) | .value[]
+              | select(.name | startswith("iPhone "))] | last | .udid')
+          echo "SIMULATOR=$device" >> "$GITHUB_ENV"
+          /usr/bin/time -lp xcodebuild -quiet -workspace Perry.xcworkspace -scheme Perry \
+            -configuration Release -destination "platform=iOS Simulator,id=$device" \
+            -derivedDataPath "$RUNNER_TEMP/build" -jobs 3 \
+            ONLY_ACTIVE_ARCH=YES COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO build
+
+      - name: Build the Android emulator APK
+        if: matrix.platform == 'android'
+        working-directory: mobile/android
+        run: |
+          /usr/bin/time -v ./gradlew :app:assembleRelease --no-daemon --max-workers=2 \
+            -PreactNativeArchitectures=x86_64 -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g"
+          # The standard hosted Linux VM exposes KVM to the runner via this device.
+          sudo chown "$USER" /dev/kvm
+
+      - name: Install the standalone Maestro CLI
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --fail --silent --show-error --location --retry 3 --max-time 180 \
+            https://github.com/mobile-dev-inc/Maestro/releases/download/cli-2.14.0/maestro.zip -o maestro.zip
+          echo '8ec4d45b57d8fe1cabac5063fba93fe8badd1b0768a01918be2c192b28b96500  maestro.zip' | shasum -a 256 -c -
+          unzip -q maestro.zip
+          echo "$RUNNER_TEMP/maestro/bin" >> "$GITHUB_PATH"
+
+      - name: Run on an iPhone simulator
+        if: matrix.platform == 'ios'
+        timeout-minutes: 15
+        run: |
+          xcrun simctl bootstatus "$SIMULATOR" -b
+          xcrun simctl install "$SIMULATOR" "$RUNNER_TEMP/build/Build/Products/Release-iphonesimulator/Perry.app"
+          bash mobile/e2e/run.sh "$SIMULATOR"
+
+      - name: Run on an Android emulator
+        if: matrix.platform == 'android'
+        timeout-minutes: 15
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          ram-size: 3072M
+          # With -gpu swiftshader the emulator disconnected mid-flow. Lavapipe selects ANGLE
+          # for GLES on this image. Onboarding only needs GLES, so keep guest Vulkan disabled.
+          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu lavapipe -feature -Vulkan
+          emulator-boot-timeout: 300
+          script: |
+            adb install mobile/android/app/build/outputs/apk/release/app-release.apk
+            bash mobile/e2e/run.sh emulator-5554
+
+      - name: Keep the test result and screenshots for one day
+        if: always() && !cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mobile-${{ matrix.platform }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/mobile-results/*.xml
+            ${{ runner.temp }}/mobile-results/**/*.png
+          if-no-files-found: warn
+          retention-days: 1

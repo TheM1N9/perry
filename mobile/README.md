@@ -603,6 +603,11 @@ pnpm --dir mobile export    # bundles for iOS and Android
 
 ## End-to-end checks
 
+The [Native mobile workflow](e2e/README.md) installs a standalone app on a
+GitHub-hosted iPhone simulator and Android emulator. It checks first launch,
+manual pairing with the camera denied, recovery when Perry is unreachable
+and two more launches of the same installation.
+
 The harnesses in `artifacts/` run the app's web export (`expo export --platform
 web`, made by `artifacts/mobile-chats/phone.ts`) in headless Chrome against a
 throwaway Perry: `apps-integration` (pairing, chats, the Board, To-dos, Library,
@@ -617,9 +622,9 @@ bun artifacts/apps-integration/run.ts <out>  # PERRY_E2E_WEB=<export> reuses a w
 ```
 
 In the web export the action sheets are drawn in the page (`src/board/ask.web.tsx`)
-and `src/push/device.web.ts` stands in for the phone's notifications. No harness
-runs a native build: native action sheets, push delivery, the camera and the
-share sheet need a simulator or a phone.
+and `src/push/device.web.ts` stands in for the phone's notifications. Native
+action sheets, push delivery, live camera scanning and the share sheet still
+need device checks.
 
 ## What is where
 
