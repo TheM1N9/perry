@@ -102,8 +102,8 @@ const phoneObject = /(?:(?:(?:the|an?|my|our|his|her|their|your|short|brief|long
 // Stop at the noun so another instruction in the sentence remains visible.
 const callManner = String.raw`(?: with (?:an? )?${styleWord.source} (?:answers?|repl(?:y|ies)|responses?)\b(?! (?:from|by)\b))?`;
 const takingCall = new RegExp(String.raw`\banswer(?:s|ing)? ${phoneObject.source}${callManner}`, "gi");
-const beforeVerb = /\b(?:i|he|she|we|you|they|owner|user|to|can|will|would|should|and|but|then|please|always|generally|usually|often|sometimes|rarely|never|normally|only)$/i;
-const afterCall = /^(?:\s*$|[,):–—]| (?:and|but|or|then|if|when|while|whenever|after|before|at|on|in|for|with|to|from|during|within|by|until|unless|except|once|only|first|last|every|each|[a-z]+ly)\b)/i;
+const beforeVerb = /\b(?:i|he|she|we|you|they|owner|user|to|can|will|would|should|please|always|generally|usually|often|sometimes|rarely|never|normally)$/i;
+const afterCall = /^(?:\s*$|[,):–—]| (?:if|when|while|whenever|after|before|at|on|in|for|with|to|from|during|within|by|until|unless|except|once|only|first|last|every|each)\b)/i;
 const nextPredicate = /(?:,? (?:and|but) |, )(?:(?:then|also|usually|generally|often|sometimes) ){0,2}(?=(?:prefers?|wants?|likes?|keep|use|make|give|write|reply|respond|answer|i|the|owner|user|perry|always) )/i;
 
 // Model summaries can combine several adjectives before the noun, e.g.
@@ -139,11 +139,13 @@ export function isAnswerPreference(text: string, tags: string[], preference: boo
   if (line.split(/[;!?\n]|\.(?!\d)/).some(sentence => {
     if (sentence.search(takingCall) < 0) return describesAnswerStyle(sentence);
     const rest = sentence.replace(takingCall, (phrase, at: number) => {
-      // "Answers" can be a noun even after "and" or "only". Require an
-      // object boundary so "answers the phone can read" stays intact.
       const lead = sentence.slice(Math.max(0, at - 32), at).trimEnd();
-      if (/^answers /i.test(phrase) && !afterCall.test(sentence.slice(at + phrase.length))) return phrase;
-      return !lead || beforeVerb.test(lead) || /^answering /i.test(phrase) ? "" : phrase;
+      if (!lead || beforeVerb.test(lead) || /^answering /i.test(phrase)) return "";
+      // After a conjunction or "only", "answers" can be a noun. Keep it
+      // unless the phone clearly ends the object, as in "answers the phone
+      // after work" versus "answers the phone or tablet can read".
+      if (!/\b(?:and|but|then|only)$/i.test(lead)) return phrase;
+      return /^answers /i.test(phrase) && !afterCall.test(sentence.slice(at + phrase.length)) ? phrase : "";
     });
     // Excluding a call can disprove an existing match. It must not create
     // one by exposing "brief replies" in "I answer calls with brief replies".
