@@ -102,7 +102,7 @@ const phoneObject = /(?:(?:(?:the|an?|my|our|his|her|their|your|short|brief|long
 // Stop at the noun so another instruction in the sentence remains visible.
 const callManner = String.raw`( with (?:an? )?${styleWord.source} (?:answers?|repl(?:y|ies)|responses?)\b(?! (?:from|by)\b))?`;
 const takingCall = new RegExp(String.raw`\b(answer(?:s|ing)?) ${phoneObject.source}${callManner}`, "gi");
-const beforeAnswer = /\b(?:i|we|you|they|to|can|will|would|should|please)$/i;
+const beforeAnswer = /\b(?:i|we|they|to|can|will|would|should)$/i;
 const beforeAnswers = /\b(?:he|she|owner|user)$/i;
 const frequency = /\b(?:always|generally|usually|typically|often|sometimes|rarely|never|normally)/i;
 const afterFrequency = new RegExp(frequency.source + "$", "i");
@@ -148,9 +148,10 @@ export function isAnswerPreference(text: string, tags: string[], preference: boo
     const personal = owner.test(sentence.trim()) || /^(?:prefers?|wants?|likes?) /i.test(sentence.trim());
     const rest = sentence.replace(takingCall, (phrase, verb: string, manner: string | undefined, at: number) => {
       const lead = sentence.slice(Math.max(0, at - 32), at).trimEnd();
-      // Keep instructions about how Perry should reply. Only the owner's
-      // own manner of speaking belongs to a personal phone habit.
-      if (manner && (!personal || /\b(?:perry|you|assistant)\b/i.test(lead))) return phrase;
+      // Preserve directions to Perry, including model summaries in the
+      // first person ("the owner wants me to...") and bare imperatives.
+      if (/\b(?:perry|you|me|assistant)\b/i.test(lead)) return phrase;
+      if (!personal && (manner || /^answer$/i.test(verb))) return phrase;
       if (!lead || afterFrequency.test(lead) || /^answering$/i.test(verb)) return "";
       const thirdPerson = /^answers$/i.test(verb);
       if ((thirdPerson ? beforeAnswers : beforeAnswer).test(lead)) return "";
