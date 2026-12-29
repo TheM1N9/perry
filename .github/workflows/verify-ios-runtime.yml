@@ -1,0 +1,102 @@
+# Temporary check. Failure points include runner capacity, missing runtime or devices,
+# simulator architecture and build compatibility, CPU or disk pressure, failed boot or
+# install, slow driver startup or loss, UI assertions, timeouts and a missing report.
+name: Verify iOS runtime
+on:
+  push:
+    branches: [ci/verify-ios-runtime-847]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.event.repository.private == false
+    runs-on: macos-26-intel
+    timeout-minutes: 90
+    env:
+      PERRY_IOS_PUSH: 'off'
+      PERRY_IOS_SHARE: 'off'
+      PERRY_ANDROID_GOOGLE_SERVICES: 'off'
+      EXPO_NO_TELEMETRY: '1'
+      MAESTRO_CLI_NO_ANALYTICS: '1'
+      MAESTRO_DRIVER_STARTUP_TIMEOUT: '300000'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: mobile/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Prepare the native project
+        working-directory: mobile
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec expo prebuild --platform ios --no-install
+
+      - name: Build the iPhone simulator app
+        working-directory: mobile/ios
+        run: |
+          pod install
+          xcodebuild -version
+          xcrun simctl list devices available | grep -E "^-- iOS |iPhone "
+          device=$(xcrun simctl list devices available -j | jq -er '
+            [.devices | to_entries[] | select(.key | contains(".iOS-")) |
+              (.key | split(".iOS-") | last | split("-") | map(tonumber)) as $version |
+              .value[] | select(.name | startswith("iPhone ")) | {version: $version, name, udid}]
+            | max_by([.version, (.name | endswith("e"))]) | .udid')
+          echo "SIMULATOR=$device" >> "$GITHUB_ENV"
+          /usr/bin/time -lp xcodebuild -quiet -workspace Perry.xcworkspace -scheme Perry \
+            -configuration Release -destination "platform=iOS Simulator,id=$device" \
+            -derivedDataPath "$RUNNER_TEMP/build" -jobs 3 \
+            ONLY_ACTIVE_ARCH=YES COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO build
+
+      - name: Install the standalone Maestro CLI
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --fail --silent --show-error --location --retry 3 --max-time 180 \
+            https://github.com/mobile-dev-inc/Maestro/releases/download/cli-2.14.0/maestro.zip -o maestro.zip
+          echo '8ec4d45b57d8fe1cabac5063fba93fe8badd1b0768a01918be2c192b28b96500  maestro.zip' | shasum -a 256 -c -
+          unzip -q maestro.zip
+          echo "$RUNNER_TEMP/maestro/bin" >> "$GITHUB_PATH"
+
+      - name: Run on an iPhone simulator
+        timeout-minutes: 24
+        run: |
+          df -h "$RUNNER_TEMP"
+          sysctl -n hw.memsize
+          date -u
+          xcrun simctl bootstatus "$SIMULATOR" -b
+          xcrun simctl install "$SIMULATOR" "$RUNNER_TEMP/build/Build/Products/Release-iphonesimulator/Perry.app"
+          date -u
+          /usr/bin/time -lp bash mobile/e2e/run.sh "$SIMULATOR"
+          head -c 1500 "$RUNNER_TEMP/mobile-results/report.xml"
+          find "$RUNNER_TEMP/mobile-results" -name '*.png' -size +0 -print
+
+      - name: Record device status if Maestro failed
+        if: failure() && env.SIMULATOR != ''
+        timeout-minutes: 2
+        run: |
+          df -h "$RUNNER_TEMP"
+          sysctl vm.swapusage
+          ls -lR "$RUNNER_TEMP/mobile-results" | head -80 || true
+          grep -Ei 'Socket|timeout|unreachable|AXError|connection|exception|xctest|restart|killed' "$RUNNER_TEMP/mobile-results/maestro.log" | tail -45 | cut -c1-240 || true
+          xcrun simctl list devices | grep -F "$SIMULATOR" || true
+          xcrun simctl io "$SIMULATOR" screenshot "$RUNNER_TEMP/mobile-results/device.png" || true
+
+      - name: Keep the test result and screenshots for one day
+        if: always() && !cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-runtime-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/mobile-results/*.xml
+            ${{ runner.temp }}/mobile-results/**/*.png
+          if-no-files-found: error
+          retention-days: 1
