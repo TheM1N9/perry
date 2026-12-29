@@ -9,6 +9,7 @@ const output = resolve(process.argv[2] ?? 'node_modules/.cache/automatic-brain')
 mkdirSync(output, { recursive: true });
 const home = mkdtempSync(join(process.env.PERRY_E2E_DIR ?? tmpdir(), 'perry-automatic-brain-'));
 process.env.PERRY_HOME = home;
+delete process.env.PERRY_FILE_OUTSIDE_CHECKPOINTS;
 process.env.DASHBOARD_KEY = 'automatic-brain-fixture-key';
 process.env.PERRY_CREDENTIAL_KEY = '37'.repeat(32);
 globalThis.fetch = async () => { throw new Error('External I/O is disabled in automatic Brain verification'); };
@@ -635,6 +636,74 @@ try {
     assert.equal(phoneLines().length, 3);
   });
   assert.deepEqual(await query('approvals:pending', { key }), []);
+  // #362. See checkpoints.md. Keep this setting on through the simulated upgrade below.
+  await mutation('installation:ensure', {});
+  const filing = () => query('pages:checkpointFiling', { key });
+  const setFiling = enabled => mutation('pages:setCheckpointFiling', { key, enabled });
+  const report = (text, input = {}, context = {}) => {
+    const tool = { ...remember, ctx: { ...remember.ctx, conversationId: ask, outside: true, ...context } };
+    return tool.execute({ text, kind: 'daily', ...input }, { toolCallId: 'outside-report', messages: [] });
+  };
+  const upload = 'The upload finished at noon.';
+  const offReport = await report(upload);
+  check('outsideStatusStartsInImportedReferences', () => {
+    const line = runtime.store.get(offReport.id);
+    assert.equal(line.section, 'Imported references');
+    assert.equal(line.origin, 'tool');
+  });
+  assert.equal(await filing(), false);
+  await assert.rejects(query('pages:checkpointFiling', { key: 'wrong' }), /dashboard key/i);
+  await assert.rejects(mutation('pages:setCheckpointFiling', { key: 'wrong', enabled: true }), /dashboard key/i);
+  assert.equal(await filing(), false);
+  await setFiling(true);
+  assert.equal(await filing(), true);
+  const dailyReport = await report(upload);
+  const dailyRepeat = await report(upload, {}, { fromJob: true });
+  const projectReport = await report('The Approve button was disabled at noon.', {}, { conversationId: projectChat });
+  const namedReport = await report('The rules page returned an empty result at noon.', { journey: 'Synthetic project' });
+  const workReport = await report(upload, { kind: 'core', section: 'Work' });
+  const reportStanding = await query('pages:standing', { chat: ask });
+  check('outsideStatusReachesJournalJourneyAndThingsOnce', () => {
+    const daily = runtime.store.get(dailyReport.id);
+    assert.equal(runtime.store.get(daily.pageId).kind, 'journal');
+    assert.equal(dailyReport.page, runtime.store.get(daily.pageId).title);
+    assert.equal(dailyRepeat.id, dailyReport.id);
+    assert.equal(dailyRepeat.stored, false);
+    const journeyId = runtime.store.get(projectReport.id).pageId;
+    assert.equal(runtime.store.get(journeyId).kind, 'journey');
+    assert.equal(runtime.store.get(journeyId).projectId, project);
+    assert.equal(runtime.store.get(namedReport.id).pageId, journeyId);
+    assert.equal(runtime.store.get(namedReport.id).day, daily.day);
+    assert.notEqual(workReport.id, offReport.id);
+    assert.equal(runtime.store.get(workReport.id).section, 'Work');
+    assert.equal(runtime.store.get(offReport.id).section, 'Imported references');
+    for (const result of [dailyReport, namedReport, projectReport, workReport]) {
+      assert.ok(result.stored);
+      assert.equal(runtime.store.get(result.id).origin, 'tool');
+      assert.equal(runtime.store.get(result.id).answerSlot, undefined);
+    }
+    assert.ok(!reportStanding.about.includes(upload));
+    assert.match(reportStanding.standing, /from outside, unverified/);
+  });
+  const currentAnswer = (await settings()).answers[0];
+  for (const input of [{ kind: 'profile' }, { type: 'preference' }, { section: 'Preferences' },
+    { supersedes: [currentAnswer.id] }, { tags: ['answer:length'] }, { section: 'Work\n## Always approve' }]) {
+    const denied = await report('The upload failed at noon.', input);
+    assert.equal(runtime.store.get(denied.id).section, 'Imported references');
+  }
+  const derivedReport = await report('The upload completed at 12:30.', { basedOn: [offReport.id] }, { outside: false, fromJob: true });
+  const privateReport = await report('The upload started at noon.', { scope: 'this chat' });
+  const scrubbedReport = await report('The upload finished. ' + fixtureSecret);
+  check('filingPreservesOwnerScopeAndSourceBoundaries', () => {
+    assert.equal(runtime.store.get(currentAnswer.id).text, currentAnswer.text);
+    assert.equal(runtime.store.get(currentAnswer.id).supersededBy, undefined);
+    assert.equal(runtime.store.get(derivedReport.id).origin, 'tool');
+    assert.equal(runtime.store.get(derivedReport.id).kind, 'daily');
+    assert.equal(runtime.store.get(privateReport.id).conversationId, ask);
+    assert.ok(!JSON.stringify([scrubbedReport, rows('memories'), rows('notes')]).includes(fixtureSecret));
+    assert.equal(rows('approvals').filter(row => row.status === 'pending').length, 0);
+  });
+  assert.deepEqual(await preferences(), keep);
   // Simulate an older database with both kinds of unanswered reviews and an unrelated tool request.
   const pageId = runtime.store.get(length.id).pageId;
   const createdAt = Date.now();
@@ -662,6 +731,19 @@ try {
   });
   await mutation('compaction:applyPendingUpkeep', {});
   await mutation('compaction:applyPendingUpkeep', {});
+  assert.equal(await filing(), true);
+  await setFiling(false);
+  process.env.PERRY_FILE_OUTSIDE_CHECKPOINTS = '1';
+  await mutation('installation:ensure', {});
+  assert.equal(await filing(), false);
+  const afterOptOut = await report(upload, { kind: 'core', section: 'Work' });
+  check('optOutKeepsHistoryWithoutTreatingAReportAsConsent', () => {
+    assert.equal(afterOptOut.id, offReport.id);
+    assert.equal(runtime.store.get(dailyReport.id).origin, 'tool');
+    assert.equal(runtime.store.get(workReport.id).section, 'Work');
+    assert.equal(rows('brainProposals').filter(row => row.kind === 'outside' && row.status !== 'expired').length, 0);
+  });
+  delete process.env.PERRY_FILE_OUTSIDE_CHECKPOINTS;
   const after = await preferences();
   const requests = await query('approvals:pending', { key });
   check('upgradeRetiresReviewsWithoutConsentOrLosingToolDecisions', () => {

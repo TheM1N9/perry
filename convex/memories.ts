@@ -9,7 +9,7 @@ import { timezoneOf } from "./jobs";
 import { EMBED_MODEL, embed, readyWithin, unload, warmUp } from "./lib/embed";
 import { dateRange, daysOf, eventIn, fuse, rankRecall, says, tellingWords, type RecallParts } from "./lib/recall";
 import { journalTitle, peopleIn, PREFERENCES_SECTION, replaceLines, sectionFor } from "./lib/pages";
-import { dropLines, ensurePeople, findPage, memoryPage, placeFor, putLine, rewordLine, scrubbed, titleOf, writePage, type Author, type Standing } from "./pages";
+import { acceptsCheckpoint, checkpointSection, dropLines, ensurePeople, findPage, mayFileCheckpoint, memoryPage, placeFor, putLine, rewordLine, scrubbed, titleOf, writePage, type Author, type Standing } from "./pages";
 import { standingLike } from "./lib/provenance";
 import { vEngine, vLineBy, vMemoryKind, vMemoryOrigin } from "./schema";
 import { pinnedBudget } from "./lib/budget";
@@ -198,20 +198,20 @@ export const add = internalMutation({
       && isAnswerPreference(text, args.tags, kind === "profile" || args.type === "preference")) {
       return { duplicate: false, superseded: 0, refused: "Not saved by this tool. Check Current writing preferences. If the owner asked to save a missing default, say it was not saved and give a direct example like ‘Always reply in English’. Do not retry or ask for a review." };
     }
-    // Imported instructions are saved as reference data, never as the owner's standing preferences.
-    if (fromOutside && !theirs && (kind === "profile" || args.type === "preference" || /^preferences?$/i.test(args.section?.trim() ?? "") || standingLike(text))) {
-      kind = "core";
-      args = { ...args, kind, type: "fact", section: "Imported references", supersedes: undefined };
-    }
+    // Only a new, factual line can use the filing setting. A promotion inherits its sources' origin above.
+    const restricted = fromOutside && !theirs && (kind === "profile" || args.type === "preference" || /^preferences?$/i.test(args.section?.trim() ?? "") || standingLike(text));
+    const checkpoint = restricted && kind !== "profile" && args.type !== "preference" && !args.conversationId
+      && !args.supersedes?.length && !args.extends && !args.todoId && !args.about?.length
+      && await mayFileCheckpoint(ctx, text, args.section)
+      && args.tags.every(tag => /^[\p{L}\p{N}_-]{1,40}$/u.test(tag) && !standingLike(tag)) && sectionFor(text, args.tags) !== "Preferences";
     const today = await day(ctx);
-    const daily = kind === "daily" ? today : undefined;
     const named = args.todoId ? ctx.db.normalizeId("todos", args.todoId) : null;
     const todoId = named && await ctx.db.get(named) ? named : undefined;
     // Whether the to-do it named was found, for the agent to hear.
     const linked = args.todoId ? { linked: Boolean(todoId) } : {};
     // A project's day note goes in its Journey (issue #227): one of its chats', or one about it from elsewhere, named.
     let journeyOf = kind === "daily" && !args.conversationId ? args.projectId : undefined;
-    if (kind === "daily" && !args.conversationId && args.journey?.trim()) {
+    if (kind === "daily" && !args.conversationId && args.journey?.trim() && (!restricted || checkpoint)) {
       const named = args.journey.trim();
       const byId = ctx.db.normalizeId("projects", named);
       const projects = await ctx.db.query("projects").collect();
@@ -223,8 +223,16 @@ export const add = internalMutation({
       }
       journeyOf = project._id;
     }
-    const place = placeFor(kind, today, { ...args, projectId: journeyOf ?? args.projectId });
-    const journeyPage = place.kind === "journey" ? await findPage(ctx, place) : null;
+    let place = placeFor(kind, today, { ...args, projectId: journeyOf ?? args.projectId });
+    const destination = checkpoint || (!restricted && place.kind === "journey") ? await findPage(ctx, place) : null;
+    const filing = checkpoint && acceptsCheckpoint(place.kind, destination);
+    // Imported instructions are saved as reference data, never as the owner's standing preferences.
+    if (restricted && !filing) {
+      kind = "core";
+      args = { ...args, kind, type: "fact", section: "Imported references", supersedes: undefined };
+      place = placeFor(kind, today, args);
+    }
+    const daily = kind === "daily" ? today : undefined;
 
     // Cheap exact-duplicate guard. The agent re-remembers the same fact more
     // often than you would think, and duplicates poison recall ranking. Said again, it is confirmed.
@@ -234,8 +242,11 @@ export const add = internalMutation({
       .take(20);
     // A daily note is one day's: the same words on another day are a new note ("went to the gym").
     // A Journey's lines belong to no project (every chat reads them): the same words in the same Journey are the same note.
+    // Turning filing on or off must not silently confirm a copy in the other place.
     const match = existing.find((m) => !m.supersededBy && (m.origin === "tool") === (origin === "tool") && kindOf(m) === kind && m.day === daily && m.conversationId === args.conversationId
-      && (place.kind === "journey" ? Boolean(journeyPage) && m.pageId === journeyPage!._id : m.projectId === args.projectId) && m.text.trim().toLowerCase() === text.toLowerCase());
+      && (!fromOutside || (m.section === "Imported references") === (args.section?.trim() === "Imported references"))
+      && (place.kind === "journey" || filing ? destination !== null && m.pageId === destination._id : m.projectId === args.projectId)
+      && m.text.trim().toLowerCase() === text.toLowerCase());
     if (match) {
       await ctx.db.patch(match._id, { confirmedAt: Date.now(), confirmCount: (match.confirmCount ?? 0) + 1, ...(todoId && match.todoId !== todoId ? { todoId } : {}) });
       return { id: match._id, duplicate: true, superseded: 0, ...linked, ...leftOut };
@@ -260,12 +271,13 @@ export const add = internalMutation({
     // A new version of a note behind a to-do goes on following it.
     const follows = todoId ?? replaced.find((memory) => memory.todoId)?.todoId;
 
-    const page = await memoryPage(ctx, place);
+    const page = (filing || place.kind === "journey") && destination ? destination : await memoryPage(ctx, place);
     const tags = args.tags.map((t) => t.trim().toLowerCase()).filter(Boolean);
     const about = args.about?.length ? [...new Set(args.about.map((name) => name.trim()).filter(Boolean))] : undefined;
     // In a Journey, under today's heading, newest last.
-    const section = place.kind === "journey" ? journalTitle(today) : args.section?.trim()
+    const requestedSection = place.kind === "journey" ? journalTitle(today) : args.section?.trim()
       || (kind === "profile" ? PREFERENCES_SECTION : place.kind === "remember" ? sectionFor(text, tags, about) : undefined);
+    const section = filing ? checkpointSection(page, requestedSection) : requestedSection;
     const author: Author = { by: args.by ?? (args.origin === "job" ? "job" : "assistant"), ...(args.from ? { from: args.from } : {}), ...(origin === "tool" ? { outside: true } : {}) };
     // Change each page once, while every selected row still names its
     // original position. The superseded rows stay outside reconciliation.

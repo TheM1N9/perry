@@ -54,6 +54,7 @@ export const ADVANCED_SECTIONS: ReadonlySet<SettingsSection> = new Set(["securit
 export const SETTINGS_ITEMS: ReadonlyArray<{ section: SettingsSection; find: string; label?: string; words: string }> = [
   { section: "general", find: "Export your data", words: "download archive backup zip json markdown" },
   { section: "knowledge", find: "Memories", words: "personalization profile forget people rhythm preferences vocabulary style rules" },
+  { section: "knowledge", find: "Outside reports", label: "File progress updates", words: "brain checkpoints journal journey uploads approve rules unverified imported references" },
   { section: "general", find: "Assistant", words: "name persona personality voice who perry is" },
   { section: "general", find: "Theme", words: "appearance theme dark light mode colours font text size" },
   { section: "privacy", find: "Keep computer-use screenshots", words: "desktop privacy screen capture retention pin images 24 hours" },

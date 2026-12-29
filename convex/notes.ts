@@ -11,7 +11,7 @@ import { hide, keptSecrets, savedValues } from "./vault";
 import { around, linkedIds, type BrainGraph } from "./lib/graph";
 import { neighbourhoodOf } from "./brainMap";
 import { timezoneOf } from "./jobs";
-import { insertPage, isPinned, linesOf, memoryPage, mentionsOf, moveLines, removePage, scrubbed, secretIn, setPinned, writePage, type LineBy } from "./pages";
+import { acceptsCheckpoint, checkpointSection, insertPage, isPinned, linesOf, mayFileCheckpoint, memoryPage, mentionsOf, moveLines, removePage, scrubbed, secretIn, setPinned, writePage, type LineBy } from "./pages";
 import { readPersona } from "./persona";
 import { onlyAdds, recordVersion, removeVersions, styleNote } from "./riff";
 
@@ -695,6 +695,7 @@ export const updateForAgent = internalMutation({
       : await findForAgent(ctx, reach, args.id) ?? (args.mode === "append" ? await memoryPageNamed(ctx, reach, args.id) : null);
     if (!note) return { error: NOT_HERE };
     // Added to a Journey, it goes under today's date, newest last.
+    const requestedSection = args.section;
     if (note.kind === "journey" && args.mode === "append") args = { ...args, section: journalTitle(dayAgo(await timezoneOf(ctx), 0)) };
     // No secret goes into a page (issue #137): each is left out of what Perry writes, and Perry is told.
     const title = args.title === undefined ? null : await scrubbed(ctx, args.title);
@@ -717,8 +718,12 @@ export const updateForAgent = internalMutation({
     // NOT changed, and the reply says so, so it is never reported as done.
     if (args.outside) {
       const pinnedHere = isPinned(note) || Boolean(args.section && note.pinnedSections?.some((item) => item.toLocaleLowerCase() === args.section!.trim().toLocaleLowerCase()));
-      if (note.kind === "about" || pinnedHere && (args.mode !== "append" || standingLike(args.content)) || Boolean(note.kind) && standingLike(args.content)) {
-        return await divert(ctx, note, args.content, { chat: args.chat, projectId: reach.projectId, left });
+      if (note.kind === "about" || (pinnedHere && args.mode !== "append") || ((pinnedHere || note.kind) && standingLike(args.content))) {
+        if (args.mode !== "append" || args.title !== undefined || !acceptsCheckpoint(note.kind, note)
+          || !await mayFileCheckpoint(ctx, args.content, requestedSection)) {
+          return await divert(ctx, note, args.content, { chat: args.chat, projectId: reach.projectId, left });
+        }
+        args = { ...args, section: checkpointSection(note, args.section) };
       }
     }
     const names = await projectNames(ctx);

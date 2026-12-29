@@ -3,11 +3,14 @@
 import { useState } from "react";
 import { DownloadIcon } from "lucide-react";
 import { editDraft, useKnowledge, type Draft, type Item } from "@/client/knowledge";
+import { useMutation, useOptionalQuery } from "@/client/react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import { api } from "@/convex/_generated/api";
 import { useSession } from "@/lib/session";
-import { ActionButton, ListSkeleton, Section, SettingRow, SettingRows } from "../common";
+import { ActionButton, attempt, ListSkeleton, Section, SettingRow, SettingRows } from "../common";
 
 /** Settings → General: everything Perry holds, as a ZIP. */
 export function ExportData() {
@@ -19,8 +22,19 @@ export function ExportData() {
 export function Knowledge() {
   const { dashboardKey } = useSession();
   const groups = useKnowledge(dashboardKey);
+  const { value: filing, unavailable } = useOptionalQuery(api.pages.checkpointFiling, { key: dashboardKey }, { missingOk: true });
+  const setFiling = useMutation(api.pages.setCheckpointFiling);
   if (!groups) return <ListSkeleton />;
   return <>
+    {filing !== undefined && <Section title="Outside reports">
+      <SettingRows>
+        <SettingRow label="File progress updates" htmlFor="file-progress"
+          description="File reports like “The upload finished” as unverified facts."
+          tip="Perry can save short reports about uploads, approval buttons and rules pages in your journal, a project’s Journey or Things to remember. Turn this off to keep new reports in Imported references."
+          control={<Switch id="file-progress" aria-describedby="file-progress-description" checked={filing} disabled={unavailable}
+            onCheckedChange={enabled => void attempt(() => setFiling({ key: dashboardKey, enabled }))} />} />
+      </SettingRows>
+    </Section>}
     {groups.map(group => ({ ...group, items: group.items.filter(item => item.id !== "identity") })).map(group => <Section key={group.title} title={group.title}>
       {group.items.length ? <SettingRows>{group.items.map(item => <KnowledgeRow key={item.id} item={item} />)}</SettingRows>
         : <p className="text-muted-foreground">{group.empty}</p>}

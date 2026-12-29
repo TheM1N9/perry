@@ -171,6 +171,8 @@ Sending, publishing, deleting or spending still requires the appropriate owner a
 
 **Answer preferences.** In a chat outside a project, say “Always keep answers short and use bullet points” to save both defaults without a review. Edit or remove them in **Settings → How you write & like answers**, or undo a recent change in **Brain**. Turning off **Remember answer preferences** stops new saves and keeps your existing choices.
 
+**Outside reports.** Turn on **Settings → What Perry knows about you → File progress updates** to keep short reports about uploads, the Approve button and rules pages in your journal, a project’s Journey or Things to remember. They stay marked as outside information. The switch starts off. Turning it off again keeps new reports of this kind in Imported references and leaves old entries where they are.
+
 **Your data lives on your computer.** Chats, memory, notes and attachments are kept under `~/.perry`, with SQLite as the local database. Back up that folder while Perry is stopped. Each installation has its own data; a dashboard is intended for one owner. Keep its dashboard key private.
 
 The selected engine and connected services receive the content needed for your request. Composio manages connected-account credentials. WhatsApp uses an unofficial connection; a separate number is recommended.
