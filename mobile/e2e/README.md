@@ -10,8 +10,10 @@ The jobs only run in a public repository, on
 [standard GitHub-hosted runners](https://docs.github.com/en/billing/concepts/product-billing/github-actions).
 New commits cancel the previous first attempt on the same pull request.
 If GitHub cancels a job because it never assigned a runner, the repository
-retries that job up to three times. Retries run separately so an older
-commit cannot cancel a newer one. A failing test stays failed.
+retries that job up to three times. For pull requests, each retry first
+checks that the commit is still the head of an open PR to `qa`. Retries run
+separately so an older commit cannot cancel a newer one. A failing test
+stays failed.
 
 Each job builds Perry from the mobile lockfile with its JavaScript bundled.
 The iPhone Simulator gets an unsigned Release build. The Android emulator
@@ -40,8 +42,8 @@ Build and boot failures can happen before the report exists.
 - Camera denial can block manual pairing. An incomplete code may enable
   Continue, or a complete code and address may fail to reach confirmation.
 - An unreachable computer can leave Connect spinning, show a false success
-  or prevent returning to the form. The address in this test is loopback
-  on the simulated phone, and the code is synthetic.
+  or prevent returning to the form. The test uses a synthetic code and the
+  unused loopback port 7399 on Android or the simulator's macOS host.
 - A restart can clear data by mistake in the test, or return an unpaired
   phone to a broken pairing screen. Only the first launch clears app data.
 

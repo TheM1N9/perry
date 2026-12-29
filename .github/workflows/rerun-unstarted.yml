@@ -15,6 +15,7 @@ on:
 permissions:
   actions: write
   checks: read
+  pull-requests: read
 
 # A re-run attempt finishing starts this again for the same run; that one waits, then finds nothing to do.
 concurrency:
@@ -31,6 +32,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
       RUN: ${{ github.event.workflow_run.id }}
+      MOBILE_HEAD: ${{ github.event.workflow_run.name == 'Native mobile' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_sha || '' }}
     steps:
       - name: Re-run jobs that never got a runner
         run: |
@@ -44,6 +46,12 @@ jobs:
             done | xargs)
             if [ -z "$unstarted" ]; then echo "Every job of attempt $attempt got a runner."; exit 0; fi
             if [ "$attempt" -ge 4 ]; then echo "::warning::Still no runner for jobs $unstarted after $attempt attempts."; exit 0; fi
+            # A Mac can take 15 minutes to become available. Skip obsolete builds, including for fork PRs
+            # where workflow_run.pull_requests can be empty. Only use the GitHub-provided commit SHA.
+            if [ -n "$MOBILE_HEAD" ]; then
+              heads=$(gh api "repos/$REPO/commits/$MOBILE_HEAD/pulls" --jq '.[] | select(.state == "open" and .base.ref == "qa") | .head.sha')
+              if ! grep -Fxq "$MOBILE_HEAD" <<< "$heads"; then echo "Mobile commit superseded or PR closed."; exit 0; fi
+            fi
             echo "Attempt $attempt: GitHub never started jobs $unstarted. Re-running them."
             # All of them in one attempt when they are the only jobs that did not succeed; otherwise one at a time,
             # so a job that really failed is not run again.
