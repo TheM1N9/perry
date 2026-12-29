@@ -1,7 +1,7 @@
 # GitHub sometimes has no runner to give a job, lately its macOS arm64 ones ("The job was not acquired by Runner
 # of type hosted even after multiple attempts"). The job is cancelled before its first step, which says nothing
-# about the change. When CI finishes, this re-runs only those jobs, and waits for each new attempt, up to four
-# attempts in all. Jobs that ran and failed are left alone: that is the change, or a flaky test to fix.
+# about the change. When CI or Native mobile finishes, this re-runs only those jobs, up to four attempts
+# in all. Jobs that ran and failed are left alone.
 #
 # workflow_run runs from the default branch with this repository's token; it checks nothing out and runs no code
 # from the pull request.
@@ -9,7 +9,7 @@ name: Re-run jobs GitHub never started
 
 on:
   workflow_run:
-    workflows: [CI]
+    workflows: [CI, Native mobile]
     types: [completed]
 
 permissions:
@@ -22,7 +22,9 @@ concurrency:
 
 jobs:
   rerun:
-    if: github.event.workflow_run.conclusion != 'success'
+    if: >-
+      github.event.workflow_run.conclusion != 'success' &&
+      (github.event.workflow_run.name == 'CI' || github.event.repository.private == false)
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:

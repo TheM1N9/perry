@@ -1,0 +1,56 @@
+appId: app.perry.mobile
+name: First launch, offline pairing and reopening
+---
+- launchApp:
+    clearState: true
+    permissions:
+      camera: deny
+- extendedWaitUntil:
+    visible: "Connect to my Perry"
+    timeout: 45000
+- takeScreenshot: welcome
+- tapOn: "I don't have Perry yet"
+- assertVisible: "Send me the link"
+- assertVisible: "Copy link"
+- tapOn: "Back"
+
+# Exercise the camera fallback without a device, server or live code.
+- tapOn: "Connect to my Perry"
+# Revoking a grant on Android can still leave the first request pending.
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - tapOn:
+          id: ".*:id/permission_deny_button"
+          optional: true
+- tapOn: "Enter code instead"
+- assertVisible:
+    text: "Continue"
+    enabled: false
+- tapOn: "Pairing code"
+- inputText: "12345678"
+- tapOn: "Perry's address"
+- inputText: "127.0.0.1:7399"
+- pressKey: Enter
+- tapOn: "Connect"
+- extendedWaitUntil:
+    visible: "Can't connect.*"
+    timeout: 30000
+- takeScreenshot: offline
+- tapOn: "Cancel"
+- assertVisible: "Continue"
+
+# launchApp stops the process first. Keep the same installation and data.
+- repeat:
+    times: 2
+    commands:
+      - launchApp
+      - extendedWaitUntil:
+          visible: "Connect to my Perry"
+          timeout: 30000
+      - tapOn: "I don't have Perry yet"
+      - assertVisible: "Copy link"
+      - tapOn: "Back"
+      - assertVisible: "Connect to my Perry"
+- takeScreenshot: reopened
