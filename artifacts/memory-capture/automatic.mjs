@@ -184,6 +184,7 @@ try {
     'Always stick to answers the phone can read in a friendly tone.',
     'Perry should answer the phone with short replies.',
     'I want Perry to answer the phone with short replies.',
+    'I want Perry, during my meetings at work, to answer calls with short replies.',
     'The owner wants me to answer calls with short replies.',
     'Perry should answer calls in a friendly tone.',
     'You should answer the phone in a friendly tone.',

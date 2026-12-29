@@ -146,12 +146,15 @@ export function isAnswerPreference(text: string, tags: string[], preference: boo
     if (sentence.search(takingCall) < 0) return describesAnswerStyle(sentence);
     const owner = /^(?:i|(?:the )?(?:owner|user)) /i;
     const personal = owner.test(sentence.trim()) || /^(?:prefers?|wants?|likes?) /i.test(sentence.trim());
+    // The addressee can be several clauses away. Find it once, even if
+    // there are many phone phrases in the same sentence.
+    const addressed = sentence.search(/\b(?:perry|you|me|assistant)\b/i);
     const rest = sentence.replace(takingCall, (phrase, verb: string, manner: string | undefined, at: number) => {
-      const lead = sentence.slice(Math.max(0, at - 32), at).trimEnd();
       // Preserve directions to Perry, including model summaries in the
       // first person ("the owner wants me to...") and bare imperatives.
-      if (/\b(?:perry|you|me|assistant)\b/i.test(lead)) return phrase;
+      if (addressed >= 0 && addressed < at) return phrase;
       if (!personal && (manner || /^answer$/i.test(verb))) return phrase;
+      const lead = sentence.slice(Math.max(0, at - 32), at).trimEnd();
       if (!lead || afterFrequency.test(lead) || /^answering$/i.test(verb)) return "";
       const thirdPerson = /^answers$/i.test(verb);
       if ((thirdPerson ? beforeAnswers : beforeAnswer).test(lead)) return "";
