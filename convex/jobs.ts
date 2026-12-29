@@ -1208,8 +1208,8 @@ export const saveFromDashboard = mutation({
       ...(rewrite ? { prompt: args.prompt } : {}),
       ...(link ? { noteId: args.noteId } : {}),
       ...(reschedule ? when : {}),
-      // Respect a manual pause since the editor opened. A consumed one-time schedule can run again.
-      ...(reschedule && before.enabled && !job.enabled && !job.disabledByTick ? { enabled: false } : {}),
+      // Board has a separate Resume action. Preserve the current pause, except for a consumed one-time run.
+      ...(reschedule && !job.enabled && !job.disabledByTick ? { enabled: false } : {}),
     });
     if (!changed.updated) throw changed.error ? new ArgumentError(changed.error) : new Error("Could not save it.");
     return job._id;

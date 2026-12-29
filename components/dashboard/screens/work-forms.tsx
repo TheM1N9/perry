@@ -147,15 +147,14 @@ export function ScheduleDialog({ editing, timezone, onClose }: { editing: Editin
   const builtin = Boolean(job?.builtin);
   const [name, setName] = useState(job?.name ?? "");
   const [prompt, setPrompt] = useState(job?.prompt ?? "");
-  const [initialWhen, setInitialWhen] = useState(() => readWhen(job));
-  const [when, setWhen] = useState(initialWhen);
+  const [when, setWhen] = useState(() => readWhen(job));
+  const [unchanged, setUnchanged] = useState(() => job && writeWhen(when));
   const [note, setNote] = useState(job?.noteId ?? "none");
   const noteItems = [{ value: "none", label: "No note" }, ...(notes ?? []).map((item) => ({ value: item.id as string, label: item.title }))];
   const change = (patch: Partial<When>) => setWhen((current) => ({ ...current, ...patch }));
   const time = writeWhen(when);
-  const initial = writeWhen(initialWhen);
   // The picker displays minutes and normalises cron text. Leave the exact saved time alone until edited.
-  const moved = !job || time.schedule !== initial.schedule || time.at !== initial.at || time.folder !== initial.folder;
+  const moved = !unchanged || time.schedule !== unchanged.schedule || time.at !== unchanged.at || time.folder !== unchanged.folder;
   const submit = () => {
     if (moved && when.repeat === "once" && !time.at) throw new Error("Choose a date and time.");
     if (moved && when.repeat === "custom" && !time.schedule) throw new Error("Enter a schedule.");
@@ -163,7 +162,7 @@ export function ScheduleDialog({ editing, timezone, onClose }: { editing: Editin
       key: dashboardKey, name, prompt, ...(moved ? time : {}), noteId: note === "none" ? null : note as Id<"notes">,
       ...(job ? { id: job.id, original: {
         name: job.name, prompt: job.prompt, schedule: job.schedule, runAt: job.runAt,
-        folder: job.trigger?.path, noteId: job.noteId, enabled: job.enabled,
+        folder: job.trigger?.path, noteId: job.noteId,
       } } : {}),
     });
   };
@@ -192,10 +191,14 @@ export function ScheduleDialog({ editing, timezone, onClose }: { editing: Editin
           draft={time.folder ?? time.schedule ?? String(time.at && Date.parse(time.at))}
           display={live.runAt ? new Date(live.runAt).toLocaleString() : undefined}
           choose={mine => {
-            const next = readWhen(live);
             setJob({ ...job, schedule: live.schedule, runAt: live.runAt, trigger: live.trigger });
-            setInitialWhen(next);
-            if (!mine) setWhen(next);
+            // “Keep mine” is an explicit edit even when both timestamps display the same minute.
+            if (mine) setUnchanged(undefined);
+            else {
+              const next = readWhen(live);
+              setUnchanged(writeWhen(next));
+              setWhen(next);
+            }
           }} />}
         <ScheduleConflict label="Destination note" original={job.noteId ?? "none"} saved={live.noteId ?? "none"} draft={note}
           display={noteItems.find(item => item.value === (live.noteId ?? "none"))?.label ?? "Another note"}

@@ -51,18 +51,29 @@ try {
   await call("jobs:setEnabled", { key, id: paused, enabled: false });
   await save({ id: paused, ...base, name: "Paused list", schedule, original: { ...base, name: "Paused list", enabled: true } });
   check("rescheduleHonoursConcurrentPause", read(paused).schedule === schedule && !read(paused).enabled);
+  const openedPaused = { ...base, name: "Paused list", schedule, enabled: false };
+  const movePaused = { id: paused, name: openedPaused.name, prompt: openedPaused.prompt, original: openedPaused, schedule: base.schedule };
+  await save(movePaused);
+  check("rescheduleKeepsExistingPause", read(paused).schedule === base.schedule && !read(paused).enabled);
+  await call("jobs:setEnabled", { key, id: paused, enabled: true });
+  await save({ ...movePaused, original: { ...openedPaused, schedule: base.schedule }, schedule });
+  check("rescheduleHonoursConcurrentResume", read(paused).schedule === schedule && read(paused).enabled);
 
   const time = Date.now() + 3_600_123;
   const once = { name: "Read once", prompt: base.prompt };
   const single = await save({ ...once, at: new Date(time).toISOString() });
   await save({ ...once, id: single, original: { ...once, runAt: time }, prompt });
   check("textEditPreservesExactTime", read(single).runAt === time && !read(single).schedule);
+  await call("jobs:setEnabled", { key, id: single, enabled: false });
+  const later = time + 60_000;
+  await save({ ...once, prompt, id: single, original: { ...once, prompt, runAt: time, enabled: false }, at: new Date(later).toISOString() });
+  check("rescheduleKeepsOneTimePause", read(single).runAt === later && !read(single).enabled);
   // Let the real tick consume the old time. A global pause or a pending engine wait prevents execution.
   const due = Date.now() - 60_000;
-  for (const state of ["paused", "completed", "missed", "skipped", "waiting"]) {
+  for (const state of ["paused", "completed", "missed", "skipped", "waiting", "reopened", "pausedAfterTick"]) {
     const fields = { ...once, name: "Read once " + state };
     const id = await save({ ...fields, at: new Date(time).toISOString() });
-    const globalPause = state === "missed" || state === "skipped";
+    const globalPause = ["missed", "skipped", "reopened", "pausedAfterTick"].includes(state);
     if (globalPause) await call("pause:set", { key, paused: true });
     if (state === "paused") await call("jobs:setEnabled", { key, id, enabled: false });
     const patch = {
@@ -76,10 +87,12 @@ try {
       assert.ok(read(id).missed);
       await call("pause:resumeFrom", {});
     }
-    if (state === "skipped") assert.equal(await call("pause:skipMissedFrom", { id }), 1);
+    if (globalPause && state !== "missed") assert.equal(await call("pause:skipMissedFrom", { id }), 1);
+    if (state === "pausedAfterTick") await call("jobs:setEnabled", { key, id, enabled: false });
     if (state === "completed") app.sql(`UPDATE "doc_jobs" SET doc = json_set(json_remove(doc, '$.waiting'), '$.lastRunAt', ?) WHERE _id = ?`, [due + 10, id]);
-    await save({ ...fields, id, original: { ...fields, runAt: due, enabled: true }, at: new Date(time).toISOString() });
-    check("rescheduleAfter_" + state, read(id).runAt === time && read(id).enabled === (state !== "paused"));
+    await save({ ...fields, id, original: { ...fields, runAt: due, enabled: state !== "reopened" }, at: new Date(time).toISOString() });
+    const manuallyPaused = state === "paused" || state === "pausedAfterTick";
+    check("rescheduleAfter_" + state, read(id).runAt === time && read(id).enabled === !manuallyPaused && !read(id).disabledByTick);
   }
   const folder = join(app.home, "inbox");
   const watch = { name: "Reading folder", prompt: base.prompt };

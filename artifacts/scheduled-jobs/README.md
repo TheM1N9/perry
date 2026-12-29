@@ -18,6 +18,9 @@ Before changing the editor, cover these failures in the production dashboard.
   a brief disconnect or another tab pausing the job invalidates a text edit.
 - A stale time change re-enables a paused job. An unchanged time gets rounded,
   a one-time job becomes recurring, or a watched folder or trigger gets lost.
+  Check both a pause before opening and one during the edit. A later manual
+  resume must survive a save in a stale tab. Reopen a consumed one-time job
+  and reschedule it, then repeat after the owner explicitly pauses it.
   A one-time job that ran with the editor open stays off after a reschedule,
   or an owner pause is mistaken for a completed run once the old time passes.
   Check a missed run during a global pause, a missed run the owner has
@@ -33,6 +36,21 @@ Before changing the editor, cover these failures in the production dashboard.
 After `pnpm build`, run `pnpm exec bun artifacts/scheduled-jobs/edits.ts`.
 It starts just the production dashboard in a disposable home and writes
 `result.json` to the directory passed as the last argument.
+
+### Time conflicts in the browser
+
+1. Open a one-time job for tomorrow at 08:00. In Board, change it to
+   09:00 and leave the form open. In a second client, save 09:00:30.123
+   for the same date using `jobs:saveFromDashboard` with the original values.
+2. Choose **Keep mine**. Verify the saved time stays 09:00:30.123 until
+   Save and becomes exactly 09:00:00.000 afterwards. In a separate run,
+   **Use saved** and a text-only edit must both preserve 09:00:30.123.
+3. After **Keep mine**, change the time again in the second client before
+   saving. The conflict must reappear. Test both choices and verify the
+   exact stored timestamp rather than the minute shown in the picker.
+4. Repeat with a recurring job paused before opening. Moving its time
+   must leave **Resume** available. Resume it explicitly and check the
+   next run. No form save should trigger an immediate job.
 
 ## Built-in job recovery
 
