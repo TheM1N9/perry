@@ -121,6 +121,20 @@ try {
     'Keep a formal tone when answering for customers.', "Owner's manager prefers short replies.",
     'Aditi prefers concise, direct answers.', 'Keep a friendly tone when you respond to guests.',
     'Works long hours and rarely answers the phone.', 'Gave a brief talk and answered questions.',
+    'Always answers her phone with a friendly greeting.', 'Prefers answering short phone calls.',
+    'I usually answer calls with brief replies.', 'I always answer calls with brief replies.',
+    'The owner likes answering the phone with a short response.',
+    'I prefer to answer phone calls with a brief hello.',
+    'Aditi answers the phone and prefers concise, direct answers.',
+    "The owner's friend answers the phone and prefers concise, direct answers.",
+    'Lily answers the phone and prefers concise, direct answers.',
+    'I prefer to answer incoming phone calls after a short pause.',
+    'The owner prefers short walks and answers the phone after lunch.',
+    'The owner prefers short walks and answers the phone quickly.',
+    'The owner always answers the phone and keeps calls short.',
+    'The owner typically answers the phone with a short greeting.',
+    'The owner will always answer the phone with a short hello.',
+    'The owner always answers incoming calls with a short greeting.',
     'Works a long shift before the replies arrive.', 'Studies the tone of responses in surveys.',
   ]) {
     const fact = await add({ text, kind: 'profile' });
@@ -135,6 +149,54 @@ try {
     'The user likes responses that are short and clear.', 'Answers should use bullet points.',
     'Prefers warm responses from Perry.', 'Keep answers in compact paragraphs by default.',
     'Use a friendly tone when replying to me.', 'The owner prefers direct answers from the assistant.',
+    'Prefers concise answers on the phone.', 'The owner prefers short replies and answers the phone.',
+    'The owner answers the phone and prefers concise, direct answers.',
+    'I answer the phone after work, but I prefer concise, direct answers.',
+    'The owner answers the phone for work, prefers concise, direct answers.',
+    'Aditi answers the phone, but I prefer concise, direct answers.',
+    'The owner prefers to answer short calls and keep replies concise.',
+    'I usually answer calls and prefer brief replies.',
+    'I always answer calls with brief replies and prefer detailed answers from Perry.',
+    'The owner prefers to answer calls with brief replies from Perry.',
+    'I prefer to answer calls with your replies in a friendly tone.',
+    'Answer calls and keep replies detailed.', 'Answers the phone and prefers concise, direct answers.',
+    'Please answer the phone and keep replies detailed.',
+    'From now on, please answer calls and keep replies detailed.',
+    'Always answer the phone and prefer concise, direct answers.',
+    'Answer calls, then keep replies detailed.',
+    'Please answer the phone first, then make replies detailed.',
+    'Answer the phone if it rings while keeping replies detailed.',
+    'Prefers to answer the phone first and then prefers concise, direct answers.',
+    'Keep answers phone-friendly and short.', 'Make answers phone friendly and short.',
+    'Keep answers call-ready and concise.',
+    'Usually answers the phone and prefers concise, direct answers.',
+    'Prefers short answers the phone can read aloud.',
+    'Prefers short, simple answers the phone can read aloud.',
+    'The owner prefers answers the phone can read in a friendly voice.',
+    'The owner wants only answers the phone can read in a friendly voice.',
+    'Perry should give only answers the phone can read, in a friendly tone.',
+    'Prefers concise summaries and answers the phone can read.',
+    'Prefers concise summaries and answers the phone reads aloud.',
+    'Prefers short summaries and answers the phone or tablet can read.',
+    'Prefers short summaries and answers the phone and tablet can read.',
+    'Prefers short summaries and answers the phone, tablet or watch can read.',
+    'Prefers short summaries and answers the phone usually reads aloud.',
+    'Always stick to answers the phone can read in a friendly tone.',
+    'Perry should answer the phone with short replies.',
+    'I want Perry to answer the phone with short replies.',
+    'I want Perry, during my meetings at work, to answer calls with short replies.',
+    'The owner wants me to answer calls with short replies.',
+    'Perry should answer calls in a friendly tone.',
+    'You should answer the phone in a friendly tone.',
+    'Always answer calls in a friendly tone.',
+    'Please answer calls with a brief response.',
+    'Typically answers the phone and prefers concise, direct answers.',
+    'The owner answers the phone and also prefers concise, direct answers.',
+    'I answer calls at work but usually prefer short and clear replies.',
+    'The owner answers the phone and prefers short and clear answers.',
+    'The owner answers calls and likes replies that are concise and clear.',
+    'Answer the phone, keep replies detailed.', 'Answer the phone and always use short replies.',
+    'Always answer the phone for short calls. Perry should keep replies brief.',
   ]) {
     const guessed = await add({ text, kind: 'profile', type: 'preference' });
     assert.equal(guessed.id, undefined);
@@ -534,6 +596,45 @@ try {
   assert.equal((await undo(older)).undone, false);
   const keep = await preferences();
   assert.deepEqual(keep, ['Keep answers under 80 words.', 'Use metric units.']);
+  // A shared save from an ordinary chat has no conversationId on the memory,
+  // just like a background save. Go through the tool to exercise that routing.
+  const phone = 'The owner prefers to answer the phone only for short calls.';
+  const rememberPhone = (context = {}, input = {}) => {
+    const tool = { ...remember, ctx: { ...remember.ctx, conversationId: full, outside: false, ...context } };
+    return tool.execute({ text: phone, kind: 'profile', ...input }, { toolCallId: 'remember-phone', messages: [] });
+  };
+  await say(phone);
+  const savedPhone = await rememberPhone();
+  const repeatPhone = await rememberPhone({ fromJob: true });
+  const jobFirst = await rememberPhone({ fromJob: true }, { text: 'Always answers incoming calls with a short hello.' });
+  const otherPhone = await rememberPhone({}, { scope: 'this chat' });
+  const sourcePhone = await rememberPhone({ outside: true });
+  const taggedPhone = await rememberPhone({}, { tags: ['answer:length'] });
+  const phoneLines = () => rows('memories').filter(row => row.text === phone && !row.supersededBy);
+  check('phoneFactIsSharedOnceWithoutChangingTrustOrScope', () => {
+    assert.ok(savedPhone.stored && savedPhone.id);
+    assert.equal(repeatPhone.stored, false);
+    assert.equal(repeatPhone.id, savedPhone.id);
+    assert.ok(jobFirst.stored && jobFirst.id);
+    assert.equal(runtime.store.get(jobFirst.id).kind, 'profile');
+    assert.equal(runtime.store.get(otherPhone.id).conversationId, full);
+    assert.equal(runtime.store.get(sourcePhone.id).origin, 'tool');
+    assert.equal(runtime.store.get(sourcePhone.id).kind, 'core');
+    assert.equal(taggedPhone.id, undefined);
+    assert.equal(phoneLines().length, 3);
+  });
+  assert.deepEqual(await preferences(), keep);
+  await say('Always use imperial units.');
+  assert.ok((await preferences()).includes('Use imperial units.'));
+  assert.ok(phoneLines().some(row => row._id === savedPhone.id));
+  const unitsChange = (await changes()).find(row => row.headline === 'Use imperial units.');
+  assert.ok((await undo(unitsChange)).undone);
+  assert.deepEqual(await preferences(), keep);
+  check('phoneFactSurvivesAnUnrelatedCorrectionAndUndo', () => {
+    assert.ok(phoneLines().some(row => row._id === savedPhone.id));
+    assert.equal(phoneLines().length, 3);
+  });
+  assert.deepEqual(await query('approvals:pending', { key }), []);
   // Simulate an older database with both kinds of unanswered reviews and an unrelated tool request.
   const pageId = runtime.store.get(length.id).pageId;
   const createdAt = Date.now();
@@ -551,6 +652,14 @@ try {
   runtime = new Runtime(db, schema, modules, { storageDir: join(home, 'storage') });
   await runtime.stop();
   check('automaticSavesSurviveRestart', () => { assert.ok(rows('memories').find(row => row._id === imported.id)); assert.equal(rows('notes').find(row => row._id === id).content, 'Updated owner draft.'); });
+  const sharedPhone = (await query('pages:standing', { chat: ask })).about;
+  check('phoneFactSurvivesRestartWithoutAnAnswerSlot', () => {
+    const fact = runtime.store.get(savedPhone.id);
+    assert.equal(fact.kind, 'profile');
+    assert.equal(fact.answerSlot, undefined);
+    assert.equal(fact.origin, 'owner');
+    assert.equal(sharedPhone.split(phone).length, 2);
+  });
   await mutation('compaction:applyPendingUpkeep', {});
   await mutation('compaction:applyPendingUpkeep', {});
   const after = await preferences();

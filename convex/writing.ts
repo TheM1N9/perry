@@ -94,19 +94,39 @@ export function answerCategory(text: string) {
   return text.length <= 160 ? answerCue(requestOf(text))?.[0] : undefined;
 }
 
+const styleWord = /\b(?:short(?:er)?|long(?:er)?|brief|concise|detailed|length|verbose|direct|formal|casual|friendly|warm|professional|neutral|playful|conversational|informal|bullets?|bulleted|prose|paragraphs?|tone|format|language|units|metric|imperial)\b/i;
+// Ignore just the call. A singular phone or call needs a determiner or
+// modifier so "keep answers phone-friendly" still describes replies.
+const phoneObject = /(?:(?:(?:the|an?|my|our|his|her|their|your|short|brief|long|incoming|mobile|cell|work) ){1,2}(?:(?:phone )?calls?|phones?)|(?:phone )?calls|phones)\b(?![-‐‑])/;
+// In "I always answer calls with brief replies" the reply is the caller's.
+// Stop at the noun so another instruction in the sentence remains visible.
+const callManner = String.raw`( with (?:an? )?${styleWord.source} (?:answers?|repl(?:y|ies)|responses?)\b(?! (?:from|by)\b))?`;
+const takingCall = new RegExp(String.raw`\b(answer(?:s|ing)?) ${phoneObject.source}${callManner}`, "gi");
+const beforeAnswer = /\b(?:i|we|they|to|can|will|would|should)$/i;
+const beforeAnswers = /\b(?:he|she|owner|user)$/i;
+const frequency = /\b(?:always|generally|usually|typically|often|sometimes|rarely|never|normally)/i;
+const afterFrequency = new RegExp(frequency.source + "$", "i");
+const impliedSubject = new RegExp(`^(?:(?:please|${frequency.source}),? )+`, "i");
+// An adverb can modify the call or the next verb. Require a boundary after
+// it too. A comma alone can introduce another device in a list of subjects.
+const afterCall = /^(?: [a-z]+ly)?(?:\s*$|[):–—]| (?:if|when|while|whenever|after|before|at|on|in|for|with|to|from|during|within|by|until|unless|except|once|only|first|last|every|each)\b)/i;
+const nextPredicate = /(?:,? (?:and|but) |, )(?:(?:then|also|usually|generally|often|sometimes) ){0,2}(?=(?:prefers?|wants?|likes?|keep|use|make|give|write|reply|respond|answer|i|the|owner|user|perry|always) )/i;
+
 // Model summaries can combine several adjectives before the noun, e.g.
 // "Prefers concise, direct answers". Keep the sentence intact for this check.
 // A channel or another audience gives the preference a different scope.
-function describesAnswerStyle(sentence: string) {
+function describesAnswerStyle(sentence: string, original = sentence) {
   const answer = /\b(?:answers?|answering|repl(?:y|ies|ying)|responses?|respond(?:ing)?)\b/i.exec(sentence);
   if (!answer) return false;
-  const style = /\b(?:short(?:er)?|long(?:er)?|brief|concise|detailed|length|verbose|direct|formal|casual|friendly|warm|professional|neutral|playful|conversational|informal|bullets?|bulleted|prose|paragraphs?|tone|format|language|units|metric|imperial)\b/i.exec(sentence);
+  const style = styleWord.exec(sentence);
   if (!style) return false;
   // For separated words require an actual preference or direction. A person
   // who "works long hours and rarely answers the phone" is stating a fact.
   const adjacent = style.index + style[0].length + 1 === answer.index;
-  if (!adjacent && !/\b(?:prefers?|preferred|preference|wants?|likes?|should|always|by default)\b/i.test(sentence)
-    && !/^(?:please )?(?:keep|make|use|avoid|write|give|be|answer|respond|reply) /i.test(sentence.trim())) return false;
+  // Retain the original imperative even when its first object was a phone:
+  // "Answer calls, then keep replies detailed."
+  if (!adjacent && !/\b(?:prefers?|preferred|preference|wants?|likes?|should|always|by default)\b/i.test(original)
+    && !/^(?:please )?(?:keep|make|use|avoid|write|give|be|answer|respond|reply) /i.test(original.trim())) return false;
   if (/\b(?:e-?mails?|drafts?|texts?|sms|whatsapp|telegram|slack)\b/i.test(sentence)) return false;
   const subject = /^(.+?) (?:generally )?(?:prefers?|wants?|likes?) /i.exec(sentence.trim())?.[1];
   if (subject && !/^(?:i|(?:the )?(?:owner|user))$/i.test(subject)) return false;
@@ -122,7 +142,41 @@ export function isAnswerPreference(text: string, tags: string[], preference: boo
   // Owner instructions must match in full. A tool writes the entire line to
   // About me, so even one answer default mixed into other facts matters.
   const line = text.replace(/[^\S\n]+/g, " ");
-  if (line.split(/[;!?\n]|\.(?!\d)/).some(describesAnswerStyle)) return true;
+  if (line.split(/[;!?\n]|\.(?!\d)/).some(sentence => {
+    if (sentence.search(takingCall) < 0) return describesAnswerStyle(sentence);
+    const owner = /^(?:i|(?:the )?(?:owner|user)) /i;
+    const personal = owner.test(sentence.trim()) || /^(?:prefers?|wants?|likes?) /i.test(sentence.trim());
+    // The addressee can be several clauses away. Find it once, even if
+    // there are many phone phrases in the same sentence.
+    const addressed = sentence.search(/\b(?:perry|you|me|assistant)\b/i);
+    const rest = sentence.replace(takingCall, (phrase, verb: string, manner: string | undefined, at: number) => {
+      // Preserve directions to Perry, including model summaries in the
+      // first person ("the owner wants me to...") and bare imperatives.
+      if (addressed >= 0 && addressed < at) return phrase;
+      if (!personal && (manner || /^answer$/i.test(verb))) return phrase;
+      const lead = sentence.slice(Math.max(0, at - 32), at).trimEnd();
+      if (!lead || afterFrequency.test(lead) || /^answering$/i.test(verb)) return "";
+      const thirdPerson = /^answers$/i.test(verb);
+      if ((thirdPerson ? beforeAnswers : beforeAnswer).test(lead)) return "";
+      // After a conjunction or "only", "answers" can be a noun. Keep it
+      // unless the phone clearly ends the object, as in "answers the phone
+      // after work" versus "answers the phone or tablet can read".
+      if (!/\b(?:and|but|then|only)$/i.test(lead)) return phrase;
+      return thirdPerson && !afterCall.test(sentence.slice(at + phrase.length)) ? phrase : "";
+    });
+    // Excluding a call can disprove an existing match. It must not create
+    // one by exposing "brief replies" in "I answer calls with brief replies".
+    if (describesAnswerStyle(sentence) && describesAnswerStyle(rest, sentence)) return true;
+    // "The owner answers the phone and prefers concise, direct answers."
+    // Check the second predicate without splitting up its adjectives or
+    // attributing someone else's preference to the owner.
+    const [, ...later] = rest.split(nextPredicate);
+    if (!later.length) return false;
+    // A polite or recurring direction can still have an implied subject.
+    const subject = requestOf(sentence).replace(impliedSubject, "");
+    const aboutOwner = owner.test(subject) || /^(?:prefers?|wants?|likes?) /i.test(subject) || subject.search(takingCall) === 0;
+    return later.some(part => (aboutOwner || owner.test(part.trim())) && describesAnswerStyle(part));
+  })) return true;
   return clauses(line).some(part => {
     if (!part.trim() || part.length > 320) return false;
     const words = part.trim()
