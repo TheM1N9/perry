@@ -1195,8 +1195,10 @@ export const saveFromDashboard = mutation({
     // Treat the two ways of setting a time as one field. An unchanged time must never resume a paused job.
     const next = when.at ? Date.parse(when.at) : when.schedule;
     const reschedule = !job.trigger && next !== undefined && edited<string | number | undefined>("time", before.runAt ?? before.schedule, job.runAt ?? job.schedule, next);
-    // Tick turns a one-time job off when it runs. A past time alone is not evidence it ran.
-    const completed = job.runAt !== undefined && job.lastRunAt !== undefined && job.lastRunAt >= job.runAt;
+    // Tick also disables a one-time job missed during a global pause or covered by an engine wait.
+    // An expired time alone doesn't prove that tick handled it. The owner may have paused it first.
+    const handled = job.runAt !== undefined && job.runAt <= Date.now()
+      && Math.max(job.lastRunAt ?? 0, job.missed?.at ?? 0, job.waiting?.until ?? 0) >= job.runAt;
     if (move) await ctx.db.patch(job._id, { trigger: folderTrigger(folder) });
     if (!rename && !rewrite && !link && !reschedule) return job._id;
     const changed: { updated: boolean; error?: string } = await ctx.runMutation(internal.jobs.update, {
@@ -1206,7 +1208,7 @@ export const saveFromDashboard = mutation({
       ...(link ? { noteId: args.noteId } : {}),
       ...(reschedule ? when : {}),
       // An intentional reschedule normally resumes the job. Respect a pause made since the editor opened.
-      ...(reschedule && before.enabled && !job.enabled && !completed ? { enabled: false } : {}),
+      ...(reschedule && before.enabled && !job.enabled && !handled ? { enabled: false } : {}),
     });
     if (!changed.updated) throw changed.error ? new ArgumentError(changed.error) : new Error("Could not save it.");
     return job._id;

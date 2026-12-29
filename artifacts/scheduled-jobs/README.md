@@ -19,6 +19,7 @@ Before changing the editor, cover these failures in the production dashboard.
   a one-time job becomes recurring, or a watched folder or trigger gets lost.
   A one-time job that ran with the editor open stays off after a reschedule,
   or an owner pause is mistaken for a completed run once the old time passes.
+  Check a missed run during a global pause and a run waiting on an engine too.
 - An obsolete editor with no original values can still overwrite newer
   work. An edit of a deleted job recreates it. A missing key writes data.
 - A test fires a job, calls an engine or leaves a live profile behind.

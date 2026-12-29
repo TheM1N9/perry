@@ -54,13 +54,17 @@ try {
   check("textEditPreservesExactTime", read(single).runAt === time && !read(single).schedule);
   // Reproduce the database state after the old time passed, without ever running a real task.
   const due = Date.now() - 60_000;
-  for (const ran of [false, true]) {
-    const fields = { ...once, name: ran ? "Completed" : "Manually paused" };
+  for (const state of ["paused", "completed", "missed", "waiting"]) {
+    const fields = { ...once, name: "Read once " + state };
     const id = await save({ ...fields, at: new Date(time).toISOString() });
-    app.sql(`UPDATE "doc_jobs" SET doc = json_set(doc, '$.enabled', json('false'), '$.runAt', ?, '$.nextRunAt', ?, '$.lastRunAt', ?) WHERE _id = ?`,
-      [due, due, ran ? due + 10 : due - 10, id]);
+    const patch = {
+      runAt: due, nextRunAt: due, enabled: false, lastRunAt: state === "completed" ? due + 10 : due - 10,
+      missed: state === "missed" ? { at: due + 10, runs: 1 } : undefined,
+      waiting: state === "waiting" ? { until: due + 120_000, why: "Busy" } : undefined,
+    };
+    app.sql(`UPDATE "doc_jobs" SET doc = json_patch(doc, ?) WHERE _id = ?`, [JSON.stringify(patch), id]);
     await save({ ...fields, id, original: { ...fields, runAt: due, enabled: true }, at: new Date(time).toISOString() });
-    check(ran ? "rescheduleAfterCompletion" : "expiredPauseStaysPaused", read(id).runAt === time && read(id).enabled === ran);
+    check("rescheduleAfter_" + state, read(id).runAt === time && read(id).enabled === (state !== "paused"));
   }
   const folder = join(app.home, "inbox");
   const watch = { name: "Reading folder", prompt: base.prompt };
