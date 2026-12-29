@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { TextInput, View } from "react-native";
-import { editDraft, useKnowledge, type Draft, type Item } from "@/client/knowledge";
+import { editDraft, routineConflict, useKnowledge, type Draft, type Item } from "@/client/knowledge";
 import { useAsk } from "~/board/ask";
 import { UPDATE_PERRY } from "~/perry/skew";
 import { usePerry } from "~/perry/provider";
@@ -63,13 +63,24 @@ function Row({ item }: { item: Item }) {
   return <View className="gap-2 border-b border-border p-4">
     <Text variant="heading">{item.title}</Text>
     {draft ? <>
-      {Object.entries(draft.values).map(([name, value]) => <View key={name} className="gap-1">
-        <Text variant="muted">{name}</Text>
-        <TextInput accessibilityLabel={name} multiline editable={!busy} value={value} className="min-h-11 rounded-lg border border-border p-3 text-base text-foreground"
-          onChangeText={text => setDraft({ ...draft, values: { ...draft.values, [name]: text } })} />
-      </View>)}
+      {Object.entries(draft.values).map(([name, value]) => {
+        const conflict = routineConflict(draft, item, name);
+        return <View key={name} className="gap-1">
+          <Text variant="muted">{name}</Text>
+          <TextInput accessibilityLabel={name} multiline editable={!busy} value={value} className="min-h-11 rounded-lg border border-border p-3 text-base text-foreground"
+            onChangeText={text => setDraft({ ...draft, values: { ...draft.values, [name]: text } })} />
+          {conflict && <View className="gap-2 rounded-lg border border-border p-3">
+            <Text variant="heading">{name} changed elsewhere</Text>
+            <Text selectable>{conflict.saved}</Text>
+            <View className="flex-row flex-wrap gap-2">
+              <Button label="Use saved" disabled={busy} variant="secondary" onPress={() => setDraft(conflict.choose(false))} />
+              <Button label="Keep mine" disabled={busy} variant="secondary" onPress={() => setDraft(conflict.choose(true))} />
+            </View>
+          </View>}
+        </View>;
+      })}
       <View className="flex-row gap-2">
-        <Button label="Save" busy={busy} onPress={() => void run(async () => { await draft.save(draft.values); setDraft(undefined); })} />
+        <Button label="Save" busy={busy} onPress={() => void run(async () => { await draft.save(draft.values, draft.original); setDraft(undefined); })} />
         <Button label="Cancel" disabled={busy} variant="secondary" onPress={() => setDraft(undefined)} />
       </View>
     </> : <>

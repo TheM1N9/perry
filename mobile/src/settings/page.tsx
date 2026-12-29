@@ -9,7 +9,7 @@ import type { PushStatus } from "~/push/push";
 
 export function SettingsPage({ children, testID }: { children: ReactNode; testID?: string }) {
   return (
-    <ScrollView testID={testID} contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" className="flex-1 bg-screen"
+    <ScrollView testID={testID} contentInsetAdjustmentBehavior="automatic" automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" className="flex-1 bg-screen"
       contentContainerClassName="w-full max-w-[640px] self-center gap-6 px-4 pb-10 pt-4">
       {children}
     </ScrollView>

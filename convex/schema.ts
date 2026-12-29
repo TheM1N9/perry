@@ -1995,6 +1995,8 @@ export default defineSchema({
     schedule: v.optional(v.string()),
     /** When a one-time job runs. It runs once and is then paused. */
     runAt: v.optional(v.number()),
+    /** The scheduler switched it off when its time came. Still true after a missed run is dismissed. */
+    disabledByTick: v.optional(v.boolean()),
     /** What starts it instead of a time: an event in a connected app, or a file landing in a folder (triggers.ts). */
     trigger: v.optional(vTrigger),
     /** Settled files awaiting a folder run, and the batch held until it finishes. */

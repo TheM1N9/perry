@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import { DownloadIcon } from "lucide-react";
-import { editDraft, useKnowledge, type Draft, type Item } from "@/client/knowledge";
+import { ScheduleConflict } from "./schedule-conflict";
+import { editDraft, routineConflict, useKnowledge, type Draft, type Item } from "@/client/knowledge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
@@ -58,12 +59,16 @@ function KnowledgeRow({ item }: { item: Item }) {
       {Object.entries(draft.values).map(([name, value]) => {
         const props = { value, onChange: (event: React.ChangeEvent<HTMLTextAreaElement | HTMLInputElement>) =>
           setDraft({ ...draft, values: { ...draft.values, [name]: event.target.value } }) };
-        return <label key={name} className="grid gap-1 text-xs text-muted-foreground">{name}
-          {["Start", "End", "Time"].includes(name) ? <Input type="time" {...props} /> : <Textarea className="min-h-9 text-foreground" {...props} />}
-        </label>;
+        const conflict = routineConflict(draft, item, name);
+        return <div key={name} className="grid gap-1">
+          <label className="grid gap-1 text-xs text-muted-foreground">{name}
+            {["Start", "End", "Time"].includes(name) ? <Input type="time" {...props} /> : <Textarea className="min-h-9 text-foreground" {...props} />}
+          </label>
+          {conflict && <ScheduleConflict label={name} {...conflict} choose={mine => setDraft(conflict.choose(mine))} />}
+        </div>;
       })}
       <div className="flex gap-2">
-        <ActionButton size="sm" action={async () => { await draft.save(draft.values); setDraft(undefined); }}>Save</ActionButton>
+        <ActionButton size="sm" action={async () => { await draft.save(draft.values, draft.original); setDraft(undefined); }}>Save</ActionButton>
         <Button size="sm" variant="ghost" onClick={() => setDraft(undefined)}>Cancel</Button>
       </div>
     </div>}
