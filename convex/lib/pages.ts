@@ -18,7 +18,6 @@ export type Block = {
   end: number;
 };
 
-const FENCE = /^\s{0,3}(`{3,}|~{3,})/;
 const HEADING = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
 const ITEM = /^( {0,3})(?:[-*+]|\d{1,9}[.)])(?:\s+|$)/;
 const RULE = /^\s{0,3}(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})$/;
@@ -286,9 +285,8 @@ function under(rest: string[], indent: string): string[] {
   let fence: string | null = null;
   return rest.map((line) => {
     if (!line.trim()) return "";
-    const mark = FENCE.exec(line)?.[1]?.[0];
-    if (mark && (!fence || mark === fence)) fence = fence ? null : mark;
-    else if (!fence && /^\s*#{1,6}(?:\s|$)/.test(line)) return `${indent}${line.trimStart().replace(/^#/, "\\#")}`;
+    fence = fenceAfter(line, fence);
+    if (!fence && /^\s*#{1,6}(?:\s|$)/.test(line)) return `${indent}${line.trimStart().replace(/^#/, "\\#")}`;
     return `${indent}${line}`;
   });
 }
