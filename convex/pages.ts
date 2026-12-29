@@ -4,7 +4,7 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { action, internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { assertDashboardKey } from "./lib/auth";
-import { appended, cleanTitle, CONTENT_LIMIT, editSection, headingsOf, MEMORY_PAGE_LIMIT, tooLong } from "./lib/notes";
+import { appended, cleanTitle, CONTENT_LIMIT, editSection, hasOpenFence, headingsOf, MEMORY_PAGE_LIMIT, tooLong } from "./lib/notes";
 import {
   blocksOf, dayOfHeading, itemOf, JOURNEY_TITLE, journalTitle, peopleIn, personKey, reconcile, replaceLine, replaceLines, sameKey,
   REMEMBER_SECTIONS, snippet, withoutEmptySections, type PageKind,
@@ -381,7 +381,7 @@ export async function mayFileCheckpoint(ctx: Reader, text: string, section?: str
 /** Things to remember is normally included in chat context. An explicit owner pin is always protected. */
 export function acceptsCheckpoint(kind: Note["kind"], page: Note | null): boolean {
   return (kind === "remember" || kind === "journal" || kind === "journey")
-    && (!page || (page.kind === kind && !page.lately && !page.pinned && !page.pinnedSections?.length));
+    && (!page || (page.kind === kind && !page.lately && !page.pinned && !page.pinnedSections?.length && !hasOpenFence(page.content)));
 }
 
 /** A bare append would inherit the last heading, possibly Preferences or Imported references. */
@@ -477,7 +477,7 @@ export async function putLine(ctx: Writer, page: Note, input: { text: string; se
     : replacing.length ? replaceLines(page.content, replacing, [text]) : null;
   if (replacing.length && content === null) throw new ArgumentError("That memory has changed.");
   if (content === null) {
-    const edited = input.section ? editSection(page.content, input.section, itemOf(text), "append") : null;
+    const edited = input.section ? editSection(page.content, input.section, itemOf(text), author.outside ? "appendDirect" : "append") : null;
     content = edited && "content" in edited ? edited.content : appended(page.content, itemOf(text));
   }
   content = tidySections(page, content);

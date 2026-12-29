@@ -3,8 +3,8 @@ import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { assertDashboardKey } from "./lib/auth";
-import { appended, editSection, headingsOf, INBOX_TITLE, noteHref, titleFrom, tooLong } from "./lib/notes";
-import { blocksOf, journalTitle, type PageKind } from "./lib/pages";
+import { appended, editSection, headingsOf, INBOX_TITLE, noteHref, sectionKey, titleFrom, tooLong } from "./lib/notes";
+import { blocksOf, itemOf, journalTitle, sameKey, type PageKind } from "./lib/pages";
 import { standingLike } from "./lib/provenance";
 import { SECRET_NAMES, secretsIn } from "./lib/secrets";
 import { hide, keptSecrets, savedValues } from "./vault";
@@ -723,14 +723,29 @@ export const updateForAgent = internalMutation({
           || !await mayFileCheckpoint(ctx, args.content, requestedSection)) {
           return await divert(ctx, note, args.content, { chat: args.chat, projectId: reach.projectId, left });
         }
-        args = { ...args, section: checkpointSection(note, args.section) };
+        const section = checkpointSection(note, args.section);
+        // The page and heading identify the day, including in a project's Journey.
+        // A retry can overlap an earlier batch. Keep only its new observations.
+        const pending = new Map<string, string>();
+        for (const raw of args.content.split(/\r?\n/)) {
+          const text = raw.replace(/^[-+*] /, "");
+          if (text) pending.set(sameKey(text), itemOf(text));
+        }
+        const body = sameKey(note.content);
+        if ([...pending.keys()].some(key => body.includes(key))) {
+          for (const line of await linesOf(ctx, note._id)) {
+            if (line.origin === "tool" && sectionKey(line.section) === sectionKey(section)) pending.delete(sameKey(line.text));
+          }
+        }
+        if (!pending.size) return { updated: agentNote(note, await projectNames(ctx)), ...(left ? { note: left } : {}) };
+        args = { ...args, section, content: [...pending.values()].join("\n") };
       }
     }
     const names = await projectNames(ctx);
     let content = note.content;
     if (args.mode === "replace_all") content = args.content;
     else if (args.section) {
-      const edited = editSection(note.content, args.section, args.content, args.mode === "append" ? "append" : "replace");
+      const edited = editSection(note.content, args.section, args.content, args.mode !== "append" ? "replace" : args.outside ? "appendDirect" : "append");
       if ("error" in edited) return { error: `${edited.error} Nothing was saved.`, sections: edited.headings };
       content = edited.content;
     } else if (args.mode === "replace_section") return { error: "replace_section needs section, the heading of the section to replace." };
