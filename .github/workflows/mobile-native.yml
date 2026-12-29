@@ -34,7 +34,8 @@ jobs:
     runs-on: ${{ matrix.platform == 'ios' && 'macos-26' || 'ubuntu-24.04' }}
     timeout-minutes: 60
     concurrency:
-      group: native-mobile-${{ github.event.pull_request.number || github.ref }}-${{ matrix.platform }}
+      # A retry of an older commit must never displace a newer commit's queued or running test.
+      group: native-mobile-${{ github.run_attempt > 1 && github.run_id || github.event.pull_request.number || github.ref }}-${{ matrix.platform }}
       cancel-in-progress: true
     env:
       PERRY_IOS_PUSH: 'off'

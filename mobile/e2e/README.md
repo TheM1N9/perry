@@ -8,9 +8,10 @@ run on merge.
 
 The jobs only run in a public repository, on
 [standard GitHub-hosted runners](https://docs.github.com/en/billing/concepts/product-billing/github-actions).
-New commits cancel older runs for the same pull request. If GitHub cancels a
-job because it never assigned a runner, the repository retries that job up to
-three times. A failing test stays failed.
+New commits cancel the previous first attempt on the same pull request.
+If GitHub cancels a job because it never assigned a runner, the repository
+retries that job up to three times. Retries run separately so an older
+commit cannot cancel a newer one. A failing test stays failed.
 
 Each job builds Perry from the mobile lockfile with its JavaScript bundled.
 The iPhone Simulator gets an unsigned Release build. The Android emulator

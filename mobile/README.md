@@ -622,8 +622,9 @@ bun artifacts/apps-integration/run.ts <out>  # PERRY_E2E_WEB=<export> reuses a w
 ```
 
 In the web export the action sheets are drawn in the page (`src/board/ask.web.tsx`)
-and `src/push/device.web.ts` stands in for the phone's notifications. Push
-delivery, live camera scanning and the share sheet still need device checks.
+and `src/push/device.web.ts` stands in for the phone's notifications. Native
+action sheets, push delivery, live camera scanning and the share sheet still
+need device checks.
 
 ## What is where
 
