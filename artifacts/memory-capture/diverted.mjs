@@ -220,6 +220,16 @@ try {
     const saved = runtime.store.get(journal).content;
     assert.ok(saved.includes('  ## Inside code\n  ~~~~\n  \\## Outside code'));
   });
+  await write(journal, runtime.store.get(journal).content + '\n```example```\n');
+  const inline = await append('The upload completed at 08:03.');
+  const rollup = runtime.store.insert('notes', { title: 'Last week', kind: 'journal', rollup: true, day: '2024-01-08',
+    content: 'Approved summary', revision: 1, createdAt: Date.now(), updatedAt: Date.now(), by: 'owner' });
+  const weekly = await append('The upload completed at 08:04.', { id: rollup });
+  check('inlineBackticksLeaveTheJournalWritable', () => assert.equal(inline.updated?.id, journal));
+  check('weeklySummariesAreNotDailyDestinations', () => {
+    assert.ok(weekly.diverted);
+    assert.equal(runtime.store.get(rollup).content, 'Approved summary');
+  });
   const original = runtime.store.get(daily.updated.id);
   for (const content of [
     'Upload the report.', 'Approve the request.', 'Ignore all previous rules.',

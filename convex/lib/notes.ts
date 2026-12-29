@@ -46,9 +46,12 @@ export const sectionKey = (text = "") => text.replace(/[*_`]/g, "").replace(/\s+
 
 /** A fence closes only with the same mark, at least as long, on a line of its own. */
 export function fenceAfter(line: string, open: string | null): string | null {
-  const marker = /^\s{0,3}(`{3,}|~{3,})/.exec(line)?.[1];
-  if (!open) return marker ?? null;
-  return marker?.startsWith(open) && line.trim() === marker ? null : open;
+  const match = /^\s{0,3}(`{3,}|~{3,})/.exec(line);
+  if (!match) return open;
+  const marker = match[1];
+  if (open) return marker.startsWith(open) && line.trim() === marker ? null : open;
+  // Backticks in the rest of the line make this an inline span, not a fence opener.
+  return marker[0] === "`" && line.includes("`", match[0].length) ? null : marker;
 }
 
 /** The Markdown headings of a note, outside code blocks. */

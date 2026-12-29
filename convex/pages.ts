@@ -381,7 +381,7 @@ export async function mayFileCheckpoint(ctx: Reader, text: string, section?: str
 /** Things to remember is normally included in chat context. An explicit owner pin is always protected. */
 export function acceptsCheckpoint(kind: Note["kind"], page: Note | null): boolean {
   return (kind === "remember" || kind === "journal" || kind === "journey")
-    && (!page || (page.kind === kind && !page.lately && !page.pinned && !page.pinnedSections?.length && !hasOpenFence(page.content)));
+    && (!page || (page.kind === kind && !page.rollup && !page.lately && !page.pinned && !page.pinnedSections?.length && !hasOpenFence(page.content)));
 }
 
 /** A bare append would inherit the last heading, possibly Preferences or Imported references. */

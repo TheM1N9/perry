@@ -13,6 +13,8 @@
   Repeating a batch, or adding one fresh line to it, duplicates old lines.
   An unfinished Markdown fence absorbs the report, relabels an owner's
   block or causes a write to throw. The fallback page can be unfinished too.
+  A complete inline code example blocks later writes. An approved weekly
+  rollup is mistaken for a writable daily page.
 - An append works through one tool but fails through the other. Both a
   project's own journal and a named Journey must keep their project and
   date. A chat-only fact or guest write escapes its original scope.
