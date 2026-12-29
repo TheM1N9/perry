@@ -22,13 +22,13 @@
 
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { holderOf, installedApp } from "../pet/holder.js";
 import { installMacPetLauncher, removeMacPetLauncher } from "../pet/macos-app.js";
 import { bold, dim, done, red, run, spinner, tail, yellow, type Spinner } from "./lib";
-import { PORT, REPO, dashboardUp, exec, nodePath, readEnvFile, tool, waitFor } from "./perry";
+import { PORT, PREBUILT, REPO, dashboardUp, exec, nodePath, readEnvFile, tool, waitFor } from "./perry";
 
 const PET = join(REPO, "pet");
 /** Perry's folder, where the app says whether it is running and where the installed one is (pet/holder.js). */
@@ -129,18 +129,22 @@ function stopStartingAtLogin() {
  * `open` passes only what it is given of the environment: Perry's own settings.
  */
 export function launch(program: string, args: string[] = [], app = PET) {
+  spawnPet(program, args, app).unref();
+}
+
+function spawnPet(program: string, args: string[], app: string, timeout?: number) {
   const env: NodeJS.ProcessEnv = { ...process.env, PERRY_PORT: String(PORT) };
   // Set, Electron would run as plain Node and never open a window.
   delete env.ELECTRON_RUN_AS_NODE;
+  const options = { cwd: app, env, detached: true, stdio: "ignore", timeout, killSignal: "SIGKILL", windowsHide: true } as const;
   const bundle = program.match(/^(.*\.app)\/Contents\/MacOS\//)?.[1];
   if (process.platform === "darwin" && bundle && (!args.length || args.includes("--restart") || args.includes("--desktop"))) {
     const passed = Object.entries(env).filter(([name, value]) => value !== undefined && (name.startsWith("PERRY_") || name === "DASHBOARD_KEY"));
     // -n: a new one even while another app on this Electron runs; -g: without taking the focus.
     const opening = ["-n", "-g", "-a", bundle, ...passed.flatMap(([name, value]) => ["--env", `${name}=${value}`]), "--args", app, ...args];
-    spawn("open", opening, { cwd: app, env, detached: true, stdio: "ignore" }).unref();
-    return;
+    return spawn("open", opening, options);
   }
-  spawn(program, [app, ...args], { cwd: app, env, detached: true, stdio: "ignore", windowsHide: true }).unref();
+  return spawn(program, [app, ...args], options);
 }
 
 /**
@@ -274,6 +278,9 @@ export function openInstalled(app: { program: string; args: string[]; bundle?: s
  * shown or not as the owner left him there; with it installed and not running, it is what starts, in its tray.
  */
 export async function resume() {
+  // An older updater may import this file after pulling it. Only resume needs
+  // the desktop server graph, which would pick up that updater's old release.js.
+  const { holderOf, installedApp } = await import("../pet/holder.js");
   const running = holderOf(HOME);
   if (running?.desktop || !startsAtLogin()) return;
   // Not running: the installed app, rather than Electron from the checkout beside it.
@@ -303,19 +310,34 @@ export function changedSince(from: string | undefined): boolean {
  * and a pet that was not running is not started.
  */
 export async function refresh({ restart = false }: { restart?: boolean } = {}) {
-  if (!installed()) return;
+  if (!installed()) return true;
   const updating = await spinner("Updating the desktop pet…");
   if ((await installPackages()).code !== 0) {
     updating.fail(yellow("Could not update the desktop pet: pnpm install --dir pet"));
-    return;
+    return false;
   }
   const program = await electron();
+  if (!program.path) {
+    updating.fail(yellow(`Could not get Electron: ${program.error}`));
+    return false;
+  }
+  installMacPetLauncher(PET, program.path, OWN_HOME);
   // --quit is what every version of him obeys; --restart has the new one take his place (pet/main.js).
-  if (program.path) {
-    installMacPetLauncher(PET, program.path, OWN_HOME);
-    launch(program.path, restart ? ["--quit", "--restart"] : ["--reload"]);
+  try {
+    // Both commands exit after handing off. On restart, pet/main.js uses
+    // app.relaunch for the long-lived replacement. Only bound the command.
+    const child = spawnPet(program.path, restart ? ["--quit", "--restart"] : ["--reload"], PET, 30_000);
+    const [code, signal] = await once(child, "close");
+    if (code !== 0) {
+      if (child.spawnfile === "open") throw new Error("macOS could not open the app.");
+      throw new Error("Desktop command exited with " + (signal ?? code) + ".");
+    }
+  } catch (error) {
+    updating.fail(yellow(`Could not launch the desktop pet: ${error instanceof Error ? error.message : String(error)}`));
+    return false;
   }
   updating.succeed(restart ? "desktop pet restarted on his new version" : "desktop pet updated");
+  return true;
 }
 
 /**
@@ -335,7 +357,16 @@ export async function pet(args: string[]): Promise<boolean> {
   if (what === "on") return on();
   if (what === "off") return off();
   if (what === "reload") return reload();
+  if (what === "refresh" && !PREBUILT) {
+    const from = args[1];
+    if (args.length > 2 || (from !== undefined && !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(from))) {
+      say("Usage: perry pet refresh");
+      return false;
+    }
+    return refresh({ restart: changedSince(from) });
+  }
   say(`\n  ${bold("perry pet")}       start Perry on your desktop, and at every login`);
+  if (!PREBUILT) say(`  ${bold("perry pet refresh")}   retry the installed pet after a checkout update`);
   say(`  ${bold("perry pet off")}   stop him\n`);
   return what === "help" || what === "--help";
 }

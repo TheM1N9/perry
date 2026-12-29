@@ -235,10 +235,10 @@ try {
   await step("trayUpdatesAStoppedPerry", async () => {
     const before = room.shown().length;
     await one.click("Update Perry…");
-    await until(() => asked().includes("update"), "perry update run", 30);
+    await until(() => asked().includes("update --from-app"), "perry update from the app", 30);
     await desktops.notification(before, "Perry is up to date");
     await until(() => one.signedIn(), "Perry started again after the update", 150);
-    assert.deepEqual(asked().slice(-2), ["update", "start"]);
+    assert.deepEqual(asked().slice(-2), ["update --from-app", "start"]);
   });
 
   await step("trayUpdateOpensSettingsWhenPerryUpdatesHimself", async () => {

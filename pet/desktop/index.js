@@ -904,7 +904,7 @@ export function createDesktop(host) {
     // something else took him over meanwhile (he went down and is being started, setup, another chore).
     if (mine !== life || !enabled || connection.mode !== "local" || chore || comingUp() || setup?.state().running) return;
     if (win?.window()) showScreen("updating");
-    await runChore("updating", ["update"], { timeoutMs: UPDATE_TIMEOUT_MS, lines: 12 }, async (result, gone) => {
+    await runChore("updating", ["update", "--from-app"], { timeoutMs: UPDATE_TIMEOUT_MS, lines: 12 }, async (result, gone) => {
       const up = await healthy(fetch, connection.base);
       if (gone()) return;
       if (result.ok) notify({ id: "update", title: "Perry is up to date", body: result.output.split("\n").filter(Boolean).at(-1) ?? "", route: "/settings/general" });
