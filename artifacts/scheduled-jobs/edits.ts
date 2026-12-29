@@ -57,17 +57,27 @@ try {
   const single = await save({ ...once, at: new Date(time).toISOString() });
   await save({ ...once, id: single, original: { ...once, runAt: time }, prompt });
   check("textEditPreservesExactTime", read(single).runAt === time && !read(single).schedule);
-  // Reproduce the database state after the old time passed, without ever running a real task.
+  // Let the real tick consume the old time. A global pause or a pending engine wait prevents execution.
   const due = Date.now() - 60_000;
-  for (const state of ["paused", "completed", "missed", "waiting"]) {
+  for (const state of ["paused", "completed", "missed", "skipped", "waiting"]) {
     const fields = { ...once, name: "Read once " + state };
     const id = await save({ ...fields, at: new Date(time).toISOString() });
+    const globalPause = state === "missed" || state === "skipped";
+    if (globalPause) await call("pause:set", { key, paused: true });
+    if (state === "paused") await call("jobs:setEnabled", { key, id, enabled: false });
     const patch = {
-      runAt: due, nextRunAt: due, enabled: false, lastRunAt: state === "completed" ? due + 10 : due - 10,
-      missed: state === "missed" ? { at: due + 10, runs: 1 } : undefined,
-      waiting: state === "waiting" ? { until: due + 120_000, why: "Busy" } : undefined,
+      runAt: due, nextRunAt: due, lastRunAt: due - 10,
+      waiting: state === "waiting" || state === "completed" ? { until: time, why: "Busy" } : undefined,
     };
     app.sql(`UPDATE "doc_jobs" SET doc = json_patch(doc, ?) WHERE _id = ?`, [JSON.stringify(patch), id]);
+    await call("jobs:tick", {});
+    assert.equal(read(id).enabled, false);
+    if (globalPause) {
+      assert.ok(read(id).missed);
+      await call("pause:resumeFrom", {});
+    }
+    if (state === "skipped") assert.equal(await call("pause:skipMissedFrom", { id }), 1);
+    if (state === "completed") app.sql(`UPDATE "doc_jobs" SET doc = json_set(json_remove(doc, '$.waiting'), '$.lastRunAt', ?) WHERE _id = ?`, [due + 10, id]);
     await save({ ...fields, id, original: { ...fields, runAt: due, enabled: true }, at: new Date(time).toISOString() });
     check("rescheduleAfter_" + state, read(id).runAt === time && read(id).enabled === (state !== "paused"));
   }

@@ -348,7 +348,7 @@ export const tick = internalMutation({
     for (const job of jobs) {
       if (!job.enabled || job.trigger || job.nextRunAt > Date.now()) continue;
       // A one-time job runs once and pauses, keeping its time for the record.
-      const next = job.runAt ? { enabled: false } : { nextRunAt: nextRun(job.schedule!, timezone) };
+      const next = job.runAt ? { enabled: false, disabledByTick: true } : { nextRunAt: nextRun(job.schedule!, timezone) };
       if (paused) {
         await ctx.db.patch(job._id, { ...next, ...missedPatch(job) });
         continue;
@@ -1023,7 +1023,8 @@ export const update = internalMutation({
       return { updated: false, error: "A job an event starts keeps its event. To run it on a time instead, delete it and make a new one." };
     }
     const timezone = await timezoneOf(ctx);
-    const patch: Partial<Pick<Doc<"jobs">, "name" | "prompt" | "schedule" | "runAt" | "enabled" | "nextRunAt" | "pick" | "waiting" | "noEngine" | "noteId" | "activeFiles" | "pendingFiles">> = {};
+    const patch: Partial<Pick<Doc<"jobs">, "name" | "prompt" | "schedule" | "runAt" | "enabled" | "disabledByTick" | "nextRunAt" | "pick" | "waiting" | "noEngine" | "noteId" | "activeFiles" | "pendingFiles">> = {};
+    if (args.schedule || args.at || args.enabled !== undefined) patch.disabledByTick = undefined;
     if (args.noteId !== undefined) patch.noteId = args.noteId ?? undefined;
     if (args.pick !== undefined) patch.pick = args.pick && Object.keys(args.pick).length ? args.pick : undefined;
     if (args.name?.trim()) patch.name = savedName(args.name);
@@ -1199,10 +1200,6 @@ export const saveFromDashboard = mutation({
     // Treat the two ways of setting a time as one field. An unchanged time must never resume a paused job.
     const next = when.at ? Date.parse(when.at) : when.schedule;
     const reschedule = !job.trigger && next !== undefined && edited<string | number | undefined>("time", before.runAt ?? before.schedule, job.runAt ?? job.schedule, next);
-    // Tick also disables a one-time job missed during a global pause or covered by an engine wait.
-    // An expired time alone doesn't prove that tick handled it. The owner may have paused it first.
-    const handled = job.runAt !== undefined && job.runAt <= Date.now()
-      && Math.max(job.lastRunAt ?? 0, job.missed?.at ?? 0, job.waiting?.until ?? 0) >= job.runAt;
     if (move) await ctx.db.patch(job._id, { trigger: folderTrigger(folder) });
     if (!rename && !rewrite && !link && !reschedule) return job._id;
     const changed: { updated: boolean; error?: string } = await ctx.runMutation(internal.jobs.update, {
@@ -1211,8 +1208,8 @@ export const saveFromDashboard = mutation({
       ...(rewrite ? { prompt: args.prompt } : {}),
       ...(link ? { noteId: args.noteId } : {}),
       ...(reschedule ? when : {}),
-      // An intentional reschedule normally resumes the job. Respect a pause made since the editor opened.
-      ...(reschedule && before.enabled && !job.enabled && !handled ? { enabled: false } : {}),
+      // Respect a manual pause since the editor opened. A consumed one-time schedule can run again.
+      ...(reschedule && before.enabled && !job.enabled && !job.disabledByTick ? { enabled: false } : {}),
     });
     if (!changed.updated) throw changed.error ? new ArgumentError(changed.error) : new Error("Could not save it.");
     return job._id;
