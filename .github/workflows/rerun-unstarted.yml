@@ -42,7 +42,9 @@ jobs:
           while :; do
             attempt=$(run_field .run_attempt)
             unstarted=$(latest_jobs '.jobs[] | select(.conclusion == "cancelled") | .id' | while read -r id; do
-              if gh api "repos/$REPO/check-runs/$id/annotations" --jq '.[].message' | grep 'was not acquired by Runner' > /dev/null; then echo "$id"; fi
+              # Fail the whole classification if any lookup fails, even after a match for an earlier job.
+              messages=$(gh api "repos/$REPO/check-runs/$id/annotations" --paginate --jq '.[].message') || exit 1
+              if [[ "$messages" == *"was not acquired by Runner"* ]]; then echo "$id"; fi
             done | xargs)
             if [ -z "$unstarted" ]; then echo "Every job of attempt $attempt got a runner."; exit 0; fi
             if [ "$attempt" -ge 4 ]; then echo "::warning::Still no runner for jobs $unstarted after $attempt attempts."; exit 0; fi
