@@ -961,6 +961,10 @@ export const list = internalQuery({
   handler: async (ctx): Promise<JobView[]> => (await ctx.db.query("jobs").collect()).map(view),
 });
 
+// Compare retries with the exact values that create and update persist.
+const savedName = (value: string) => value.trim().slice(0, 80);
+const savedPrompt = (value: string) => value.trim().slice(0, 4000);
+
 export const create = internalMutation({
   /** origin: the chat it is set up in, where its results go. */
   args: { name: v.string(), routine: v.optional(v.boolean()), schedule: v.optional(v.string()), at: v.optional(v.string()), trigger: v.optional(vTrigger), prompt: v.string(), origin: v.optional(v.id("conversations")), pick: v.optional(vPerryPick), noteId: v.optional(v.id("notes")) },
@@ -969,7 +973,7 @@ export const create = internalMutation({
     const timezone = await timezoneOf(ctx);
     const base = {
       ...(args.routine ? { routine: true } : {}),
-      name: args.name.trim().slice(0, 80), prompt: args.prompt.trim().slice(0, 4000), ...(args.origin ? { origin: args.origin } : {}),
+      name: savedName(args.name), prompt: savedPrompt(args.prompt), ...(args.origin ? { origin: args.origin } : {}),
       ...(args.pick && Object.keys(args.pick).length ? { pick: args.pick } : {}), ...(args.noteId ? { noteId: args.noteId } : {}),
     };
     if (args.trigger) {
@@ -1022,8 +1026,8 @@ export const update = internalMutation({
     const patch: Partial<Pick<Doc<"jobs">, "name" | "prompt" | "schedule" | "runAt" | "enabled" | "nextRunAt" | "pick" | "waiting" | "noEngine" | "noteId" | "activeFiles" | "pendingFiles">> = {};
     if (args.noteId !== undefined) patch.noteId = args.noteId ?? undefined;
     if (args.pick !== undefined) patch.pick = args.pick && Object.keys(args.pick).length ? args.pick : undefined;
-    if (args.name?.trim()) patch.name = args.name.trim().slice(0, 80);
-    if (args.prompt?.trim()) patch.prompt = args.prompt.trim().slice(0, 4000);
+    if (args.name?.trim()) patch.name = savedName(args.name);
+    if (args.prompt?.trim()) patch.prompt = savedPrompt(args.prompt);
     if (args.schedule || args.at) {
       const when = timing(args, timezone);
       if ("error" in when) return { updated: false, error: when.error };
@@ -1188,8 +1192,8 @@ export const saveFromDashboard = mutation({
     if (!job) throw new ArgumentError("That schedule no longer exists.");
     const before = args.original;
     if (!before) throw new ArgumentError("This editor is out of date. Copy your changes, then update the phone app or reload the dashboard and reopen the schedule.");
-    const rename = !job.builtin && edited("name", before.name, job.name, args.name.trim());
-    const rewrite = !job.builtin && edited("instructions", before.prompt, job.prompt, args.prompt.trim());
+    const rename = !job.builtin && args.name !== before.name && edited("name", before.name, job.name, savedName(args.name));
+    const rewrite = !job.builtin && args.prompt !== before.prompt && edited("instructions", before.prompt, job.prompt, savedPrompt(args.prompt));
     const link = args.noteId !== undefined && edited("destination note", before.noteId, job.noteId, args.noteId ?? undefined);
     const move = folder && job.trigger?.kind === "folder" && edited("folder", before.folder, job.trigger.path, folder);
     // Treat the two ways of setting a time as one field. An unchanged time must never resume a paused job.

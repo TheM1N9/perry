@@ -29,6 +29,11 @@ try {
   check("independentEditsBothSurvive", read(id).prompt === prompt && read(id).schedule === schedule);
   await edit({ schedule });
   check("equalRetryIsHarmless", read(id).prompt === prompt && read(id).schedule === schedule);
+  const longId = await save({ ...base, name: "Long list" });
+  const long = { id: longId, original: { ...base, name: "Long list" }, name: "Reading ".repeat(12), prompt: "Collect articles. ".repeat(230) };
+  await save(long);
+  await save(long);
+  check("normalisedRetryIsHarmless", read(longId).name === long.name.slice(0, 80) && read(longId).prompt === long.prompt.slice(0, 4000));
   await assert.rejects(edit({ prompt: "A different instruction.", name: "Must not change" }), /instructions.*changed/i);
   await assert.rejects(edit({ schedule: "0 12 * * 5", name: "Must not change" }), /time.*changed/i);
   await assert.rejects(save({ id, ...base }), /reopen|reload/i);

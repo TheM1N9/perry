@@ -13,6 +13,7 @@ Before changing the editor, cover these failures in the production dashboard.
   note overwrite each other. Test both orders and Board alongside Settings.
 - Two edits of the same field silently win, an identical retry conflicts,
   a partial change escapes a rejected save, or a refusal drops the draft.
+  Retry a request whose name and instructions reach the storage limits.
 - A live refresh replaces the values a tab started editing. Run metadata,
   a brief disconnect or another tab pausing the job invalidates a text edit.
 - A stale time change re-enables a paused job. An unchanged time gets rounded,
