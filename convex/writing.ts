@@ -100,9 +100,13 @@ const styleWord = /\b(?:short(?:er)?|long(?:er)?|brief|concise|detailed|length|v
 const phoneObject = /(?:(?:(?:the|an?|my|our|his|her|their|your|short|brief|long|incoming|mobile|cell|work) ){1,2}(?:(?:phone )?calls?|phones?)|(?:phone )?calls|phones)\b(?![-‐‑])/;
 // In "I always answer calls with brief replies" the reply is the caller's.
 // Stop at the noun so another instruction in the sentence remains visible.
-const callManner = String.raw`(?: with (?:an? )?${styleWord.source} (?:answers?|repl(?:y|ies)|responses?)\b(?! (?:from|by)\b))?`;
-const takingCall = new RegExp(String.raw`\banswer(?:s|ing)? ${phoneObject.source}${callManner}`, "gi");
-const beforeVerb = /\b(?:i|he|she|we|you|they|owner|user|to|can|will|would|should|please|always|generally|usually|often|sometimes|rarely|never|normally)$/i;
+const callManner = String.raw`( with (?:an? )?${styleWord.source} (?:answers?|repl(?:y|ies)|responses?)\b(?! (?:from|by)\b))?`;
+const takingCall = new RegExp(String.raw`\b(answer(?:s|ing)?) ${phoneObject.source}${callManner}`, "gi");
+const beforeAnswer = /\b(?:i|we|you|they|to|can|will|would|should|please)$/i;
+const beforeAnswers = /\b(?:he|she|owner|user)$/i;
+const frequency = /\b(?:always|generally|usually|typically|often|sometimes|rarely|never|normally)/i;
+const afterFrequency = new RegExp(frequency.source + "$", "i");
+const impliedSubject = new RegExp(`^(?:(?:please|${frequency.source}),? )+`, "i");
 // An adverb can modify the call or the next verb. Require a boundary after
 // it too. A comma alone can introduce another device in a list of subjects.
 const afterCall = /^(?: [a-z]+ly)?(?:\s*$|[):–—]| (?:if|when|while|whenever|after|before|at|on|in|for|with|to|from|during|within|by|until|unless|except|once|only|first|last|every|each)\b)/i;
@@ -140,14 +144,21 @@ export function isAnswerPreference(text: string, tags: string[], preference: boo
   const line = text.replace(/[^\S\n]+/g, " ");
   if (line.split(/[;!?\n]|\.(?!\d)/).some(sentence => {
     if (sentence.search(takingCall) < 0) return describesAnswerStyle(sentence);
-    const rest = sentence.replace(takingCall, (phrase, at: number) => {
+    const owner = /^(?:i|(?:the )?(?:owner|user)) /i;
+    const personal = owner.test(sentence.trim()) || /^(?:prefers?|wants?|likes?) /i.test(sentence.trim());
+    const rest = sentence.replace(takingCall, (phrase, verb: string, manner: string | undefined, at: number) => {
       const lead = sentence.slice(Math.max(0, at - 32), at).trimEnd();
-      if (!lead || beforeVerb.test(lead) || /^answering /i.test(phrase)) return "";
+      // Keep instructions about how Perry should reply. Only the owner's
+      // own manner of speaking belongs to a personal phone habit.
+      if (manner && (!personal || /\b(?:perry|you|assistant)\b/i.test(lead))) return phrase;
+      if (!lead || afterFrequency.test(lead) || /^answering$/i.test(verb)) return "";
+      const thirdPerson = /^answers$/i.test(verb);
+      if ((thirdPerson ? beforeAnswers : beforeAnswer).test(lead)) return "";
       // After a conjunction or "only", "answers" can be a noun. Keep it
       // unless the phone clearly ends the object, as in "answers the phone
       // after work" versus "answers the phone or tablet can read".
       if (!/\b(?:and|but|then|only)$/i.test(lead)) return phrase;
-      return /^answers /i.test(phrase) && !afterCall.test(sentence.slice(at + phrase.length)) ? phrase : "";
+      return thirdPerson && !afterCall.test(sentence.slice(at + phrase.length)) ? phrase : "";
     });
     // Excluding a call can disprove an existing match. It must not create
     // one by exposing "brief replies" in "I answer calls with brief replies".
@@ -157,9 +168,8 @@ export function isAnswerPreference(text: string, tags: string[], preference: boo
     // attributing someone else's preference to the owner.
     const [, ...later] = rest.split(nextPredicate);
     if (!later.length) return false;
-    const owner = /^(?:i|(?:the )?(?:owner|user)) /i;
     // A polite or recurring direction can still have an implied subject.
-    const subject = requestOf(sentence).replace(/^(?:(?:please|always|generally|usually|often|sometimes|rarely|never|normally),? )+/i, "");
+    const subject = requestOf(sentence).replace(impliedSubject, "");
     const aboutOwner = owner.test(subject) || /^(?:prefers?|wants?|likes?) /i.test(subject) || subject.search(takingCall) === 0;
     return later.some(part => (aboutOwner || owner.test(part.trim())) && describesAnswerStyle(part));
   })) return true;
