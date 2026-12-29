@@ -94,9 +94,14 @@ export function answerCategory(text: string) {
   return text.length <= 160 ? answerCue(requestOf(text))?.[0] : undefined;
 }
 
+const styleWord = /\b(?:short(?:er)?|long(?:er)?|brief|concise|detailed|length|verbose|direct|formal|casual|friendly|warm|professional|neutral|playful|conversational|informal|bullets?|bulleted|prose|paragraphs?|tone|format|language|units|metric|imperial)\b/i;
 // Ignore just the call. A singular phone or call needs a determiner or
 // modifier so "keep answers phone-friendly" still describes replies.
-const takingCall = /\banswer(?:s|ing)? (?:(?:(?:the|an?|my|our|his|her|their|your|short|brief|long|incoming|mobile|cell|work) ){1,2}(?:(?:phone )?calls?|phones?)|(?:phone )?calls|phones)\b(?![-‐‑])/gi;
+const phoneObject = /(?:(?:(?:the|an?|my|our|his|her|their|your|short|brief|long|incoming|mobile|cell|work) ){1,2}(?:(?:phone )?calls?|phones?)|(?:phone )?calls|phones)\b(?![-‐‑])/;
+// In "I always answer calls with brief replies" the reply is the caller's.
+// Stop at the noun so another instruction in the sentence remains visible.
+const callManner = String.raw`(?: with (?:an? )?${styleWord.source} (?:answers?|repl(?:y|ies)|responses?)\b(?! (?:from|by)\b))?`;
+const takingCall = new RegExp(String.raw`\banswer(?:s|ing)? ${phoneObject.source}${callManner}`, "gi");
 const beforeVerb = /\b(?:i|he|she|we|you|they|owner|user|to|can|will|would|should|and|but|then|please|always|generally|usually|often|sometimes|rarely|never|normally|only)$/i;
 const afterCall = /^(?:\s*$|[,):–—]| (?:and|but|or|then|if|when|while|whenever|after|before|at|on|in|for|with|to|from|during|within|by|until|unless|except|once|only|first|last|every|each|[a-z]+ly)\b)/i;
 const nextPredicate = /(?:,? (?:and|but) |, )(?:(?:then|also|usually|generally|often|sometimes) ){0,2}(?=(?:prefers?|wants?|likes?|keep|use|make|give|write|reply|respond|answer|i|the|owner|user|perry|always) )/i;
@@ -107,7 +112,7 @@ const nextPredicate = /(?:,? (?:and|but) |, )(?:(?:then|also|usually|generally|o
 function describesAnswerStyle(sentence: string, original = sentence) {
   const answer = /\b(?:answers?|answering|repl(?:y|ies|ying)|responses?|respond(?:ing)?)\b/i.exec(sentence);
   if (!answer) return false;
-  const style = /\b(?:short(?:er)?|long(?:er)?|brief|concise|detailed|length|verbose|direct|formal|casual|friendly|warm|professional|neutral|playful|conversational|informal|bullets?|bulleted|prose|paragraphs?|tone|format|language|units|metric|imperial)\b/i.exec(sentence);
+  const style = styleWord.exec(sentence);
   if (!style) return false;
   // For separated words require an actual preference or direction. A person
   // who "works long hours and rarely answers the phone" is stating a fact.

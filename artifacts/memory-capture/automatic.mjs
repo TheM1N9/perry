@@ -122,7 +122,8 @@ try {
     'Aditi prefers concise, direct answers.', 'Keep a friendly tone when you respond to guests.',
     'Works long hours and rarely answers the phone.', 'Gave a brief talk and answered questions.',
     'Always answers her phone with a friendly greeting.', 'Prefers answering short phone calls.',
-    'I usually answer calls with brief replies.',
+    'I usually answer calls with brief replies.', 'I always answer calls with brief replies.',
+    'The owner likes answering the phone with a short response.',
     'I prefer to answer phone calls with a brief hello.',
     'Aditi answers the phone and prefers concise, direct answers.',
     "The owner's friend answers the phone and prefers concise, direct answers.",
@@ -152,6 +153,9 @@ try {
     'Aditi answers the phone, but I prefer concise, direct answers.',
     'The owner prefers to answer short calls and keep replies concise.',
     'I usually answer calls and prefer brief replies.',
+    'I always answer calls with brief replies and prefer detailed answers from Perry.',
+    'The owner prefers to answer calls with brief replies from Perry.',
+    'I prefer to answer calls with your replies in a friendly tone.',
     'Answer calls and keep replies detailed.', 'Answers the phone and prefers concise, direct answers.',
     'Please answer the phone and keep replies detailed.',
     'From now on, please answer calls and keep replies detailed.',
@@ -603,6 +607,16 @@ try {
     assert.equal(phoneLines().length, 3);
   });
   assert.deepEqual(await preferences(), keep);
+  await say('Always use imperial units.');
+  assert.ok((await preferences()).includes('Use imperial units.'));
+  assert.ok(phoneLines().some(row => row._id === savedPhone.id));
+  const unitsChange = (await changes()).find(row => row.headline === 'Use imperial units.');
+  assert.ok((await undo(unitsChange)).undone);
+  assert.deepEqual(await preferences(), keep);
+  check('phoneFactSurvivesAnUnrelatedCorrectionAndUndo', () => {
+    assert.ok(phoneLines().some(row => row._id === savedPhone.id));
+    assert.equal(phoneLines().length, 3);
+  });
   assert.deepEqual(await query('approvals:pending', { key }), []);
   // Simulate an older database with both kinds of unanswered reviews and an unrelated tool request.
   const pageId = runtime.store.get(length.id).pageId;
