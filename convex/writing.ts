@@ -103,7 +103,9 @@ const phoneObject = /(?:(?:(?:the|an?|my|our|his|her|their|your|short|brief|long
 const callManner = String.raw`(?: with (?:an? )?${styleWord.source} (?:answers?|repl(?:y|ies)|responses?)\b(?! (?:from|by)\b))?`;
 const takingCall = new RegExp(String.raw`\banswer(?:s|ing)? ${phoneObject.source}${callManner}`, "gi");
 const beforeVerb = /\b(?:i|he|she|we|you|they|owner|user|to|can|will|would|should|please|always|generally|usually|often|sometimes|rarely|never|normally)$/i;
-const afterCall = /^(?:\s*$|[,):–—]| (?:if|when|while|whenever|after|before|at|on|in|for|with|to|from|during|within|by|until|unless|except|once|only|first|last|every|each)\b)/i;
+// An adverb can modify the call or the next verb. Require a boundary after
+// it too. A comma alone can introduce another device in a list of subjects.
+const afterCall = /^(?: [a-z]+ly)?(?:\s*$|[):–—]| (?:if|when|while|whenever|after|before|at|on|in|for|with|to|from|during|within|by|until|unless|except|once|only|first|last|every|each)\b)/i;
 const nextPredicate = /(?:,? (?:and|but) |, )(?:(?:then|also|usually|generally|often|sometimes) ){0,2}(?=(?:prefers?|wants?|likes?|keep|use|make|give|write|reply|respond|answer|i|the|owner|user|perry|always) )/i;
 
 // Model summaries can combine several adjectives before the noun, e.g.
