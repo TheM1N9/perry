@@ -19,6 +19,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { TimePicker } from "@/components/ui/time-picker";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { ScheduleConflict } from "./schedule-conflict";
 import type { TaskDependency } from "@/convex/tasks";
 
 /**
@@ -140,14 +141,32 @@ export function ScheduleDialog({ editing, timezone, onClose }: { editing: Editin
   const saveJob = useMutation(api.jobs.saveFromDashboard);
   const notes = useQuery(api.notes.list, editing && !editing.item?.routine ? { key: dashboardKey } : "skip");
   const { saving, save } = useSave(onClose);
-  const job = editing?.item;
+  // The live job changes on every run. Compare against the version the owner actually opened.
+  const live = editing?.item;
+  const [job, setJob] = useState(live);
   const builtin = Boolean(job?.builtin);
   const [name, setName] = useState(job?.name ?? "");
   const [prompt, setPrompt] = useState(job?.prompt ?? "");
-  const [when, setWhen] = useState<When>(() => readWhen(job));
+  const [initialWhen, setInitialWhen] = useState(() => readWhen(job));
+  const [when, setWhen] = useState(initialWhen);
   const [note, setNote] = useState(job?.noteId ?? "none");
   const noteItems = [{ value: "none", label: "No note" }, ...(notes ?? []).map((item) => ({ value: item.id as string, label: item.title }))];
   const change = (patch: Partial<When>) => setWhen((current) => ({ ...current, ...patch }));
+  const time = writeWhen(when);
+  const initial = writeWhen(initialWhen);
+  // The picker displays minutes and normalises cron text. Leave the exact saved time alone until edited.
+  const moved = !job || time.schedule !== initial.schedule || time.at !== initial.at || time.folder !== initial.folder;
+  const submit = () => {
+    if (moved && when.repeat === "once" && !time.at) throw new Error("Choose a date and time.");
+    if (moved && when.repeat === "custom" && !time.schedule) throw new Error("Enter a schedule.");
+    return saveJob({
+      key: dashboardKey, name, prompt, ...(moved ? time : {}), noteId: note === "none" ? null : note as Id<"notes">,
+      ...(job ? { id: job.id, original: {
+        name: job.name, prompt: job.prompt, schedule: job.schedule, runAt: job.runAt,
+        folder: job.trigger?.path, noteId: job.noteId, enabled: job.enabled,
+      } } : {}),
+    });
+  };
   // A built-in job's prompt comes from Perry's code; only when it runs is the owner's to change.
   // A job an event starts keeps its kind of event; a folder can move to another folder.
   const event = Boolean(job?.trigger);
@@ -161,7 +180,27 @@ export function ScheduleDialog({ editing, timezone, onClose }: { editing: Editin
       title={job ? `Change “${job.name}”` : "New schedule"}
       description={builtin ? "A built-in schedule keeps its own prompt; you can change when it runs."
         : event ? undefined : `Times are in ${timezone}.`}
-      onSave={() => void save(() => saveJob({ key: dashboardKey, ...(job ? { id: job.id } : {}), name, prompt, ...writeWhen(when), noteId: note === "none" ? null : note as Id<"notes"> }), job ? "Schedule saved." : "Schedule made.")}>
+      onSave={() => void save(submit, job ? "Schedule saved." : "Schedule made.")}>
+      {job && live && !saving && <>
+        <ScheduleConflict label="Name" original={job.name} saved={live.name} draft={name.trim()}
+          choose={mine => { setJob({ ...job, name: live.name }); if (!mine) setName(live.name); }} />
+        <ScheduleConflict label="Instructions" original={job.prompt} saved={live.prompt} draft={prompt.trim()}
+          choose={mine => { setJob({ ...job, prompt: live.prompt }); if (!mine) setPrompt(live.prompt); }} />
+        {moved && <ScheduleConflict label={job.trigger ? "Folder" : "Time"}
+          original={job.trigger?.path ?? job.schedule ?? String(job.runAt)}
+          saved={live.trigger?.path ?? live.schedule ?? String(live.runAt)}
+          draft={time.folder ?? time.schedule ?? String(time.at && Date.parse(time.at))}
+          display={live.runAt ? new Date(live.runAt).toLocaleString() : undefined}
+          choose={mine => {
+            const next = readWhen(live);
+            setJob({ ...job, schedule: live.schedule, runAt: live.runAt, trigger: live.trigger });
+            setInitialWhen(next);
+            if (!mine) setWhen(next);
+          }} />}
+        <ScheduleConflict label="Destination note" original={job.noteId ?? "none"} saved={live.noteId ?? "none"} draft={note}
+          display={noteItems.find(item => item.value === (live.noteId ?? "none"))?.label ?? "Another note"}
+          choose={mine => { setJob({ ...job, noteId: live.noteId }); if (!mine) setNote(live.noteId ?? "none"); }} />
+      </>}
       {!builtin && (
         <>
           <Field>

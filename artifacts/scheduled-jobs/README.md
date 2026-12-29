@@ -1,5 +1,34 @@
 # Why the built-in scheduled jobs kept failing
 
+## Two open schedule editors
+
+On QA, open one schedule twice. Change the instructions in one tab. In the
+older tab change just the time. Saving it silently restores the old instructions.
+The reverse order can undo a reschedule or wake a paused job. Settings also
+sent the old time when editing only the name or instructions.
+
+Before changing the editor, cover these failures in the production dashboard.
+
+- Independent edits to name, instructions, time, watch folder or destination
+  note overwrite each other. Test both orders and Board alongside Settings.
+- Two edits of the same field silently win, an identical retry conflicts,
+  a partial change escapes a rejected save, or a refusal drops the draft.
+- A live refresh replaces the values a tab started editing. Run metadata,
+  a brief disconnect or another tab pausing the job invalidates a text edit.
+- A stale time change re-enables a paused job. An unchanged time gets rounded,
+  a one-time job becomes recurring, or a watched folder or trigger gets lost.
+  A one-time job that ran with the editor open stays off after a reschedule,
+  or an owner pause is mistaken for a completed run once the old time passes.
+- An obsolete editor with no original values can still overwrite newer
+  work. An edit of a deleted job recreates it. A missing key writes data.
+- A test fires a job, calls an engine or leaves a live profile behind.
+
+After `pnpm build`, run `pnpm exec bun artifacts/scheduled-jobs/edits.ts`.
+It starts just the production dashboard in a disposable home and writes
+`result.json` to the directory passed as the last argument.
+
+## Built-in job recovery
+
 On a live install, the built-in jobs (Heartbeat, Daily summary, Memory consolidation, Brain review) failed in five
 different ways at once. Each one is reproduced here end to end, with fake engines and runners, and shown fixed.
 

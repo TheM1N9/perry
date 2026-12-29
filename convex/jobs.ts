@@ -1141,6 +1141,14 @@ export const keepOn = mutation({
   },
 });
 
+// Compare only the fields the owner actually edited. A run, a retry or a disjoint edit on another
+// device must not block saving. Do this inside the mutation, before writing any part of the form.
+function edited<T>(field: string, original: T, current: T, next: T): boolean {
+  if (next === original || next === current) return false;
+  if (current !== original) throw new ArgumentError(`The ${field} changed elsewhere. Your draft is still here. Compare the saved value before trying again.`);
+  return true;
+}
+
 /**
  * A schedule made or changed on the Work page: a name, a prompt, and a cron
  * schedule or a one-time time. The same checks as the agent's create_job and
@@ -1150,6 +1158,11 @@ export const keepOn = mutation({
 export const saveFromDashboard = mutation({
   args: {
     key: v.string(), id: v.optional(v.string()), name: v.string(), prompt: v.string(), schedule: v.optional(v.string()), at: v.optional(v.string()),
+    /** Values when editing began. Settings only edits the name and instructions. */
+    original: v.optional(v.object({
+      name: v.string(), prompt: v.string(), schedule: v.optional(v.string()), runAt: v.optional(v.number()),
+      folder: v.optional(v.string()), noteId: v.optional(v.id("notes")), enabled: v.optional(v.boolean()),
+    })),
     /** Run it when a file lands in this folder on this computer. */
     folder: v.optional(v.string()),
     /** The note its runs are added to; null for none. */
@@ -1173,20 +1186,27 @@ export const saveFromDashboard = mutation({
     const id = ctx.db.normalizeId("jobs", args.id);
     const job = id ? await ctx.db.get(id) : null;
     if (!job) throw new ArgumentError("That schedule no longer exists.");
-    // A job an event starts keeps its event; a folder can move to another folder.
-    if (job.trigger) {
-      if (folder && job.trigger.kind === "folder" && folder !== job.trigger.path) await ctx.db.patch(job._id, { trigger: folderTrigger(folder) });
-      const changed: { updated: boolean; error?: string } = await ctx.runMutation(internal.jobs.update, { id: job._id, name: args.name, prompt: args.prompt, ...(args.noteId !== undefined ? { noteId: args.noteId } : {}) });
-      if (!changed.updated) throw changed.error ? new ArgumentError(changed.error) : new Error("Could not save it.");
-      return job._id;
-    }
-    // Only a new time is a reschedule; saving the same one leaves a paused job paused.
-    const moved = job.builtin ? when.schedule !== job.schedule : when.schedule !== job.schedule || (when.at !== undefined && Date.parse(when.at) !== job.runAt);
+    const before = args.original;
+    if (!before) throw new ArgumentError("This editor is out of date. Copy your changes, then update the phone app or reload the dashboard and reopen the schedule.");
+    const rename = !job.builtin && edited("name", before.name, job.name, args.name.trim());
+    const rewrite = !job.builtin && edited("instructions", before.prompt, job.prompt, args.prompt.trim());
+    const link = args.noteId !== undefined && edited("destination note", before.noteId, job.noteId, args.noteId ?? undefined);
+    const move = folder && job.trigger?.kind === "folder" && edited("folder", before.folder, job.trigger.path, folder);
+    // Treat the two ways of setting a time as one field. An unchanged time must never resume a paused job.
+    const next = when.at ? Date.parse(when.at) : when.schedule;
+    const reschedule = !job.trigger && next !== undefined && edited<string | number | undefined>("time", before.runAt ?? before.schedule, job.runAt ?? job.schedule, next);
+    // Tick turns a one-time job off when it runs. A past time alone is not evidence it ran.
+    const completed = job.runAt !== undefined && job.lastRunAt !== undefined && job.lastRunAt >= job.runAt;
+    if (move) await ctx.db.patch(job._id, { trigger: folderTrigger(folder) });
+    if (!rename && !rewrite && !link && !reschedule) return job._id;
     const changed: { updated: boolean; error?: string } = await ctx.runMutation(internal.jobs.update, {
       id: job._id,
-      ...(job.builtin ? {} : { name: args.name, prompt: args.prompt }),
-      ...(moved ? when : {}),
-      ...(args.noteId !== undefined ? { noteId: args.noteId } : {}),
+      ...(rename ? { name: args.name } : {}),
+      ...(rewrite ? { prompt: args.prompt } : {}),
+      ...(link ? { noteId: args.noteId } : {}),
+      ...(reschedule ? when : {}),
+      // An intentional reschedule normally resumes the job. Respect a pause made since the editor opened.
+      ...(reschedule && before.enabled && !job.enabled && !completed ? { enabled: false } : {}),
     });
     if (!changed.updated) throw changed.error ? new ArgumentError(changed.error) : new Error("Could not save it.");
     return job._id;

@@ -1,0 +1,86 @@
+// Two editors, one production dashboard, no runner. Failure inventory in README.md.
+import assert from "node:assert/strict";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { perry, REPO } from "../engine-acp/harness";
+
+const app = await perry({
+  name: "schedule-edits", host: "127.0.0.1", engine: "codex", runnerEnv: () => ({}),
+  outDir: resolve(process.argv[2] ?? "node_modules/.cache/schedule-edits"),
+  env: { PERRY_WAKE_DISABLED: "1", PERRY_EMBED_MODEL: "connector-fixture",
+    NODE_OPTIONS: "--import=" + pathToFileURL(join(REPO, "artifacts/connector-details/preload.mjs")).href },
+});
+const { call, KEY: key, check, rows } = app;
+const save = (values: object) => call<string>("jobs:saveFromDashboard", { key, ...values });
+const read = (id: string) => rows("jobs").find(row => row._id === id)!;
+const base = { name: "Friday list", prompt: "Collect the saved articles.", schedule: "0 8 * * 5" };
+const prompt = "Collect only unread articles with source links.";
+const schedule = "0 9 * * 5";
+
+app.start("server");
+try {
+  await app.until(() => fetch(app.BASE + "/api/backend/http/health").then(response => response.ok), "dashboard");
+  await call("dashboard:skipOnboarding", { key });
+  const id = await save(base);
+  const edit = (patch: object) => save({ ...base, id, original: { ...base, enabled: true }, ...patch });
+  // Settings changes only the prompt. Board saves an older form with only a time change.
+  await edit({ prompt, schedule: undefined });
+  await edit({ schedule });
+  check("independentEditsBothSurvive", read(id).prompt === prompt && read(id).schedule === schedule);
+  await edit({ schedule });
+  check("equalRetryIsHarmless", read(id).prompt === prompt && read(id).schedule === schedule);
+  await assert.rejects(edit({ prompt: "A different instruction.", name: "Must not change" }), /instructions.*changed/i);
+  await assert.rejects(edit({ schedule: "0 12 * * 5", name: "Must not change" }), /time.*changed/i);
+  await assert.rejects(save({ id, ...base }), /reopen|reload/i);
+  await assert.rejects(edit({ key: "wrong" }), /dashboard key/i);
+  check("conflictIsAtomic", read(id).name === base.name && read(id).prompt === prompt && read(id).schedule === schedule);
+
+  const second = await save({ ...base, name: "Weekend list" });
+  const original = { ...base, name: "Weekend list", enabled: true };
+  const earlier = { id: second, original, name: original.name, prompt: original.prompt };
+  await save({ ...earlier, schedule });
+  await call("jobs:setEnabled", { key, id: second, enabled: false });
+  await save({ ...earlier, prompt });
+  check("settingsKeepsNewTimeAndPause", read(second).prompt === prompt && read(second).schedule === schedule && !read(second).enabled);
+  const paused = await save({ ...base, name: "Paused list" });
+  await call("jobs:setEnabled", { key, id: paused, enabled: false });
+  await save({ id: paused, ...base, name: "Paused list", schedule, original: { ...base, name: "Paused list", enabled: true } });
+  check("rescheduleHonoursConcurrentPause", read(paused).schedule === schedule && !read(paused).enabled);
+
+  const time = Date.now() + 3_600_123;
+  const once = { name: "Read once", prompt: base.prompt };
+  const single = await save({ ...once, at: new Date(time).toISOString() });
+  await save({ ...once, id: single, original: { ...once, runAt: time }, prompt });
+  check("textEditPreservesExactTime", read(single).runAt === time && !read(single).schedule);
+  // Reproduce the database state after the old time passed, without ever running a real task.
+  const due = Date.now() - 60_000;
+  for (const ran of [false, true]) {
+    const fields = { ...once, name: ran ? "Completed" : "Manually paused" };
+    const id = await save({ ...fields, at: new Date(time).toISOString() });
+    app.sql(`UPDATE "doc_jobs" SET doc = json_set(doc, '$.enabled', json('false'), '$.runAt', ?, '$.nextRunAt', ?, '$.lastRunAt', ?) WHERE _id = ?`,
+      [due, due, ran ? due + 10 : due - 10, id]);
+    await save({ ...fields, id, original: { ...fields, runAt: due, enabled: true }, at: new Date(time).toISOString() });
+    check(ran ? "rescheduleAfterCompletion" : "expiredPauseStaysPaused", read(id).runAt === time && read(id).enabled === ran);
+  }
+  const folder = join(app.home, "inbox");
+  const watch = { name: "Reading folder", prompt: base.prompt };
+  const watcher = await save({ ...watch, folder });
+  const watching = { id: watcher, ...watch, original: { ...watch, folder } };
+  await save({ ...watching, folder: join(app.home, "new") });
+  await save({ ...watching, prompt });
+  await assert.rejects(save({ ...watching, folder: join(app.home, "other") }), /folder.*changed/i);
+  check("watchKeepsIndependentChange", read(watcher).trigger.path === join(app.home, "new") && read(watcher).prompt === prompt);
+
+  const noteId = await call<string>("notes:create", { key, title: "Reading", content: "My sources" });
+  await edit({ noteId, schedule: undefined });
+  await edit({ name: "Friday digest", noteId: null, schedule: undefined });
+  check("untouchedNoteSurvives", read(id).noteId === noteId && read(id).name === "Friday digest");
+  await call("jobs:removeFromDashboard", { key, id });
+  await assert.rejects(edit({ prompt }), /no longer exists/i);
+  check("noResurrectionOrExecution", !read(id) && !rows("codexTurns").length);
+} catch (error) {
+  check("completed", false, String(error));
+  console.error(error);
+} finally {
+  if (!await app.finish()) process.exitCode = 1;
+}

@@ -23,18 +23,36 @@ type Writing = { answers: { id: Id<"memories">; text: string }[]; style: string[
 const writingSettings = makeFunctionReference<"query", { key: string }, Writing>("writing:settings");
 const writingChange = makeFunctionReference<"mutation", { key: string; kind: "answer" | "style" | "words"; old: string; text?: string; id?: Id<"memories"> }, void>("writing:change");
 
-export type Draft = { values: Record<string, string>; save: (values: Record<string, string>) => Promise<unknown> };
+export type Draft = {
+  values: Record<string, string>;
+  original?: Record<string, string>;
+  save: (values: Record<string, string>, original?: Record<string, string>) => Promise<unknown>;
+};
 export type Item = {
   load?: () => Promise<Draft>;
   id: string; title: string; detail?: string;
   fields?: Record<string, string>;
-  save?: (values: Record<string, string>) => Promise<unknown>;
+  routine?: boolean;
+  save?: Draft["save"];
   action?: { label: string; run: () => Promise<unknown> };
   remove?: () => Promise<unknown>; removeLabel?: string; warning?: string;
 };
 export async function editDraft(item: Item): Promise<Draft> {
   if (item.load) return item.load();
-  return { values: item.fields!, save: item.save! };
+  return { values: item.fields!, save: item.save!, ...(item.routine ? { original: item.fields } : {}) };
+}
+
+/** A choice acknowledges this field's latest version only. Another edit can still arrive before Save. */
+export function routineConflict(edit: Draft, item: Item, name: string) {
+  const original = edit.original?.[name];
+  const saved = item.fields?.[name];
+  const draft = edit.values[name].trim();
+  if (original === undefined || saved === undefined || saved === original || draft === original || draft === saved) return;
+  const choose = (mine: boolean): Draft => ({
+    ...edit, original: { ...edit.original, [name]: saved },
+    values: mine ? edit.values : { ...edit.values, [name]: saved },
+  });
+  return { original, saved, draft, choose };
 }
 
 export type Group = { title: string; items: Item[]; empty?: string; more?: () => void };
@@ -160,8 +178,18 @@ export function useKnowledge(key: string) {
     items: [...jobs.results.map((job): Item => ({
       id: job.id, title: job.name, detail: [job.trigger || (job.schedule && (describeSchedule(job.schedule) ?? job.schedule)), !job.enabled && "Paused"].filter(Boolean).join(" · "),
       action: { label: job.enabled ? "Pause" : "Resume", run: () => enableJob({ key, id: job.id, enabled: !job.enabled }) },
-      fields: { Name: job.name, Instructions: job.prompt },
-      save: v => saveJob({ key, id: job.id, name: v.Name, prompt: v.Instructions, schedule: job.schedule }),
+      routine: true, fields: { Name: job.name, Instructions: job.prompt },
+      save: async (v, base) => {
+        try {
+          return await saveJob({ key, id: job.id, name: v.Name, prompt: v.Instructions,
+            original: { name: base?.Name ?? job.name, prompt: base?.Instructions ?? job.prompt } });
+        } catch (error) {
+          if (error instanceof Error && /Unexpected argument original\./.test(error.message)) {
+            throw new Error("Update Perry on your computer to save routine edits from this app.");
+          }
+          throw error;
+        }
+      },
       remove: () => removeJob({ key, id: job.id }), warning: "Delete this routine and stop future runs?",
     })), ...skills],
     more: jobs.status === "CanLoadMore" ? () => jobs.loadMore(20) : undefined,
