@@ -68,7 +68,7 @@ function outline(content: string) {
 }
 
 export const headingsOf = (content: string): Heading[] => outline(content).headings;
-export const hasOpenFence = (content: string) => /(?:`{3}|~{3})/.test(content) && outline(content).openFence;
+export const hasOpenFence = (content: string) => outline(content).openFence;
 
 /**
  * One section of a note, by its heading's words (any level, case aside): its

@@ -11,7 +11,7 @@ import { hide, keptSecrets, savedValues } from "./vault";
 import { around, linkedIds, type BrainGraph } from "./lib/graph";
 import { neighbourhoodOf } from "./brainMap";
 import { timezoneOf } from "./jobs";
-import { acceptsCheckpoint, checkpointSection, insertPage, isPinned, linesOf, mayFileCheckpoint, memoryPage, mentionsOf, moveLines, removePage, scrubbed, secretIn, setPinned, writePage, type LineBy } from "./pages";
+import { acceptsCheckpoint, canAppendOutside, checkpointSection, insertPage, isPinned, linesOf, mayFileCheckpoint, memoryPage, mentionsOf, moveLines, removePage, scrubbed, secretIn, setPinned, writePage, type LineBy } from "./pages";
 import { readPersona } from "./persona";
 import { onlyAdds, recordVersion, removeVersions, styleNote } from "./riff";
 
@@ -717,6 +717,9 @@ export const updateForAgent = internalMutation({
     // unverified reference lines, one per bullet or paragraph, its headings left out (issue #476). The page named is
     // NOT changed, and the reply says so, so it is never reported as done.
     if (args.outside) {
+      if (args.mode === "append" && note.kind && !await canAppendOutside(ctx, note)) {
+        return await divert(ctx, note, args.content, { chat: args.chat, projectId: reach.projectId, left });
+      }
       const pinnedHere = isPinned(note) || Boolean(args.section && note.pinnedSections?.some((item) => item.toLocaleLowerCase() === args.section!.trim().toLocaleLowerCase()));
       if (note.kind === "about" || (pinnedHere && args.mode !== "append") || ((pinnedHere || note.kind) && standingLike(args.content))) {
         if (args.mode !== "append" || args.title !== undefined || !acceptsCheckpoint(note.kind, note)

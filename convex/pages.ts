@@ -381,7 +381,17 @@ export async function mayFileCheckpoint(ctx: Reader, text: string, section?: str
 /** Things to remember is normally included in chat context. An explicit owner pin is always protected. */
 export function acceptsCheckpoint(kind: Note["kind"], page: Note | null): boolean {
   return (kind === "remember" || kind === "journal" || kind === "journey")
-    && (!page || (page.kind === kind && !page.rollup && !page.lately && !page.pinned && !page.pinnedSections?.length && !hasOpenFence(page.content)));
+    && (!page || (page.kind === kind && !page.rollup && !page.lately && !page.pinned && !page.pinnedSections?.length));
+}
+
+/** An outside append must never finish an owner's code block, or split a block indexed by an older parser. */
+export async function canAppendOutside(ctx: Reader, page: Note): Promise<boolean> {
+  if (!/(?:`{3}|~{3})/.test(page.content)) return true;
+  if (hasOpenFence(page.content)) return false;
+  const blocks = blocksOf(page.content);
+  const rows = await linesOf(ctx, page._id);
+  return rows.length === blocks.length && rows.every((row, i) =>
+    row.order === i && row.text === blocks[i].text && row.section === blocks[i].section);
 }
 
 /** A bare append would inherit the last heading, possibly Preferences or Imported references. */

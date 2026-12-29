@@ -15,6 +15,8 @@
   block or causes a write to throw. The fallback page can be unfinished too.
   A complete inline code example blocks later writes. An approved weekly
   rollup is mistaken for a writable daily page.
+  On upgrade, an older parser's single owner block gets split and credited
+  to the first tool that appends a report.
 - An append works through one tool but fails through the other. Both a
   project's own journal and a named Journey must keep their project and
   date. A chat-only fact or guest write escapes its original scope.

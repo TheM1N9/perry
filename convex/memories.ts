@@ -8,9 +8,9 @@ import { assertDashboardKey } from "./lib/auth";
 import { timezoneOf } from "./jobs";
 import { EMBED_MODEL, embed, readyWithin, unload, warmUp } from "./lib/embed";
 import { dateRange, daysOf, eventIn, fuse, rankRecall, says, tellingWords, type RecallParts } from "./lib/recall";
-import { hasOpenFence, sectionKey } from "./lib/notes";
+import { sectionKey } from "./lib/notes";
 import { journalTitle, peopleIn, PREFERENCES_SECTION, replaceLines, sectionFor } from "./lib/pages";
-import { acceptsCheckpoint, checkpointSection, dropLines, ensurePeople, findPage, linesOf, mayFileCheckpoint, memoryPage, placeFor, putLine, rewordLine, scrubbed, titleOf, writePage, type Author, type Standing } from "./pages";
+import { acceptsCheckpoint, canAppendOutside, checkpointSection, dropLines, ensurePeople, findPage, linesOf, mayFileCheckpoint, memoryPage, placeFor, putLine, rewordLine, scrubbed, titleOf, writePage, type Author, type Standing } from "./pages";
 import { standingLike } from "./lib/provenance";
 import { vEngine, vLineBy, vMemoryKind, vMemoryOrigin } from "./schema";
 import { pinnedBudget } from "./lib/budget";
@@ -226,7 +226,7 @@ export const add = internalMutation({
     }
     let place = placeFor(kind, today, { ...args, projectId: journeyOf ?? args.projectId });
     const destination = checkpoint || (!restricted && place.kind === "journey") ? await findPage(ctx, place) : null;
-    const filing = checkpoint && acceptsCheckpoint(place.kind, destination);
+    const filing = checkpoint && acceptsCheckpoint(place.kind, destination) && (!destination || await canAppendOutside(ctx, destination));
     // Imported instructions are saved as reference data, never as the owner's standing preferences.
     if (restricted && !filing) {
       kind = "core";
@@ -240,9 +240,6 @@ export const add = internalMutation({
       || (kind === "profile" ? PREFERENCES_SECTION : place.kind === "remember" ? sectionFor(text, tags, about) : undefined);
     const imported = fromOutside && sectionKey(requestedSection) === "imported references";
     const target = imported ? await findPage(ctx, place) : destination;
-    if (imported && target && hasOpenFence(target.content)) {
-      return { duplicate: false, superseded: 0, refused: "The reference page has an unfinished code block. Nothing was saved." };
-    }
     const section = filing && target ? checkpointSection(target, requestedSection) : requestedSection;
     const scoped = filing || imported;
 
@@ -286,6 +283,9 @@ export const add = internalMutation({
     const follows = todoId ?? replaced.find((memory) => memory.todoId)?.todoId;
 
     const page = target ?? await memoryPage(ctx, place);
+    if (fromOutside && !filing && !await canAppendOutside(ctx, page)) {
+      return { duplicate: false, superseded: 0, refused: "Appending would change an existing code block. Nothing was saved." };
+    }
     const author: Author = { by: args.by ?? (args.origin === "job" ? "job" : "assistant"), ...(args.from ? { from: args.from } : {}), ...(origin === "tool" ? { outside: true } : {}) };
     // Change each page once, while every selected row still names its
     // original position. The superseded rows stay outside reconciliation.
