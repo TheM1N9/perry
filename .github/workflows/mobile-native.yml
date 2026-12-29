@@ -118,8 +118,9 @@ jobs:
           target: google_apis
           profile: pixel_6
           ram-size: 3072M
-          # The action defaults to deprecated swiftshader_indirect. This flow only needs GLES.
-          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader -feature -Vulkan
+          # With -gpu swiftshader the emulator disconnected mid-flow. Lavapipe selects ANGLE
+          # for GLES on this image. Onboarding only needs GLES, so keep guest Vulkan disabled.
+          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu lavapipe -feature -Vulkan
           emulator-boot-timeout: 300
           script: |
             adb install mobile/android/app/build/outputs/apk/release/app-release.apk
