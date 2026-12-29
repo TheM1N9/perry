@@ -6,6 +6,8 @@
  * Pure functions with no server imports, shared by the server and the browser.
  */
 
+import { fenceAfter } from "./notes";
+
 export type Block = {
   /** The block's words: a list item without its marker or checkbox, continuation lines unindented. */
   text: string;
@@ -16,7 +18,6 @@ export type Block = {
   end: number;
 };
 
-const FENCE = /^\s{0,3}(`{3,}|~{3,})/;
 const HEADING = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
 const ITEM = /^( {0,3})(?:[-*+]|\d{1,9}[.)])(?:\s+|$)/;
 const RULE = /^\s{0,3}(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})$/;
@@ -53,13 +54,13 @@ export function blocksOf(markdown: string): Block[] {
     const line = raw.replace(/\s+$/, "");
     if (current?.fence) {
       current.lines.push(line);
-      if (FENCE.exec(line)?.[1]?.[0] === current.fence && /^\s{0,3}(`{3,}|~{3,})\s*$/.test(line)) close(at);
+      if (!fenceAfter(line, current.fence)) close(at);
       continue;
     }
-    const fence = FENCE.exec(line)?.[1];
+    const fence = fenceAfter(line, null);
     if (fence) {
       close();
-      current = { lines: [line], item: false, fence: fence[0], start: at };
+      current = { lines: [line], item: false, fence, start: at };
       continue;
     }
     if (!line.trim()) {
@@ -121,7 +122,7 @@ export function reconcile<Id>(
     if (list) list.push(index);
     else groups.set(key, [index]);
   };
-  const answerKeys = new Set<string>();
+  const anchored = new Set<string>();
   const edited = new Map<number, number>();
   ordered.forEach((row, index) => {
     // Reserve an explicit in-place edit before a duplicate can claim its row.
@@ -130,23 +131,32 @@ export function reconcile<Id>(
       return;
     }
     const key = sameKey(row.text);
-    if (row.answerSlot) answerKeys.add(key);
+    if (row.answerSlot) anchored.add(key);
     group(free, key, index);
   });
-  // Match a setting and its copies to their original sections first. The
+  // A new outside copy above an identical owner line must not take over
+  // that line's origin. Match copies to their original sections first. The
+  // same rule applies to settings even if only one copy remains. The
   // setting wins a tie if duplicates collapse. After a heading rename,
   // unmatched lines take the remaining positions in their original order.
   const claimed: Array<number | undefined> = blocks.map(() => undefined);
   const used = new Set(edited.values());
-  if (answerKeys.size) {
+  if (keys.length > ordered.length) {
+    const seen = new Set<string>();
+    for (const key of keys) {
+      if (seen.has(key) && free.has(key)) anchored.add(key);
+      seen.add(key);
+    }
+  }
+  if (anchored.size) {
     const location = (line: { section?: string; text: string }) => JSON.stringify([line.section, line.text]);
     const before = new Map<string, number[]>();
     const after = new Map<string, number[]>();
-    for (const key of answerKeys) {
+    for (const key of anchored) {
       for (const index of free.get(key)!) group(before, location(ordered[index]), index);
     }
     blocks.forEach((block, at) => {
-      if (answerKeys.has(keys[at]) && !edited.has(at)) group(after, location(block), at);
+      if (anchored.has(keys[at]) && !edited.has(at)) group(after, location(block), at);
     });
     // Pair by occurrence within the section. An insertion can shift every
     // absolute position. Reserve space for the setting if copies disappeared.
@@ -165,7 +175,7 @@ export function reconcile<Id>(
         used.add(index);
       }
     }
-    for (const key of answerKeys) free.set(key, free.get(key)!.filter(index => !used.has(index)));
+    for (const key of anchored) free.set(key, free.get(key)!.filter(index => !used.has(index)));
   }
   keys.forEach((key, at) => {
     if (claimed[at] !== undefined || edited.has(at)) return;
@@ -177,7 +187,7 @@ export function reconcile<Id>(
   // A setting may have moved past its own copy. Keep it out of the
   // ordinary wording match under other headings, on either side of the copy.
   const displaced = new Set<number>();
-  for (const key of answerKeys) {
+  for (const key of anchored) {
     for (const index of free.get(key)!) {
       if (ordered[index].answerSlot && keys.includes(key)) displaced.add(index);
     }
@@ -275,9 +285,8 @@ function under(rest: string[], indent: string): string[] {
   let fence: string | null = null;
   return rest.map((line) => {
     if (!line.trim()) return "";
-    const mark = FENCE.exec(line)?.[1]?.[0];
-    if (mark && (!fence || mark === fence)) fence = fence ? null : mark;
-    else if (!fence && /^\s*#{1,6}(?:\s|$)/.test(line)) return `${indent}${line.trimStart().replace(/^#/, "\\#")}`;
+    fence = fenceAfter(line, fence);
+    if (!fence && /^\s*#{1,6}(?:\s|$)/.test(line)) return `${indent}${line.trimStart().replace(/^#/, "\\#")}`;
     return `${indent}${line}`;
   });
 }
@@ -299,9 +308,9 @@ export function withoutEmptySections(content: string, keep: string[] = []): stri
   const filled = new Set<number>();
   let fence: string | null = null;
   lines.forEach((line, at) => {
-    const mark = FENCE.exec(line)?.[1]?.[0];
-    if (fence) { filled.add(at); if (mark === fence) fence = null; return; }
-    if (mark) { fence = mark; filled.add(at); return; }
+    const previous = fence;
+    fence = fenceAfter(line, fence);
+    if (previous || fence) { filled.add(at); return; }
     const heading = HEADING.exec(line);
     if (heading) headings.push({ at, level: heading[1].length, text: headingText(heading[2]) });
     else if (line.trim() && !COMMENT_ONLY.test(line) && !RULE.test(line)) filled.add(at);

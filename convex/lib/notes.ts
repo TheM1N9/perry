@@ -42,50 +42,59 @@ export function appended(content: string, text: string): string {
 
 type Heading = { line: number; level: number; text: string };
 
-const norm = (text: string) => text.replace(/[*_`]/g, "").replace(/\s+/g, " ").trim().toLocaleLowerCase();
+export const sectionKey = (text = "") => text.replace(/[*_`]/g, "").replace(/\s+/g, " ").trim().toLocaleLowerCase();
+
+/** A fence closes only with the same mark, at least as long, on a line of its own. */
+export function fenceAfter(line: string, open: string | null): string | null {
+  const match = /^\s{0,3}(`{3,}|~{3,})/.exec(line);
+  if (!match) return open;
+  const marker = match[1];
+  if (open) return marker.startsWith(open) && line.trim() === marker ? null : open;
+  // Backticks in the rest of the line make this an inline span, not a fence opener.
+  return marker[0] === "`" && line.includes("`", match[0].length) ? null : marker;
+}
 
 /** The Markdown headings of a note, outside code blocks. */
-export function headingsOf(content: string): Heading[] {
+function outline(content: string) {
   const found: Heading[] = [];
   let fence: string | null = null;
   content.split("\n").forEach((line, index) => {
-    const marker = /^\s{0,3}(`{3,}|~{3,})/.exec(line)?.[1];
-    if (marker) {
-      if (!fence) fence = marker[0];
-      else if (marker[0] === fence) fence = null;
-      return;
-    }
+    fence = fenceAfter(line, fence);
     if (fence) return;
     const heading = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line);
     if (heading) found.push({ line: index, level: heading[1].length, text: heading[2] });
   });
-  return found;
+  return { headings: found, openFence: fence !== null };
 }
+
+export const headingsOf = (content: string): Heading[] => outline(content).headings;
+export const hasOpenFence = (content: string) => outline(content).openFence;
 
 /**
  * One section of a note, by its heading's words (any level, case aside): its
  * body replaced, or text added at its end. A section runs to the next heading
  * of its level or above. Added to a section the note lacks, it becomes a new
  * section at the end; replacing one it lacks is refused with the headings
- * there are, so a misspelt heading never makes a second copy.
+ * there are, so a misspelt heading never makes a second copy. A direct
+ * append stays under the named heading, before any child heading.
  */
-export function editSection(content: string, heading: string, text: string, mode: "append" | "replace"): { content: string } | { error: string; headings: string[] } {
+export function editSection(content: string, heading: string, text: string, mode: "append" | "appendDirect" | "replace"): { content: string } | { error: string; headings: string[] } {
   const headings = headingsOf(content);
-  const wanted = norm(heading.replace(/^#+\s*/, ""));
-  const at = headings.findIndex((item) => norm(item.text) === wanted);
+  const wanted = sectionKey(heading.replace(/^#+\s*/, ""));
+  const at = headings.findIndex((item) => sectionKey(item.text) === wanted);
   if (at < 0) {
     if (mode === "replace") return { error: `This note has no section "${heading}".`, headings: headings.map((item) => item.text) };
     return { content: appended(content, `## ${heading.replace(/^#+\s*/, "").trim()}\n\n${text.replace(/^(?:[ \t]*\n)+/, "").replace(/\s+$/, "")}`) };
   }
   const lines = content.split("\n");
   const start = headings[at];
-  const next = headings.slice(at + 1).find((item) => item.level <= start.level);
+  const next = mode === "appendDirect" ? headings[at + 1] : headings.slice(at + 1).find((item) => item.level <= start.level);
   const end = next ? next.line : lines.length;
   // Blank lines at either end go; inside, the words are kept exactly as they are.
   const edges = (part: string) => part.replace(/^(?:[ \t]*\n)+/, "").replace(/\s+$/, "");
   const body = edges(lines.slice(start.line + 1, end).join("\n"));
   const fresh = edges(text);
-  const section = `${lines[start.line]}\n\n${mode === "append" && body ? `${body}\n\n${fresh}` : fresh}`;
+  const section = `${lines[start.line]}\n\n${mode !== "replace" && body ? `${body}\n\n${fresh}` : fresh}`;
   const before = lines.slice(0, start.line).join("\n").replace(/\s+$/, "");
   const after = edges(lines.slice(end).join("\n"));
   return { content: `${[before, section, after].filter(Boolean).join("\n\n")}\n` };

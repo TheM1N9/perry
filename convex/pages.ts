@@ -4,11 +4,12 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { action, internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { assertDashboardKey } from "./lib/auth";
-import { appended, cleanTitle, CONTENT_LIMIT, editSection, MEMORY_PAGE_LIMIT, tooLong } from "./lib/notes";
+import { appended, cleanTitle, CONTENT_LIMIT, editSection, hasOpenFence, headingsOf, MEMORY_PAGE_LIMIT, tooLong } from "./lib/notes";
 import {
   blocksOf, dayOfHeading, itemOf, JOURNEY_TITLE, journalTitle, peopleIn, personKey, reconcile, replaceLine, replaceLines, sameKey,
-  snippet, withoutEmptySections, type PageKind,
+  REMEMBER_SECTIONS, snippet, withoutEmptySections, type PageKind,
 } from "./lib/pages";
+import { factualCheckpoints } from "./lib/provenance";
 import { timezoneOf } from "./jobs";
 import { aliasesIn } from "./lib/recall";
 import { CONDENSE_FROM, pinnedBudget, SUMMARY_LIMIT } from "./lib/budget";
@@ -347,6 +348,57 @@ export async function secretIn(ctx: Reader, text: string): Promise<string | null
 
 // --- Pages of memory ----------------------------------------------------------------------------
 
+const filingEnabled = async (ctx: Reader) => (await ctx.db.query("installation").unique())?.fileOutsideCheckpoints === true;
+
+export const checkpointFiling = query({
+  args: { key: v.string() },
+  returns: v.boolean(),
+  handler: async (ctx, { key }) => {
+    assertDashboardKey(key);
+    return await filingEnabled(ctx);
+  },
+});
+
+export const setCheckpointFiling = mutation({
+  args: { key: v.string(), enabled: v.boolean() },
+  returns: v.null(),
+  handler: async (ctx, { key, enabled }) => {
+    assertDashboardKey(key);
+    const install = await ctx.db.query("installation").unique();
+    if (!install) throw new ArgumentError("Finish setting Perry up first.");
+    await ctx.db.patch(install._id, { fileOutsideCheckpoints: enabled });
+    return null;
+  },
+});
+
+/** Both memory tools keep ambiguous reports in Imported references. Check the text before reading the setting. */
+export async function mayFileCheckpoint(ctx: Reader, text: string, section?: string): Promise<boolean> {
+  if (!factualCheckpoints(text)) return false;
+  if (section && !REMEMBER_SECTIONS.some(name => name !== "Preferences" && name.toLowerCase() === section.trim().toLowerCase())) return false;
+  return await filingEnabled(ctx);
+}
+
+/** Things to remember is normally included in chat context. An explicit owner pin is always protected. */
+export function acceptsCheckpoint(kind: Note["kind"], page: Note | null): boolean {
+  return (kind === "remember" || kind === "journal" || kind === "journey")
+    && (!page || (page.kind === kind && !page.rollup && !page.lately && !page.pinned && !page.pinnedSections?.length));
+}
+
+/** An outside append must never finish an owner's code block, or split a block indexed by an older parser. */
+export async function canAppendOutside(ctx: Reader, page: Note): Promise<boolean> {
+  if (!/(?:`{3}|~{3})/.test(page.content)) return true;
+  if (hasOpenFence(page.content)) return false;
+  const blocks = blocksOf(page.content);
+  const rows = await linesOf(ctx, page._id);
+  return rows.length === blocks.length && rows.every((row, i) =>
+    row.order === i && row.text === blocks[i].text && row.section === blocks[i].section);
+}
+
+/** A bare append would inherit the last heading, possibly Preferences or Imported references. */
+export function checkpointSection(page: Note, section?: string): string | undefined {
+  return section?.trim() || (page.kind === "remember" || headingsOf(page.content).length ? "Other" : undefined);
+}
+
 /** Where a memory lives. */
 export type Place =
   | { kind: "about" }
@@ -435,7 +487,7 @@ export async function putLine(ctx: Writer, page: Note, input: { text: string; se
     : replacing.length ? replaceLines(page.content, replacing, [text]) : null;
   if (replacing.length && content === null) throw new ArgumentError("That memory has changed.");
   if (content === null) {
-    const edited = input.section ? editSection(page.content, input.section, itemOf(text), "append") : null;
+    const edited = input.section ? editSection(page.content, input.section, itemOf(text), author.outside ? "appendDirect" : "append") : null;
     content = edited && "content" in edited ? edited.content : appended(page.content, itemOf(text));
   }
   content = tidySections(page, content);

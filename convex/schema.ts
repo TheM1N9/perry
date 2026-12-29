@@ -401,6 +401,8 @@ export default defineSchema({
     homeChannel: v.optional(vMessenger),
     /** The access a new chat starts with. Unset means supervised. */
     defaultAccess: v.optional(vAccess),
+    /** File outside status reports on their intended Brain pages. Off until the owner opts in. */
+    fileOutsideCheckpoints: v.optional(v.boolean()),
     /** Only generate follow-ups for replies since the latest opt-in. */
     suggestSince: v.optional(v.number()),
     /**

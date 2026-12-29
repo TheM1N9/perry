@@ -3,15 +3,15 @@ import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { assertDashboardKey } from "./lib/auth";
-import { appended, editSection, headingsOf, INBOX_TITLE, noteHref, titleFrom, tooLong } from "./lib/notes";
-import { blocksOf, journalTitle, type PageKind } from "./lib/pages";
+import { appended, editSection, headingsOf, INBOX_TITLE, noteHref, sectionKey, titleFrom, tooLong } from "./lib/notes";
+import { blocksOf, itemOf, journalTitle, sameKey, type PageKind } from "./lib/pages";
 import { standingLike } from "./lib/provenance";
 import { SECRET_NAMES, secretsIn } from "./lib/secrets";
 import { hide, keptSecrets, savedValues } from "./vault";
 import { around, linkedIds, type BrainGraph } from "./lib/graph";
 import { neighbourhoodOf } from "./brainMap";
 import { timezoneOf } from "./jobs";
-import { insertPage, isPinned, linesOf, memoryPage, mentionsOf, moveLines, removePage, scrubbed, secretIn, setPinned, writePage, type LineBy } from "./pages";
+import { acceptsCheckpoint, canAppendOutside, checkpointSection, insertPage, isPinned, linesOf, mayFileCheckpoint, memoryPage, mentionsOf, moveLines, removePage, scrubbed, secretIn, setPinned, writePage, type LineBy } from "./pages";
 import { readPersona } from "./persona";
 import { onlyAdds, recordVersion, removeVersions, styleNote } from "./riff";
 
@@ -695,6 +695,7 @@ export const updateForAgent = internalMutation({
       : await findForAgent(ctx, reach, args.id) ?? (args.mode === "append" ? await memoryPageNamed(ctx, reach, args.id) : null);
     if (!note) return { error: NOT_HERE };
     // Added to a Journey, it goes under today's date, newest last.
+    const requestedSection = args.section;
     if (note.kind === "journey" && args.mode === "append") args = { ...args, section: journalTitle(dayAgo(await timezoneOf(ctx), 0)) };
     // No secret goes into a page (issue #137): each is left out of what Perry writes, and Perry is told.
     const title = args.title === undefined ? null : await scrubbed(ctx, args.title);
@@ -716,16 +717,38 @@ export const updateForAgent = internalMutation({
     // unverified reference lines, one per bullet or paragraph, its headings left out (issue #476). The page named is
     // NOT changed, and the reply says so, so it is never reported as done.
     if (args.outside) {
-      const pinnedHere = isPinned(note) || Boolean(args.section && note.pinnedSections?.some((item) => item.toLocaleLowerCase() === args.section!.trim().toLocaleLowerCase()));
-      if (note.kind === "about" || pinnedHere && (args.mode !== "append" || standingLike(args.content)) || Boolean(note.kind) && standingLike(args.content)) {
+      if (args.mode === "append" && note.kind && !await canAppendOutside(ctx, note)) {
         return await divert(ctx, note, args.content, { chat: args.chat, projectId: reach.projectId, left });
+      }
+      const pinnedHere = isPinned(note) || Boolean(args.section && note.pinnedSections?.some((item) => item.toLocaleLowerCase() === args.section!.trim().toLocaleLowerCase()));
+      if (note.kind === "about" || (pinnedHere && args.mode !== "append") || ((pinnedHere || note.kind) && standingLike(args.content))) {
+        if (args.mode !== "append" || args.title !== undefined || !acceptsCheckpoint(note.kind, note)
+          || !await mayFileCheckpoint(ctx, args.content, requestedSection)) {
+          return await divert(ctx, note, args.content, { chat: args.chat, projectId: reach.projectId, left });
+        }
+        const section = checkpointSection(note, args.section);
+        // The page and heading identify the day, including in a project's Journey.
+        // A retry can overlap an earlier batch. Keep only its new observations.
+        const pending = new Map<string, string>();
+        for (const raw of args.content.split(/\r?\n/)) {
+          const text = raw.replace(/^[-+*] /, "");
+          if (text) pending.set(sameKey(text), itemOf(text));
+        }
+        const body = sameKey(note.content);
+        if ([...pending.keys()].some(key => body.includes(key))) {
+          for (const line of await linesOf(ctx, note._id)) {
+            if (line.origin === "tool" && sectionKey(line.section) === sectionKey(section)) pending.delete(sameKey(line.text));
+          }
+        }
+        if (!pending.size) return { updated: agentNote(note, await projectNames(ctx)), ...(left ? { note: left } : {}) };
+        args = { ...args, section, content: [...pending.values()].join("\n") };
       }
     }
     const names = await projectNames(ctx);
     let content = note.content;
     if (args.mode === "replace_all") content = args.content;
     else if (args.section) {
-      const edited = editSection(note.content, args.section, args.content, args.mode === "append" ? "append" : "replace");
+      const edited = editSection(note.content, args.section, args.content, args.mode !== "append" ? "replace" : args.outside ? "appendDirect" : "append");
       if ("error" in edited) return { error: `${edited.error} Nothing was saved.`, sections: edited.headings };
       content = edited.content;
     } else if (args.mode === "replace_section") return { error: "replace_section needs section, the heading of the section to replace." };

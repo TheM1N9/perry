@@ -166,8 +166,13 @@ export const ensure = internalMutation({
   returns: v.null(),
   handler: async (ctx) => {
     const install = await read(ctx);
-    if (!install) await ctx.db.insert("installation", fresh());
-    else if (!install.defaultEngine && !install.askEngine) await bringForward(ctx, install);
+    // An owner can opt in at setup, including on an existing installation. An explicit choice in Settings always wins.
+    const optIn = install?.fileOutsideCheckpoints === undefined && process.env.PERRY_FILE_OUTSIDE_CHECKPOINTS === "1";
+    if (!install) await ctx.db.insert("installation", { ...fresh(), ...(optIn ? { fileOutsideCheckpoints: true } : {}) });
+    else {
+      if (optIn) await ctx.db.patch(install._id, { fileOutsideCheckpoints: true });
+      if (!install.defaultEngine && !install.askEngine) await bringForward(ctx, install);
+    }
     return null;
   },
 });
